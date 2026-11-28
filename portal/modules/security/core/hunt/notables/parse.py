@@ -334,6 +334,51 @@ def learn_templates(lines: Sequence[str]) -> TemplateModel | None:
     return model
 
 
+def remine_templates(
+    existing: TemplateModel | None,
+    clusters: Sequence[Sequence[str]],
+    *,
+    max_templates: int = MAX_TEMPLATES_PER_SOURCE,
+) -> TemplateModel | None:
+    """Mine additional templates from top-k misfit clusters and merge them into the model."""
+    lines = [line for cluster in clusters for line in cluster[:64] if line.strip()]
+    if not lines:
+        return existing
+    marked = [_cells(line) for line in lines]
+    rows = [[token for token, _quoted in row] for row in marked]
+    if existing is not None:
+        header_tokens, program_position = existing.header_tokens, existing.program_position
+    else:
+        header_tokens, program_position = _header_shape(rows)
+    by_program: dict[str, list[Sequence[tuple[str, bool]]]] = {}
+    for row, marked_row in zip(rows, marked, strict=True):
+        if len(row) <= header_tokens:
+            continue
+        program = _program_of(row, program_position, header_tokens)
+        by_program.setdefault(program, []).append(marked_row[header_tokens:])
+    mined: list[Template] = []
+    for program, messages in sorted(by_program.items()):
+        if len(messages) >= MIN_TEMPLATE_LINES:
+            mined.extend(_mine(program, messages))
+    seen = (
+        {(template.program, template.tokens) for template in existing.templates}
+        if existing is not None
+        else set()
+    )
+    fresh = [
+        _slot_fields(template)
+        for template in sorted(mined, key=lambda item: (-item.count, item.program, item.text))
+        if template.count >= MIN_TEMPLATE_LINES and (template.program, template.tokens) not in seen
+    ][: max(0, max_templates)]
+    if not fresh:
+        return existing
+    base_templates = existing.templates if existing is not None else ()
+    states = dict(existing.states) if existing is not None else {}
+    states["remined_templates"] = int(states.get("remined_templates") or 0) + len(fresh)
+    states["remined_clusters"] = int(states.get("remined_clusters") or 0) + len(clusters)
+    return TemplateModel(header_tokens, program_position, (*base_templates, *fresh), states)
+
+
 def _clip(value: str, limit: int) -> str:
     text = value.strip().replace("\r", " ").replace("\n", " ")
     return text[:limit]
@@ -697,6 +742,7 @@ __all__ = [
     "parse_row",
     "parse_with",
     "partition_groups",
+    "remine_templates",
     "split_record",
     "words",
 ]

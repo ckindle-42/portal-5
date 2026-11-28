@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from ...review.window import SplunkWindowSource
 from ..engine import Search
-from ..executor import ROW_CAP, HuntExecutor, Read, executor_for
+from ..executor import ROW_CAP, HuntBudgetExceededError, HuntExecutor, Read, executor_for
 from ..judge import JudgeClient
 from .behaviours import (
     BEHAVIOURS_CHECKPOINT_FILE,
@@ -667,6 +667,52 @@ def _stored_inventory(
     return updated, source_facts, receipt
 
 
+def _generate_standard(
+    executor: HuntExecutor,
+    index: str,
+    start: float,
+    end: float,
+    cards: Sequence[SourceCard],
+    source_facts: Mapping[str, SourceFacts],
+    behaviours: Sequence[Behaviour],
+    store: Path,
+    standard_enabled: Sequence[str],
+) -> tuple[list[Any], dict[str, Any], str | None]:
+    """Run base generators non-fatally: budget exhaustion keeps receipts without crashing."""
+    try:
+        notables, receipt = generate(
+            executor,
+            index,
+            start,
+            end,
+            cards,
+            source_facts,
+            behaviours,
+            load_source_stats(store),
+            standard_enabled,
+            behaviour_peaks=load_behaviour_peaks(store, SERIES_SPAN_SECONDS)
+            if "deviation" in standard_enabled
+            else None,
+        )
+        return notables, receipt, None
+    except HuntBudgetExceededError as exc:
+        reason = str(exc) or "budget_exhausted"
+        return [], {"seconds": {}, "budget_exhausted": reason}, reason
+
+
+def _resolve_windows_safe(
+    merged: list[Any],
+    executor: HuntExecutor,
+    cards: Sequence[SourceCard],
+    source_facts: Mapping[str, SourceFacts],
+) -> tuple[dict[str, Any], str | None]:
+    try:
+        return resolve_source_windows(merged, executor, cards, source_facts), None
+    except HuntBudgetExceededError as exc:
+        reason = str(exc) or "budget_exhausted"
+        return {"budget_exhausted": reason}, reason
+
+
 def notables_stage(
     *,
     index: str,
@@ -699,19 +745,8 @@ def notables_stage(
         "requests_spent": executor.budget.queries,
     }
     behaviours, source_facts, inventory_receipt = _stored_inventory(out, cards, behaviours)
-    notables, receipt = generate(
-        executor,
-        index,
-        start,
-        end,
-        cards,
-        source_facts,
-        behaviours,
-        load_source_stats(store),
-        standard_enabled,
-        behaviour_peaks=load_behaviour_peaks(store, SERIES_SPAN_SECONDS)
-        if "deviation" in standard_enabled
-        else None,
+    notables, receipt, stage_exhausted = _generate_standard(
+        executor, index, start, end, cards, source_facts, behaviours, store, standard_enabled
     )
     receipt["skipped_sources"] = {}
     if MISFIT_GENERATOR in enabled:
@@ -751,7 +786,12 @@ def notables_stage(
     if weights_fold is not None:
         merge_receipt["weights_fold"] = weights_fold
     if "deviation" in enabled:
-        receipt["source_windows"] = resolve_source_windows(merged, executor, cards, source_facts)
+        receipt["source_windows"], win_exhausted = _resolve_windows_safe(
+            merged, executor, cards, source_facts
+        )
+        stage_exhausted = stage_exhausted or win_exhausted
+    if stage_exhausted:
+        receipt["budget_exhausted"] = stage_exhausted
     receipt.update(inventory=inventory_receipt, merge=merge_receipt)
     receipt["clock"] = clock
     receipt["enabled"] = list(enabled)

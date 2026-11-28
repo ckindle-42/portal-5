@@ -484,3 +484,171 @@ def test_inventory_bounds_probing_and_enumerates_under_sub_budget() -> None:
     assert any(f["sourcetype"] == "idx_ren" and f["name_used"] == "raw_ren" for f in complete)
     assert not any('sourcetype="idx_ren" | head 1' in q for q in queries)
     assert not any('sourcetype="st_huge"' in q for q in queries)
+
+
+def test_remine_generic_keying_credit_split_and_wall_plan(tmp_path: Path) -> None:
+    """In-run template re-mining, generic unparsed keying, reached-vs-keyed split, wall planning."""
+    import duckdb
+
+    from portal.modules.security.core.hunt.executor import plan_within_wall_seconds
+    from portal.modules.security.core.hunt.notables.behaviours import (
+        _key_source,
+        _read_priority,
+        create_events,
+        create_misfits,
+    )
+    from portal.modules.security.core.hunt.notables.cards import SourceCard
+    from portal.modules.security.core.hunt.notables.parse import learn_templates
+    from portal.modules.security.core.hunt.notables.sample import RowSet
+    from portal.modules.security.core.hunt.notables.scoreboard import (
+        KeyLine,
+        Step,
+        _ceiling_lines,
+        _line_ceiling,
+    )
+
+    # 1 & 2: in-run re-mining of top-k misfit clusters + generic keying of remaining unparsed lines
+    initial = learn_templates([f"h1 app: ok user u{i}" for i in range(4)])
+    assert initial is not None
+    card = SourceCard(
+        index="i",
+        sourcetype="s1",
+        kind="activity",
+        roles={"actor": ("program",), "action": ("template",), "object": ("v1",)},
+        understood=True,
+        reason=None,
+        fmt="template",
+        coverage=1.0,
+        fields=(),
+        sample={},
+        facts={"events": 10, "first": 10.0, "last": 20.0},
+        model={},
+        cache_key="k-s1",
+        template_model=initial,
+    )
+    facts = SourceFacts(
+        index="i",
+        sourcetype="s1",
+        events=10,
+        first=10.0,
+        last=20.0,
+        hosts=("h1",),
+        host_count=1,
+        sources=("/a.log",),
+        source_count=1,
+    )
+    raw_rows = [
+        {"_time": "11", "host": "h1", "source": "/a.log", "_raw": "h1 app: ok user u1"},
+        *[
+            {
+                "_time": str(12 + n),
+                "host": "h1",
+                "source": "/a.log",
+                "_raw": f"h1 app: probe path /p{n} status 404",
+            }
+            for n in range(4)
+        ],
+        {"_time": "19", "host": "h1", "source": "/a.log", "_raw": "odd_singleton_raw_line"},
+    ]
+    con = duckdb.connect(str(tmp_path / "behaviours.duckdb"))
+    create_events(con)
+    create_misfits(con)
+    budget = HuntBudget(
+        {"query_seconds": 30, "job_seconds": 720, "requests": 10, "cells": 10, "events": 10}
+    )
+    executor = HuntExecutor(SimpleNamespace(), budget)  # type: ignore[arg-type]
+    receipts, total, _ov, misfits, _mstats, _files = _key_source(
+        con, [card], facts, 100, executor, 0.0, read=RowSet(rows=raw_rows, windows=1)
+    )
+    stored_raws = [r[0] for r in con.execute("SELECT raw FROM events").fetchall()]
+    con.close()
+    assert receipts[0]["templates_remined"] >= 1
+    assert receipts[0]["events_remined"] == 4
+    assert receipts[0]["events_generic_keyed"] == 1
+    assert total == 6
+    assert "odd_singleton_raw_line" in stored_raws
+    assert len(misfits) == 1
+
+    # 3: scoreboard reached (ledger) vs keyed (store) split printed per step
+    logs = tmp_path / "logs"
+    log_file = logs / "h1" / "logs" / "a.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text("h1 app: ok user u1\nonly_in_ledger_line\n", encoding="utf-8")
+    (tmp_path / "ledger.jsonl").write_text(
+        json.dumps(
+            {
+                "stage": "behaviours",
+                "source_id": "i:s1",
+                "query": 'search index="i"',
+                "rows": 2,
+                "capped": False,
+                "reason": None,
+                "values_extracted": ["h1 app: ok user u1", "only_in_ledger_line"],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    keys = [
+        KeyLine("h1", "/a.log", 1, ("st_keyed",)),
+        KeyLine("h1", "/a.log", 2, ("st_reached_only",)),
+    ]
+    steps = {
+        "st_keyed": Step("st_keyed", lines=1),
+        "st_reached_only": Step("st_reached_only", lines=1),
+    }
+    ceiling = _line_ceiling(tmp_path, keys, steps, logs)
+    by_step = {row["step"]: row for row in ceiling["per_step"]}
+    assert by_step["st_keyed"]["reached"] is True and by_step["st_keyed"]["keyed"] is True
+    assert (
+        by_step["st_reached_only"]["reached"] is True
+        and by_step["st_reached_only"]["keyed"] is False
+    )
+    rendered = "\n".join(
+        _ceiling_lines(
+            {
+                "mode": "line",
+                "ceiling": ceiling,
+                "recall": {"steps": 2, "overall": {"50": 0, "100": 0, "None": 0}},
+            }
+        )
+    )
+    assert "C0 credit (reached/keyed)" in rendered
+    assert "st_reached_only:yes/no" in rendered
+
+    # 4: wall-second planning trims lowest-value sources first + non-sticky stage exhaustion
+    rich_item = (
+        "i:wide",
+        [card],
+        SourceFacts("i", "wide", 100_000, 1.0, 2.0, ("h1",), 1, ("/w.log",), 1, count_cv=0.2),
+        0.0,
+    )
+    poor_card = SourceCard(
+        index="i",
+        sourcetype="tiny",
+        kind="activity",
+        roles={},
+        understood=True,
+        reason=None,
+        fmt="kv",
+        coverage=1.0,
+        fields=(),
+        sample={},
+        facts={},
+        model={},
+        cache_key="k-t",
+    )
+    poor_item = (
+        "i:tiny",
+        [poor_card],
+        SourceFacts("i", "tiny", 50, 1.0, 2.0, ("h1",), 1, ("/t.log",), 1, count_cv=5.0),
+        0.0,
+    )
+    kept, trimmed = plan_within_wall_seconds(
+        [poor_item, rich_item], 10.0, priority=_read_priority, cost_seconds=lambda _x: 8.0
+    )
+    assert [item[0] for item in kept] == ["i:wide"]
+    assert [item[0] for item in trimmed] == ["i:tiny"]
+    budget.exhausted = REQUEST_BUDGET_EXHAUSTED
+    budget.restart_clock()
+    assert budget.exhausted is None

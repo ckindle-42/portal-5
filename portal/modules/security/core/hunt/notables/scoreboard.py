@@ -605,6 +605,18 @@ def _line_read_lines(directory: Path) -> set[str]:
     return {str(row[0]).rstrip("\r\n") for row in rows if row[0] is not None}
 
 
+def _ledger_read_lines(directory: Path) -> set[str]:
+    """Raw lines extracted by any read in ledger.jsonl, independent of store keying."""
+    found: set[str] = set()
+    for row in _read_ledger(directory):
+        for cell in row.get("values_extracted") or ():
+            if cell is not None:
+                text = str(cell).rstrip("\r\n")
+                if text:
+                    found.add(text)
+    return found
+
+
 def _line_reachability(
     keys: Sequence[KeyLine], logs: Path, read: set[str]
 ) -> tuple[dict[str, bool], int, int]:
@@ -1005,7 +1017,9 @@ def _line_cause(step: Step, reachable: bool, censored: bool) -> tuple[str, str]:
 def _line_ceiling(
     directory: Path, keys: Sequence[KeyLine], steps: Mapping[str, Step], logs: Path
 ) -> dict[str, Any]:
-    reached, found, seen = _line_reachability(keys, logs, _line_read_lines(directory))
+    keyed, keyed_found, seen = _line_reachability(keys, logs, _line_read_lines(directory))
+    reached, reached_found, _ = _line_reachability(keys, logs, _ledger_read_lines(directory))
+    reachable = {label: bool(keyed.get(label)) or bool(reached.get(label)) for label in keyed}
     index, mechanism = _index_paths(directory)
     absent = None if index is None else _evidence_absent(keys, index)
     censored = _line_censored(keys, _read_ledger(directory))
@@ -1014,18 +1028,23 @@ def _line_ceiling(
         if absent is None
         else {label: step for label, step in steps.items() if absent[label][0] < absent[label][1]}
     )
-    block = _reach_recall(present, reached)
+    block = _reach_recall(present, reachable)
     per_step = []
     for step in steps.values():
         was_censored = bool(censored.get(step.label))
-        cause, source = _line_cause(step, bool(reached.get(step.label)), was_censored)
+        is_reached = bool(reached.get(step.label))
+        is_keyed = bool(keyed.get(step.label))
+        is_reachable = bool(reachable.get(step.label))
+        cause, source = _line_cause(step, is_reachable, was_censored)
         per_step.append(
             {
                 "step": step.label,
                 "class": step.klass,
                 "cause": cause,
                 "cause_source": source,
-                "reachable": bool(reached.get(step.label)),
+                "reachable": is_reachable,
+                "reached": is_reached,
+                "keyed": is_keyed,
                 "read_censored": was_censored,
                 "first_rank": step.first_rank,
                 "evidence_absent": None
@@ -1046,6 +1065,8 @@ def _line_ceiling(
                 "of": sum(total for _gone, total in absent.values()),
             },
             "steps_all": len(steps),
+            "steps_reached": sum(1 for label in present if reached.get(label)),
+            "steps_keyed": sum(1 for label in present if keyed.get(label)),
             "evidence_absent": None
             if absent is None
             else [
@@ -1053,7 +1074,9 @@ def _line_ceiling(
                 for label, (gone, total) in sorted(absent.items())
                 if gone == total
             ],
-            "lines_read": found,
+            "lines_read": max(keyed_found, reached_found),
+            "lines_reached": reached_found,
+            "lines_keyed": keyed_found,
             "labelled_lines": seen,
             "per_step": per_step,
         }
@@ -1540,23 +1563,36 @@ def _reachable_stores(directory: Path, values: Sequence[str]) -> dict[str, tuple
     return {value: tuple(stores) for value, stores in found.items()}
 
 
+_KEYED_STORES = frozenset({"events", "behaviour", "spine"})
+
+
 def _entity_reachability(
     artefacts: Sequence[EntityKey], owners: Mapping[str, str], stores: Mapping[str, tuple[str, ...]]
 ) -> dict[str, dict[str, Any]]:
-    """Per owning step: the creditable artefacts that are in a read store."""
+    """Per owning step: creditable artefacts reached in ledger reads vs keyed in store rows."""
     reached: dict[str, dict[str, Any]] = {}
     for key in artefacts:
         if not key.credit or owners.get(key.value) != f"{key.scenario}/{key.step}":
             continue
         label = f"{key.scenario}/{key.step}"
-        entry = reached.setdefault(label, {"reachable": False, "stores": set(), "values": []})
-        if stores.get(key.value):
+        entry = reached.setdefault(
+            label,
+            {"reachable": False, "reached": False, "keyed": False, "stores": set(), "values": []},
+        )
+        hit = stores.get(key.value)
+        if hit:
             entry["reachable"] = True
-            entry["stores"].update(stores[key.value])
+            if "ledger" in hit:
+                entry["reached"] = True
+            if _KEYED_STORES.intersection(hit):
+                entry["keyed"] = True
+            entry["stores"].update(hit)
             entry["values"].append(key.value)
     return {
         label: {
             "reachable": bool(entry["reachable"]),
+            "reached": bool(entry["reached"]),
+            "keyed": bool(entry["keyed"]),
             "stores": sorted(entry["stores"]),
             "values": entry["values"],
         }
@@ -1807,6 +1843,8 @@ def _entity_ceiling(
                 "cause": cause,
                 "cause_source": source,
                 "reachable": bool(entry.get("reachable")),
+                "reached": bool(entry.get("reached")),
+                "keyed": bool(entry.get("keyed")),
                 "read_censored": was_censored,
                 "stores": list(entry.get("stores") or ()),
                 "values": list(entry.get("values") or ()),
@@ -1814,21 +1852,22 @@ def _entity_ceiling(
             }
         )
     store_counts = Counter(store for value in stores.values() for store in value)
+    owning_keys = [
+        key
+        for key in artefacts
+        if key.credit and owners.get(key.value) == f"{key.scenario}/{key.step}"
+    ]
     return {
         "rule": REACH_RULE,
         "cause_rule": CAUSE_RULE,
-        "keys": sum(
-            1
-            for key in artefacts
-            if key.credit and owners.get(key.value) == f"{key.scenario}/{key.step}"
+        "keys": len(owning_keys),
+        "keys_reachable": sum(1 for key in owning_keys if stores.get(key.value)),
+        "keys_reached": sum(1 for key in owning_keys if "ledger" in (stores.get(key.value) or ())),
+        "keys_keyed": sum(
+            1 for key in owning_keys if _KEYED_STORES.intersection(stores.get(key.value) or ())
         ),
-        "keys_reachable": sum(
-            1
-            for key in artefacts
-            if key.credit
-            and owners.get(key.value) == f"{key.scenario}/{key.step}"
-            and stores.get(key.value)
-        ),
+        "steps_reached": sum(1 for row in per_step if row["reached"]),
+        "steps_keyed": sum(1 for row in per_step if row["keyed"]),
         "stores": dict(sorted(store_counts.items())),
         "loose": loose,
         "strict": strict,
@@ -2971,6 +3010,17 @@ def _diff_lines(report: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _credit_step_lines(per_step: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Per-step reached (ledger read) vs keyed (store row) credit split."""
+    if not per_step:
+        return []
+    items = [
+        f"{row['step']}:{'yes' if row.get('reached') else 'no'}/{'yes' if row.get('keyed') else 'no'}"
+        for row in per_step
+    ]
+    return ["C0 credit (reached/keyed)  " + "  ".join(items)]
+
+
 def _ceiling_lines(report: Mapping[str, Any]) -> list[str]:
     ceiling = report.get("ceiling")
     if not isinstance(ceiling, Mapping):
@@ -2980,13 +3030,17 @@ def _ceiling_lines(report: Mapping[str, Any]) -> list[str]:
         steps = report["recall"]["steps"]
         return [
             f"C0 ceiling  steps {ceiling['reachable']}/{ceiling['steps']} reachable  "
+            f"reached {ceiling.get('steps_reached', 0)}/{ceiling['steps']}  "
+            f"keyed {ceiling.get('steps_keyed', 0)}/{ceiling['steps']}  "
             f"labelled lines read verbatim {ceiling['lines_read']}/"
-            f"{ceiling['labelled_lines']}",
+            f"{ceiling['labelled_lines']} (reached {ceiling.get('lines_reached', 0)} "
+            f"keyed {ceiling.get('lines_keyed', 0)})",
             *_evidence_absent_lines(ceiling),
             f"C0 recall-of-reachable  line {_reach_text(ceiling)}",
             f"C0 modes  line {overall['50']}/{steps} @50  {overall['100']}/{steps} @100  "
             f"{overall['None']}/{steps} all   strict n/a for per-line keys",
             *_line_cause_lines(ceiling),
+            *_credit_step_lines(ceiling.get("per_step") or ()),
         ]
     loose, strict, line = ceiling["loose"], ceiling["strict"], ceiling["line"]
     both = ceiling["by_class"].get("B+P") or {"reachable": 0, "steps": loose["steps"]}
@@ -3009,9 +3063,11 @@ def _ceiling_lines(report: Mapping[str, Any]) -> list[str]:
         f"{line_overall['None']}/{steps} all"
     )
     return [
-        f"C0 ceiling  keys {ceiling['keys_reachable']}/{ceiling['keys']} reachable  "
-        f"steps {loose['reachable']}/{loose['steps']} (B+P {both['reachable']}/"
-        f"{both['steps']})  stores {ceiling['stores'] or 'none'}",
+        f"C0 ceiling  keys {ceiling['keys_reachable']}/{ceiling['keys']} reachable "
+        f"(reached {ceiling.get('keys_reached', 0)} keyed {ceiling.get('keys_keyed', 0)})  "
+        f"steps {loose['reachable']}/{loose['steps']} "
+        f"(reached {ceiling.get('steps_reached', 0)} keyed {ceiling.get('steps_keyed', 0)}, "
+        f"B+P {both['reachable']}/{both['steps']})  stores {ceiling['stores'] or 'none'}",
         f"C0 recall-of-reachable  loose {_reach_text(loose)}   strict {_reach_text(strict)}"
         f"   line {line_reach}",
         f"C0 modes  loose {overall['50']}/{steps} @50  {overall['100']}/{steps} @100  "
@@ -3019,6 +3075,7 @@ def _ceiling_lines(report: Mapping[str, Any]) -> list[str]:
         f"{strict_overall['100']}/{steps} @100  {strict_overall['None']}/{steps} all   "
         f"line {line_modes}",
         f"C0 causes  {causes}",
+        *_credit_step_lines(ceiling.get("per_step") or ()),
         "C0 cause rule: " + str(ceiling["cause_rule"]),
         "C0 reach rule: " + str(ceiling["rule"]),
     ]

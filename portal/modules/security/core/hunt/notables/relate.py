@@ -31,7 +31,7 @@ from typing import Any
 import duckdb
 
 from ..engine import Search, _literal_term_segments, _search_literal
-from ..executor import executor_for
+from ..executor import HuntBudgetExceededError, executor_for
 from .inventory import INVENTORY_FILE, load_inventory
 from .knowledge import PROOF_INDEXES
 from .receipt import progress_update, read_json, write_json
@@ -1582,7 +1582,25 @@ def relate_stage(
     executor.budget.restart_clock()  # behaviours owns the wall clock to here; relate starts its own
     executor.budget.phase = "investigating"
     began = time.monotonic()
-    candidates, coverage = _gather(executor, requests, details)
+    budget_exhausted: str | None = None
+    try:
+        candidates, coverage = _gather(executor, requests, details)
+    except HuntBudgetExceededError as exc:
+        budget_exhausted = str(exc) or "budget_exhausted"
+        candidates, coverage = (
+            {},
+            [
+                {
+                    "seed_id": detail["seed"]["id"],
+                    "query": str(detail["query"]),
+                    "rows": 0,
+                    "reason": budget_exhausted,
+                    "capped": False,
+                    "unreferenced_events": 0,
+                }
+                for detail in details
+            ],
+        )
     related = _related_rows(index, candidates)
     built = build_cases(out, related, judged_only)
     cases = built["cases"]
@@ -1609,7 +1627,9 @@ def relate_stage(
         "promotion": promotion,
         "seconds": round(time.monotonic() - began, 3),
         "coverage_complete": bool(coverage)
+        and not budget_exhausted
         and not any(row["reason"] or row["unreferenced_events"] for row in coverage),
+        "budget_exhausted": budget_exhausted,
         "capped_queries": sum(1 for row in coverage if row["capped"]),
         "coverage": coverage,
         "executor": snapshot,
