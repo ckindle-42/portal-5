@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import time
@@ -33,6 +34,7 @@ INVENTORY_MAX_MODEL_PROBES = 8  # effort budget: accelerated models tried for on
 INVENTORY_PROBE_EVENTS = 1_000  # effort budget: events one source's vocabulary probe reads
 INVENTORY_MAX_PROBE_FIELDS = 96  # effort budget: names one presence probe resolves
 INVENTORY_MAX_PRESENCE_PROBES = 48  # effort budget: sources one run samples for a vocabulary
+INVENTORY_PROBE_BUDGET_SHARE = 0.35  # effort budget: planning/probes never starve enumeration
 FLOW_MAX_SOURCES = 12  # effort budget: a value in more sources is ambient, not one entity
 FLOW_MAX_GAP_SECONDS = 4 * 3600.0  # a later observation past the case link gap is another traverse
 FLOW_MAX_FLOWS = 64  # effort budget: emitted flows per index
@@ -230,6 +232,9 @@ def _empty_document(index: str) -> dict[str, Any]:
         "index": index,
         "searches": 0,
         "probe_queries": 0,
+        "probe_seconds": 0.0,
+        "probe_budget_seconds": None,
+        "probe_budget_exhausted": False,
         "probe_failures": [],
         "seconds": 0.0,
         "fields": [],
@@ -255,6 +260,9 @@ def load_inventory(path: Any) -> dict[str, Any]:
         "end",
         "searches",
         "probe_queries",
+        "probe_seconds",
+        "probe_budget_seconds",
+        "probe_budget_exhausted",
         "probe_failures",
         "seconds",
         "fields",
@@ -360,20 +368,25 @@ def select_fields(
     ]
 
 
-def _probe_order(cards: Sequence[SourceCard]) -> list[SourceCard]:
-    """Understood sources, the ones whose best card-owned candidate ranks first first."""
-    ranked: list[tuple[tuple[int, int, str, str], SourceCard]] = []
+def _probe_order(cards: Sequence[SourceCard], *, accelerated: bool = False) -> list[SourceCard]:
+    """Understood sources, enumerable sources first on untuned estates, then best role candidate."""
+    ranked: list[tuple[tuple[bool, int, int, str, str], SourceCard]] = []
     for card in cards:
         if not card.understood:
             continue
+        over_budget = (
+            False
+            if accelerated
+            else int(_number(card.facts.get("events"))) > INVENTORY_MAX_SCAN_EVENTS
+        )
         candidates = sorted(
             _candidates(card), key=lambda item: (_ROLE_ORDER[item[0]], item[2].distinct, item[1])
         )
         if candidates:
             role, name, stat = candidates[0]
-            key = (_ROLE_ORDER[role], stat.distinct, card.card_id, name)
+            key = (over_budget, _ROLE_ORDER[role], stat.distinct, card.card_id, name)
         else:
-            key = (len(_ROLE_ORDER), 0, card.card_id, "")
+            key = (over_budget, len(_ROLE_ORDER), 0, card.card_id, "")
         ranked.append((key, card))
     return [card for _key, card in sorted(ranked, key=lambda item: item[0])]
 
@@ -459,7 +472,9 @@ class _Prober:
         self.end = end
         self.span = span or (start, end)
         self.queries = 0
+        self.searches = 0
         self.probe_queries = 0
+        self.probe_seconds = 0.0
         self.model_probes = 0
         self.failures: list[str] = []
         self._sources: dict[tuple[str, str], SourcePaths] = {}
@@ -485,12 +500,17 @@ class _Prober:
         *,
         source_id: str | None = None,
         part: str | None = None,
+        is_probe: bool = False,
     ) -> tuple[list[dict[str, Any]], str]:
         """One read; a transport failure is a recorded reason, not an empty answer."""
         expired = getattr(getattr(self.executor, "budget", None), "sub_budget_expired", None)
         if callable(expired) and expired():
             return [], "inventory_budget_exhausted"
         self.queries += 1
+        if is_probe:
+            self.probe_queries += 1
+        else:
+            self.searches += 1
         try:
             result = self.executor.read(
                 query,
@@ -516,10 +536,9 @@ class _Prober:
         *,
         source_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], str]:
-        before = self.queries
-        rows, problem = self.read(query, row_cap, source_id=source_id)
-        if self.queries > before:
-            self.probe_queries += 1
+        began = time.monotonic()
+        rows, problem = self.read(query, row_cap, source_id=source_id, is_probe=True)
+        self.probe_seconds += time.monotonic() - began
         return rows, problem
 
     def source(self, card: SourceCard) -> SourcePaths:
@@ -527,7 +546,8 @@ class _Prober:
         found = self._sources.get(key)
         if found is None:
             found = self._probe_source(card)
-            self._sources[key] = found
+            if not _sub_budget_expired(self):
+                self._sources[key] = found
         return found
 
     def _probe_source(self, card: SourceCard) -> SourcePaths:
@@ -544,6 +564,8 @@ class _Prober:
             if problem:
                 failed = True
                 self.failures.append(f"name:tstats:{problem}")
+                if problem == "inventory_budget_exhausted":
+                    break
                 continue
             events = int(_number(rows[0].get("count"))) if rows else 0
             if events > 0:
@@ -551,7 +573,9 @@ class _Prober:
                 break
         search_name = ""
         # Raw searches see search-time renames; probe observed names before the tsidx name.
-        search_names = tuple(dict.fromkeys((*observed, card.sourcetype)))
+        search_names = (
+            () if _sub_budget_expired(self) else tuple(dict.fromkeys((*observed, card.sourcetype)))
+        )
         for name in search_names:
             rows, problem = self.probe(
                 f"search {self._name_route(name)} | head 1", source_id=card.source_id
@@ -559,6 +583,8 @@ class _Prober:
             if problem:
                 failed = True
                 self.failures.append(f"name:search:{problem}")
+                if problem == "inventory_budget_exhausted":
+                    break
                 continue
             if rows:
                 search_name = name
@@ -632,7 +658,8 @@ class _Prober:
                     for index, name in enumerate(names)
                     if _number(rows[0].get(f"p{index}")) > 0
                 )
-        self._present[key] = found
+        if not _sub_budget_expired(self):
+            self._present[key] = found
         return found
 
 
@@ -1499,6 +1526,52 @@ def _name_documents(
     return list(found.values())
 
 
+def _probe_budget_seconds(executor: HuntExecutor) -> float | None:
+    """Planning/probe share of the current inventory sub-budget; None when unbounded."""
+    budget = getattr(executor, "budget", None)
+    remaining = getattr(budget, "remaining", None)
+    capped = getattr(budget, "capped_deadline", None)
+    if not callable(remaining) or not callable(capped):
+        return None
+    return round(max(0.0, float(remaining())) * INVENTORY_PROBE_BUDGET_SHARE, 3)
+
+
+def _plan_inventory(
+    prober: _Prober, cards: Sequence[SourceCard]
+) -> tuple[tuple[str, ...], list[FieldChoice], bool, float | None, bool]:
+    """Probe estate vocabulary and source presence under a bounded share of the sub-budget."""
+    probe_budget = _probe_budget_seconds(prober.executor)
+    budget = getattr(prober.executor, "budget", None)
+    scope = (
+        budget.capped_deadline(probe_budget)
+        if probe_budget is not None and budget is not None
+        else contextlib.nullcontext()
+    )
+    known: dict[str, frozenset[str] | None] = {}
+    stopped_early = False
+    with scope:
+        accelerated = prober.accelerated()
+        vocabulary = prober.vocabulary()
+        planned_cards = _probe_order(cards, accelerated=bool(accelerated))[
+            :INVENTORY_MAX_PRESENCE_PROBES
+        ]
+        for card in planned_cards:
+            if _sub_budget_expired(prober):
+                stopped_early = True
+                break
+            seen = prober.present(card, vocabulary)
+            if _sub_budget_expired(prober):
+                stopped_early = True
+                break
+            known[card.card_id] = seen
+        probe_exhausted = stopped_early or _sub_budget_expired(prober)
+    choices = select_fields(cards, known, vocabulary)
+    planning_complete = not probe_exhausted and not any(
+        item.endswith("inventory_budget_exhausted") for item in prober.failures
+    )
+    return vocabulary, choices, planning_complete, probe_budget, probe_exhausted
+
+
 def collect_inventory(
     executor: HuntExecutor,
     cards: Sequence[SourceCard],
@@ -1520,16 +1593,16 @@ def collect_inventory(
         choices = _restore_choices(previous.get("field_plan") or (), cards_by_id)
         vocabulary = prober._vocabulary or ()
         planning_complete = True
+        probe_budget_seconds = previous.get("probe_budget_seconds")
+        probe_budget_exhausted = bool(previous.get("probe_budget_exhausted"))
     else:
-        vocabulary = prober.vocabulary()
-        known = {
-            card.card_id: prober.present(card, vocabulary)
-            for card in _probe_order(cards)[:INVENTORY_MAX_PRESENCE_PROBES]
-        }
-        choices = select_fields(cards, known, vocabulary)
-        planning_complete = not any(
-            item.endswith("inventory_budget_exhausted") for item in prober.failures
-        )
+        (
+            vocabulary,
+            choices,
+            planning_complete,
+            probe_budget_seconds,
+            probe_budget_exhausted,
+        ) = _plan_inventory(prober, cards)
     previous_fields = [item for item in previous.get("fields") or () if isinstance(item, Mapping)]
     previous_by_key = {
         (str(item.get("source_id")), str(item.get("card_id")), str(item.get("field"))): item
@@ -1575,8 +1648,9 @@ def collect_inventory(
         if item.get("status") == "pending"
     ]
     budget_exhausted = _sub_budget_expired(prober)
-    searches = int(previous.get("searches") or 0) + prober.queries - prober.probe_queries
+    searches = int(previous.get("searches") or 0) + prober.searches
     probe_queries = int(previous.get("probe_queries") or 0) + prober.probe_queries
+    probe_seconds = round(float(previous.get("probe_seconds") or 0.0) + prober.probe_seconds, 3)
     failures = list(previous.get("probe_failures") or ()) + prober.failures
     document = _empty_document(index)
     document.update(
@@ -1586,6 +1660,9 @@ def collect_inventory(
             "end": end,
             "searches": searches,
             "probe_queries": probe_queries,
+            "probe_seconds": probe_seconds,
+            "probe_budget_seconds": probe_budget_seconds,
+            "probe_budget_exhausted": probe_budget_exhausted,
             "model_probes": int(previous.get("model_probes") or 0) + prober.model_probes,
             "probe_failures": failures[:16],
             "seconds": round(float(previous.get("seconds") or 0.0) + time.monotonic() - began, 3),
@@ -1632,6 +1709,9 @@ def inventory_summary(document: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "searches": int(document.get("searches") or 0),
         "probe_queries": int(document.get("probe_queries") or 0),
+        "probe_seconds": document.get("probe_seconds"),
+        "probe_budget_seconds": document.get("probe_budget_seconds"),
+        "probe_budget_exhausted": bool(document.get("probe_budget_exhausted")),
         "model_probes": int(document.get("model_probes") or 0),
         "probe_failures": list(document.get("probe_failures") or ()),
         "seconds": document.get("seconds"),
