@@ -8,21 +8,16 @@ import statistics
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from ..engine import _literal_term_segments
-from ..executor import (
-    REQUEST_BUDGET_EXHAUSTED,
-    HuntBudgetExceededError,
-    HuntExecutor,
-    plan_within_wall_seconds,
-)
+from ..executor import REQUEST_BUDGET_EXHAUSTED, HuntExecutor
 from .cards import SourceCard, card_consumers
-from .parse import MIN_TEMPLATE_LINES, TemplateModel, parse_row, remine_templates
+from .parse import parse_row
 from .receipt import read_json, write_json
 from .sample import (
     BEHAVIOUR_SOURCES,
@@ -32,6 +27,7 @@ from .sample import (
     Localisation,
     LocalWindow,
     RowSet,
+    ScanCache,
     SourceFacts,
     accel_summaries,
     file_omitted,
@@ -82,11 +78,6 @@ MISFIT_SHAPE_CAP = 4_000  # effort budget: distinct misfit shapes tracked per so
 MISFIT_SHAPES_PER_SOURCE = 500  # effort budget: rarest misfit shapes stored per source
 SHAPE_TOKENS = 40  # effort budget: tokens one misfit shape describes
 SHAPE_CHARS = 200  # effort budget: characters kept on one misfit shape
-REMINE_TOP_CLUSTERS = 24  # effort budget: top-k misfit clusters re-mined per source (LOFO median)
-RATE_JSON_EVENTS_PER_SEC = 220_000.0  # plan §3.1 measured scan rate on JSON streams
-RATE_SCAN_EVENTS_PER_SEC = 30_000.0  # plan §3.1 measured scan rate on Windows/stream/KV/text
-TSTATS_QUERY_SECONDS = 2.0  # plan §3.1 measured indexed tstats duration (1-3s)
-SEARCH_FLOOR_SECONDS = 1.0  # plan §3.1 measured narrowed search floor (1s)
 BEHAVIOURS_CHECKPOINT_FILE = "behaviours_checkpoint.json"
 
 
@@ -825,10 +816,6 @@ def _source_receipt(
     per_window: int,
     unparsed: int = 0,
     read_mode: str = "sampled",
-    *,
-    templates_remined: int = 0,
-    events_remined: int = 0,
-    events_generic_keyed: int = 0,
 ) -> dict[str, Any]:
     return {
         "card_id": card.card_id,
@@ -844,9 +831,6 @@ def _source_receipt(
         "events_keyless": max(0, events - keyed),
         "events_out_of_structure": unparsed,
         "unparsed_share": round(unparsed / len(read.rows), 6) if read.rows else None,
-        "templates_remined": templates_remined,
-        "events_remined": events_remined,
-        "events_generic_keyed": events_generic_keyed,
         "windows": read.windows,
         "per_window": per_window,
         "selection": read.selection,
@@ -1354,172 +1338,6 @@ def _read_value_span_source(
     return read
 
 
-def _remine_target(
-    group: Sequence[SourceCard], measurement_cards: set[str] | frozenset[str]
-) -> SourceCard | None:
-    """Prefer a template card consuming behaviours, else the first behaviour-consuming card."""
-    usable = [card for card in group if _uses_behaviours(card, measurement_cards)]
-    for card in usable:
-        if card.fmt == "template":
-            return card
-    return usable[0] if usable else None
-
-
-def _remine_unclaimed(
-    group: Sequence[SourceCard],
-    read_rows: Sequence[Mapping[str, Any]],
-    windows: Sequence[tuple[float, float]],
-    claimed: set[int],
-    measurement_cards: set[str] | frozenset[str],
-) -> tuple[SourceCard | None, list[ExampleEvent], set[int], TemplateModel | None, int]:
-    """Re-mine templates from top-k misfit clusters and re-parse buffered out-of-structure lines."""
-    target = _remine_target(group, measurement_cards)
-    if target is None:
-        return None, [], set(), None, 0
-    unclaimed = [
-        index
-        for index, row in enumerate(read_rows)
-        if index not in claimed and str(row.get("_raw") or "").strip()
-    ]
-    if len(unclaimed) < MIN_TEMPLATE_LINES:
-        return target, [], set(), target.template_model, 0
-    clusters: dict[str, list[int]] = {}
-    for index in unclaimed:
-        clusters.setdefault(line_shape(str(read_rows[index].get("_raw") or "")), []).append(index)
-    top = sorted(
-        ((shape, idxs) for shape, idxs in clusters.items() if len(idxs) >= MIN_TEMPLATE_LINES),
-        key=lambda item: (-len(item[1]), item[0]),
-    )[:REMINE_TOP_CLUSTERS]
-    if not top:
-        return target, [], set(), target.template_model, 0
-    cluster_raws = [[str(read_rows[i].get("_raw") or "") for i in idxs] for _shape, idxs in top]
-    existing = target.template_model
-    augmented = remine_templates(existing, cluster_raws, max_templates=REMINE_TOP_CLUSTERS)
-    base_count = len(existing.templates) if existing is not None else 0
-    added = (len(augmented.templates) - base_count) if augmented is not None else 0
-    if augmented is None or added <= 0:
-        return target, [], set(), existing, 0
-    events: list[ExampleEvent] = []
-    newly_claimed: set[int] = set()
-    for index in unclaimed:
-        row = read_rows[index]
-        raw = str(row.get("_raw") or "")
-        parsed = augmented.parse(raw)
-        if not parsed.fields:
-            continue
-        newly_claimed.add(index)
-        ts = _row_time(row)
-        earliest, latest = _window_for(ts, windows)
-        events.append(
-            ExampleEvent(
-                target.source_id,
-                str(row.get("host") or ""),
-                ts,
-                raw[:EXAMPLE_CHARS],
-                parsed.fields,
-                earliest,
-                latest,
-            )
-        )
-    return target, events, newly_claimed, augmented, added
-
-
-def _template_card_for_remined(card: SourceCard, events: Sequence[ExampleEvent]) -> SourceCard:
-    """Ensure re-mined template slot fields (v1..v6) are present in the card's object roles."""
-    slot_names = sorted(
-        {
-            *card.role_fields("object"),
-            *(name for event in events for name in event.fields if name.startswith("v")),
-        }
-    )
-    roles = {
-        **card.roles,
-        "actor": ("program",),
-        "action": ("template",),
-        "object": tuple(slot_names),
-    }
-    return replace(card, fmt="template", roles=roles)
-
-
-def _generic_keyed_rows(
-    source_id: str,
-    facts: SourceFacts,
-    read_rows: Sequence[Mapping[str, Any]],
-    windows: Sequence[tuple[float, float]],
-    claimed: set[int],
-) -> list[tuple[Any, ...]]:
-    """Key still-unparsed lines generically (raw + available fields) so they land in the store."""
-    rows: list[tuple[Any, ...]] = []
-    for index, row in enumerate(read_rows):
-        if index in claimed:
-            continue
-        raw = str(row.get("_raw") or "")
-        if not raw.strip():
-            continue
-        host = str(row.get("host") or "")
-        source_path = str(row.get("source") or "")
-        ts = _row_time(row)
-        earliest, latest = _window_for(ts, windows)
-        actor_field = "host" if host else "source"
-        actor = host or source_path or "unparsed"
-        query = reproduction_query(facts, [host] if host else [])
-        rows.append(
-            (
-                source_id,
-                host,
-                ts,
-                actor_field,
-                actor,
-                "unparsed_shape",
-                line_shape(raw),
-                "source",
-                source_path,
-                "literal",
-                "shape",
-                "generic",
-                raw[:EXAMPLE_CHARS],
-                query,
-                earliest,
-                latest,
-            )
-        )
-    return rows
-
-
-def _key_card_events(
-    card: SourceCard,
-    facts: SourceFacts,
-    events: Sequence[ExampleEvent],
-    remined_events: Sequence[ExampleEvent],
-    generic_rows: Sequence[tuple[Any, ...]],
-    measurement_cards: set[str] | frozenset[str],
-    is_target: bool,
-) -> tuple[IdentityPlan, list[tuple[Any, ...]], int]:
-    """Key one card's parsed events, plus re-mined template events and generic unparsed rows."""
-    if is_target and remined_events and card.fmt == "template":
-        merged_events = [*events, *remined_events]
-        key_card = _template_card_for_remined(card, merged_events)
-        plan = identity_plan(key_card, merged_events)
-        rows = keyed_rows(key_card, facts, merged_events, plan)
-        parsed_count = len(merged_events)
-    else:
-        plan = (
-            measurement_identity_plan(events)
-            if card.card_id in measurement_cards
-            else identity_plan(card, events)
-        )
-        rows = keyed_rows(card, facts, events, plan)
-        parsed_count = len(events)
-        if is_target and remined_events:
-            remine_card = _template_card_for_remined(card, remined_events)
-            remine_plan = identity_plan(remine_card, remined_events)
-            rows.extend(keyed_rows(remine_card, facts, remined_events, remine_plan))
-            parsed_count += len(remined_events)
-    if is_target and generic_rows:
-        rows.extend(generic_rows)
-    return plan, rows, parsed_count
-
-
 def _key_source(
     con: duckdb.DuckDBPyConnection,
     group: Sequence[SourceCard],
@@ -1540,7 +1358,7 @@ def _key_source(
     dict[str, int],
     list[dict[str, Any]],
 ]:
-    """Read one source once, key each structure's events, re-mine misfits, and store unparsed."""
+    """Read one source once, key each structure's events, and keep its out-of-structure lines."""
     windows = _behaviour_read_windows(facts, per_window, burst_windows, anchors, value_spans)
     if read is None:
         read = read_behaviour_source(
@@ -1557,28 +1375,17 @@ def _key_source(
     total = 0
     claimed: set[int] = set()
     source_id = f"{facts.index}:{facts.sourcetype}"
-    extracted: list[tuple[SourceCard, list[ExampleEvent], int]] = []
     for card in group:
         events, matched, unparsed = _extract(card, read.rows, windows)
         claimed |= matched
-        extracted.append((card, events, unparsed))
-    target, remined_events, newly_claimed, _augmented, templates_added = _remine_unclaimed(
-        group, read.rows, windows, claimed, measurement_cards
-    )
-    claimed |= newly_claimed
-    generic_rows = (
-        _generic_keyed_rows(source_id, facts, read.rows, windows, claimed)
-        if target is not None
-        else []
-    )
-    for card, events, unparsed in extracted:
         if not _uses_behaviours(card, measurement_cards):
             continue
-        is_target = target is not None and card.card_id == target.card_id
-        card_remined = len(remined_events) if is_target else 0
-        plan, rows, parsed_count = _key_card_events(
-            card, facts, events, remined_events, generic_rows, measurement_cards, is_target
+        plan = (
+            measurement_identity_plan(events)
+            if card.card_id in measurement_cards
+            else identity_plan(card, events)
         )
+        rows = keyed_rows(card, facts, events, plan)
         if rows:
             con.executemany(_INSERT, rows)
         total += len(rows)
@@ -1588,15 +1395,12 @@ def _key_source(
             card,
             facts,
             read,
-            parsed_count,
+            len(events),
             len(rows),
             time.monotonic() - started,
             per_window,
-            max(0, unparsed - card_remined),
+            unparsed,
             read_mode=mode,
-            templates_remined=templates_added if is_target else 0,
-            events_remined=card_remined,
-            events_generic_keyed=len(generic_rows) if is_target else 0,
         )
         receipt["identity"] = summary
         receipts.append(receipt)
@@ -1609,7 +1413,7 @@ def _localise_sources(
     scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
     per_window: int,
 ) -> tuple[dict[str, Localisation], dict[str, Any]]:
-    """Rung 1/2 once per wide source, over its own span and its own traffic: its windows."""
+    """Rung 1/2 once per wide source, over that source's own span: the windows it is narrowed to."""
     sampled = [
         (source_id, facts)
         for source_id, _grp, facts, _st in scheduled
@@ -1626,8 +1430,23 @@ def _localise_sources(
     for index, sources in sorted(by_index.items()):
         summaries, probe_notes = accel_summaries(executor, index)
         notes.extend(probe_notes)
+        widths = {
+            source_id: localise_width(facts.last - facts.first) for source_id, facts in sources
+        }
+        by_width: dict[float, list[SourceFacts]] = {}
         for source_id, facts in sources:
-            located = _localise_one(executor, index, facts, summaries)
+            by_width.setdefault(widths[source_id], []).append(facts)
+        caches = {
+            width: ScanCache(
+                (
+                    min(facts.first for facts in group),
+                    inclusive_end(max(facts.last for facts in group)),
+                )
+            )
+            for width, group in by_width.items()
+        }
+        for source_id, facts in sources:
+            located = _localise_one(executor, index, facts, summaries, caches[widths[source_id]])
             notes.extend(located.notes)
             if located.windows:
                 anchors[source_id] = located
@@ -1645,17 +1464,18 @@ def _localise_one(
     index: str,
     facts: SourceFacts,
     summaries: Sequence[AccelSummary],
+    scan_cache: ScanCache | None = None,
 ) -> Localisation:
-    """A source's own `[first, last]` and its indexed name are the operands, never the index's."""
+    """A source's own `[first, last]` is the operand; the summary probe is shared per index."""
     width = localise_width(facts.last - facts.first)
     return localise(
         executor,
         index,
         facts.first,
         inclusive_end(facts.last),
-        sourcetype=facts.sourcetype,
         width=width,
         summaries=summaries,
+        scan_cache=scan_cache,
     )
 
 
@@ -1688,48 +1508,11 @@ def _localisation_of(anchors: Mapping[str, Localisation], source_id: str) -> Loc
 
 def _read_priority(
     item: tuple[str, list[SourceCard], SourceFacts, float],
-) -> tuple[int, int, int, float, int, str, str]:
-    """Multi-role and wide evidence sources first; low-value telemetry snapshots trimmed first."""
-    group, facts = item[1], item[2]
+) -> tuple[float, int, str, str]:
+    """Peaked then wide sources are planned first, so the file plan inside them is paid first."""
+    facts = item[2]
     size = sum(file.events for file in facts.files) or facts.events
-    roles = {role for card in group for role, names in card.roles.items() if names}
-    has_actor = bool(roles & {"actor", "from"})
-    has_object = bool(roles & {"object", "to"})
-    return (
-        -(1 if (has_actor and has_object) else 0),
-        -len(roles),
-        -int(math.log10(max(1, size))),
-        -round(facts.count_cv, 2),
-        -size,
-        facts.index,
-        facts.sourcetype,
-    )
-
-
-def _estimate_source_wall_seconds(
-    item: tuple[str, list[SourceCard], SourceFacts, float],
-    per_window: int,
-    concurrency: int,
-) -> float:
-    """Estimated wall seconds for one source from plan §3.1 measured scan/tstats rates."""
-    group, facts = item[1], item[2]
-    rate = (
-        RATE_JSON_EVENTS_PER_SEC
-        if any(card.fmt == "json" for card in group)
-        else RATE_SCAN_EVENTS_PER_SEC
-    )
-    workers = max(1, concurrency)
-    if _is_complete_source(facts, per_window):
-        windows = _whole_window_count(facts.events)
-        query_seconds = max(windows * SEARCH_FLOOR_SECONDS, facts.events / rate)
-    else:
-        file_count = min(max(1, len(facts.files)), 8)
-        est_windows = min(BEHAVIOUR_WINDOWS, max(1, file_count))
-        per_read = min(facts.events, min(per_window, BEHAVIOUR_EVENTS_PER_WINDOW))
-        query_seconds = TSTATS_QUERY_SECONDS + est_windows * max(
-            SEARCH_FLOOR_SECONDS, per_read / rate
-        )
-    return round(query_seconds / workers, 3)
+    return (-facts.count_cv, -size, facts.index, facts.sourcetype)
 
 
 def _schedule_sources(
@@ -1810,11 +1593,6 @@ def _behaviour_receipt(
         "misfit_lines": sum(int(item.get("misfit_lines") or 0) for item in misfit_receipts),
         "misfit_shapes": sum(int(item.get("shapes_kept") or 0) for item in misfit_receipts),
         "misfit_sources": sum(1 for item in misfit_receipts if int(item.get("misfit_lines") or 0)),
-        "templates_remined": sum(int(item.get("templates_remined") or 0) for item in receipts),
-        "events_remined": sum(int(item.get("events_remined") or 0) for item in receipts),
-        "events_generic_keyed": sum(
-            int(item.get("events_generic_keyed") or 0) for item in receipts
-        ),
         "localisation": dict(localisation or {}),
         "files": [dict(item) for item in file_rows],
         "files_indexed": _files_counted(file_rows, "path"),
@@ -1847,33 +1625,6 @@ def _files_omitted(rows: Sequence[Mapping[str, Any]]) -> int:
     )
 
 
-def _read_behaviour_safe(
-    executor: HuntExecutor,
-    facts: SourceFacts,
-    per_window: int,
-    *,
-    burst_windows: Sequence[tuple[float, float]] = (),
-    anchors: Sequence[LocalWindow] = (),
-    accel_window: tuple[float, float] | None = None,
-    coverage: str = "scan",
-    value_spans: Sequence[tuple[float, float]] = (),
-) -> RowSet:
-    """Non-fatal source read: budget/deadline exhaustion censors this source, never crashes the stage."""
-    try:
-        return read_behaviour_source(
-            executor,
-            facts,
-            per_window,
-            burst_windows=burst_windows,
-            anchors=anchors,
-            accel_window=accel_window,
-            coverage=coverage,
-            value_spans=value_spans,
-        )
-    except HuntBudgetExceededError as exc:
-        return RowSet(notes=[str(exc) or "budget_exhausted"])
-
-
 def _read_behaviour_batch(
     executor: HuntExecutor,
     scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
@@ -1882,17 +1633,13 @@ def _read_behaviour_batch(
 ) -> tuple[
     dict[str, Localisation], dict[str, Any], dict[str, list[tuple[float, float]]], list[RowSet]
 ]:
-    try:
-        anchors, localisation = _localise_sources(executor, scheduled, per_window)
-    except HuntBudgetExceededError as exc:
-        anchors = {}
-        localisation = {"windows": 0, "events": 0, "indexes": [], "notes": [str(exc)]}
+    anchors, localisation = _localise_sources(executor, scheduled, per_window)
     burst_plan = {} if anchors else _burst_windows_by_source(executor, scheduled, per_window)
     concurrency = getattr(getattr(executor, "budget", None), "concurrency", 1)
     with ThreadPoolExecutor(max_workers=min(len(scheduled) or 1, concurrency)) as pool:
         futures = [
             pool.submit(
-                _read_behaviour_safe,
+                read_behaviour_source,
                 executor,
                 facts,
                 per_window,
@@ -2129,41 +1876,6 @@ def collect_behaviours(
     }
     scheduled = [item for item in scheduled_all if item[0] not in completed]
     completed.intersection_update(expected)
-    budget = getattr(executor, "budget", None)
-    remaining_s = (
-        budget.remaining()
-        if budget is not None and callable(getattr(budget, "remaining", None))
-        else None
-    )
-    concurrency = getattr(budget, "concurrency", 1)
-    scheduled, trimmed = plan_within_wall_seconds(
-        scheduled,
-        remaining_s,
-        priority=_read_priority,
-        cost_seconds=lambda item: _estimate_source_wall_seconds(item, per_window, concurrency),
-    )
-    for item in trimmed:
-        est_s = _estimate_source_wall_seconds(item, per_window, concurrency)
-        skipped.extend(
-            {
-                "card_id": card.card_id,
-                "source_id": card.source_id,
-                "reason": "wall_budget_trimmed",
-                "est_wall_seconds": est_s,
-                "behaviours": 0,
-            }
-            for card in item[1]
-            if _uses_behaviours(card, measurement_cards)
-        )
-    wall_plan = {
-        "budget_seconds": round(float(remaining_s), 3) if remaining_s is not None else None,
-        "planned_seconds": round(
-            sum(_estimate_source_wall_seconds(item, per_window, concurrency) for item in scheduled),
-            3,
-        ),
-        "kept_sources": len(scheduled),
-        "trimmed_sources": len(trimmed),
-    }
     try:
         localisation = _process_behaviour_sources(
             con,
@@ -2205,7 +1917,6 @@ def collect_behaviours(
         localisation,
         file_rows,
     )
-    receipt["wall_plan"] = wall_plan
     receipt["completed_sources"] = final_checkpoint["completed_sources"]
     receipt["unfinished_sources"] = final_checkpoint["unfinished_sources"]
     receipt["coverage_complete"] = final_checkpoint["coverage_complete"]

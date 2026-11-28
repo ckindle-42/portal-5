@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..engine import Search
-from ..executor import HuntBudgetExceededError, executor_for
+from ..executor import executor_for
 from .behaviours import Behaviour
 from .embedding import embedding_from_env, embedding_requirement
 from .pipeline import model_from_env, model_requirement, preflight
@@ -259,7 +259,6 @@ def _print_notables(receipt: dict[str, Any]) -> None:
     print(
         f"notables: enabled={receipt.get('enabled')} merge={merge.get('method')} "
         f"weights_source={merge.get('weights_source')} weights={merge.get('weights')} "
-        f"weights_fold={merge.get('weights_fold')} "
         f"defaulted={merge.get('weights_defaulted')} "
         f"fused={merge.get('fused', 0)} total={receipt.get('total', 0)} "
         f"wall={seconds.get('total')}s "
@@ -323,9 +322,6 @@ def _run_relate(out: Path, search: Search, *, allow_proof: bool = False) -> int:
     except (FileNotFoundError, ValueError) as error:
         print(f"relate: {error}", file=sys.stderr)
         return 2
-    except HuntBudgetExceededError as error:
-        print(f"relate: budget_exhausted={error} (non-fatal)", file=sys.stderr)
-        return 0
     promotion = _mapping(receipt.get("promotion"))
     print(
         f"relate: seeds={receipt.get('seeds')} requests={receipt.get('requests')} "

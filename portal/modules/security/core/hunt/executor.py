@@ -131,35 +131,6 @@ def plan_within_requests[T](
     )
 
 
-def plan_within_wall_seconds[T](
-    plan: Sequence[T],
-    remaining_seconds: float | None,
-    *,
-    priority: Callable[[T], Any],
-    cost_seconds: Callable[[T], float],
-) -> tuple[list[T], list[T]]:
-    """Keep the highest-priority items that fit in remaining wall seconds; trim lowest-value first."""
-    if remaining_seconds is None or not plan:
-        return list(plan), []
-    budget = max(0.0, float(remaining_seconds))
-    spent = 0.0
-    keep: set[int] = set()
-    for order_pos, index in enumerate(
-        sorted(range(len(plan)), key=lambda order: (priority(plan[order]), order))
-    ):
-        price = max(0.0, float(cost_seconds(plan[index])))
-        if order_pos > 0 and spent + price > budget:
-            continue
-        if order_pos == 0 and budget <= 0.0:
-            continue
-        keep.add(index)
-        spent += price
-    return (
-        [item for index, item in enumerate(plan) if index in keep],
-        [item for index, item in enumerate(plan) if index not in keep],
-    )
-
-
 @dataclass(frozen=True)
 class Read:
     """One query's outcome: what it returned, and whether that is all of it."""
@@ -302,10 +273,11 @@ class HuntBudget:
             return max(0, int(self.limits["requests"]) - self.queries)
 
     def restart_clock(self) -> None:
-        """Start a stage's own wall clock; exhaustion is per stage and non-sticky across stages."""
+        """Start a stage's own wall clock; the request and result counters stay global."""
         with self.lock:
             self.started = self._budget_now()
-            self.exhausted = None
+            if (self.exhausted or "").endswith("deadline_exceeded"):
+                self.exhausted = None
 
     def expired_reason(self) -> str | None:
         if self.job_remaining() <= 0:

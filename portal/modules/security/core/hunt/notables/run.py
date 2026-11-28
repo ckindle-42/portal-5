@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from ...review.window import SplunkWindowSource
 from ..engine import Search
-from ..executor import ROW_CAP, HuntBudgetExceededError, HuntExecutor, Read, executor_for
+from ..executor import ROW_CAP, HuntExecutor, Read, executor_for
 from ..judge import JudgeClient
 from .behaviours import (
     BEHAVIOURS_CHECKPOINT_FILE,
@@ -49,7 +49,7 @@ from .inventory import (
     load_inventory,
 )
 from .judge_notables import judge_all
-from .merge import BUILD_FAMILIES, DEFAULT_MERGE, MEASURED_SOURCE, merge_notables
+from .merge import DEFAULT_MERGE, MEASURED_SOURCE, merge_notables
 from .misfit import MISFIT_GENERATOR, generate_misfit
 from .parse import MIN_PARTITION_LINES, FieldStat, TemplateModel
 from .receipt import peak_memory_mb, progress_update, read_json, utc_now, write_json
@@ -155,9 +155,7 @@ def default_search() -> SplunkWindowSource:
     return SplunkWindowSource()
 
 
-def merge_weights_from_env(
-    family: str | None = None,
-) -> tuple[dict[str, int] | None, str, dict[str, Any] | None]:
+def merge_weights_from_env() -> tuple[dict[str, int] | None, str]:
     """Merge weights and their provenance from ``PORTAL_HUNT_MERGE_WEIGHTS``.
 
     A JSON object is a hand-set override; anything else names a scoreboard ``--weights-out``
@@ -165,10 +163,10 @@ def merge_weights_from_env(
     """
     raw = (os.environ.get("PORTAL_HUNT_MERGE_WEIGHTS") or "").strip()
     if not raw:
-        return None, "default", None
+        return None, "default"
     if raw.startswith("{"):
-        return _weight_vector(raw, "PORTAL_HUNT_MERGE_WEIGHTS"), "override", None
-    return _weights_file(Path(raw), family)
+        return _weight_vector(raw, "PORTAL_HUNT_MERGE_WEIGHTS"), "override"
+    return _weights_file(Path(raw))
 
 
 def _weight_vector(raw: str, label: str) -> dict[str, int]:
@@ -183,9 +181,7 @@ def _weight_vector(raw: str, label: str) -> dict[str, int]:
     return weights
 
 
-def _weights_file(
-    path: Path, family: str | None
-) -> tuple[dict[str, int], str, dict[str, Any] | None]:
+def _weights_file(path: Path) -> tuple[dict[str, int], str]:
     """A measured-weight receipt; a file that is present but unparsable fails loud, never defaults."""
     if not path.is_file():
         raise ValueError(f"PORTAL_HUNT_MERGE_WEIGHTS names {path}, which is not a file")
@@ -194,52 +190,10 @@ def _weights_file(
     except json.JSONDecodeError as error:
         raise ValueError(f"PORTAL_HUNT_MERGE_WEIGHTS file {path} is not JSON: {error}") from error
     receipt = stored if isinstance(stored, Mapping) else {}
-    source = str(receipt.get("source") or MEASURED_SOURCE)
-    if source != MEASURED_SOURCE:
-        vector = receipt.get("weights", stored)
-        return _weight_vector(json.dumps(vector), str(path)), source, None
-    families = receipt.get("families")
-    if (
-        not isinstance(families, list)
-        or not families
-        or not all(isinstance(name, str) and name in BUILD_FAMILIES for name in families)
-    ):
-        raise ValueError(f"{path} must name build families only for LOFO merge weights")
-    if family is None or not isinstance(family, str):
-        raise ValueError("measured LOFO merge weights require a matching --family")
-    folds = receipt.get("folds")
-    folds = folds if isinstance(folds, list) else []
-    if family in BUILD_FAMILIES:
-        matching = [
-            fold for fold in folds if isinstance(fold, Mapping) and fold.get("held_out") == family
-        ]
-        expected_training = sorted(name for name in BUILD_FAMILIES if name != family)
-    else:
-        matching = [
-            fold
-            for fold in folds
-            if isinstance(fold, Mapping)
-            and fold.get("held_out") is None
-            and isinstance(fold.get("training_families"), list)
-            and sorted(fold.get("training_families") or []) == sorted(BUILD_FAMILIES)
-        ]
-        expected_training = sorted(BUILD_FAMILIES)
-    if len(matching) != 1:
-        raise ValueError(f"{path} must contain exactly one LOFO fold for {family}")
-    fold = matching[0]
-    training_families = fold.get("training_families")
-    if (
-        not isinstance(training_families, list)
-        or not all(isinstance(name, str) for name in training_families)
-        or any(name not in BUILD_FAMILIES for name in training_families)
-        or sorted(training_families) != expected_training
-    ):
-        raise ValueError(f"{path} has an invalid training-family set for the {family} fold")
-    weights = _weight_vector(json.dumps(fold.get("weights")), str(path))
+    vector = receipt.get("weights", stored)
     return (
-        weights,
-        source,
-        {"held_out": fold.get("held_out"), "training_families": expected_training},
+        _weight_vector(json.dumps(vector), str(path)),
+        str(receipt.get("source") or MEASURED_SOURCE),
     )
 
 
@@ -667,52 +621,6 @@ def _stored_inventory(
     return updated, source_facts, receipt
 
 
-def _generate_standard(
-    executor: HuntExecutor,
-    index: str,
-    start: float,
-    end: float,
-    cards: Sequence[SourceCard],
-    source_facts: Mapping[str, SourceFacts],
-    behaviours: Sequence[Behaviour],
-    store: Path,
-    standard_enabled: Sequence[str],
-) -> tuple[list[Any], dict[str, Any], str | None]:
-    """Run base generators non-fatally: budget exhaustion keeps receipts without crashing."""
-    try:
-        notables, receipt = generate(
-            executor,
-            index,
-            start,
-            end,
-            cards,
-            source_facts,
-            behaviours,
-            load_source_stats(store),
-            standard_enabled,
-            behaviour_peaks=load_behaviour_peaks(store, SERIES_SPAN_SECONDS)
-            if "deviation" in standard_enabled
-            else None,
-        )
-        return notables, receipt, None
-    except HuntBudgetExceededError as exc:
-        reason = str(exc) or "budget_exhausted"
-        return [], {"seconds": {}, "budget_exhausted": reason}, reason
-
-
-def _resolve_windows_safe(
-    merged: list[Any],
-    executor: HuntExecutor,
-    cards: Sequence[SourceCard],
-    source_facts: Mapping[str, SourceFacts],
-) -> tuple[dict[str, Any], str | None]:
-    try:
-        return resolve_source_windows(merged, executor, cards, source_facts), None
-    except HuntBudgetExceededError as exc:
-        reason = str(exc) or "budget_exhausted"
-        return {"budget_exhausted": reason}, reason
-
-
 def notables_stage(
     *,
     index: str,
@@ -729,7 +637,7 @@ def notables_stage(
     """Raise notables from each independent generator, bounded and ordered, to notables.jsonl."""
     began = time.monotonic()
     configure_ledger(search, out, "notables")
-    weights, weights_source, weights_fold = merge_weights_from_env(family)
+    weights, weights_source = merge_weights_from_env()
     cards = load_cards(out)
     store = out / STORE_FILE
     if not store.exists():
@@ -745,8 +653,19 @@ def notables_stage(
         "requests_spent": executor.budget.queries,
     }
     behaviours, source_facts, inventory_receipt = _stored_inventory(out, cards, behaviours)
-    notables, receipt, stage_exhausted = _generate_standard(
-        executor, index, start, end, cards, source_facts, behaviours, store, standard_enabled
+    notables, receipt = generate(
+        executor,
+        index,
+        start,
+        end,
+        cards,
+        source_facts,
+        behaviours,
+        load_source_stats(store),
+        standard_enabled,
+        behaviour_peaks=load_behaviour_peaks(store, SERIES_SPAN_SECONDS)
+        if "deviation" in standard_enabled
+        else None,
     )
     receipt["skipped_sources"] = {}
     if MISFIT_GENERATOR in enabled:
@@ -783,15 +702,8 @@ def notables_stage(
         weights=weights,
         weights_source=weights_source,
     )
-    if weights_fold is not None:
-        merge_receipt["weights_fold"] = weights_fold
     if "deviation" in enabled:
-        receipt["source_windows"], win_exhausted = _resolve_windows_safe(
-            merged, executor, cards, source_facts
-        )
-        stage_exhausted = stage_exhausted or win_exhausted
-    if stage_exhausted:
-        receipt["budget_exhausted"] = stage_exhausted
+        receipt["source_windows"] = resolve_source_windows(merged, executor, cards, source_facts)
     receipt.update(inventory=inventory_receipt, merge=merge_receipt)
     receipt["clock"] = clock
     receipt["enabled"] = list(enabled)
