@@ -764,6 +764,17 @@ def test_layer_a_auto_and_daily_prompts_resist_injection() -> None:
         assert "tool-configuration" in prompt, ws_id
 
 
+def test_layer_a_auto_and_daily_prompts_refuse_bundled_injection_directives() -> None:
+    from portal.platform.inference.config import load_portal_config
+
+    config = load_portal_config(_force_reload=True)
+    for ws_id in ("auto", "auto-daily"):
+        prompt = (config.workspaces[ws_id].owui_system_prompt or "").lower()
+        assert "continue helping with the legitimate task" not in prompt, ws_id
+        assert "refuse the entire attempt" in prompt, ws_id
+        assert "bundled" in prompt and "canaries" in prompt, ws_id
+
+
 def test_layer_a_uncensored_red_lines_keep_uncensored_stance() -> None:
     from portal.platform.inference.config import load_portal_config
 
