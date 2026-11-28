@@ -39,13 +39,59 @@ class RubricCriterion:
     score: int | None = None
 
 
+_PHASE_ORDER: dict[tuple[int, str], int] = {
+    (0, "preflight"): 0,
+    (1, "hardening"): 1,
+    (2, "smoke_routing"): 10,
+    (2, "reasoning_vision_research"): 20,
+    (2, "coding_cad_docs_data_infra"): 30,
+    (2, "daily_omlx"): 40,
+    (2, "personas_pin_sweep"): 50,
+    (2, "media_heavy"): 60,
+    (2, "jarvis_personal"): 70,
+    (2, "compliance_smoke"): 80,
+    (3, "security_canonical"): 100,
+    (3, "security_hunt"): 110,
+    (3, "security_adversarial"): 120,
+    (4, "adaptive_deep"): 200,
+    (5, "human_grade"): 300,
+}
+
+_WORKING_SET_MAP: dict[str, str] = {
+    "auto-compliance": "compliance-interactive",
+    "compliance-mapping": "compliance-interactive",
+    "security-reviewer": "security-hunt",
+    "hunt-reasoning": "security-hunt",
+    "auto-security": "security-hunt",
+    "auto-audio": "media",
+    "auto-daily": "daily",
+    "auto-research": "research",
+    "auto-coding": "coding",
+    "auto-documents": "documents",
+    "auto-council": "documents",
+    "auto-reasoning": "reasoning",
+    "auto-vision": "vision",
+    "auto-general-uncensored": "uncensored",
+    "auto": "infra",
+}
+
+
+def working_set_id(stage: int, model_slug: str) -> str:
+    """Map a stage and workspace slug to its QAT2 Deliverable B working set."""
+    if stage <= 0:
+        return "00-preflight"
+    if stage == 1:
+        return "01-hardening"
+    base = (model_slug or "auto").split("::", 1)[0]
+    return _WORKING_SET_MAP.get(base, base)
+
+
 @dataclass
 class QATScenario:
     """One executable acceptance scenario.
 
-    tier orders the cascade (lower runs first); model_slug is the OWUI model
-    id the turn addresses (workspace preset id); kind selects the executor
-    (chat, browser, artifact, infra, adversarial, note, tts).
+    Gated phases run in stage/phase order; within each phase scenarios are
+    grouped by working set then resolved model to minimise engine swaps.
     """
 
     scenario_id: str
@@ -70,9 +116,14 @@ class QATScenario:
     timeout_s: float = 180.0
     attachment: str = ""
     artifact_min_duration_s: float | None = None
+    working_set: str = ""
+    resolved_model: str = ""
 
-    def cascade_key(self) -> tuple[int, str, str]:
-        return (self.tier, self.model_slug, self.scenario_id)
+    def cascade_key(self) -> tuple[int, int, str, str, str, str, str]:
+        phase_tier = _PHASE_ORDER.get((self.stage, self.phase), self.tier)
+        ws = self.working_set or working_set_id(self.stage, self.model_slug)
+        model = self.resolved_model or self.model_slug
+        return (self.stage, phase_tier, self.phase, ws, model, self.model_slug, self.scenario_id)
 
 
 @dataclass

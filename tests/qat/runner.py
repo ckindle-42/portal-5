@@ -1,9 +1,9 @@
 """Sequential cascade-ordered QAT executor.
 
-Scenarios run in (tier, model_slug, scenario_id) order; the inter-phase gate
-runs between phases and blocks the cascade on unrecoverable infra failures.
-Stage 0/1 wire to preflight/hardening; stages 2–4 execute chat, browser,
-infra and adversarial scenarios through the OWUI client.
+Gated phases run in stage/phase order; within each phase scenarios run grouped
+by (working_set, resolved_model, model_slug, scenario_id) to minimise swaps.
+Stage 0/1 wire to preflight/hardening; stages 2–5 execute chat, browser,
+infra, adversarial and behavioral UAT scenarios through the OWUI client.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+import yaml
 
 from portal.platform.inference.cluster_backends import Backend, BackendRegistry
 from portal.platform.inference.streaming_client import StreamTurnStalledError, stream_chat_turn
@@ -28,8 +29,16 @@ from portal.platform.inference.streaming_client import StreamTurnStalledError, s
 from . import artifacts, gate, hardening, preflight, report, uat_behavioral
 from . import scenarios as scn
 from .browser_ui import BrowserUI, PlaywrightUnavailable, load_playwright
-from .config import Discovery, Settings, discover, primary_model_for
-from .models import GateReport, QATResult, QATScenario, StageSummary, Status, classify_defect
+from .config import PORTAL_YAML, Discovery, Settings, discover, primary_model_for
+from .models import (
+    GateReport,
+    QATResult,
+    QATScenario,
+    StageSummary,
+    Status,
+    classify_defect,
+    working_set_id,
+)
 from .owui_client import (
     DEFAULT_TURN_IDLE_TIMEOUT_S,
     TERMINAL_STATES,
@@ -406,6 +415,82 @@ def default_run_dir(settings: Settings, now: datetime | None = None) -> Path:
     return settings.repo_root / DEFAULT_OUTPUT_REL / f"release_1_0_{stamp}"
 
 
+def _resolve_engine_model(hint: str, omlx_backends: list[Backend]) -> str:
+    """Resolve a model hint to its canonical oMLX alias when one exists."""
+    if not hint:
+        return ""
+    for backend in omlx_backends:
+        resolved = backend.resolve_model(hint)
+        if resolved:
+            return resolved
+    return hint
+
+
+def _working_set_tables(
+    portal_data: dict[str, object],
+    resolve_slug: object,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Build workspace->set and resolved_model->set tables from portal.yaml."""
+    ws_to_set: dict[str, str] = {}
+    model_to_set: dict[str, str] = {}
+    raw_sets = portal_data.get("working_sets")
+    if isinstance(raw_sets, dict):
+        for set_name, cfg in raw_sets.items():
+            for wid in (cfg or {}).get("workspaces") or ():
+                ws_to_set[str(wid)] = str(set_name)
+                _, resolved = resolve_slug(str(wid))  # type: ignore[operator]
+                if resolved and resolved not in model_to_set:
+                    model_to_set[resolved] = str(set_name)
+    workspaces = portal_data.get("workspaces")
+    if isinstance(workspaces, dict):
+        for wid in sorted(workspaces):
+            wcfg = workspaces.get(wid) or {}
+            variants = sorted((wcfg.get("variants") or {}).keys())
+            for slug in (wid, *(f"{wid}::{v}" for v in variants)):
+                if slug.split("::", 1)[0] == "auto-audio":
+                    continue
+                _, resolved = resolve_slug(slug)  # type: ignore[operator]
+                if resolved and resolved not in model_to_set:
+                    model_to_set[resolved] = ws_to_set.get(slug) or working_set_id(2, slug)
+    return ws_to_set, model_to_set
+
+
+def _assign_working_sets(plan: list[QATScenario], discovery: Discovery) -> None:
+    """Populate working_set and resolved_model from portal.yaml, personas, and oMLX aliases."""
+    raw = yaml.safe_load(PORTAL_YAML.read_text(encoding="utf-8")) if PORTAL_YAML.is_file() else {}
+    portal_data: dict[str, object] = raw if isinstance(raw, dict) else {}
+    omlx_backends = [b for b in _backend_registry().list_backends() if b.type == "omlx"]
+    persona_map = {p.slug: (p.workspace_model, p.model_pin) for p in discovery.personas}
+
+    def resolve_slug(slug: str) -> tuple[str, str]:
+        if slug in persona_map:
+            ws, pin = persona_map[slug]
+            hint = pin or primary_model_for(ws, portal_data)
+        else:
+            ws = slug
+            hint = primary_model_for(ws, portal_data)
+        return ws, _resolve_engine_model(hint, omlx_backends)
+
+    ws_to_set, model_to_set = _working_set_tables(portal_data, resolve_slug)
+    for scenario in plan:
+        if scenario.stage <= 1:
+            scenario.working_set = working_set_id(scenario.stage, scenario.model_slug)
+            scenario.resolved_model = ""
+            continue
+        ws, resolved = resolve_slug(scenario.model_slug)
+        base = (ws or "auto").split("::", 1)[0]
+        if base == "auto-audio":
+            wset = "media"
+        else:
+            wset = (
+                ws_to_set.get(ws)
+                or model_to_set.get(resolved)
+                or working_set_id(scenario.stage, ws)
+            )
+        scenario.working_set = wset
+        scenario.resolved_model = resolved
+
+
 def build_plan(
     settings: Settings, available_models: set[str] | None = None
 ) -> tuple[Discovery, list[QATScenario]]:
@@ -425,6 +510,7 @@ def build_plan(
     )
     plan.extend(scn.build_registry(settings, discovery))
     plan.extend(uat_behavioral.build_registry(discovery, available_models))
+    _assign_working_sets(plan, discovery)
     return discovery, sorted(plan, key=lambda s: s.cascade_key())
 
 
@@ -500,9 +586,10 @@ def print_plan(discovery: Discovery, scenarios: list[QATScenario]) -> None:
             current = (s.stage, s.phase)
             print(f"  stage {s.stage} · phase {s.phase}")
         marker = "" if s.enabled else "  [DISABLED — annotated]"
+        ws = s.working_set or working_set_id(s.stage, s.model_slug)
         print(
-            f"    {s.scenario_id:<46} tier={s.tier:<3} model={s.model_slug:<26}"
-            f"kind={s.kind:<12}{marker}"
+            f"    {s.scenario_id:<46} tier={s.tier:<3} ws={ws:<22} "
+            f"model={s.model_slug:<26}kind={s.kind:<12}{marker}"
         )
 
 
@@ -825,6 +912,23 @@ def _resume_sha(resume_dir: Path) -> str:
     return str(loaded.get("git_sha") or "")
 
 
+def _apply_residency(
+    result: QATResult, scenario: QATScenario, primary: str | None, was_resident: bool
+) -> None:
+    """Record whether the row's model was already resident or swapped in."""
+    if primary is None:
+        residency = "n/a"
+    elif was_resident:
+        residency = "resident"
+    else:
+        residency = "swapped"
+    result.evidence = {
+        **result.evidence,
+        "model_residency": residency,
+        "working_set": scenario.working_set or working_set_id(scenario.stage, scenario.model_slug),
+    }
+
+
 def _execute(
     settings: Settings,
     selected: list[QATScenario],
@@ -835,12 +939,13 @@ def _execute(
     current_phase: tuple[int, str] | None = None
     gate_report: GateReport | None = None
     resident_primary: str | None = None
+    phases_with_work = {(s.stage, s.phase) for s in selected if s.scenario_id not in previous}
     for scenario in selected:
         if (scenario.stage, scenario.phase) != current_phase:
             current_phase = (scenario.stage, scenario.phase)
             resident_primary = None
             gate_report = None
-            if state.stages or _uses_gpu(scenario):
+            if current_phase in phases_with_work and (state.stages or _uses_gpu(scenario)):
                 gate_report = gate.run_gate(settings, scenario.phase)
                 state.gate = gate_report
                 state.gate_reports.append(gate_report)
@@ -856,9 +961,14 @@ def _execute(
                     _block_remaining(selected, scenario, state, gate_report)
                     break
         if scenario.scenario_id in previous:
-            state.results.append(previous[scenario.scenario_id])
-            state.stages[-1].results.append(previous[scenario.scenario_id])
+            kept = previous[scenario.scenario_id]
+            if "model_residency" not in kept.evidence:
+                kept.evidence = {**kept.evidence, "model_residency": "unknown"}
+            state.results.append(kept)
+            state.stages[-1].results.append(kept)
             continue
+        primary = _gpu_primary(scenario)
+        was_resident = primary is not None and resident_primary == primary
         resident_primary, eviction_failure = _evict_on_primary_change(
             settings, resident_primary, scenario
         )
@@ -869,6 +979,7 @@ def _execute(
             result = _execute_one(settings, scenario, state, opts)
             result.duration_s = time.monotonic() - started
             _record_slow_seat(result)
+        _apply_residency(result, scenario, primary, was_resident)
         _annotate(scenario, result)
         _stamp_lineage(result, state.provenance)
         state.results.append(result)
@@ -951,7 +1062,7 @@ def _uses_gpu(scenario: QATScenario) -> bool:
 def _gpu_primary(scenario: QATScenario) -> str | None:
     if not scenario.enabled or scenario.kind not in {"chat", "pipeline", "uat"}:
         return None
-    return primary_model_for(scenario.model_slug) or scenario.model_slug
+    return scenario.resolved_model or primary_model_for(scenario.model_slug) or scenario.model_slug
 
 
 def _evict_on_primary_change(
