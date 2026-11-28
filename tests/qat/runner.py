@@ -2073,14 +2073,21 @@ def _run_chat_turns(
                 str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-------")
             ).casefold()
         ):
+            prior_tail = str(branch[-1].get("content") or "") if branch else ""
             return (
                 None,
                 QATResult(
                     scenario.scenario_id,
                     Status.FAIL,
                     "continuity turn 2 did not return ORCHID-9",
+                    chat_id=chat_id,
                     served_model=outcome.served_model,
                     defect_class=classify_defect(model_output_miss=True),
+                    evidence={
+                        "answer_tail": outcome.text[-400:],
+                        "prior_answer_tail": prior_tail[-200:],
+                        "prior_answer_chars": len(prior_tail),
+                    },
                 ),
                 all_spans,
                 all_calls,

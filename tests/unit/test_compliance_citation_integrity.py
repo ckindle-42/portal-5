@@ -330,11 +330,13 @@ def test_list_separator_normalization_and_qat_quote_fidelity(tmp_path) -> None:
         'and "At least once every 35 calendar days, evaluate security patches."'
     )
     errs = _grade_compliance_policy_case(case, turns, {}, good_ans, {})
-    assert "quoted compliance clause is absent from retrieved receipts" not in errs, errs
+    assert "quoted compliance clause is absent from retrieved receipts and store" not in errs, errs
 
     bad_ans = good_ans.replace("every 35 calendar days", "every TS5 calendar days")
     bad_errs = _grade_compliance_policy_case(case, turns, {}, bad_ans, {})
-    assert "quoted compliance clause is absent from retrieved receipts" in bad_errs, bad_errs
+    assert "quoted compliance clause is absent from retrieved receipts and store" in bad_errs, (
+        bad_errs
+    )
 
 
 def test_doc_names_and_refs_are_not_evidence_and_unknown_part_rejected(tmp_path) -> None:
