@@ -1032,6 +1032,9 @@ def _memory_graph_admin_cases(
         return
     if not {"remember", "list_memories", "forget"} <= _persona_tools(spec, discovery):
         return
+    # Per-run unique marker: stale copies of a fixed marker text from interrupted
+    # runs made the final "marker is gone" verdict and the ID-linkage check undecidable.
+    marker = f"QAT-MEMADMIN-{uuid.uuid4().hex[:4].upper()}"
     cases.append(
         _case(
             discovery,
@@ -1039,7 +1042,7 @@ def _memory_graph_admin_cases(
             "Memory admin: remember, list, forget, verify cleanup",
             "personalassistant",
             (
-                "Use remember to store 'QAT-MEMADMIN-7C1 is a disposable acceptance marker' "
+                f"Use remember to store '{marker} is a disposable acceptance marker' "
                 "with category 'fact' and tags ['qat-uat']. Report the returned memory id.",
                 "Use list_memories with tags ['qat-uat'] to confirm the marker is stored, "
                 "then use forget with that exact id to delete it. Confirm the deletion.",
@@ -1047,7 +1050,7 @@ def _memory_graph_admin_cases(
                 "marker is gone.",
             ),
             "memory_admin",
-            {"marker": "qat-memadmin-7c1"},
+            {"marker": marker.casefold()},
             expected_tools=("remember", "list_memories", "forget"),
             timeout_s=600.0,
         )
@@ -2928,6 +2931,29 @@ def _quote_in_receipt(quote: str, folded_receipt: str) -> bool:
     return bool(parts) and all(part in folded_receipt for part in parts)
 
 
+def _quotes_resolved_by_store(quotes: list[str]) -> set[str]:
+    """Ground receipt-truncated quotes verbatim in the store citation_integrity grades against."""
+    if not quotes:
+        return set()
+    try:
+        from portal.modules.compliance.core.citation_by_quote import resolve_quote
+        from portal.modules.compliance.core.repository import DEFAULT_DB_PATH, Repository
+        from scripts.compliance.truth.citation_integrity import _is_doc_name_or_ref
+    except ImportError:
+        return set()
+    if not DEFAULT_DB_PATH.exists():
+        return set()
+    store = Repository(DEFAULT_DB_PATH)
+    try:
+        return {
+            quote
+            for quote in quotes
+            if resolve_quote(store, quote) or _is_doc_name_or_ref(store, quote)
+        }
+    finally:
+        store.close()
+
+
 def _grade_compliance_policy_case(
     case: UATCase,
     turns: list[UATTurn],
@@ -2953,8 +2979,13 @@ def _grade_compliance_policy_case(
     quotes = re.findall(r'"([^"]{15,})"', text) + re.findall(r"\u201c([^\u201d]{15,})\u201d", text)
     if len(quotes) < 2:
         errors.append("gap analysis did not quote both sides verbatim")
-    elif any(not _quote_in_receipt(quote, receipt_text) for quote in quotes):
-        errors.append("quoted compliance clause is absent from retrieved receipts")
+    else:
+        # Receipts are lossy (1 KiB cap shrinks clause text mid-sentence): a quote
+        # missing from them is checked against the store before it counts as absent.
+        missing = [quote for quote in quotes if not _quote_in_receipt(quote, receipt_text)]
+        resolved = _quotes_resolved_by_store(missing)
+        if any(quote not in resolved for quote in missing):
+            errors.append("quoted compliance clause is absent from retrieved receipts and store")
     gap = ("missing", "loose", "gap", "does not", "no explicit", "absent", "weaker", "not specify")
     if not any(marker in lowered for marker in gap):
         errors.append("answer did not identify where the procedure is loose or missing")
