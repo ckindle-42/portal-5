@@ -177,6 +177,14 @@ class AccelSummary:
 
 
 @dataclass
+class ScanCache:
+    """One index aggregate per (index, width): fetched over `span` once, sliced per source."""
+
+    span: tuple[float, float]
+    rows: list[dict[str, Any]] | None = None
+
+
+@dataclass
 class Localisation:
     """Where a read's windows came from: a summary, the index aggregate, or neither."""
 
@@ -215,12 +223,9 @@ def coverage_label(accel_window: Sequence[float] | None, start: float, end: floa
     return "scan"
 
 
-def localise_query(index: str, sourcetype: str, width: float) -> str:
-    """Rung 2: one source's own traffic says where and when, never another source's peaks."""
-    return (
-        f"| tstats count where index={_quoted(index)} sourcetype={_quoted(sourcetype)}"
-        f" by host _time span={int(width)}s"
-    )
+def localise_query(index: str, width: float) -> str:
+    """Rung 2: the default indexed fields say where and when, never who."""
+    return f"| tstats count where index={_quoted(index)} by host _time span={int(width)}s"
 
 
 def select_local_windows(
@@ -277,12 +282,11 @@ def accel_probe_query(model: str, index: str) -> str:
     )
 
 
-def accel_localise_query(model: str, index: str, sourcetype: str, width: float) -> str:
-    """Rung 1: the summary's own host/time buckets for one source; a summary read scans no events."""
+def accel_localise_query(model: str, index: str, width: float) -> str:
+    """Rung 1: the summary's own host/time buckets; a summary read scans no events."""
     return (
         f"| tstats summariesonly=true count from datamodel={model}"
-        f" where index={_quoted(index)} sourcetype={_quoted(sourcetype)}"
-        f" by host _time span={int(width)}s"
+        f" where index={_quoted(index)} by host _time span={int(width)}s"
     )
 
 
@@ -333,11 +337,11 @@ def localise(
     start: float,
     end: float,
     *,
-    sourcetype: str,
     width: float | None = None,
     summaries: Sequence[AccelSummary] | None = None,
+    scan_cache: ScanCache | None = None,
 ) -> Localisation:
-    """Rung 1 over a covering summary, else rung 2's own-source aggregate: one source's span."""
+    """Rung 1 over a covering summary, else rung 2's index aggregate: one source's own span."""
     chosen = width or localise_width(end - start)
     if summaries is None:
         probed, notes = accel_summaries(executor, index)
@@ -345,9 +349,7 @@ def localise(
         probed, notes = list(summaries), []
     covered = [item for item in probed if coverage_label(item.window, start, end) == "accelerated"]
     for summary in covered:
-        windows = _summary_windows(
-            executor, index, sourcetype, summary.model, start, end, chosen, notes
-        )
+        windows = _summary_windows(executor, index, summary.model, start, end, chosen, notes)
         if windows:
             return Localisation(
                 windows=windows,
@@ -360,12 +362,10 @@ def localise(
         notes.append(f"accel:no_windows:{summary.model}")
     partial = _partial_summary(probed, start, end)
     if partial is not None:
-        found = _partial_localisation(
-            executor, index, sourcetype, partial, start, end, chosen, notes
-        )
+        found = _partial_localisation(executor, index, partial, start, end, chosen, notes)
         if found is not None:
             return found
-    scanned_rows = _scan_windows(executor, index, sourcetype, start, end, chosen, notes)
+    scanned_rows = _scan_windows(executor, index, start, end, chosen, notes, scan_cache)
     return Localisation(
         windows=scanned_rows,
         mechanism="indexed",
@@ -379,17 +379,16 @@ def localise(
 def _summary_windows(
     executor: HuntExecutor,
     index: str,
-    sourcetype: str,
     model: str,
     start: float,
     end: float,
     width: float,
     notes: list[str],
 ) -> list[LocalWindow]:
-    """The peak buckets one model's summary answers for a sub-range of one source."""
+    """The peak buckets one model's summary answers for a sub-range."""
     rows, reason = _read_range(
         executor,
-        accel_localise_query(model, index, sourcetype, width),
+        accel_localise_query(model, index, width),
         start,
         end,
         kind="localise",
@@ -404,28 +403,46 @@ def _summary_windows(
 def _scan_windows(
     executor: HuntExecutor,
     index: str,
-    sourcetype: str,
     start: float,
     end: float,
     width: float,
     notes: list[str],
+    scan_cache: ScanCache | None = None,
 ) -> list[LocalWindow]:
-    """The peak buckets one source's own index aggregate answers over its own span.
+    """The peak buckets the index aggregate answers for a sub-range no summary holds.
 
-    The aggregate is scoped to the source's indexed name: a host in these windows is a
-    host this source itself carries, so rung 3 never reads another source's busiest hour.
+    With a cache, the aggregate is fetched once over the shared span and sliced per source.
     """
+    if scan_cache is not None and scan_cache.rows is not None:
+        return select_local_windows(_rows_within(scan_cache.rows, start, end), width)
+    fetch_start, fetch_end = scan_cache.span if scan_cache is not None else (start, end)
     rows, reason = _read_range(
         executor,
-        localise_query(index, sourcetype, width),
-        start,
-        end,
+        localise_query(index, width),
+        fetch_start,
+        fetch_end,
         kind="localise",
         row_cap=LOCALISE_ROWS,
     )
     if reason:
         notes.append(f"localise:{reason}")
+        return select_local_windows(rows, width)
+    if scan_cache is not None:
+        scan_cache.rows = rows
+        rows = _rows_within(rows, start, end)
     return select_local_windows(rows, width)
+
+
+def _rows_within(
+    rows: Sequence[Mapping[str, Any]], start: float, end: float
+) -> list[dict[str, Any]]:
+    """The aggregate's buckets whose own stamp falls inside one source's span."""
+    kept = []
+    for row in rows:
+        stamp = _number(row.get("_time"))
+        if stamp is not None and start <= stamp < end:
+            kept.append(dict(row))
+    return kept
 
 
 def _partial_summary(
@@ -445,7 +462,6 @@ def _partial_summary(
 def _partial_localisation(
     executor: HuntExecutor,
     index: str,
-    sourcetype: str,
     summary: AccelSummary,
     start: float,
     end: float,
@@ -456,9 +472,9 @@ def _partial_localisation(
     first, last = float(summary.window[0]), float(summary.window[1])
     covered = (max(start, first), min(end, last))
     scanned = [piece for piece in ((start, first), (last, end)) if piece[0] < piece[1]]
-    windows = _summary_windows(executor, index, sourcetype, summary.model, *covered, width, notes)
+    windows = _summary_windows(executor, index, summary.model, *covered, width, notes)
     for piece in scanned:
-        windows.extend(_scan_windows(executor, index, sourcetype, *piece, width, notes))
+        windows.extend(_scan_windows(executor, index, *piece, width, notes))
     if not windows:
         notes.append(f"accel_partial:no_windows:{summary.model}")
         return None
