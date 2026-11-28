@@ -1654,13 +1654,13 @@
   },
   {
     "name": "cad_build",
-    "description": "PRIMARY CAD PATH. Build a part from a complete build123d Python script in a fresh session (reset, execute, measure, validate in one call). Units mm, Z-up. Start with `from build123d import *`; end with show(part, 'part'). Every Box, Cylinder, Cone, Torus, Sphere, and Wedge must pass align=: the default origin is the center, so Pos(x, y, z) * Box(...) puts the center at (x, y, z), not the corner. Use align=(Align.MIN, Align.MIN, Align.MIN) for a minimum corner and align=(Align.CENTER, Align.CENTER, Align.CENTER) for a center. Omitting align fails the call. Returns ok, measure (volume/bbox/topology), validate (validity gate). On failure returns error, last_error (line + excerpt) and repair_hints: fix the script and call cad_build again. When ok, call cad_finalize.",
+    "description": "PRIMARY CAD PATH. Build a part from a complete build123d Python script in a fresh session (reset, execute, measure, validate in one call). Units mm, Z-up. Start with `from build123d import *`; use algebra mode only (no `with BuildPart():`), combine solids with + and -, and end with show(part, 'part'). Every Box, Cylinder, Cone, Torus, Sphere, and Wedge must pass align=: the default origin is the center, so Pos(x, y, z) * Box(...) puts the center at (x, y, z), not the corner. Use align=(Align.MIN, Align.MIN, Align.MIN) for a minimum corner and align=(Align.CENTER, Align.CENTER, Align.CENTER) for a center. Omitting align fails the call. Hole/CounterBoreHole/CounterSinkHole do NOT accept align= and require depth= in algebra mode (or subtract Cylinder(r, h, align=...)). Returns ok, measure (volume/bbox/topology), validate (validity gate). On failure read error, last_error, and repair_hints in the returned JSON (do not call last_error as a tool), fix the script, and call cad_build again. Once ok:true and measure matches the requested dimensions, stop calling cad_build and call cad_finalize(basename=...) to deliver files.",
     "parameters": {
       "type": "object",
       "properties": {
         "code": {
           "type": "string",
-          "description": "Complete build123d script. Every solid must pass align= (Align.MIN for a corner, Align.CENTER for a center)."
+          "description": "Complete build123d algebra-mode script. Box/Cylinder/Cone/Torus/Sphere/Wedge must pass align= (Align.MIN for a corner, Align.CENTER for a center); Hole/CounterBoreHole/CounterSinkHole require depth= and take no align=."
         }
       },
       "required": [
@@ -1687,7 +1687,7 @@
   },
   {
     "name": "cad_measure",
-    "description": "Measure the current (or named) shape: volume mm^3, area, bbox per-axis sizes, face/edge counts. Use to verify dimensions against the request.",
+    "description": "Measure the current (or named) shape: volume mm^3, area, bbox per-axis sizes, face/edge counts. Use to verify dimensions against the request. Each turn starts an empty CAD session; if no solid was built in this turn yet, call cad_build once first.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -1701,7 +1701,7 @@
   },
   {
     "name": "cad_find_holes",
-    "description": "Recognise drilled holes on the current (or named) shape: count, axis, location, diameter, depth, through/blind, counterbore. Use to verify hole count, size and placement.",
+    "description": "Recognise drilled holes on the current (or named) shape: count, axis, location, diameter, depth, through/blind, counterbore. Use to verify hole count, size and placement. Each turn starts an empty CAD session; if no solid was built in this turn yet, call cad_build once first.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -1715,7 +1715,7 @@
   },
   {
     "name": "cad_render",
-    "description": "Render the current (or named) shape to a PNG and return its URL. direction: iso, top, front, right, left, back, bottom.",
+    "description": "Render the current (or named) shape to a PNG and return its URL. direction: iso, top, front, right, left, back, bottom. Each turn starts an empty CAD session; if no solid was built in this turn yet, call cad_build once first.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -1733,7 +1733,7 @@
   },
   {
     "name": "cad_finalize",
-    "description": "Deliver the part: validity gate, export STEP + STL, FDM printability analysis, iso render and the full build123d script. Returns step_url, stl_url, script_url, png_url, measure and printability findings. Call once the part is correct.",
+    "description": "Deliver the part: validity gate, export STEP + STL, FDM printability analysis, iso render and the full build123d script. Returns step_url, stl_url, script_url, png_url, measure and printability findings. Call immediately once cad_build returns ok:true with matching dimensions. Each turn starts an empty CAD session; if no solid was built in this turn yet, call cad_build once first.",
     "parameters": {
       "type": "object",
       "properties": {

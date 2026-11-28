@@ -346,7 +346,32 @@ def _select_explicit_required_tool(
 
 
 _EXPLICIT_TOOL_ACTION_RE = re.compile(r"\b(?:call|invoke|run|use)\b")
+_NEGATED_TOOL_PREFIX_RE = re.compile(
+    r"(?:\b(?:do\s+not|don't|never|not|without|skip|avoid)\s+"
+    r"(?:(?:re-?run|run|call|use|invoke|re-?running|running|calling|using)\s+)?)$"
+)
 _MAX_EXPLICIT_REQUIRED_TOOLS = 5
+# Measure/render/finalize read the request's build123d session, which starts empty.
+_CAD_SESSION_TOOLS = frozenset({"cad_measure", "cad_find_holes", "cad_render", "cad_finalize"})
+
+
+def _explicitly_requested_tool(text: str, name: str) -> bool:
+    """True when tool name appears at least once outside a negation phrase."""
+    pattern = rf"(?<![a-z0-9_]){re.escape(name.lower())}(?![a-z0-9_])"
+    for match in re.finditer(pattern, text):
+        prefix = text[max(0, match.start() - 48) : match.start()]
+        if not _NEGATED_TOOL_PREFIX_RE.search(prefix):
+            return True
+    return False
+
+
+def cad_session_companions(names: list[str], effective_tools: set[str]) -> list[str]:
+    """Offer cad_build beside measure/render/finalize; a convert turn is left as named."""
+    if "cad_build" in names or "cad_build" not in effective_tools or "convert_cad" in names:
+        return names
+    if not _CAD_SESSION_TOOLS.intersection(names):
+        return names
+    return ["cad_build", *names]
 
 
 def _select_explicit_required_tools(
@@ -360,11 +385,7 @@ def _select_explicit_required_tools(
             return None
         names = [selected]
     else:
-        names = [
-            name
-            for name in sorted(effective_tools)
-            if re.search(rf"(?<![a-z0-9_]){re.escape(name.lower())}(?![a-z0-9_])", text)
-        ]
+        names = [name for name in sorted(effective_tools) if _explicitly_requested_tool(text, name)]
         if not names:
             selected = _select_explicit_required_tool(messages, effective_tools)
             if selected is None:
@@ -375,7 +396,7 @@ def _select_explicit_required_tools(
         names.extend(
             name for name in ("sandbox_status", "list_sessions") if name in effective_tools
         )
-    selected_names = list(dict.fromkeys(names))
+    selected_names = cad_session_companions(list(dict.fromkeys(names)), effective_tools)
     return selected_names if len(selected_names) <= _MAX_EXPLICIT_REQUIRED_TOOLS else None
 
 

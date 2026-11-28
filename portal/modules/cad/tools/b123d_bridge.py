@@ -300,6 +300,47 @@ _NO_SHAPE_HINT = (
     "show(part, 'part') (or assign the final solid and call show on it) so it can "
     "be measured, validated and exported."
 )
+_EMPTY_SESSION_HINT = (
+    "Each chat turn starts a fresh empty CAD session. Call cad_build once with the full "
+    "build123d script first, then call cad_measure / cad_render / cad_finalize in this turn."
+)
+_LAST_ERROR_CALL_RE = re.compile(r"call\s+last_error\(\)", re.IGNORECASE)
+
+
+def _sanitize_engine_error(text: str) -> str:
+    """Rewrite internal build123d-mcp tool advice so models do not call unoffered last_error()."""
+    return _LAST_ERROR_CALL_RE.sub("inspect the last_error field in this response", text)
+
+
+def _algebra_repair_hint(error_text: str) -> str | None:
+    """Actionable build123d 0.11 algebra-mode hints that build123d-mcp classifies as unknown."""
+    if "No depth provided" in error_text:
+        return (
+            "In build123d algebra mode, Hole/CounterBoreHole/CounterSinkHole require an explicit "
+            "depth= argument (e.g. Hole(r, depth=d)), or subtract "
+            "Cylinder(r, h, align=(Align.CENTER, Align.CENTER, Align.MIN))."
+        )
+    if "unexpected keyword argument 'align'" in error_text and "Hole" in error_text:
+        return (
+            "Hole/CounterBoreHole/CounterSinkHole do not accept align=; pass (radius, depth=d) "
+            "or subtract Cylinder(r, h, align=(Align.CENTER, Align.CENTER, Align.MIN))."
+        )
+    if "BuildPart is a builder of Shapes" in error_text:
+        return (
+            "Use algebra mode without 'with BuildPart():' (combine solids directly with + and -, "
+            "e.g. part = base + wall), or access the built solid via bp.part."
+        )
+    if "Nothing to fillet" in error_text:
+        return (
+            "The edge filter matched no edges to fillet; check filter_by/filter_by_position "
+            "bounds or omit unrequested fillets."
+        )
+    return None
+
+
+def _is_empty_session_error(text: str) -> bool:
+    lowered = text.lower()
+    return any(tok in lowered for tok in ("no shape", "no object", "not found", "empty session"))
 
 
 def _json_tail(text: str) -> Any:
@@ -316,7 +357,11 @@ def _json_tail(text: str) -> Any:
 async def _diagnose(session: str, error_text: str, client: httpx.AsyncClient) -> dict[str, Any]:
     last = await engine_call("last_error", {}, session, client)
     hints = await engine_call("repair_hints", {"error_text": error_text[:2000]}, session, client)
-    return {"last_error": _text(last), "repair_hints": _text(hints)}
+    hints_text = _sanitize_engine_error(_text(hints))
+    extra = _algebra_repair_hint(error_text)
+    if extra:
+        hints_text = f"{extra}\n{hints_text}" if hints_text else extra
+    return {"last_error": _text(last), "repair_hints": hints_text}
 
 
 def safe_basename(name: str | None) -> str:
@@ -374,7 +419,7 @@ async def cad_build(code: str, session: str, out_dir: Path) -> dict[str, Any]:
             return {"ok": False, "stage": "align", "error": blocked, "repair_hints": blocked}
         ex = await engine_call("execute", {"code": code}, session, c)
         if failed(ex):
-            err = _text(ex)
+            err = _sanitize_engine_error(_text(ex))
             return {
                 "ok": False,
                 "stage": "execute",
@@ -386,15 +431,23 @@ async def cad_build(code: str, session: str, out_dir: Path) -> dict[str, Any]:
             return {"ok": False, "stage": "measure", "error": _text(meas), "hint": _NO_SHAPE_HINT}
         val = await engine_call("validate", {}, session, c)
         vtext = _text(val)
+        validated_ok = not failed(val) and "PASS" in vtext.split("\n", 1)[0]
+        next_step = (
+            "Build validated (NOT DELIVERED YET). Do not call cad_build again if measure matches "
+            "the requested dimensions; call cad_measure if asked to verify, then call "
+            "cad_finalize(basename=...) now to deliver STEP, STL, and PNG."
+            if validated_ok
+            else "Validation failed — fix the script and call cad_build again."
+        )
         return {
-            "ok": not failed(val) and "PASS" in vtext.split("\n", 1)[0],
+            "ok": validated_ok,
             "stage": "validated",
             # Build success is not delivery: the user receives no files until cad_finalize.
             "delivered": False,
             "execute": _text(ex),
             "measure": _json_tail(_text(meas)) or _text(meas),
             "validate": _json_tail(vtext) or vtext,
-            "next": "NOT DELIVERED YET — the user has no files until you call cad_finalize now (or fix and call cad_build again)",
+            "next": next_step,
         }
 
 
@@ -406,19 +459,27 @@ async def cad_execute(code: str, session: str, out_dir: Path) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S) as c:
         ex = await engine_call("execute", {"code": code}, session, c)
         if failed(ex):
-            err = _text(ex)
+            err = _sanitize_engine_error(_text(ex))
             return {"ok": False, "error": err, **(await _diagnose(session, err, c))}
         return {"ok": True, "execute": _text(ex)}
 
 
 async def cad_measure(object_name: str, session: str, out_dir: Path) -> dict[str, Any]:
     res = await engine_call("measure", {"object_name": object_name}, session)
-    return {"ok": not failed(res), "measure": _json_tail(_text(res)) or _text(res)}
+    text = _text(res)
+    out: dict[str, Any] = {"ok": not failed(res), "measure": _json_tail(text) or text}
+    if not out["ok"] and _is_empty_session_error(text):
+        out["hint"] = _EMPTY_SESSION_HINT
+    return out
 
 
 async def cad_find_holes(object_name: str, session: str, out_dir: Path) -> dict[str, Any]:
     res = await engine_call("find_holes", {"object_name": object_name}, session)
-    return {"ok": not failed(res), "holes": _json_tail(_text(res)) or _text(res)}
+    text = _text(res)
+    out: dict[str, Any] = {"ok": not failed(res), "holes": _json_tail(text) or text}
+    if not out["ok"] and _is_empty_session_error(text):
+        out["hint"] = _EMPTY_SESSION_HINT
+    return out
 
 
 async def cad_render(
@@ -428,7 +489,11 @@ async def cad_render(
         "render_view", {"direction": direction or "iso", "objects": object_name}, session
     )
     if failed(res) or not res["images"]:
-        return {"ok": False, "error": _text(res) or "render produced no image"}
+        err = _text(res) or "render produced no image"
+        out: dict[str, Any] = {"ok": False, "error": err}
+        if _is_empty_session_error(err):
+            out["hint"] = _EMPTY_SESSION_HINT
+        return out
     png = out_dir / f"b3d_{session[-12:]}_{uuid.uuid4().hex[:6]}_{safe_basename(direction)}.png"
     png.write_bytes(res["images"][0])
     return {"ok": True, "png_path": str(png), "png_url": await publish(png), "note": _text(res)}
@@ -443,12 +508,15 @@ async def cad_finalize(
         val = await engine_call("validate", {"object_name": object_name}, session, c)
         vtext = _text(val)
         if failed(val) or "PASS" not in vtext.split("\n", 1)[0]:
-            return {
+            out: dict[str, Any] = {
                 "ok": False,
                 "stage": "validate",
                 "validate": _json_tail(vtext) or vtext,
                 **(await _diagnose(session, vtext, c)),
             }
+            if _is_empty_session_error(vtext):
+                out["hint"] = _EMPTY_SESSION_HINT
+            return out
         exp = await engine_call(
             "export",
             # Bare stem: for a comma-separated format list build123d-mcp appends

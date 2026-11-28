@@ -42,6 +42,105 @@ async def test_each_call_finishes_before_the_next_starts(monkeypatch) -> None:
     assert [r["tool_call_id"] for r in results] == ["c0", "c1", "c2"]
 
 
+@pytest.mark.anyio
+async def test_cad_turn_tool_offering_and_bridge_guidance(monkeypatch, tmp_path) -> None:
+    """Measure/finalize turns offer cad_build, negated tools are skipped, and no auto-finalize runs."""
+    from portal.modules.cad.tools import b123d_bridge
+
+    whitelist = {"cad_build", "cad_finalize", "cad_measure", "cad_render", "convert_cad"}
+    measure = streaming._select_explicit_required_tools(
+        [
+            {
+                "role": "user",
+                "content": (
+                    "Use cad_measure on the bracket and report its exact bounding box. Then "
+                    "use cad_finalize (or cad_render) to deliver the STL and an iso PNG preview."
+                ),
+            }
+        ],
+        whitelist,
+    )
+    assert measure == ["cad_build", "cad_finalize", "cad_measure", "cad_render"]
+
+    convert = streaming._select_explicit_required_tools(
+        [
+            {
+                "role": "user",
+                "content": (
+                    "Call convert_cad directly on the STL filename delivered above "
+                    "with target_format='obj' (do not re-run cad_measure)."
+                ),
+            }
+        ],
+        whitelist,
+    )
+    assert convert == ["convert_cad"]
+
+    seen: list[str] = []
+
+    async def fake_dispatch(tc, _tools, _ws, _persona, _rid):
+        name = tc["function"]["name"]
+        seen.append(name)
+        return {
+            "role": "tool",
+            "tool_call_id": tc["id"],
+            "name": name,
+            "content": json.dumps({"ok": True, "stage": "validated", "delivered": False}),
+        }
+
+    monkeypatch.setattr(streaming, "_dispatch_tool_call", fake_dispatch)
+    await streaming._dispatch_hop_tool_calls(
+        [_call("cad_build", 0)], whitelist, "auto-coding::cad", "", "rid", 1, 10
+    )
+    assert seen == ["cad_build"]
+
+    async def fake_engine_err(tool, _args, _session, _client=None):
+        if tool == "reset":
+            return {"is_error": False, "texts": ["ok"], "images": []}
+        if tool == "execute":
+            return {
+                "is_error": False,
+                "texts": [
+                    'Error: ValueError: No depth provided\n\n{"failure_class": "unknown", '
+                    '"suggested_fix": "Review the full error message and traceback for clues; '
+                    'call last_error() for the line number and excerpt."}'
+                ],
+                "images": [],
+            }
+        if tool == "last_error":
+            return {"is_error": False, "texts": ["line 5: Hole(2.5)"], "images": []}
+        return {
+            "is_error": False,
+            "texts": ["Review traceback; call last_error() for details."],
+            "images": [],
+        }
+
+    monkeypatch.setattr(b123d_bridge, "engine_call", fake_engine_err)
+    err_res = await b123d_bridge.cad_build("from build123d import *\nHole(2.5)", "sess-1", tmp_path)
+    assert err_res["ok"] is False
+    assert "call last_error()" not in err_res["error"]
+    assert "call last_error()" not in err_res["repair_hints"]
+    assert "depth=" in err_res["repair_hints"]
+
+    async def fake_engine_ok(tool, _args, _session, _client=None):
+        if tool == "validate":
+            return {"is_error": False, "texts": ["PASS\n{}"], "images": []}
+        if tool == "measure":
+            return {"is_error": False, "texts": ['{"volume": 1000}'], "images": []}
+        return {"is_error": False, "texts": ["ok"], "images": []}
+
+    monkeypatch.setattr(b123d_bridge, "engine_call", fake_engine_ok)
+    ok_res = await b123d_bridge.cad_build(
+        "from build123d import *\npart = Box(60, 40, 5, align=(Align.MIN, Align.MIN, Align.MIN))\nshow(part, 'part')",
+        "sess-1",
+        tmp_path,
+    )
+    assert ok_res["ok"] is True
+    assert ok_res["delivered"] is False
+    assert "cad_finalize" in ok_res["next"]
+    assert "Do not call cad_build again" in ok_res["next"]
+
+
 @pytest.mark.asyncio
 async def test_pipeline_forwards_workspace_on_native_tool_dispatch(monkeypatch) -> None:
     from portal.platform.inference import tool_registry
