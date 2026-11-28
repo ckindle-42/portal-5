@@ -13,6 +13,7 @@ from typing import Any
 from ..engine import _search_literal
 from ..executor import (
     REQUEST_BUDGET_EXHAUSTED,
+    ROW_CAP,
     HuntBudgetExceededError,
     HuntExecutor,
     plan_within_requests,
@@ -41,6 +42,7 @@ LOCALISE_MIN_WIDTH = 300  # effort budget: finest tstats span the localiser cons
 LOCALISE_MAX_WIDTH = 3600  # effort budget: coarsest span that still separates a short burst
 LOCALISE_BUCKETS = 288  # effort budget: time buckets one localiser aggregates a range into
 LOCALISE_ROWS = 40_000  # effort budget: host/time bucket rows read by one localiser
+LOCALISE_BATCH_FOLLOWUPS = 2  # extra grouped aggregates after a censored batch
 LOCALISE_WINDOWS = 4  # effort budget: peak windows one anchored read narrows to
 LOCALISE_Z = 2.0  # a bucket is a peak this many robust deviations above the source baseline
 # The CIM models the hunt setup app accelerates (runbook stage 3); a summary read is only
@@ -178,10 +180,12 @@ class AccelSummary:
 
 @dataclass
 class ScanCache:
-    """One index aggregate per (index, width): fetched over `span` once, sliced per source."""
+    """One grouped aggregate per (index, width): fetched once, sliced per source."""
 
     span: tuple[float, float]
     rows: list[dict[str, Any]] | None = None
+    reason: str = ""
+    followups: int = 0
 
 
 @dataclass
@@ -223,9 +227,25 @@ def coverage_label(accel_window: Sequence[float] | None, start: float, end: floa
     return "scan"
 
 
-def localise_query(index: str, width: float) -> str:
-    """Rung 2: the default indexed fields say where and when, never who."""
-    return f"| tstats count where index={_quoted(index)} by host _time span={int(width)}s"
+def _exclude_clause(exclude: Sequence[str]) -> str:
+    if not exclude:
+        return ""
+    skipped = " OR ".join(f"sourcetype={_quoted(name)}" for name in exclude)
+    return f" NOT ({skipped})"
+
+
+def localise_query(index: str, width: float, exclude: Sequence[str] = ()) -> str:
+    """Rung 2: one index aggregate grouped so each source can take only its own buckets."""
+    where = f"index={_quoted(index)}{_exclude_clause(exclude)}"
+    return f"| tstats count where {where} by sourcetype host _time span={int(width)}s"
+
+
+def source_localise_query(index: str, sourcetype: str, width: float) -> str:
+    """Bounded per-source fallback: this indexed name only, still one capped aggregate."""
+    return (
+        f"| tstats count where index={_quoted(index)} sourcetype={_quoted(sourcetype)}"
+        f" by host _time span={int(width)}s"
+    )
 
 
 def select_local_windows(
@@ -282,11 +302,21 @@ def accel_probe_query(model: str, index: str) -> str:
     )
 
 
-def accel_localise_query(model: str, index: str, width: float) -> str:
-    """Rung 1: the summary's own host/time buckets; a summary read scans no events."""
+def accel_localise_query(model: str, index: str, width: float, exclude: Sequence[str] = ()) -> str:
+    """Rung 1: the summary's host/time buckets grouped by sourcetype; a summary scans no events."""
+    where = f"index={_quoted(index)}{_exclude_clause(exclude)}"
     return (
         f"| tstats summariesonly=true count from datamodel={model}"
-        f" where index={_quoted(index)} by host _time span={int(width)}s"
+        f" where {where} by sourcetype host _time span={int(width)}s"
+    )
+
+
+def source_accel_localise_query(model: str, index: str, sourcetype: str, width: float) -> str:
+    """Bounded summary fallback for one indexed sourcetype."""
+    return (
+        f"| tstats summariesonly=true count from datamodel={model}"
+        f" where index={_quoted(index)} sourcetype={_quoted(sourcetype)}"
+        f" by host _time span={int(width)}s"
     )
 
 
@@ -340,109 +370,279 @@ def localise(
     width: float | None = None,
     summaries: Sequence[AccelSummary] | None = None,
     scan_cache: ScanCache | None = None,
+    facts: SourceFacts | None = None,
+    peers: Sequence[SourceFacts] | None = None,
+    accel_caches: dict[str, ScanCache] | None = None,
 ) -> Localisation:
-    """Rung 1 over a covering summary, else rung 2's index aggregate: one source's own span."""
+    """Rung 1 or 2 for one source: peaks come only from that source's own buckets."""
     chosen = width or localise_width(end - start)
     if summaries is None:
         probed, notes = accel_summaries(executor, index)
     else:
         probed, notes = list(summaries), []
+    scope = facts if facts is not None else _scope_facts(index, "", start, end)
+    group = list(peers or ())
+    caches = accel_caches if accel_caches is not None else {}
     covered = [item for item in probed if coverage_label(item.window, start, end) == "accelerated"]
     for summary in covered:
-        windows = _summary_windows(executor, index, summary.model, start, end, chosen, notes)
+        windows, problem = _windows_from_cache(
+            executor,
+            _accel_slot(caches, summary.model, chosen, scan_cache),
+            lambda excluded, model=summary.model: accel_localise_query(
+                model, index, chosen, excluded
+            ),
+            scope,
+            group,
+            start,
+            end,
+            chosen,
+        )
+        if problem:
+            notes.append(f"accel_{problem}:{summary.model}")
+            continue
         if windows:
-            return Localisation(
-                windows=windows,
-                mechanism="accelerated",
-                model=summary.model,
-                accel_window=summary.window,
-                coverage="accelerated",
-                notes=notes,
+            notes.append("localise_scoped")
+            return _located(
+                windows, "accelerated", summary.model, "accelerated", summary.window, notes
             )
         notes.append(f"accel:no_windows:{summary.model}")
     partial = _partial_summary(probed, start, end)
     if partial is not None:
-        found = _partial_localisation(executor, index, partial, start, end, chosen, notes)
+        found = _partial_localisation(
+            executor, index, partial, scope, group, start, end, chosen, notes, scan_cache, caches
+        )
         if found is not None:
             return found
-    scanned_rows = _scan_windows(executor, index, start, end, chosen, notes, scan_cache)
+    cache = scan_cache if scan_cache is not None else ScanCache((start, end))
+    windows = _scoped_peaks(
+        executor,
+        scope,
+        group,
+        start,
+        end,
+        chosen,
+        notes,
+        cache,
+        lambda excluded: localise_query(index, chosen, excluded),
+        "",
+    )
+    return _located(
+        windows,
+        "indexed",
+        "",
+        "scan",
+        covered[0].window if covered else (probed[0].window if probed else None),
+        notes,
+    )
+
+
+def _scope_facts(index: str, sourcetype: str, start: float, end: float) -> SourceFacts:
+    return SourceFacts(index, sourcetype, 0, start, end, (), 0, (), 0)
+
+
+def _located(
+    windows: list[LocalWindow],
+    mechanism: str,
+    model: str,
+    coverage: str,
+    accel_window: tuple[float, float] | None,
+    notes: list[str],
+    *,
+    covered: tuple[float, float] | None = None,
+    scanned: list[tuple[float, float]] | None = None,
+) -> Localisation:
     return Localisation(
-        windows=scanned_rows,
-        mechanism="indexed",
-        model="",
-        accel_window=covered[0].window if covered else (probed[0].window if probed else None),
-        coverage="scan",
+        windows=windows,
+        mechanism=mechanism,
+        model=model,
+        accel_window=accel_window,
+        covered_window=covered,
+        scanned_window=scanned or [],
+        coverage=coverage,
         notes=notes,
     )
 
 
-def _summary_windows(
+def _accel_slot(
+    caches: dict[str, ScanCache], model: str, width: float, scan_cache: ScanCache | None
+) -> ScanCache:
+    key = f"{model}:{int(width)}"
+    slot = caches.get(key)
+    if slot is not None:
+        return slot
+    span = scan_cache.span if scan_cache is not None else (0.0, 0.0)
+    slot = ScanCache(span if span[1] > span[0] else (0.0, 0.0))
+    caches[key] = slot
+    return slot
+
+
+def _scoped_peaks(
     executor: HuntExecutor,
-    index: str,
-    model: str,
+    facts: SourceFacts,
+    peers: Sequence[SourceFacts],
     start: float,
     end: float,
     width: float,
     notes: list[str],
+    cache: ScanCache,
+    query_of: Any,
+    model: str,
 ) -> list[LocalWindow]:
-    """The peak buckets one model's summary answers for a sub-range."""
+    """Trusted peaks for one source, or a bounded fallback when the batch cannot be sliced."""
+    partial, problem = _windows_from_cache(
+        executor, cache, query_of, facts, peers, start, end, width
+    )
+    if not problem:
+        notes.append("localise_scoped")
+        return partial
+    notes.append(f"localise_{problem}" if not model else f"accel_{problem}:{model}")
+    if _discovery_room(executor):
+        return _fallback_windows(executor, facts, start, end, width, model, notes)
+    if partial and problem.startswith("censored"):
+        notes.append("localise_partial_kept")
+        return partial
+    notes.append("localise_fallback_unpaid")
+    return []
+
+
+def _windows_from_cache(
+    executor: HuntExecutor,
+    cache: ScanCache,
+    query_of: Any,
+    facts: SourceFacts,
+    peers: Sequence[SourceFacts],
+    start: float,
+    end: float,
+    width: float,
+) -> tuple[list[LocalWindow], str]:
+    _load_cache(executor, cache, query_of)
+    rows = cache.rows or []
+    problem = _scope_problem(facts, peers, _names_present(rows), cache.reason)
+    scoped = _scoped_buckets(rows, facts.sourcetype, start, end, width)
+    if problem.startswith("ambiguous"):
+        scoped = []
+    return select_local_windows(scoped, width), problem
+
+
+def _load_cache(executor: HuntExecutor, cache: ScanCache, query_of: Any) -> None:
+    """Fetch the grouped aggregate once; a censored batch continues without the names it already returned."""
+    if cache.rows is not None:
+        return
+    exclude: list[str] = []
+    found: list[dict[str, Any]] = []
+    reason = ""
+    followups = 0
+    while True:
+        if not _discovery_room(executor):
+            reason = reason or REQUEST_BUDGET_EXHAUSTED
+            break
+        fetched, fetched_reason = _read_range(
+            executor,
+            query_of(tuple(exclude)),
+            cache.span[0],
+            cache.span[1],
+            kind="localise",
+            row_cap=LOCALISE_ROWS,
+        )
+        found.extend(fetched)
+        reason = fetched_reason or (ROW_CAP if len(fetched) >= LOCALISE_ROWS else "")
+        added = [
+            name
+            for name in dict.fromkeys(str(row.get("sourcetype") or "") for row in fetched)
+            if name and name not in exclude
+        ]
+        if not reason or not added or followups >= LOCALISE_BATCH_FOLLOWUPS:
+            break
+        exclude.extend(added)
+        followups += 1
+    cache.rows = found
+    cache.reason = reason
+    cache.followups = followups
+
+
+def _names_present(rows: Sequence[Mapping[str, Any]]) -> set[str]:
+    return {str(row.get("sourcetype") or "") for row in rows if row.get("sourcetype")}
+
+
+def _scope_problem(
+    facts: SourceFacts, peers: Sequence[SourceFacts], present: set[str], censored: str
+) -> str:
+    """Why this source's buckets cannot be taken from the shared aggregate."""
+    name = facts.sourcetype
+    if not name:
+        return "ambiguous:empty"
+    if sum(1 for peer in peers if peer.sourcetype.casefold() == name.casefold()) > 1:
+        return "ambiguous:indexed_name"
+    search = facts.search_sourcetype
+    if search and search.casefold() != name.casefold() and name in present and search in present:
+        return "ambiguous:search_name"
+    if censored:
+        return f"censored:{censored}"
+    if name not in present:
+        return "absent"
+    return ""
+
+
+def _scoped_buckets(
+    rows: Sequence[Mapping[str, Any]], sourcetype: str, start: float, end: float, width: float
+) -> list[dict[str, Any]]:
+    """Buckets whose indexed sourcetype is this source and whose span overlaps its range."""
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        if str(row.get("sourcetype") or "") != sourcetype:
+            continue
+        stamp = _number(row.get("_time"))
+        if stamp is not None and stamp < end and stamp + width > start:
+            kept.append(dict(row))
+    return kept
+
+
+def _fallback_windows(
+    executor: HuntExecutor,
+    facts: SourceFacts,
+    start: float,
+    end: float,
+    width: float,
+    model: str,
+    notes: list[str],
+) -> list[LocalWindow]:
+    """One capped aggregate predicated on this source's indexed name."""
+    if not facts.sourcetype or not _discovery_room(executor):
+        notes.append("localise_fallback_unpaid")
+        return []
+    if model:
+        rows, reason = _read_range(
+            executor,
+            source_accel_localise_query(model, facts.index, facts.sourcetype, width),
+            start,
+            end,
+            kind="localise",
+            row_cap=LOCALISE_ROWS,
+        )
+        if rows and not reason:
+            notes.append("localise_fallback:accelerated")
+            return select_local_windows(rows, width)
+        if reason:
+            notes.append(f"accel_fallback:{model}:{reason}")
+        if not _discovery_room(executor):
+            notes.append("localise_fallback_unpaid")
+            return []
     rows, reason = _read_range(
         executor,
-        accel_localise_query(model, index, width),
+        source_localise_query(facts.index, facts.sourcetype, width),
         start,
         end,
         kind="localise",
         row_cap=LOCALISE_ROWS,
     )
-    if reason:
-        notes.append(f"accel:{model}:{reason}")
-        return []
+    notes.append(f"localise_fallback:{reason}" if reason else "localise_fallback")
     return select_local_windows(rows, width)
 
 
-def _scan_windows(
-    executor: HuntExecutor,
-    index: str,
-    start: float,
-    end: float,
-    width: float,
-    notes: list[str],
-    scan_cache: ScanCache | None = None,
-) -> list[LocalWindow]:
-    """The peak buckets the index aggregate answers for a sub-range no summary holds.
-
-    With a cache, the aggregate is fetched once over the shared span and sliced per source.
-    """
-    if scan_cache is not None and scan_cache.rows is not None:
-        return select_local_windows(_rows_within(scan_cache.rows, start, end), width)
-    fetch_start, fetch_end = scan_cache.span if scan_cache is not None else (start, end)
-    rows, reason = _read_range(
-        executor,
-        localise_query(index, width),
-        fetch_start,
-        fetch_end,
-        kind="localise",
-        row_cap=LOCALISE_ROWS,
-    )
-    if reason:
-        notes.append(f"localise:{reason}")
-        return select_local_windows(rows, width)
-    if scan_cache is not None:
-        scan_cache.rows = rows
-        rows = _rows_within(rows, start, end)
-    return select_local_windows(rows, width)
-
-
-def _rows_within(
-    rows: Sequence[Mapping[str, Any]], start: float, end: float
-) -> list[dict[str, Any]]:
-    """The aggregate's buckets whose own stamp falls inside one source's span."""
-    kept = []
-    for row in rows:
-        stamp = _number(row.get("_time"))
-        if stamp is not None and start <= stamp < end:
-            kept.append(dict(row))
-    return kept
+def _discovery_room(executor: HuntExecutor) -> bool:
+    """False once the unspent ceiling, less any downstream reserve, cannot pay one request."""
+    remaining = _remaining_requests(executor)
+    return remaining is None or remaining > 0
 
 
 def _partial_summary(
@@ -463,32 +663,77 @@ def _partial_localisation(
     executor: HuntExecutor,
     index: str,
     summary: AccelSummary,
+    facts: SourceFacts,
+    peers: Sequence[SourceFacts],
     start: float,
     end: float,
     width: float,
     notes: list[str],
+    scan_cache: ScanCache | None,
+    accel_caches: dict[str, ScanCache],
 ) -> Localisation | None:
-    """The covered sub-range is localised from the summary, each remainder from the index."""
+    """Covered sub-range from the summary, each remainder from the index, both source-scoped."""
     first, last = float(summary.window[0]), float(summary.window[1])
     covered = (max(start, first), min(end, last))
     scanned = [piece for piece in ((start, first), (last, end)) if piece[0] < piece[1]]
-    windows = _summary_windows(executor, index, summary.model, *covered, width, notes)
+    summary_cache = _accel_slot(accel_caches, summary.model, width, scan_cache)
+    summary_windows, summary_problem = _windows_from_cache(
+        executor,
+        summary_cache,
+        lambda excluded: accel_localise_query(summary.model, index, width, excluded),
+        facts,
+        peers,
+        covered[0],
+        covered[1],
+        width,
+    )
+    scan_problem = ""
+    index_windows: list[LocalWindow] = []
+    index_cache = scan_cache if scan_cache is not None else ScanCache((start, end))
     for piece in scanned:
-        windows.extend(_scan_windows(executor, index, *piece, width, notes))
+        part, piece_problem = _windows_from_cache(
+            executor,
+            index_cache,
+            lambda excluded: localise_query(index, width, excluded),
+            facts,
+            peers,
+            piece[0],
+            piece[1],
+            width,
+        )
+        index_windows.extend(part)
+        scan_problem = scan_problem or piece_problem
+    if summary_problem.startswith("absent"):
+        notes.append(f"accel_absent:{summary.model}")
+        summary_problem = ""
+        summary_windows = []
+    windows = [*summary_windows, *index_windows]
+    problem = summary_problem or scan_problem
+    if problem:
+        notes.append(f"localise_{problem}")
+        if _discovery_room(executor):
+            windows = _fallback_windows(executor, facts, start, end, width, summary.model, notes)
+        elif not (windows and problem.startswith("censored")):
+            notes.append("localise_fallback_unpaid")
+            return None
+        else:
+            notes.append("localise_partial_kept")
     if not windows:
         notes.append(f"accel_partial:no_windows:{summary.model}")
         return None
+    if not problem:
+        notes.append("localise_scoped")
     peaks = sorted(windows, key=lambda window: -window.events)[:LOCALISE_WINDOWS]
     peaks.sort(key=lambda window: (window.host, window.start))
-    return Localisation(
-        windows=peaks,
-        mechanism="accelerated_partial",
-        model=summary.model,
-        accel_window=summary.window,
-        covered_window=covered,
-        scanned_window=scanned,
-        coverage="accelerated_partial",
-        notes=notes,
+    return _located(
+        peaks,
+        "accelerated_partial",
+        summary.model,
+        "accelerated_partial",
+        summary.window,
+        notes,
+        covered=covered,
+        scanned=scanned,
     )
 
 
@@ -1135,6 +1380,41 @@ def _plan_files(
             (item, file_host, _file_reads(facts, item, source_bounds, per_window, per_read))
         )
     return planned, skipped
+
+
+def priced_file_reads(
+    facts: SourceFacts,
+    windows: Sequence[tuple[float, float]],
+    *,
+    per_window: int,
+    sub_windows: int = 1,
+    host: str = "",
+    max_files: int = READ_FILES_MAX,
+) -> tuple[int, int]:
+    """Event reads and density probes `read_files` would issue, before the request ceiling."""
+    readable = [bounds for bounds in windows if bounds[1] > bounds[0]]
+    parts = max(1, sub_windows)
+    if not facts.files:
+        return len(readable) * parts, 0
+    source_bounds: list[tuple[float, float]] = []
+    for start, end in readable:
+        source_bounds.extend(window_bounds(start, end, parts))
+    per_read = max(1, per_window // parts)
+    probed: list[bool] = []
+    reading = 0
+    for item in facts.files:
+        if host and item.hosts and host not in item.hosts:
+            continue
+        reading += 1
+        if reading > max_files:
+            continue
+        probed.extend(
+            flag
+            for _start, _end, _cap, flag in _file_reads(
+                facts, item, source_bounds, per_window, per_read
+            )
+        )
+    return len(probed), min(DENSITY_PROBE_MAX, sum(1 for flag in probed if flag))
 
 
 def _file_reads(

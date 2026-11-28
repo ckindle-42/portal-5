@@ -131,6 +131,40 @@ def plan_within_requests[T](
     )
 
 
+def plan_joint[T](
+    plan: Sequence[T],
+    remaining_requests: int | None,
+    remaining_seconds: float | None,
+    *,
+    priority: Callable[[T], Any],
+    request_cost: Callable[[T], int],
+    second_cost: Callable[[T], float],
+) -> tuple[list[T], list[T]]:
+    """Keep items that fit in both unspent requests and wall seconds; declare the rest."""
+    if not plan:
+        return [], []
+    req_budget = None if remaining_requests is None else max(0, int(remaining_requests))
+    wall_budget = None if remaining_seconds is None else max(0.0, float(remaining_seconds))
+    spent_req = 0
+    spent_wall = 0.0
+    keep: set[int] = set()
+    order = sorted(range(len(plan)), key=lambda index: (priority(plan[index]), index))
+    for index in order:
+        price = max(0, int(request_cost(plan[index])))
+        seconds = max(0.0, float(second_cost(plan[index])))
+        if req_budget is not None and spent_req + price > req_budget:
+            continue
+        if wall_budget is not None and spent_wall + seconds > wall_budget:
+            continue
+        keep.add(index)
+        spent_req += price
+        spent_wall += seconds
+    return (
+        [item for index, item in enumerate(plan) if index in keep],
+        [item for index, item in enumerate(plan) if index not in keep],
+    )
+
+
 @dataclass(frozen=True)
 class Read:
     """One query's outcome: what it returned, and whether that is all of it."""
@@ -150,6 +184,7 @@ class HuntBudget:
     seed_budget: int = 0
     started: float = field(default_factory=time.monotonic)
     queries: int = 0
+    request_reserve: int = 0  # requests held back from discovery for downstream evidence
     cells: int = 0
     events: int = 0
     discovery_rows: int = 0
@@ -268,9 +303,10 @@ class HuntBudget:
                 self.sub_deadline = previous
 
     def remaining_requests(self) -> int:
-        """The unspent request ceiling: the one counter a stage never restarts."""
+        """Unspent requests after the downstream reserve. The hard ceiling stays `limits`."""
         with self.lock:
-            return max(0, int(self.limits["requests"]) - self.queries)
+            reserve = max(0, int(self.request_reserve))
+            return max(0, int(self.limits["requests"]) - self.queries - reserve)
 
     def restart_clock(self) -> None:
         """Start a stage's own wall clock; the request and result counters stay global."""
@@ -837,6 +873,7 @@ __all__ = [
     "HuntExecutor",
     "HuntSearchFailedError",
     "Read",
+    "plan_joint",
     "plan_within_requests",
     "executor_for",
     "per_sample_cap",

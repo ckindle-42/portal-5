@@ -9,17 +9,19 @@ import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from ..engine import _literal_term_segments
-from ..executor import REQUEST_BUDGET_EXHAUSTED, HuntExecutor
+from ..executor import REQUEST_BUDGET_EXHAUSTED, HuntExecutor, plan_joint
 from .cards import SourceCard, card_consumers
 from .parse import parse_row
 from .receipt import read_json, write_json
 from .sample import (
+    ACCEL_MODELS,
     BEHAVIOUR_SOURCES,
     EMPTY_WINDOW,
     LOCALISE_WINDOWS,
@@ -34,6 +36,7 @@ from .sample import (
     inclusive_end,
     localise,
     localise_width,
+    priced_file_reads,
     read_files,
     read_mode,
     read_windows,
@@ -79,6 +82,10 @@ MISFIT_SHAPES_PER_SOURCE = 500  # effort budget: rarest misfit shapes stored per
 SHAPE_TOKENS = 40  # effort budget: tokens one misfit shape describes
 SHAPE_CHARS = 200  # effort budget: characters kept on one misfit shape
 BEHAVIOURS_CHECKPOINT_FILE = "behaviours_checkpoint.json"
+RATE_JSON_EVENTS_PER_SEC = 220_000.0  # plan §3.1 measured JSON scan rate
+RATE_SCAN_EVENTS_PER_SEC = 30_000.0  # plan §3.1 measured scan rate
+SEARCH_FLOOR_SECONDS = 1.0  # plan §3.1 narrowed search floor
+Schedule = tuple[str, list[SourceCard], SourceFacts, float]
 
 
 @dataclass(frozen=True)
@@ -1420,12 +1427,13 @@ def _localise_sources(
         if not _is_complete_source(facts, per_window)
     ]
     if not sampled:
-        return {}, {"windows": 0, "events": 0, "indexes": [], "notes": []}
+        return {}, {"windows": 0, "events": 0, "indexes": [], "batches": [], "notes": []}
     by_index: dict[str, list[tuple[str, SourceFacts]]] = {}
     for source_id, facts in sampled:
         by_index.setdefault(facts.index, []).append((source_id, facts))
     anchors: dict[str, Localisation] = {}
     indexes: list[dict[str, Any]] = []
+    batches: list[dict[str, Any]] = []
     notes: list[str] = []
     for index, sources in sorted(by_index.items()):
         summaries, probe_notes = accel_summaries(executor, index)
@@ -1439,24 +1447,69 @@ def _localise_sources(
         caches = {
             width: ScanCache(
                 (
-                    min(facts.first for facts in group),
-                    inclusive_end(max(facts.last for facts in group)),
+                    min(item.first for item in group),
+                    inclusive_end(max(item.last for item in group)),
                 )
             )
             for width, group in by_width.items()
         }
+        accel_caches: dict[str, ScanCache] = {}
+        for width, cache in caches.items():
+            for model in ACCEL_MODELS:
+                accel_caches[f"{model}:{int(width)}"] = ScanCache(cache.span)
         for source_id, facts in sources:
-            located = _localise_one(executor, index, facts, summaries, caches[widths[source_id]])
+            peers = by_width[widths[source_id]]
+            located = _localise_one(
+                executor, index, facts, summaries, caches[widths[source_id]], peers, accel_caches
+            )
             notes.extend(located.notes)
             if located.windows:
                 anchors[source_id] = located
             indexes.append(_localisation_entry(source_id, facts, located))
+        batches.extend(_fetched_batches(index, caches, accel_caches))
     return anchors, {
         "windows": sum(item["windows"] for item in indexes),
         "events": sum(item["events"] for item in indexes),
         "indexes": indexes,
+        "batches": batches,
         "notes": notes,
     }
+
+
+def _fetched_batches(
+    index: str,
+    caches: Mapping[float, ScanCache],
+    accel_caches: Mapping[str, ScanCache],
+) -> list[dict[str, Any]]:
+    """Census of grouped aggregates that actually ran, separate from per-source windows."""
+    batches: list[dict[str, Any]] = []
+    indexed = [
+        {
+            "index": index,
+            "width": width,
+            "kind": "indexed",
+            "rows": len(cache.rows or ()),
+            "reason": cache.reason,
+            "followups": cache.followups,
+        }
+        for width, cache in sorted(caches.items())
+        if cache.rows is not None
+    ]
+    accelerated = [
+        {
+            "index": index,
+            "model": key,
+            "kind": "accelerated",
+            "rows": len(cache.rows or ()),
+            "reason": cache.reason,
+            "followups": cache.followups,
+        }
+        for key, cache in sorted(accel_caches.items())
+        if cache.rows is not None
+    ]
+    batches.extend(indexed)
+    batches.extend(accelerated)
+    return batches
 
 
 def _localise_one(
@@ -1465,8 +1518,10 @@ def _localise_one(
     facts: SourceFacts,
     summaries: Sequence[AccelSummary],
     scan_cache: ScanCache | None = None,
+    peers: Sequence[SourceFacts] = (),
+    accel_caches: dict[str, ScanCache] | None = None,
 ) -> Localisation:
-    """A source's own `[first, last]` is the operand; the summary probe is shared per index."""
+    """A source's own `[first, last]` and indexed name are the operands."""
     width = localise_width(facts.last - facts.first)
     return localise(
         executor,
@@ -1476,6 +1531,9 @@ def _localise_one(
         width=width,
         summaries=summaries,
         scan_cache=scan_cache,
+        facts=facts,
+        peers=peers,
+        accel_caches=accel_caches,
     )
 
 
@@ -1580,6 +1638,12 @@ def _behaviour_receipt(
         item["behaviours"] = distinct
         item["singletons"] = once
         item["singleton_share"] = round(once / distinct, 3) if distinct else None
+    trimmed = [
+        dict(item)
+        for item in (localisation or {}).get("trimmed") or ()
+        if isinstance(item, Mapping)
+    ]
+    skipped = [*skipped, *trimmed]
     return {
         "receipts": receipts,
         "skipped": skipped,
@@ -1625,36 +1689,6 @@ def _files_omitted(rows: Sequence[Mapping[str, Any]]) -> int:
     )
 
 
-def _read_behaviour_batch(
-    executor: HuntExecutor,
-    scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
-    per_window: int,
-    value_spans: Mapping[str, Sequence[tuple[float, float]]],
-) -> tuple[
-    dict[str, Localisation], dict[str, Any], dict[str, list[tuple[float, float]]], list[RowSet]
-]:
-    anchors, localisation = _localise_sources(executor, scheduled, per_window)
-    burst_plan = {} if anchors else _burst_windows_by_source(executor, scheduled, per_window)
-    concurrency = getattr(getattr(executor, "budget", None), "concurrency", 1)
-    with ThreadPoolExecutor(max_workers=min(len(scheduled) or 1, concurrency)) as pool:
-        futures = [
-            pool.submit(
-                read_behaviour_source,
-                executor,
-                facts,
-                per_window,
-                burst_windows=burst_plan.get(facts.sourcetype, ()),
-                anchors=_localisation_of(anchors, source_id).windows,
-                accel_window=_localisation_of(anchors, source_id).accel_window,
-                coverage=_localisation_of(anchors, source_id).coverage,
-                value_spans=value_spans.get(source_id, ()),
-            )
-            for source_id, _group, facts, _started in scheduled
-        ]
-        reads = [future.result() for future in futures]
-    return anchors, localisation, burst_plan, reads
-
-
 def _source_incomplete(
     read: RowSet, receipts: Sequence[Mapping[str, Any]], files: Sequence[Mapping[str, Any]]
 ) -> bool:
@@ -1679,7 +1713,12 @@ def _save_behaviour_checkpoint(
     results: Mapping[str, Mapping[str, Any]],
     localisation: Mapping[str, Any],
 ) -> dict[str, Any]:
-    unfinished = sorted(set(expected) - completed)
+    trimmed_ids = {
+        str(item.get("source_id") or "")
+        for item in (localisation.get("trimmed") or ())
+        if isinstance(item, Mapping)
+    }
+    unfinished = sorted(set(expected) - completed - trimmed_ids)
     document = {
         "expected_sources": sorted(expected),
         "completed_sources": sorted(completed),
@@ -1778,30 +1817,413 @@ def _merge_localisation(previous: Mapping[str, Any], current: Mapping[str, Any])
         "windows": sum(int(item.get("windows") or 0) for item in values),
         "events": sum(int(item.get("events") or 0) for item in values),
         "indexes": values,
+        "batches": [*previous.get("batches", ()), *current.get("batches", ())],
         "notes": [*previous.get("notes", ()), *current.get("notes", ())],
     }
 
 
-def _process_behaviour_sources(
+def _downstream_reserve(cards: Sequence[SourceCard]) -> dict[str, int]:
+    """Requests later stages need. Discovery stops before this share; the hard cap is unchanged."""
+    from .generators import ALERT_WINDOWS, EXACT_COUNT_BUDGET
+    from .relate import MAX_ENTITIES_PER_SEED, MAX_SEEDS
+    from .window_activity import REVIEW_HEAD, WINDOW_SUB_WINDOWS
+
+    alert_sources = {
+        card.source_id
+        for card in cards
+        if "alerts" in card_consumers(card) or card.kind_facts.get("alert_lines")
+    }
+    parts = {
+        "alerts": len(alert_sources) * ALERT_WINDOWS,
+        "exact_counts": EXACT_COUNT_BUDGET,
+        "deviation_series": 1,
+        "source_windows": REVIEW_HEAD * WINDOW_SUB_WINDOWS,
+        "relate": MAX_SEEDS * MAX_ENTITIES_PER_SEED,
+    }
+    return {**parts, "total": sum(parts.values())}
+
+
+def _hold_reserve(executor: HuntExecutor, reserve: int) -> int:
+    budget = getattr(executor, "budget", None)
+    if budget is None or not hasattr(budget, "request_reserve"):
+        return 0
+    previous = int(getattr(budget, "request_reserve", 0) or 0)
+    budget.request_reserve = max(0, reserve)
+    return previous
+
+
+def _release_reserve(executor: HuntExecutor, previous: int) -> None:
+    budget = getattr(executor, "budget", None)
+    if budget is not None and hasattr(budget, "request_reserve"):
+        budget.request_reserve = previous
+
+
+def _budget_requests(executor: HuntExecutor) -> int | None:
+    counter = getattr(getattr(executor, "budget", None), "remaining_requests", None)
+    return int(counter()) if callable(counter) else None
+
+
+def _budget_seconds(executor: HuntExecutor) -> float | None:
+    budget = getattr(executor, "budget", None)
+    remaining = getattr(budget, "remaining", None)
+    return float(remaining()) if callable(remaining) else None
+
+
+def _scan_rate(group: Sequence[SourceCard]) -> float:
+    if any(card.fmt == "json" for card in group):
+        return RATE_JSON_EVENTS_PER_SEC
+    return RATE_SCAN_EVENTS_PER_SEC
+
+
+def _wall_seconds(requests: int, each_seconds: float, concurrency: int) -> float:
+    if requests <= 0:
+        return 0.0
+    workers = max(1, concurrency)
+    return round(math.ceil(requests / workers) * each_seconds, 3)
+
+
+def _priced_whole_requests(events: int) -> int:
+    """Initial pages plus the parent reads a full bisection issues, cut by the per-source cap."""
+    leaves = max(1, math.ceil(max(1, events) / _WHOLE_WINDOW_CEILING))
+    if events <= _WHOLE_WINDOW_CEILING:
+        return 1
+    return min(_WHOLE_READ_REQUEST_CAP, 2 * leaves - 1)
+
+
+def _price_source_reads(
+    item: Schedule,
+    per_window: int,
+    anchors: Mapping[str, Localisation],
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
+    concurrency: int,
+) -> tuple[int, float]:
+    """Requests and wall seconds one source's event reads will issue, pagination included."""
+    source_id, group, facts, _started = item
+    rate = _scan_rate(group)
+    if _is_complete_source(facts, per_window):
+        requests = _priced_whole_requests(facts.events)
+        each = max(SEARCH_FLOOR_SECONDS, min(facts.events, _WHOLE_WINDOW_CEILING) / rate)
+        return requests, _wall_seconds(requests, each, concurrency)
+    cap = min(per_window, BEHAVIOUR_EVENTS_PER_WINDOW)
+    each = max(SEARCH_FLOOR_SECONDS, cap / rate)
+    located = anchors.get(source_id)
+    peaks = list(located.windows[:LOCALISE_WINDOWS]) if located is not None else []
+    if peaks:
+        uniform = _anchored_uniform_windows(facts, len(peaks))
+        reads, probes = priced_file_reads(
+            facts, uniform, per_window=cap, sub_windows=BEHAVIOUR_SUB_WINDOWS
+        )
+        for anchor in peaks:
+            more, more_probes = priced_file_reads(
+                facts, [(anchor.start, anchor.end)], per_window=cap, host=anchor.host
+            )
+            reads += more
+            probes += more_probes
+        requests = reads + probes
+        return requests, _wall_seconds(requests, each, concurrency)
+    spans = list(value_spans.get(source_id) or ())
+    if spans:
+        reads, probes = priced_file_reads(facts, spans, per_window=cap)
+        requests = reads + probes
+        return requests, _wall_seconds(requests, each, concurrency)
+    bursts = list(burst_plan.get(facts.sourcetype) or ())
+    if bursts:
+        burst_windows = bursts[:BEHAVIOUR_BURST_WINDOWS]
+        uniform_count = max(1, BEHAVIOUR_WINDOWS - len(burst_windows))
+        reads, probes = priced_file_reads(
+            facts,
+            source_windows(facts, uniform_count),
+            per_window=cap,
+            sub_windows=BEHAVIOUR_UNIFORM_SUB_WINDOWS_WITH_BURSTS,
+        )
+        more, more_probes = priced_file_reads(
+            facts, burst_windows, per_window=cap, sub_windows=BEHAVIOUR_BURST_SUB_WINDOWS
+        )
+        requests = reads + probes + more + more_probes
+        return requests, _wall_seconds(requests, each, concurrency)
+    reads, probes = priced_file_reads(
+        facts,
+        source_windows(facts, BEHAVIOUR_WINDOWS),
+        per_window=cap,
+        sub_windows=BEHAVIOUR_SUB_WINDOWS,
+    )
+    requests = reads + probes
+    return requests, _wall_seconds(requests, each, concurrency)
+
+
+def _trim_record(
+    item: Schedule, reason: str, requests: int, seconds: float
+) -> list[dict[str, Any]]:
+    _source_id, group, _facts, _started = item
+    return [
+        {
+            "card_id": card.card_id,
+            "source_id": card.source_id,
+            "reason": reason,
+            "priced_requests": requests,
+            "priced_seconds": seconds,
+            "behaviours": 0,
+        }
+        for card in group
+    ]
+
+
+def _price_requests(prices: Mapping[str, tuple[int, float]], item: Schedule) -> int:
+    return prices.get(item[0], (0, 0.0))[0]
+
+
+def _price_seconds(prices: Mapping[str, tuple[int, float]], item: Schedule) -> float:
+    return prices.get(item[0], (0, 0.0))[1]
+
+
+def _source_prices(
+    scheduled: Sequence[Schedule],
+    per_window: int,
+    anchors: Mapping[str, Localisation],
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
+    concurrency: int,
+) -> dict[str, tuple[int, float]]:
+    return {
+        item[0]: _price_source_reads(
+            item, per_window, anchors, value_spans, burst_plan, concurrency
+        )
+        for item in scheduled
+    }
+
+
+def _scale_prices(
+    prices: dict[str, tuple[int, float]], ratio_req: float, ratio_wall: float
+) -> dict[str, tuple[int, float]]:
+    scaled: dict[str, tuple[int, float]] = {}
+    for source_id, (requests, seconds) in prices.items():
+        scaled[source_id] = (
+            max(0, int(math.ceil(requests * ratio_req))),
+            round(max(0.0, seconds * ratio_wall), 3),
+        )
+    return scaled
+
+
+def _read_one_source(
+    executor: HuntExecutor,
+    facts: SourceFacts,
+    per_window: int,
+    burst_windows: Sequence[tuple[float, float]],
+    anchors: Sequence[LocalWindow],
+    value_spans: Sequence[tuple[float, float]],
+    accel_window: tuple[float, float] | None,
+    coverage: str,
+) -> RowSet:
+    """A source read that declares budget exhaustion instead of aborting the stage."""
+    try:
+        return read_behaviour_source(
+            executor,
+            facts,
+            per_window,
+            burst_windows=burst_windows,
+            anchors=anchors,
+            value_spans=value_spans,
+            accel_window=accel_window,
+            coverage=coverage,
+        )
+    except Exception as exc:  # noqa: BLE001 -- exhaustion stays a censored source, not a crash
+        reason = str(exc) or "budget_exhausted"
+        found = RowSet(notes=[reason])
+        return found
+
+
+def _read_wave(
+    executor: HuntExecutor,
+    wave: Sequence[Schedule],
+    per_window: int,
+    anchors: Mapping[str, Localisation],
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
+) -> list[RowSet]:
+    concurrency = getattr(getattr(executor, "budget", None), "concurrency", 1)
+    with ThreadPoolExecutor(max_workers=min(len(wave) or 1, concurrency)) as pool:
+        futures = []
+        for source_id, _group, facts, _started in wave:
+            located = _localisation_of(anchors, source_id)
+            futures.append(
+                pool.submit(
+                    _read_one_source,
+                    executor,
+                    facts,
+                    per_window,
+                    burst_plan.get(facts.sourcetype, ()),
+                    located.windows,
+                    value_spans.get(source_id, ()),
+                    located.accel_window,
+                    located.coverage,
+                )
+            )
+        return [future.result() for future in futures]
+
+
+def _execute_priced_sources(
     con: duckdb.DuckDBPyConnection,
     executor: HuntExecutor,
-    scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
+    scheduled: Sequence[Schedule],
     per_window: int,
     value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    anchors: Mapping[str, Localisation],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
     checkpoint_path: Path,
     expected: Sequence[str],
     completed: set[str],
     results: dict[str, dict[str, Any]],
-    prior_localisation: Mapping[str, Any],
+    localisation: dict[str, Any],
     measurement_cards: set[str] | frozenset[str],
-) -> dict[str, Any]:
-    _save_behaviour_checkpoint(checkpoint_path, expected, completed, results, prior_localisation)
-    anchors, current_localisation, burst_plan, reads = _read_behaviour_batch(
-        executor, scheduled, per_window, value_spans
+    prices: dict[str, tuple[int, float]],
+) -> None:
+    """Read priority order in waves, feeding actual request and wall cost back into what remains."""
+    concurrency = max(1, int(getattr(getattr(executor, "budget", None), "concurrency", 1) or 1))
+    pending = list(scheduled)
+    trimmed: list[dict[str, Any]] = list(localisation.get("trimmed") or [])
+    localisation.setdefault("plan", {})
+    measured = False
+    waves = 0
+    while pending:
+        req_left = _budget_requests(executor)
+        wall_left = _budget_seconds(executor)
+        if req_left == 0 or wall_left == 0:
+            trimmed.extend(_trim_pending(pending, prices, "request_plan_trimmed"))
+            break
+        kept, dropped = plan_joint(
+            pending,
+            req_left,
+            wall_left,
+            priority=_read_priority,
+            request_cost=partial(_price_requests, prices),
+            second_cost=partial(_price_seconds, prices),
+        )
+        if measured or not kept:
+            trimmed.extend(
+                _trim_pending(
+                    dropped or pending, prices, "request_plan_trimmed", req_left, wall_left
+                )
+            )
+            if not kept:
+                break
+        wave = kept[:concurrency]
+        spent, elapsed, estimated, estimated_wall = _run_priced_wave(
+            con,
+            executor,
+            wave,
+            per_window,
+            anchors,
+            value_spans,
+            burst_plan,
+            measurement_cards,
+            completed,
+            results,
+            checkpoint_path,
+            expected,
+            localisation,
+            prices,
+        )
+        waves += 1
+        done = {item[0] for item in wave}
+        pending = [item for item in kept if item[0] not in done]
+        if not measured:
+            pending.extend(dropped)
+        if estimated > 0 and estimated_wall > 0 and spent > 0 and elapsed > 0:
+            prices = _scale_prices(prices, spent / estimated, elapsed / estimated_wall)
+        measured = True
+        localisation["plan"]["waves"] = waves
+        localisation["trimmed"] = trimmed
+        _save_behaviour_checkpoint(checkpoint_path, expected, completed, results, localisation)
+    localisation["plan"]["trimmed_sources"] = len({item["source_id"] for item in trimmed})
+    localisation["trimmed"] = trimmed
+
+
+def _trim_pending(
+    items: Sequence[Schedule],
+    prices: Mapping[str, tuple[int, float]],
+    default: str,
+    req_left: int | None = None,
+    wall_left: float | None = None,
+) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    for item in items:
+        requests, seconds = prices.get(item[0], (0, 0.0))
+        reason = (
+            "wall_plan_trimmed" if _over_wall(requests, seconds, req_left, wall_left) else default
+        )
+        found.extend(_trim_record(item, reason, requests, seconds))
+    return found
+
+
+def _run_priced_wave(
+    con: duckdb.DuckDBPyConnection,
+    executor: HuntExecutor,
+    wave: Sequence[Schedule],
+    per_window: int,
+    anchors: Mapping[str, Localisation],
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
+    measurement_cards: set[str] | frozenset[str],
+    completed: set[str],
+    results: dict[str, dict[str, Any]],
+    checkpoint_path: Path,
+    expected: Sequence[str],
+    localisation: dict[str, Any],
+    prices: Mapping[str, tuple[int, float]],
+) -> tuple[int, float, int, float]:
+    before_queries = int(getattr(getattr(executor, "budget", None), "queries", 0) or 0)
+    started = time.monotonic()
+    reads = _read_wave(executor, wave, per_window, anchors, value_spans, burst_plan)
+    spent = int(getattr(getattr(executor, "budget", None), "queries", before_queries) or 0)
+    spent -= before_queries
+    elapsed = max(0.0, time.monotonic() - started)
+    _store_wave(
+        con,
+        executor,
+        wave,
+        reads,
+        anchors,
+        burst_plan,
+        value_spans,
+        per_window,
+        measurement_cards,
+        completed,
+        results,
+        checkpoint_path,
+        expected,
+        localisation,
     )
-    localisation = _merge_localisation(prior_localisation, current_localisation)
-    _save_behaviour_checkpoint(checkpoint_path, expected, completed, results, localisation)
-    for (source_id, group, facts, started), read in zip(scheduled, reads, strict=True):
+    estimated = sum(prices.get(item[0], (0, 0.0))[0] for item in wave)
+    estimated_wall = sum(prices.get(item[0], (0, 0.0))[1] for item in wave)
+    return spent, elapsed, estimated, estimated_wall
+
+
+def _over_wall(
+    requests: int, seconds: float, req_left: int | None, wall_left: float | None
+) -> bool:
+    fits_req = req_left is None or requests <= req_left
+    fits_wall = wall_left is None or seconds <= wall_left
+    return fits_req and not fits_wall
+
+
+def _store_wave(
+    con: duckdb.DuckDBPyConnection,
+    executor: HuntExecutor,
+    wave: Sequence[Schedule],
+    reads: Sequence[RowSet],
+    anchors: Mapping[str, Localisation],
+    burst_plan: Mapping[str, Sequence[tuple[float, float]]],
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    per_window: int,
+    measurement_cards: set[str] | frozenset[str],
+    completed: set[str],
+    results: dict[str, dict[str, Any]],
+    checkpoint_path: Path,
+    expected: Sequence[str],
+    localisation: Mapping[str, Any],
+) -> None:
+    for (source_id, group, facts, started), read in zip(wave, reads, strict=True):
         located = _localisation_of(anchors, source_id)
         result, incomplete = _store_source_result(
             con,
@@ -1823,7 +2245,104 @@ def _process_behaviour_sources(
         else:
             completed.add(source_id)
         _save_behaviour_checkpoint(checkpoint_path, expected, completed, results, localisation)
+
+
+def _process_behaviour_sources(
+    con: duckdb.DuckDBPyConnection,
+    executor: HuntExecutor,
+    scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
+    per_window: int,
+    value_spans: Mapping[str, Sequence[tuple[float, float]]],
+    checkpoint_path: Path,
+    expected: Sequence[str],
+    completed: set[str],
+    results: dict[str, dict[str, Any]],
+    prior_localisation: Mapping[str, Any],
+    measurement_cards: set[str] | frozenset[str],
+    cards: Sequence[SourceCard] = (),
+) -> dict[str, Any]:
+    reserve = _downstream_reserve(cards)
+    previous = _hold_reserve(executor, int(reserve["total"]))
+    queries_at_plan = int(getattr(getattr(executor, "budget", None), "queries", 0) or 0)
+    try:
+        anchors, current = _localise_sources(executor, scheduled, per_window)
+        burst_plan = {} if anchors else _burst_windows_by_source(executor, scheduled, per_window)
+        localisation = _merge_localisation(prior_localisation, current)
+        concurrency = max(1, int(getattr(getattr(executor, "budget", None), "concurrency", 1) or 1))
+        prices = _source_prices(
+            scheduled, per_window, anchors, value_spans, burst_plan, concurrency
+        )
+        localisation["plan"] = {
+            "reserve": reserve,
+            "queries_at_plan": queries_at_plan,
+            "discovery_requests": _budget_requests(executor),
+            "discovery_seconds": _budget_seconds(executor),
+            "priced_requests": sum(price[0] for price in prices.values()),
+            "priced_seconds": round(sum(price[1] for price in prices.values()), 3),
+            "waves": 0,
+            "trimmed_sources": 0,
+        }
+        localisation["trimmed"] = list(prior_localisation.get("trimmed") or [])
+        _save_behaviour_checkpoint(checkpoint_path, expected, completed, results, localisation)
+        _execute_priced_sources(
+            con,
+            executor,
+            scheduled,
+            per_window,
+            value_spans,
+            anchors,
+            burst_plan,
+            checkpoint_path,
+            expected,
+            completed,
+            results,
+            localisation,
+            measurement_cards,
+            prices,
+        )
+    finally:
+        _release_reserve(executor, previous)
     return localisation
+
+
+def _open_behaviour_run(
+    store_path: Path,
+    checkpoint_path: Path,
+    expected: Sequence[str],
+    scheduled_all: Sequence[Schedule],
+    resume: bool,
+) -> tuple[list[Schedule], set[str], dict[str, dict[str, Any]], dict[str, Any], bool]:
+    """Resume state for this source set. Trimmed sources stay trimmed."""
+    checkpoint = read_json(checkpoint_path) if resume else {}
+    if checkpoint and checkpoint.get("expected_sources") != expected:
+        checkpoint = {}
+    if not resume:
+        checkpoint_path.unlink(missing_ok=True)
+    source_results = {
+        str(source): dict(result)
+        for source, result in (checkpoint.get("source_results") or {}).items()
+        if isinstance(result, Mapping)
+    }
+    completed = {str(source) for source in checkpoint.get("completed_sources") or ()}
+    if not store_path.exists():
+        completed.clear()
+        source_results.clear()
+        checkpoint = {}
+    stored = checkpoint.get("localisation") if isinstance(checkpoint, Mapping) else None
+    prior: dict[str, Any] = (
+        {str(key): value for key, value in stored.items()} if isinstance(stored, Mapping) else {}
+    )
+    trimmed_ids = {
+        str(item.get("source_id") or "")
+        for item in (prior.get("trimmed") or ())
+        if isinstance(item, Mapping)
+    }
+    scheduled = [
+        item for item in scheduled_all if item[0] not in completed and item[0] not in trimmed_ids
+    ]
+    completed.intersection_update(set(expected))
+    keep_store = resume and store_path.exists() and bool(checkpoint)
+    return scheduled, completed, source_results, prior, keep_store
 
 
 def collect_behaviours(
@@ -1854,28 +2373,13 @@ def collect_behaviours(
     expected = sorted(item[0] for item in scheduled_all)
     store_path.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_path = store_path.parent / BEHAVIOURS_CHECKPOINT_FILE
-    checkpoint = read_json(checkpoint_path) if resume else {}
-    if checkpoint and checkpoint.get("expected_sources") != expected:
-        checkpoint = {}
-    if not resume:
-        checkpoint_path.unlink(missing_ok=True)
-    source_results = {
-        str(source): dict(result)
-        for source, result in (checkpoint.get("source_results") or {}).items()
-        if isinstance(result, Mapping)
-    }
-    completed = {str(source) for source in checkpoint.get("completed_sources") or ()}
-    if not store_path.exists():
-        completed.clear()
-        source_results.clear()
-        checkpoint = {}
-    keep_store = resume and store_path.exists() and bool(checkpoint)
+    scheduled, completed, source_results, prior_localisation, keep_store = _open_behaviour_run(
+        store_path, checkpoint_path, expected, scheduled_all, resume
+    )
     con = _prepare_behaviour_store(store_path, keep_store)
     value_spans: dict[str, list[tuple[float, float]]] = {
         source_id: anchor_windows(stored_lists, source_id) for source_id in grouped
     }
-    scheduled = [item for item in scheduled_all if item[0] not in completed]
-    completed.intersection_update(expected)
     try:
         localisation = _process_behaviour_sources(
             con,
@@ -1887,8 +2391,9 @@ def collect_behaviours(
             expected,
             completed,
             source_results,
-            checkpoint.get("localisation") or {},
+            prior_localisation,
             measurement_cards,
+            cards,
         )
         behaviours, existed = aggregate_events(con)
     finally:
