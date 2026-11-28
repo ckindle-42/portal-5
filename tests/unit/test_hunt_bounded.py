@@ -10,12 +10,17 @@ from typing import Any
 
 import httpx
 
-from portal.modules.security.core.hunt.executor import REQUEST_BUDGET_EXHAUSTED, HuntExecutor
+from portal.modules.security.core.hunt.executor import (
+    REQUEST_BUDGET_EXHAUSTED,
+    HuntExecutor,
+    Read,
+)
 from portal.modules.security.core.hunt.jobs import (
     HuntBudget,
     query_budget_kind,
 )
 from portal.modules.security.core.hunt.notables.__main__ import main as notables_main
+from portal.modules.security.core.hunt.notables.behaviours import _localise_sources
 from portal.modules.security.core.hunt.notables.run import behaviours_stage
 from portal.modules.security.core.hunt.notables.sample import (
     IndexFile,
@@ -269,3 +274,78 @@ def test_inventory_source_probe_prefers_observed_search_sourcetype_on_raw_path()
     assert paths.failed is False
     raw_probes = [q for q in queries if q.startswith("search ")]
     assert raw_probes == ['search index="i" sourcetype="search_st" | head 1']
+
+
+class _OwnTrafficAggregate:
+    """A rung-2 aggregate that answers only a query naming one source's indexed name.
+
+    An unscoped query (the old index-wide shape) answers with the index's busiest host,
+    which belongs to another source — exactly the traffic the old cache shared out.
+    """
+
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def read(self, query: str, start: float, end: float, **_options: Any) -> Read:
+        del start, end
+        if "summariesonly=true count min(_time)" in query:
+            return Read([])  # no accelerated summary covers this index
+        self.queries.append(query)
+        for name, host in (("st_a", "host_a"), ("st_b", "host_b")):
+            if f'sourcetype="{name}"' not in query:
+                continue
+            buckets = ((0.0, "1"), (300.0, "1"), (600.0, "1"), (900.0, "400"))
+            return Read(
+                [
+                    {"host": host, "_time": str(1000.0 + offset), "count": count}
+                    for offset, count in buckets
+                ]
+            )
+        return Read([{"host": "host_a", "_time": "1900.0", "count": "400"}])
+
+
+def test_rung2_localisation_scopes_the_aggregate_to_the_source_s_own_traffic() -> None:
+    """N3 (D1 residual): a source's anchored windows come from its own traffic.
+
+    The localise aggregate names the source's indexed sourcetype and each wide source
+    fetches its own buckets, so two sources in one width group never inherit the index's
+    busiest host — the host_mismatch declines the ledgers showed (189-273 per run)."""
+    stub = _OwnTrafficAggregate()
+    facts = {
+        "idx:st_a": SourceFacts(
+            index="idx",
+            sourcetype="st_a",
+            events=20_000_000,
+            first=0.0,
+            last=86_400.0,
+            hosts=("host_a",),
+            host_count=1,
+            sources=("/a.log",),
+            source_count=1,
+        ),
+        "idx:st_b": SourceFacts(
+            index="idx",
+            sourcetype="st_b",
+            events=20_000_000,
+            first=0.0,
+            last=86_400.0,
+            hosts=("host_b",),
+            host_count=1,
+            sources=("/b.log",),
+            source_count=1,
+        ),
+    }
+    scheduled = [(source_id, [], fact, 0.0) for source_id, fact in facts.items()]
+
+    anchors, receipt = _localise_sources(stub, scheduled, 2500)  # type: ignore[arg-type]
+
+    assert set(anchors) == {"idx:st_a", "idx:st_b"}
+    for source_id, fact in facts.items():
+        assert {window.host for window in anchors[source_id].windows} <= set(fact.hosts)
+    assert [window.host for window in anchors["idx:st_a"].windows] == ["host_a"]
+    assert [window.host for window in anchors["idx:st_b"].windows] == ["host_b"]
+    scoped = [query for query in stub.queries if query.startswith("| tstats count")]
+    assert len(scoped) == 2  # one own-traffic fetch per source, never one shared index fetch
+    assert any('sourcetype="st_a"' in query for query in scoped)
+    assert any('sourcetype="st_b"' in query for query in scoped)
+    assert receipt["windows"] == 2 and receipt["events"] == 800

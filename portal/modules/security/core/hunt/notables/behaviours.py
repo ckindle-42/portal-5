@@ -27,7 +27,6 @@ from .sample import (
     Localisation,
     LocalWindow,
     RowSet,
-    ScanCache,
     SourceFacts,
     accel_summaries,
     file_omitted,
@@ -1413,7 +1412,7 @@ def _localise_sources(
     scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
     per_window: int,
 ) -> tuple[dict[str, Localisation], dict[str, Any]]:
-    """Rung 1/2 once per wide source, over that source's own span: the windows it is narrowed to."""
+    """Rung 1/2 once per wide source, over its own span and its own traffic: its windows."""
     sampled = [
         (source_id, facts)
         for source_id, _grp, facts, _st in scheduled
@@ -1430,23 +1429,8 @@ def _localise_sources(
     for index, sources in sorted(by_index.items()):
         summaries, probe_notes = accel_summaries(executor, index)
         notes.extend(probe_notes)
-        widths = {
-            source_id: localise_width(facts.last - facts.first) for source_id, facts in sources
-        }
-        by_width: dict[float, list[SourceFacts]] = {}
         for source_id, facts in sources:
-            by_width.setdefault(widths[source_id], []).append(facts)
-        caches = {
-            width: ScanCache(
-                (
-                    min(facts.first for facts in group),
-                    inclusive_end(max(facts.last for facts in group)),
-                )
-            )
-            for width, group in by_width.items()
-        }
-        for source_id, facts in sources:
-            located = _localise_one(executor, index, facts, summaries, caches[widths[source_id]])
+            located = _localise_one(executor, index, facts, summaries)
             notes.extend(located.notes)
             if located.windows:
                 anchors[source_id] = located
@@ -1464,18 +1448,17 @@ def _localise_one(
     index: str,
     facts: SourceFacts,
     summaries: Sequence[AccelSummary],
-    scan_cache: ScanCache | None = None,
 ) -> Localisation:
-    """A source's own `[first, last]` is the operand; the summary probe is shared per index."""
+    """A source's own `[first, last]` and its indexed name are the operands, never the index's."""
     width = localise_width(facts.last - facts.first)
     return localise(
         executor,
         index,
         facts.first,
         inclusive_end(facts.last),
+        sourcetype=facts.sourcetype,
         width=width,
         summaries=summaries,
-        scan_cache=scan_cache,
     )
 
 
