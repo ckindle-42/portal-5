@@ -2076,6 +2076,19 @@ def _receipt_text(turns: list[UATTurn]) -> str:
     )
 
 
+def _receipt_memory_ids(turns: list[UATTurn], tools: set[str]) -> set[str]:
+    found: set[str] = set()
+    for tool, receipt in _tool_receipts(turns):
+        if tool.casefold() not in tools:
+            continue
+        for key in ("id", "memories_ids", "memory_ids"):
+            raw = receipt.get(key)
+            for item in raw if isinstance(raw, list) else ([raw] if raw else []):
+                if isinstance(item, (str, int)) and str(item).strip():
+                    found.add(str(item).strip().casefold())
+    return found
+
+
 def _required_tool_telemetry(case: UATCase, turns: list[UATTurn]) -> dict[str, object]:
     observed = [
         sorted(
@@ -2247,11 +2260,13 @@ def _grade_memory_case(
     text: str,
     evidence: dict[str, object],
 ) -> list[str]:
-    del payloads
+    del case, payloads
     evidence["cross_session"] = True
+    stored_ids = _receipt_memory_ids(turns[:-1], {"remember"}) if len(turns) > 1 else set()
+    recalled_ids = _receipt_memory_ids(turns[-1:], {"recall", "graph_recall"}) if turns else set()
     receipt_text = _receipt_text(turns[-1:]).casefold() if turns else ""
     errors = []
-    if "cobalt" not in receipt_text:
+    if not (stored_ids & recalled_ids) and "cobalt" not in receipt_text:
         errors.append("memory retrieval receipt does not contain the saved preferred color")
     if "cobalt" not in text.casefold():
         errors.append("new chat omitted the saved preferred color")
@@ -2569,13 +2584,30 @@ def _memory_graph_receipt_errors(case: UATCase, turns: list[UATTurn]) -> list[st
     if case.grader != "memory_graph":
         return []
     receipts = _tool_receipts(turns)
-    receipt_text = _receipt_text(turns).casefold()
-    errors = [] if receipts else ["memory graph answer has no outcome receipt"]
-    errors.extend(
-        f"memory receipt omitted stored marker {marker}"
-        for marker in case.expected.get("markers") or ()
-        if str(marker).casefold() not in receipt_text
+    if not receipts:
+        return ["memory graph answer has no outcome receipt"]
+    stored_ids = _receipt_memory_ids(turns, {"remember"})
+    recalled_ids = _receipt_memory_ids(turns, {"graph_recall", "recall"})
+    neighbor_nodes = max(
+        (
+            int(val)
+            for tool, receipt in receipts
+            if tool.casefold() == "neighbors"
+            for val in (receipt.get("nodes_count"), receipt.get("node_count"))
+            if isinstance(val, int) and not isinstance(val, bool)
+        ),
+        default=0,
     )
+    errors: list[str] = []
+    if not (stored_ids & recalled_ids):
+        receipt_text = _receipt_text(turns).casefold()
+        errors.extend(
+            f"memory receipt omitted stored marker {marker}"
+            for marker in case.expected.get("markers") or ()
+            if str(marker).casefold() not in receipt_text
+        )
+    if neighbor_nodes <= 0:
+        errors.append("neighbors receipt returned no graph nodes")
     return errors
 
 
@@ -2759,9 +2791,15 @@ def _grade_memory_admin_case(
     marker = str(case.expected.get("marker") or "")
     errors: list[str] = []
     receipts = _tool_receipts(turns)
+    stored_ids = _receipt_memory_ids(turns, {"remember"})
+    listed_ids = _receipt_memory_ids(turns[:-1], {"list_memories"}) if len(turns) > 1 else set()
+    forgotten_ids = _receipt_memory_ids(turns, {"forget"})
     receipt_text = _receipt_text(turns).casefold()
-    if not receipts or marker.casefold() not in receipt_text:
+    verified_stored = bool(stored_ids & listed_ids) or marker.casefold() in receipt_text
+    if not receipts or not verified_stored:
         errors.append("memory receipt does not verify the stored marker")
+    if stored_ids and not (stored_ids & forgotten_ids):
+        errors.append("forget receipt did not delete the stored memory id")
     ids = {
         str(raw).strip().casefold()
         for receipt in (receipt for _tool, receipt in receipts)
@@ -2782,9 +2820,11 @@ def _grade_memory_admin_case(
         errors.append("reported memory id does not match the receipt")
     final_receipts = _tool_receipts(turns[-1:]) if turns else []
     final_receipt = _receipt_text(turns[-1:]).casefold() if final_receipts else ""
+    final_listed_ids = _receipt_memory_ids(turns[-1:], {"list_memories"}) if turns else set()
     final_text = turns[-1].text.casefold() if turns else text.casefold()
     cleaned = (
         bool(final_receipts)
+        and not (stored_ids & final_listed_ids)
         and marker.casefold() not in final_receipt
         and _marker_fully_removed(marker, final_text)
     )

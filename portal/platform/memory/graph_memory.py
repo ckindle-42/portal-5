@@ -543,10 +543,12 @@ async def _list_memories_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int
     except ValueError as e:
         return {"error": str(e)}, 400
     where = f"user_id = '{_user()}'" + (f" AND category = '{category}'" if category else "")
-    rows = _memory_table().search().where(where).limit(limit).to_list()
+    rows = _memory_table().search().where(where).limit(None).to_list()
     if tags:
         ts = set(tags)
         rows = [r for r in rows if ts & set(r.get("tags", []))]
+    rows.sort(key=lambda r: float(r.get("created_at") or 0.0), reverse=True)
+    rows = rows[:limit]
     return (
         {
             "total": len(rows),
