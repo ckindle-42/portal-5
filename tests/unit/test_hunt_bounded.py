@@ -349,3 +349,88 @@ def test_rung2_localisation_scopes_the_aggregate_to_the_source_s_own_traffic() -
     assert any('sourcetype="st_a"' in query for query in scoped)
     assert any('sourcetype="st_b"' in query for query in scoped)
     assert receipt["windows"] == 2 and receipt["events"] == 800
+
+
+def test_inventory_bounds_probing_and_enumerates_under_sub_budget() -> None:
+    """N2: planning probes cannot starve enumeration on a wide untuned estate,
+    renamed sourcetypes probe observed names first, and searches stay non-negative."""
+    from portal.modules.security.core.hunt.notables.cards import SourceCard
+    from portal.modules.security.core.hunt.notables.inventory import collect_inventory
+    from portal.modules.security.core.hunt.notables.parse import FieldStat
+
+    clock = [100.0]
+    queries: list[str] = []
+
+    class _WideEstate:
+        def iter_post_bounded(
+            self,
+            query: str,
+            start: float,
+            end: float,
+            *,
+            timeout_seconds: float,
+            max_results: int,
+            cancel: object,
+        ) -> list[dict[str, str]]:
+            del start, end, timeout_seconds, max_results, cancel
+            queries.append(query)
+            if "configs/conf-fields" in query or "admin/summarization" in query:
+                return []
+            if query.startswith("| tstats ") and " by " not in query:
+                return [{"count": "500"}]
+            if query.startswith("| tstats ") and " by " in query:
+                return []
+            if "| head 1000 | stats " in query:
+                clock[0] += 25.0  # slow presence probes burn planning time
+                return [{"sampled": "10", "p0": "10"}]
+            if "| head 1" in query:
+                if 'sourcetype="raw_ren"' in query or 'sourcetype="st_slow' in query:
+                    return [{"_raw": "ok"}]
+                return []
+            if "| stats count min(_time)" in query:
+                return [{"u": "alice", "count": "7", "first": "10", "last": "20", "hosts": "1"}]
+            return []
+
+    budget = HuntBudget(
+        {"query_seconds": 30, "job_seconds": 720, "requests": 100, "cells": 1000, "events": 50000}
+    )
+    budget._budget_now = lambda: clock[0]  # type: ignore[method-assign]
+    budget.started = clock[0]
+    executor = HuntExecutor(_WideEstate(), budget)  # type: ignore[arg-type]
+
+    def _card(
+        st: str, *, events: int, distinct: int, observed: list[str] | None = None
+    ) -> SourceCard:
+        return SourceCard(
+            index="i",
+            sourcetype=st,
+            kind="activity",
+            roles={"actor": ("u",)},
+            understood=True,
+            reason=None,
+            fmt="kv",
+            coverage=1.0,
+            fields=(FieldStat("u", distinct, 10, ("alice",), 0),),
+            sample={"search_sourcetypes": observed or [st]},
+            facts={"events": events, "first": 10.0, "last": 20.0},
+            model={},
+            cache_key=f"k-{st}",
+        )
+
+    cards = [
+        _card("st_huge", events=5_000_000, distinct=1),
+        _card("idx_ren", events=500, distinct=2, observed=["raw_ren"]),
+        *(_card(f"st_slow_{n}", events=500, distinct=3 + n) for n in range(6)),
+    ]
+
+    with budget.capped_deadline(100.0):
+        doc = collect_inventory(executor, cards, "i", 0.0, 100.0)
+
+    assert doc["probe_budget_exhausted"] is True
+    assert doc["probe_budget_seconds"] > 0
+    assert doc["searches"] > 0
+    assert doc["probe_queries"] > 0
+    complete = [f for f in doc["fields"] if f["status"] == "complete" and f["values"]]
+    assert any(f["sourcetype"] == "idx_ren" and f["name_used"] == "raw_ren" for f in complete)
+    assert not any('sourcetype="idx_ren" | head 1' in q for q in queries)
+    assert not any('sourcetype="st_huge"' in q for q in queries)
