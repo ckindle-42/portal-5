@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from portal.platform.inference.config import PersonaSpec
 from portal.platform.inference.model_addressing import workspace_context_limit
+from portal.platform.inference.router import safety_guard
 from portal.platform.inference.router.backend_introspect import (
     _approx_prompt_tokens,
     _backend_type_for_url,
@@ -111,6 +112,17 @@ _http_client: Any = None
 registry: Any = None
 
 logger = logging.getLogger(__name__)
+
+
+def _tool_result_refusal_response(
+    exc: safety_guard.ToolResultGuardError, model: str
+) -> JSONResponse:
+    refusal = safety_guard.SafetyRefusalError(
+        exc.hit, model=model, stream=False, usage_wanted=False
+    )
+    response = safety_guard.recorded_refusal_response(refusal)
+    assert isinstance(response, JSONResponse)
+    return response
 
 
 class BackendRequestError(Exception):
@@ -1720,6 +1732,8 @@ async def _try_non_streaming(
                 thinking_allowed=_ns_thinking_allowed,
                 published_results=carry_results,
             )
+        except safety_guard.ToolResultGuardError as exc:
+            return _tool_result_refusal_response(exc, target_model)
         except (httpx.TimeoutException, BackendRequestError):
             raise  # timeout: outer handler checks /api/ps; 4xx: caller surfaces it
         except ContextOverflowError as exc:

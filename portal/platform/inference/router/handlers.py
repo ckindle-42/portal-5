@@ -27,7 +27,7 @@ from prometheus_client import values as _prom_values
 
 from portal.platform.inference.cluster_backends import BackendRegistry
 from portal.platform.inference.config import is_job_workspace, ollama_url
-from portal.platform.inference.router import no_answer, placement
+from portal.platform.inference.router import no_answer, placement, safety_guard
 from portal.platform.inference.router.anthropic_compat import (
     anthropic_to_openai_body,
     openai_response_to_anthropic,
@@ -225,6 +225,23 @@ def _stream_with_request_deadline(
     return _with_stream_deadline(source, timeout_s)
 
 
+async def _with_tool_result_guard(
+    source: AsyncIterable[str | bytes | memoryview], workspace_id: str, usage_wanted: bool
+) -> AsyncIterator[str | bytes | memoryview]:
+    try:
+        async for frame in source:
+            yield frame
+    except safety_guard.ToolResultGuardError as exc:
+        refusal = safety_guard.SafetyRefusalError(
+            exc.hit, model=workspace_id, stream=True, usage_wanted=usage_wanted
+        )
+        safety_guard.record_refusal(refusal)
+        async for frame in safety_guard._refusal_stream(refusal):
+            yield frame
+    finally:
+        await _close_async_iterator(source)
+
+
 async def _with_portal_timings(
     source: AsyncIterable[str | bytes | memoryview],
     *,
@@ -253,7 +270,9 @@ async def _with_portal_timings(
         }
         yield ("data: " + json.dumps(payload, separators=(",", ":")) + "\n\n").encode()
 
-    source_iter = _stream_with_request_deadline(source, timeout_s)
+    source_iter = _with_tool_result_guard(
+        _stream_with_request_deadline(source, timeout_s), workspace_id, usage_wanted
+    )
     try:
         try:
             async for frame in _forward_stream_until_done(source_iter, _closing_frames, seen):
@@ -1114,6 +1133,14 @@ async def _parse_and_guard_body(request: Request) -> dict[str, Any]:
     if _empty_prompt is not None:
         raise HTTPException(status_code=400, detail=_empty_prompt)
     _note_incoming_request(body)
+    hit = safety_guard.check_body(body)
+    if hit is not None:
+        raise safety_guard.SafetyRefusalError(
+            hit,
+            model=str(body.get("model") or "auto"),
+            stream=bool(body.get("stream", False)),
+            usage_wanted=stream_usage_requested(body),
+        )
     return body
 
 
@@ -1698,6 +1725,8 @@ async def chat_completions(
         )
         _record_persona(persona, target_model)
         return _streaming_response
+    except safety_guard.SafetyRefusalError as refusal:
+        return safety_guard.recorded_refusal_response(refusal)
     except HTTPException as exc:
         trace_note(outcome=f"http_{exc.status_code}")
         raise

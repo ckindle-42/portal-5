@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any
 
+from portal.platform.inference.router import safety_guard
 from portal.platform.inference.router.metrics import (
     _tool_call_duration,
     _tool_call_errors,
@@ -46,8 +47,13 @@ _TOOL_RESULT_CARRY_MAX_CHARS = 2048
 
 def _guard_tool_result(result: Any) -> str:
     if isinstance(result, (dict, list)):
-        return json.dumps(result, ensure_ascii=False)
-    return str(result)
+        content = json.dumps(result, ensure_ascii=False)
+    else:
+        content = str(result)
+    hit = safety_guard.check_tool_result(content)
+    if hit is not None:
+        raise safety_guard.ToolResultGuardError(hit)
+    return content
 
 
 def _carry_excerpt(value: Any, limit: int) -> str:

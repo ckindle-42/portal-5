@@ -154,6 +154,28 @@ def _native_refusal(native_path: str, model: str, hit: safety_guard.GuardHit) ->
     return JSONResponse(content=payload, headers={"x-portal-safety-guard": hit.kind})
 
 
+def _native_guard_response(native_path: str, model: str, body: bytes) -> JSONResponse | None:
+    from portal.platform.inference.router.correlation import get_correlation_id, new_correlation_id
+    from portal.platform.inference.router.trace import finalize_trace, start_trace
+
+    start_trace(get_correlation_id() or new_correlation_id())
+    try:
+        try:
+            decoded_body = json.loads(body) if body else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            decoded_body = {}
+        hit = safety_guard.check_body(decoded_body)
+        if hit is None:
+            return None
+        refusal = safety_guard.SafetyRefusalError(
+            hit, model=model, stream=False, usage_wanted=False
+        )
+        safety_guard.record_refusal(refusal)
+        return _native_refusal(native_path, model, hit)
+    finally:
+        finalize_trace()
+
+
 def _close_callbacks(*callbacks: Callable[[], None] | None) -> None:
     for callback in callbacks:
         if callback is not None:
@@ -224,6 +246,14 @@ async def _proxy(
 
     body = await request.body() if request.method != "GET" else b""
     model = _model(body)
+    if (
+        inference
+        and native_path in {"chat", "generate"}
+        and model.casefold() in {tag.casefold() for tag in _configured_uncensored_models()}
+    ):
+        refusal = _native_guard_response(native_path, model, body)
+        if refusal is not None:
+            return refusal
     headers = {
         key: value for key, value in request.headers.items() if key.lower() in _REQUEST_HEADERS
     }
