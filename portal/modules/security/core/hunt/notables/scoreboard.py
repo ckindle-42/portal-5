@@ -28,6 +28,7 @@ from .cards import CARD_KIND_CONSUMERS, card_consumers
 from .generators import Notable as MergeNotable
 from .knowledge import PROOF_INDEXES
 from .merge import (
+    BUILD_FAMILIES,
     DEFAULT_MERGE,
     DEFAULT_WEIGHTS,
     MEASURED_SOURCE,
@@ -3146,10 +3147,24 @@ def _weight_evidence(report: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _weights_block(evidence: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    folds = [{"held_out": None, "weights": marginal_weights(evidence)}]
-    for family in evidence:
-        rest = [item for item in evidence if item["family"] != family["family"]]
-        folds.append({"held_out": family["family"], "weights": marginal_weights(rest)})
+    build_evidence = [item for item in evidence if str(item.get("family")) in BUILD_FAMILIES]
+    build_names = sorted(str(item.get("family")) for item in build_evidence)
+    folds: list[dict[str, Any]] = [
+        {
+            "held_out": None,
+            "training_families": build_names,
+            "weights": marginal_weights(build_evidence),
+        }
+    ]
+    for family in build_names:
+        rest = [item for item in build_evidence if str(item.get("family")) != family]
+        folds.append(
+            {
+                "held_out": family,
+                "training_families": [name for name in build_names if name != family],
+                "weights": marginal_weights(rest),
+            }
+        )
     return {
         "rule": (
             "weight = mean re-merge marginal steps at @50 over the families where the "
@@ -3158,7 +3173,7 @@ def _weights_block(evidence: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "keeps DEFAULT_WEIGHTS"
         ),
         "default": dict(DEFAULT_WEIGHTS),
-        "evidence": list(evidence),
+        "evidence": list(build_evidence),
         "folds": folds,
     }
 
@@ -3310,7 +3325,8 @@ def _weights_lines(report: Mapping[str, Any]) -> list[str]:
     for fold in folds:
         label = "all" if fold["held_out"] is None else str(fold["held_out"])
         cells = "  ".join(f"{fold['weights'].get(name, 0):<16}" for name in names)
-        lines.append(f"  {label:<10} {cells}")
+        training = ",".join(str(name) for name in fold.get("training_families", ()))
+        lines.append(f"  {label:<10} {cells}  train={training}")
     if report.get("weights_out"):
         lines.append(f"  written    {report['weights_out']}")
     return lines

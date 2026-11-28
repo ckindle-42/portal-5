@@ -39,16 +39,12 @@ keys=(
     --keys "russell=$data/corpora/ait_lds_v21/russellmitchell_ingest/keys.jsonl"
 )
 
-# The merge consumes the measured marginal: score an earlier run of these families first and
-# hand its vector to this one. Without HUNT_WEIGHTS_FROM the run merges on DEFAULT_WEIGHTS.
-if [[ -n "${HUNT_WEIGHTS_FROM:-}" ]]; then
-    uv run python -m "$hunt.scoreboard" --out "$HUNT_WEIGHTS_FROM" "${keys[@]}" \
-        --weights --weights-out "$run_dir/merge_weights.json" 2>&1 | tee "$run_dir/weights.log"
-    export PORTAL_HUNT_MERGE_WEIGHTS="$run_dir/merge_weights.json"
-    echo "Merge weights: measured, from $HUNT_WEIGHTS_FROM"
-else
-    echo "Merge weights: DEFAULT_WEIGHTS; set HUNT_WEIGHTS_FROM=<scored run> for the measured marginal" >&2
-fi
+# The merge consumes each target family's LOFO fold from an earlier scored four-family run.
+: "${HUNT_WEIGHTS_FROM:?Set HUNT_WEIGHTS_FROM to an earlier scored four-family run}"
+uv run python -m "$hunt.scoreboard" --out "$HUNT_WEIGHTS_FROM" "${keys[@]}" \
+    --weights --weights-out "$run_dir/merge_weights.json" 2>&1 | tee "$run_dir/weights.log"
+export PORTAL_HUNT_MERGE_WEIGHTS="$run_dir/merge_weights.json"
+echo "Merge weights: measured LOFO folds, from $HUNT_WEIGHTS_FROM"
 
 while read -r family index knowledge; do
     uv run python -m "$hunt" --index "$index" --out "$run_dir/$family" --stage all \

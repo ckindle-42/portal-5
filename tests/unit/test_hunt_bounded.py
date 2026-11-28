@@ -21,7 +21,7 @@ from portal.modules.security.core.hunt.jobs import (
 )
 from portal.modules.security.core.hunt.notables.__main__ import main as notables_main
 from portal.modules.security.core.hunt.notables.behaviours import _localise_sources
-from portal.modules.security.core.hunt.notables.run import behaviours_stage
+from portal.modules.security.core.hunt.notables.run import behaviours_stage, merge_weights_from_env
 from portal.modules.security.core.hunt.notables.sample import (
     IndexFile,
     SourceFacts,
@@ -349,3 +349,53 @@ def test_rung2_localisation_scopes_the_aggregate_to_the_source_s_own_traffic() -
     assert any('sourcetype="st_a"' in query for query in scoped)
     assert any('sourcetype="st_b"' in query for query in scoped)
     assert receipt["windows"] == 2 and receipt["events"] == 800
+
+
+def test_measured_merge_weights_lofo_build_families_only(monkeypatch: Any, tmp_path: Path) -> None:
+    from portal.modules.security.core.hunt.notables.scoreboard import (
+        _weights_block,
+        _write_weights_out,
+    )
+
+    evidence = [
+        {
+            "family": family,
+            "marginal_generators": {
+                "alerts": {"candidates": 0, "marginal@50": 0},
+                "deviation": {"candidates": 1, "marginal@50": marginal},
+            },
+        }
+        for family, marginal in (
+            ("botsv2", 80),
+            ("kyoushi", 100),
+            ("russell", 4),
+            ("santos", 0),
+        )
+    ]
+    weights_path = tmp_path / "weights.json"
+    _write_weights_out(weights_path, _weights_block(evidence))
+    monkeypatch.setenv("PORTAL_HUNT_MERGE_WEIGHTS", str(weights_path))
+
+    # kyoushi fold trains on the other two build families only.
+    assert merge_weights_from_env("kyoushi") == (
+        {"alerts": 1, "deviation": 2, "misfit": 1, "peer_rare": 1, "similar_to_known": 1},
+        "measured",
+        {"held_out": "kyoushi", "training_families": ["russell", "santos"]},
+    )
+    # botsv2 runs on weights trained on all three build families.
+    assert merge_weights_from_env("botsv2")[2] == {
+        "held_out": None,
+        "training_families": ["kyoushi", "russell", "santos"],
+    }
+    # refusal: a training set that names botsv2 is rejected.
+    import json
+
+    tampered = json.loads(weights_path.read_text(encoding="utf-8"))
+    tampered["folds"][0]["training_families"] = ["botsv2", "kyoushi", "russell", "santos"]
+    weights_path.write_text(json.dumps(tampered), encoding="utf-8")
+    try:
+        merge_weights_from_env("botsv2")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError for non-build training family")

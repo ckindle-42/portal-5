@@ -19,6 +19,9 @@ DEFAULT_WEIGHTS = {
 UNMEASURED_WEIGHT = 1  # a generator the weights were never measured for keeps a unit share
 MEASURED_SOURCE = "measured"  # the vector came from the scoreboard's marginal pass
 RRF_K = 60  # reciprocal-rank fusion constant (Cormack et al. 2009); never per-corpus
+# The families whose labelled runs may train merge weights (LOFO). botsv2 and any proof index
+# are never build families and never contribute to a fold.
+BUILD_FAMILIES = frozenset({"kyoushi", "santos", "russell"})
 
 
 def remerge_without(
