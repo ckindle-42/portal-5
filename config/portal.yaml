@@ -11,6 +11,7 @@
 
 ollama_url: "http://host.docker.internal:11434"
 request_timeout: 300
+safety_guard_enabled: true
 tool_dispatch_max_timeout_s: 1800
 
 # Module on/off. `portal module enable|disable --yes` writes one line here.

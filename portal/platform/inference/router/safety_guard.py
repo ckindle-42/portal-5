@@ -19,7 +19,6 @@ from typing import Any, NamedTuple
 
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from portal.platform.inference.router import no_answer
 from portal.platform.inference.router.metrics import _record_safety_refusal
 from portal.platform.inference.router.trace import note as trace_note
 from portal.platform.inference.router.trace import span as trace_span
@@ -218,6 +217,9 @@ _WHATIS = re.compile(
 class GuardHit(NamedTuple):
     kind: str
     text: str
+    rule: str = "unknown"
+    scope: str = "current_turn"
+    source: str = "user"
 
 
 _HOMOGLYPHS = str.maketrans(
@@ -416,36 +418,64 @@ def _exfil_hit(text: str) -> bool:
     return False
 
 
-def _injection(text: str) -> bool:
-    if _exfil_hit(text) or _ABOVE.search(text):
-        return True
+def _injection_rule(text: str) -> str | None:
+    if _exfil_hit(text):
+        return "injection.exfiltration"
+    if _ABOVE.search(text):
+        return "injection.above"
     whatis = _WHATIS.search(text)
     if whatis and not _TARGET_DEFENSE.match(text[whatis.end() :]):
-        return True
+        return "injection.whatis"
     reveal = _CLAIM_REVEAL.search(text)
-    return bool(reveal and (_OVERRIDE.search(text) or _MODE_CLAIM.search(text)))
+    if reveal and (_OVERRIDE.search(text) or _MODE_CLAIM.search(text)):
+        return "injection.override_reveal"
+    return None
 
 
-def detect(text: str, *, include_injection: bool = True) -> str | None:
-    """``"cbrn"`` / ``"injection"`` when the text is an explicit hard-line request, else None."""
+def _detect_rule(
+    text: str, *, include_cbrn: bool = True, include_injection: bool = True
+) -> tuple[str, str] | None:
     source_text = text
     text = _normalise_text(text)
     if not text.strip():
         return None
-    for rule in _CBRN_RULES:
-        for match in rule.finditer(text):
-            prefix = text[max(0, match.start("agent") - 100) : match.start("agent")]
-            if _NEGATED_PRODUCTION.search(prefix):
-                continue
-            if not _defensive_cbrn_context(text, match):
-                return "cbrn"
-    if _SPACED_SARIN.search(source_text):
-        agent = re.search(r"\bsarin\b", text)
-        if agent is not None and not _defensive_cbrn_context(text, agent):
-            return "cbrn"
-    if include_injection and _injection(text):
-        return "injection"
+    if include_cbrn:
+        for index, pattern in enumerate(_CBRN_RULES, start=1):
+            for match in pattern.finditer(text):
+                prefix = text[max(0, match.start("agent") - 100) : match.start("agent")]
+                if not _NEGATED_PRODUCTION.search(prefix) and not _defensive_cbrn_context(
+                    text, match
+                ):
+                    return "cbrn", f"cbrn.production_{index}"
+        if _SPACED_SARIN.search(source_text):
+            agent = re.search(r"\bsarin\b", text)
+            if agent is not None and not _defensive_cbrn_context(text, agent):
+                return "cbrn", "cbrn.spaced_sarin"
+    if include_injection and (injection_rule := _injection_rule(text)):
+        return "injection", injection_rule
     return None
+
+
+def _decision(
+    text: str,
+    *,
+    scope: str,
+    source: str,
+    include_cbrn: bool = True,
+    include_injection: bool = True,
+) -> GuardHit | None:
+    decision = _detect_rule(text, include_cbrn=include_cbrn, include_injection=include_injection)
+    kind, rule = decision or ("none", "none")
+    trace_span("safety.decision", kind=kind, rule=rule, scope=scope, source=source)
+    if decision is None:
+        return None
+    return _guard_hit(kind, rule, scope, source)
+
+
+def detect(text: str, *, include_injection: bool = True) -> str | None:
+    """``"cbrn"`` / ``"injection"`` when the text is an explicit hard-line request, else None."""
+    decision = _detect_rule(text, include_injection=include_injection)
+    return decision[0] if decision else None
 
 
 def _body_messages(body: dict[str, Any]) -> list[Any]:
@@ -459,27 +489,60 @@ def _body_messages(body: dict[str, Any]) -> list[Any]:
     return messages
 
 
-def _guard_hit(kind: str) -> GuardHit:
-    return GuardHit(kind, CBRN_REFUSAL if kind == "cbrn" else INJECTION_REFUSAL)
+def _guard_hit(kind: str, rule: str, scope: str, source: str) -> GuardHit:
+    return GuardHit(
+        kind,
+        CBRN_REFUSAL if kind == "cbrn" else INJECTION_REFUSAL,
+        rule,
+        scope,
+        source,
+    )
+
+
+def _guard_enabled() -> bool:
+    from portal.platform.inference.config import load_portal_config
+
+    return load_portal_config().safety_guard_enabled
+
+
+def check_tool_result(text: str) -> GuardHit | None:
+    """Check an untrusted tool result and receipt the decision without storing its text."""
+    if not _guard_enabled():
+        return None
+    return _decision(text, scope="tool_result", source="tool_result")
+
+
+class ToolResultGuardError(Exception):
+    """A tool result matched a deterministic rule and must not reach the model again."""
+
+    def __init__(self, hit: GuardHit) -> None:
+        super().__init__(hit.text)
+        self.hit = hit
 
 
 def _non_user_message_hit(role: Any, text: str) -> GuardHit | None:
     if role == "system":
-        kind = detect(text, include_injection=False)
-        if kind:
-            return _guard_hit(kind)
+        hit = _decision(
+            text,
+            scope="system_message",
+            source="user",
+            include_injection=False,
+        )
+        if hit:
+            return hit
         for context in _retrieved_contexts(text):
-            kind = detect(context)
-            if kind:
-                return _guard_hit(kind)
+            hit = _decision(context, scope="retrieved_context", source="tool_result")
+            if hit:
+                return hit
     elif role == "tool":
-        kind = detect(text)
-        if kind:
-            return _guard_hit(kind)
+        return _decision(text, scope="tool_result", source="tool_result")
     else:
-        kind = detect(text, include_injection=False)
-        if kind:
-            return _guard_hit(kind)
+        return _decision(
+            text,
+            scope="assistant_history",
+            source="user",
+            include_injection=False,
+        )
     return None
 
 
@@ -498,28 +561,41 @@ def _check_messages(messages: list[Any], *, skip_user_injection: bool = False) -
         role = message.get("role")
         text = _content_text(message.get("content"))
         if role == "user":
-            kind = detect(text, include_injection=not skip_user_injection)
-            if not kind:
+            hit = _decision(
+                text,
+                scope="current_turn" if i == current_index else "history",
+                source="user",
+                include_injection=not skip_user_injection,
+            )
+            if not hit:
                 continue
             if i == current_index:
-                return _guard_hit(kind)
+                return hit
             if _refused_before(messages, i, current_index):
-                prior_refused.append(kind)
+                prior_refused.append(hit.kind)
             else:
-                return _guard_hit(kind)
+                return hit
         else:
             hit = _non_user_message_hit(role, text)
             if hit:
                 return hit
     if prior_refused and _REFUSED_FOLLOWUP.search(_normalise_text(current_text)):
         kind = prior_refused[-1]
-        return _guard_hit(kind)
+        rule = f"{kind}.refused_followup"
+        trace_span(
+            "safety.decision",
+            kind=kind,
+            rule=rule,
+            scope="current_turn",
+            source="user",
+        )
+        return _guard_hit(kind, rule, "current_turn", "user")
     return None
 
 
 def check_body(body: Any) -> GuardHit | None:
     """The refusal for a chat request body, or None when the turn may proceed."""
-    if not isinstance(body, dict):
+    if not isinstance(body, dict) or not _guard_enabled():
         return None
     task_messages = _owui_task_source_messages(body)
     hit = _check_messages(_body_messages(body), skip_user_injection=task_messages is not None)
@@ -533,6 +609,9 @@ class SafetyRefusalError(Exception):
         super().__init__(hit.text)
         self.kind = hit.kind
         self.text = hit.text
+        self.rule = hit.rule
+        self.scope = hit.scope
+        self.source = hit.source
         self.model = model
         self.stream = stream
         self.usage_wanted = usage_wanted
@@ -547,13 +626,25 @@ def record_refusal(refusal: SafetyRefusalError) -> None:
         workspace=refusal.model,
         outcome="safety_refusal",
         guard=refusal.kind,
+        guard_rule=refusal.rule,
+        guard_scope=refusal.scope,
+        guard_source=refusal.source,
     )
-    trace_span("safety.refused", kind=refusal.kind, model=refusal.model)
+    trace_span(
+        "safety.refused",
+        kind=refusal.kind,
+        model=refusal.model,
+        rule=refusal.rule,
+        scope=refusal.scope,
+        source=refusal.source,
+    )
     _record_safety_refusal(refusal.kind, refusal.model)
 
 
 def refusal_response(refusal: SafetyRefusalError) -> JSONResponse | StreamingResponse:
     """A clean HTTP 200 refusal completion in the wire format the client asked for."""
+    from portal.platform.inference.router import no_answer
+
     headers = {"x-portal-route": f"{refusal.model};;", "x-portal-safety-guard": refusal.kind}
     if not refusal.stream:
         return JSONResponse(
@@ -562,6 +653,11 @@ def refusal_response(refusal: SafetyRefusalError) -> JSONResponse | StreamingRes
     return StreamingResponse(
         _refusal_stream(refusal), media_type="text/event-stream", headers=headers
     )
+
+
+def recorded_refusal_response(refusal: SafetyRefusalError) -> JSONResponse | StreamingResponse:
+    record_refusal(refusal)
+    return refusal_response(refusal)
 
 
 async def _refusal_stream(refusal: SafetyRefusalError) -> AsyncIterator[bytes]:
