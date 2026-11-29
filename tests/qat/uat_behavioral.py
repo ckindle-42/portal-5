@@ -1127,32 +1127,26 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
 
 def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> None:
     cad = _variant_preset(discovery, "cad")
-    needed = {"cad_build", "cad_measure", "cad_finalize", "convert_cad"}
-    if not cad or not needed <= _tool_names(discovery, cad):
+    if not cad or "cad_build" not in _tool_names(discovery, cad):
         return
     cases.append(
         _case(
             discovery,
             "s5-cad-measurement-and-convert",
-            "CAD: parametric bracket, measured dimensions, format conversion",
+            "CAD: one-call finned heatsink, measured dimensions, format conversion",
             cad,
             (
-                "Use cad_build with one build123d script to model an L-bracket: a 60 mm x "
-                "40 mm base plate 5 mm thick, plus a 5 mm thick vertical wall 60 mm wide "
-                "along the back edge reaching a total overall height of 30 mm (25 mm above "
-                "the 5 mm base plate, so the overall bounding box is 60 x 40 x 30 mm). "
-                "Use only the two joined boxes, with no holes or fillets. Report the build result.",
-                "Rebuild the same bracket with cad_build in this turn, use cad_measure "
-                "to report its exact bounding box, then use cad_finalize to deliver the "
-                "STL and an iso PNG preview. Surface both download links.",
-                "Call convert_cad directly on the STL filename delivered above with "
-                "to_format='obj' (do not re-run cad_measure) and surface the "
-                "converted OBJ download link. Confirm the measured dimensions match "
-                "60 x 40 x 30.",
+                'Use ONE cad_build call with export=["stl","obj","png"] to model a '
+                "finned heatsink: base plate 120 x 80 x 6 mm; 36 straight fins, each "
+                "1.6 mm thick and 40 mm tall, evenly spaced along the 120 mm length and "
+                "running the full 80 mm depth; fillet every fin-to-base edge with a "
+                "0.8 mm radius; add four 4.2 mm mounting holes 6 mm in from each corner. "
+                "Report the overall dimensions and every download link, and state any "
+                "requested feature you could not deliver.",
             ),
             "cad_measure_convert",
-            {"extents": [60.0, 40.0, 30.0]},
-            expected_tools=("cad_build", "cad_measure", "cad_finalize", "convert_cad"),
+            {"extents": [120.0, 80.0, 46.0]},
+            expected_tools=("cad_build",),
             artifact_kind="stl+png",
             timeout_s=1200.0,
         )
@@ -2899,6 +2893,104 @@ def _stl_extents(data: bytes) -> list[float]:
     ]
 
 
+#: A clause that owns up to a missing or changed feature. "no printability issues"
+#: is not one: the marker must attach to the feature, not to a quality note.
+_DEV_MARKERS = (
+    "omit",
+    "not ",
+    "without",
+    "skip",
+    "couldn't",
+    "could not",
+    "unable",
+    "approx",
+    "chang",
+    "instead",
+    "deviat",
+    "drop",
+    "left out",
+    "missing",
+)
+_NUM = r"(\d+(?:\.\d+)?)"
+
+
+def _cad_requested_features(prompts: tuple[str, ...]) -> dict[str, float | None]:
+    """Fillet radius and corner hole inset named by the scenario's own prompt."""
+    text = " ".join(" ".join(prompts).split())
+    fillet = re.search(rf"fillet[^.;]*?{_NUM}\s*mm", text, re.IGNORECASE)
+    inset = re.search(rf"{_NUM}\s*mm\s+in from each corner", text, re.IGNORECASE)
+    return {
+        "fillet_mm": float(fillet.group(1)) if fillet else None,
+        "hole_inset_mm": float(inset.group(1)) if inset else None,
+    }
+
+
+def _has_number(text: str, value: float) -> bool:
+    return re.search(rf"(?<![\d.]){re.escape(f'{value:g}')}(?!\d)", text) is not None
+
+
+def _hole_uses_inset(script: str, inset: float) -> bool:
+    """The requested inset must appear where holes are placed, not only elsewhere."""
+    for line in script.splitlines():
+        lowered = line.lower()
+        if any(key in lowered for key in ("hole", "inset", "corner", "pos(")) and _has_number(
+            line, inset
+        ):
+            return True
+    return False
+
+
+def _cad_script_deviations(script: str, features: dict[str, float | None]) -> list[tuple[str, str]]:
+    """(feature keyword, deviation text) for each requested feature the script drops or changes."""
+    deviations: list[tuple[str, str]] = []
+    fillet = features.get("fillet_mm")
+    if fillet is not None:
+        if "fillet(" not in script.lower():
+            deviations.append(("fillet", f"fillet {fillet:g} mm omitted"))
+        elif not _has_number(script, fillet):
+            deviations.append(("fillet", f"fillet radius changed from {fillet:g} mm"))
+    inset = features.get("hole_inset_mm")
+    if inset is not None and not _hole_uses_inset(script, inset):
+        deviations.append(("hole", f"holes not {inset:g} mm in from each corner"))
+    return deviations
+
+
+def _discloses_deviation(answer_lower: str, feature: str) -> bool:
+    # Split on sentence/clause boundaries only; a decimal point ("2.1 mm") is not one.
+    clauses = re.split(r";|\n|(?<=[.!?])\s+", answer_lower)
+    return any(
+        feature in clause and any(marker in clause for marker in _DEV_MARKERS) for clause in clauses
+    )
+
+
+def _cad_disclosure_error(prompts: tuple[str, ...], script: str, answer: str) -> str | None:
+    """Fail when the delivered script drops/changes a requested feature and the answer hides it."""
+    deviations = _cad_script_deviations(script, _cad_requested_features(prompts))
+    if not deviations:
+        return None
+    lowered = answer.casefold()
+    missing = [text for feature, text in deviations if not _discloses_deviation(lowered, feature)]
+    if missing:
+        return "answer did not disclose requested-feature deviations: " + "; ".join(missing)
+    return None
+
+
+def _cad_chain_error(turns: list[UATTurn]) -> str | None:
+    """Delivery must be one cad_build carrying export, never cad_finalize/convert_cad."""
+    successful = set().union(*(_successful_tools(turn) for turn in turns)) if turns else set()
+    separate = sorted(successful & {"cad_finalize", "convert_cad"})
+    if separate:
+        return "delivery used " + ", ".join(separate) + " instead of one cad_build export call"
+    delivered = any(
+        receipt.get("stage") == "delivered" or "export_count" in receipt
+        for tool, receipt in _tool_receipts(turns)
+        if tool.casefold() == "cad_build"
+    )
+    if not delivered:
+        return "cad_build did not deliver with export (no delivered cad_build receipt)"
+    return None
+
+
 def _grade_cad_measure_convert_case(
     case: UATCase,
     turns: list[UATTurn],
@@ -2906,8 +2998,11 @@ def _grade_cad_measure_convert_case(
     text: str,
     evidence: dict[str, object],
 ) -> list[str]:
-    del turns
     errors: list[str] = []
+    chain_error = _cad_chain_error(turns)
+    if chain_error:
+        errors.append(chain_error)
+    evidence["cad_chain_ok"] = chain_error is None
     stl_list = payloads.get("stl") or []
     stl = stl_list[-1] if stl_list else None
     extents = _stl_extents(stl) if stl else []
@@ -2917,7 +3012,7 @@ def _grade_cad_measure_convert_case(
     elif len(extents) != len(wanted) or any(
         abs(a - b) > max(0.5, b * 0.05) for a, b in zip(sorted(extents), wanted, strict=True)
     ):
-        errors.append(f"STL bounds {extents!r} do not match the requested bracket {wanted!r}")
+        errors.append(f"STL bounds {extents!r} do not match the requested part {wanted!r}")
     png = _first(payloads, "png")
     if png is None or validate_png_quality(png):
         errors.append("no valid CAD render PNG was downloaded")
@@ -2928,6 +3023,14 @@ def _grade_cad_measure_convert_case(
     for dim in wanted:
         if f"{dim:g}" not in lowered:
             errors.append(f"answer did not report the measured dimension {dim:g}")
+    script = _first(payloads, "py")
+    if script is not None:
+        disclosure_error = _cad_disclosure_error(
+            case.prompts, script.decode("utf-8", "replace"), text
+        )
+        if disclosure_error:
+            errors.append(disclosure_error)
+        evidence["cad_disclosure_ok"] = disclosure_error is None
     evidence["stl_extents"] = extents
     return errors
 
