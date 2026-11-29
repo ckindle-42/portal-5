@@ -546,7 +546,7 @@ def _want(s: QATScenario, opts: RunnerOptions) -> bool:
         return False
     if opts.only_scenarios and s.scenario_id not in opts.only_scenarios:
         return False
-    if opts.browser_only and not s.browser:
+    if opts.browser_only and not _scenario_uses_browser(s, opts):
         return False
     return not (opts.api_only and s.browser)
 

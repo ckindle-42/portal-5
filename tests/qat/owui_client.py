@@ -18,7 +18,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-from .artifacts import raw_tool_error_leak
+from .artifacts import raw_tool_error_leak, without_tool_result_carry
 from .config import Settings
 
 POLL_INTERVAL_S = 2.0
@@ -1022,7 +1022,8 @@ def is_published_artifact_url(url: str) -> bool:
 
 def artifact_urls(message: dict) -> tuple[str, ...]:
     found: list[str] = []
-    for match in ARTIFACT_URL_RE.findall(visible_text(message)):
+    text = without_tool_result_carry(visible_text(message))
+    for match in ARTIFACT_URL_RE.findall(text):
         found.append(_clean_artifact_url(match))
     for entry in message.get("files") or []:
         url = entry.get("url") if isinstance(entry, dict) else None

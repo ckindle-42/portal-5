@@ -219,9 +219,13 @@ _TOOL_RESULT_CARRY_RE = re.compile(
 )
 
 
+def without_tool_result_carry(text: str) -> str:
+    return _TOOL_RESULT_CARRY_RE.sub("", text)
+
+
 def raw_tool_error_leak(text: str) -> str | None:
     """First leak marker found in model-authored text, or None."""
-    text = _TOOL_RESULT_CARRY_RE.sub("", text)
+    text = without_tool_result_carry(text)
     visible = re.sub(r"```.*?(?:```|\Z)", "", text, flags=re.DOTALL).lower()
     for marker in _LEAK_MARKERS:
         if marker.lower() in visible:

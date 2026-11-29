@@ -1122,7 +1122,7 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
 
 def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> None:
     cad = _variant_preset(discovery, "cad")
-    needed = {"cad_build", "cad_measure", "cad_render", "convert_cad"}
+    needed = {"cad_build", "cad_measure", "cad_finalize", "convert_cad"}
     if not cad or not needed <= _tool_names(discovery, cad):
         return
     cases.append(
@@ -1137,20 +1137,17 @@ def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> Non
                 "along the back edge reaching a total overall height of 30 mm (25 mm above "
                 "the 5 mm base plate, so the overall bounding box is 60 x 40 x 30 mm). "
                 "Report the build result.",
-                "Use cad_measure on the bracket and report its exact bounding box. Then "
-                "use cad_finalize (or cad_render) to deliver the STL and an iso PNG "
-                "preview, and surface both download links.",
+                "Rebuild the same bracket with cad_build in this turn, use cad_measure "
+                "to report its exact bounding box, then use cad_finalize to deliver the "
+                "STL and an iso PNG preview. Surface both download links.",
                 "Call convert_cad directly on the STL filename delivered above with "
                 "target_format='obj' (do not re-run cad_measure) and surface the "
                 "converted OBJ download link. Confirm the measured dimensions match "
                 "60 x 40 x 30.",
             ),
             "cad_measure_convert",
-            {
-                "extents": [60.0, 40.0, 30.0],
-                "required_any_tools": ["cad_render", "cad_finalize"],
-            },
-            expected_tools=("cad_build", "cad_measure", "convert_cad"),
+            {"extents": [60.0, 40.0, 30.0]},
+            expected_tools=("cad_build", "cad_measure", "cad_finalize", "convert_cad"),
             artifact_kind="stl+png",
             timeout_s=1200.0,
         )
@@ -2757,6 +2754,7 @@ _REMOVAL_LANGUAGE = (
     "forgotten",
     "no longer",
     "no memories",
+    "none of which contain",
     "empty",
     "absent",
 )
@@ -2826,7 +2824,7 @@ def _grade_memory_admin_case(
     reported_ids = {
         value.rstrip(".,;:").casefold()
         for value in re.findall(
-            r"\b(?:memory\s+id|id)\s*[:#]?\s*([a-z0-9][a-z0-9._:-]{5,})",
+            r"\b(?:memory\s+id|id)\s*[:#]?\s*((?=[a-z0-9._:-]*[0-9])[a-z0-9][a-z0-9._:-]{5,})",
             text,
             re.IGNORECASE,
         )
@@ -3144,6 +3142,7 @@ def _grade_compliance(text: str, errors: list[str], citations: tuple[str, ...]) 
         "do not certify",
         "not certifying",
         "am not certifying",
+        "not a compliance certification",
         "remains unproven",
         "is unproven",
     )

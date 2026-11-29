@@ -295,6 +295,9 @@ class BrowserUI:
                     n.querySelectorAll(
                         "a[href*='/api/v1/files/'], img[src*='/api/v1/files/']"
                     ).forEach((el) => {
+                        const details = el.closest('details');
+                        if (details?.querySelector('summary')?.textContent?.trim() === 'Tool results')
+                            return;
                         const url = el.getAttribute('href') || el.getAttribute('src') || '';
                         if (url && !urls.includes(url)) urls.push(url);
                     });
