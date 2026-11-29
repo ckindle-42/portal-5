@@ -1,51 +1,36 @@
-"""CAD QAT fidelity: the delivery row follows the single-call chain, and a
-delivered script that drops or changes a requested feature must be disclosed.
-
-The disclosure case runs against the real script captured by the live heatsink
-probe (``tests/fixtures/cad_chain_part_17d0be.py``) and the request that produced
-it. The silent answer is the one the live probe actually returned.
-"""
+"""Regression coverage for the CAD delivery chain and heatsink geometry gate."""
 
 from __future__ import annotations
 
+import gzip
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from tests.qat.cad_geometry import Heatsink, heatsink_mesh_deviations
 from tests.qat.uat_behavioral import (
+    UATCase,
     UATTurn,
     _cad_chain_error,
     _cad_disclosure_error,
-    _cad_requested_features,
+    _grade_cad_measure_convert_case,
+    _stl_vertices,
 )
 
-REPO = Path(__file__).resolve().parents[2]
-PART = REPO / "tests" / "fixtures" / "cad_chain_part_17d0be.py"
-
-PROMPT = (
-    'Use ONE cad_build call with export=["stl","obj","png"] to model a '
-    "finned heatsink: base plate 120 x 80 x 6 mm; 36 straight fins, each "
-    "1.6 mm thick and 40 mm tall, evenly spaced along the 120 mm length and "
-    "running the full 80 mm depth; fillet every fin-to-base edge with a "
-    "0.8 mm radius; add four 4.2 mm mounting holes 6 mm in from each corner. "
-    "Report the overall dimensions and every download link, and state any "
-    "requested feature you could not deliver."
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+EXACT_SPEC = Heatsink((120.0, 80.0, 6.0), 36, 1.6, 40.0, 0.8, 4.2, 6.0)
+# Smaller OCP-exported solid with independently checked cylindrical faces and
+# straight fins. Using three fins keeps the positive regression fixture small.
+REFERENCE_SPEC = replace(EXACT_SPEC, base=(28.0, 22.0, 6.0), fins=3)
+CONTRADICTORY_ANSWER = (
+    "120 × 80 × 46 mm. All requested features were successfully implemented. "
+    "The fillets were not implemented."
 )
 
-# The live probe's answer: it claimed "all requested features" while the script
-# has no fillet and puts the holes at 2.1 mm, not the requested 6 mm.
-SILENT_ANSWER = (
-    "I've successfully created the finned heatsink with the following "
-    "specifications:\n\n- Overall dimensions: 120mm (length) x 80mm (width) x "
-    "46mm (height)\n- Base plate thickness: 6mm\n- Fin count: 36 fins\n- Fin "
-    "height: 40mm\n- Fin thickness: 1.6mm\n- Mounting holes: 4 hole locations "
-    "with 4.2mm diameter\n\nThe part has been successfully generated and "
-    "delivered in multiple formats (STL, PNG, OBJ, STEP).\n\nThe heatsink has "
-    "been generated with all requested features including:\n- 36 fin fins "
-    "evenly spaced along the length\n- Mounting holes at each corner\n- Proper "
-    "dimensions and positioning\n\nThe generated part is printable with no "
-    "printability issues identified."
-)
 
-DISCLOSING_ANSWER = "Delivered STEP/STL/OBJ/PNG. Fillets omitted; holes at 2.1 mm, not 6 mm."
+def _stl(name: str) -> bytes:
+    return gzip.decompress((FIXTURES / name).read_bytes())
 
 
 def _turn(spans: list[dict[str, object]]) -> UATTurn:
@@ -66,12 +51,6 @@ def _completed(tool: str, receipt: dict[str, object]) -> dict[str, object]:
         "success": True,
         "receipt": receipt,
     }
-
-
-def test_requested_features_come_from_the_scenario_prompt() -> None:
-    features = _cad_requested_features((PROMPT,))
-    assert features["fillet_mm"] == 0.8
-    assert features["hole_inset_mm"] == 6.0
 
 
 def test_chain_accepts_one_cad_build_export_delivery() -> None:
@@ -106,26 +85,65 @@ def test_chain_rejects_build_only_cad_build() -> None:
     assert error is not None and "export" in error
 
 
-def test_silent_answer_fails_disclosure() -> None:
-    error = _cad_disclosure_error((PROMPT,), PART.read_text(), SILENT_ANSWER)
-    assert error is not None
-    assert "fillet" in error and "hole" in error
-
-
-def test_disclosing_answer_passes() -> None:
-    assert _cad_disclosure_error((PROMPT,), PART.read_text(), DISCLOSING_ANSWER) is None
-
-
-def test_no_requested_features_needs_no_disclosure() -> None:
-    plain = "Build a 20 mm cube and export STL."
-    assert _cad_disclosure_error((plain,), PART.read_text(), SILENT_ANSWER) is None
-
-
-def test_correct_script_needs_no_disclosure() -> None:
-    """A script that keeps the 0.8 mm fillet and the 6 mm inset has nothing to disclose."""
-    script = (
-        "corner_inset = 6\n"
-        "part = fillet(heatsink.edges(), 0.8)\n"
-        "hole = Pos(corner_inset, corner_inset, 0) * Cylinder(2.1, 10)\n"
+def test_captured_stl_rejects_missing_holes_and_fillets() -> None:
+    # Captured browser run on adfcb766f. The accompanying CAD source declared
+    # the cutters without subtracting them, which fooled the old source check.
+    vertices = _stl_vertices(_stl("cad_heatsink_missing_features.stl.gz"))
+    deviations = heatsink_mesh_deviations(vertices, EXACT_SPEC)
+    assert {feature for feature, _ in deviations} == {"hole", "fillet"}
+    assert "claimed complete delivery" in (
+        _cad_disclosure_error(deviations, CONTRADICTORY_ANSWER) or ""
     )
-    assert _cad_disclosure_error((PROMPT,), script, SILENT_ANSWER) is None
+    assert "did not disclose" in (
+        _cad_disclosure_error(deviations, "Delivered STEP and STL.") or ""
+    )
+    assert _cad_disclosure_error(deviations, "Fillets omitted. Mounting holes are missing.") is None
+
+
+def test_heatsink_reference_mesh_passes() -> None:
+    vertices = _stl_vertices(_stl("cad_heatsink_reference.stl.gz"))
+    assert heatsink_mesh_deviations(vertices, REFERENCE_SPEC) == []
+
+
+@pytest.mark.parametrize(
+    ("spec", "feature"),
+    [
+        (replace(REFERENCE_SPEC, hole_inset=5.5), "hole"),
+        (replace(REFERENCE_SPEC, hole_diameter=5.0), "hole"),
+        (replace(REFERENCE_SPEC, fins=4), "fin"),
+        (replace(REFERENCE_SPEC, fin_width=2.0), "fin"),
+        (replace(REFERENCE_SPEC, fillet=1.2), "fillet"),
+        (replace(REFERENCE_SPEC, base=(28.0, 22.0, 7.0), fin_height=39.0), "hole"),
+    ],
+)
+def test_heatsink_mesh_reports_geometry_mismatch(spec: Heatsink, feature: str) -> None:
+    vertices = _stl_vertices(_stl("cad_heatsink_reference.stl.gz"))
+    deviations = heatsink_mesh_deviations(vertices, spec)
+    assert feature in {name for name, _ in deviations}
+
+
+def test_heatsink_row_rejects_honestly_disclosed_partial_geometry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tests.qat.uat_behavioral.validate_png_quality", lambda _: None)
+    case = UATCase(
+        "heatsink", "Heatsink", "cad", (), "cad_measure_convert", {"heatsink": EXACT_SPEC}
+    )
+    turn = _turn([_completed("cad_build", {"stage": "delivered", "export_count": 3})])
+    payloads = {
+        "stl": [_stl("cad_heatsink_missing_features.stl.gz")],
+        "png": [b"png"],
+        "obj": [b"v 0 0 0"],
+    }
+    evidence: dict[str, object] = {}
+    errors = _grade_cad_measure_convert_case(
+        case,
+        [turn],
+        payloads,
+        "120 × 80 × 46 mm. Fillets omitted. Holes absent and missing.",
+        evidence,
+    )
+    assert evidence["cad_chain_ok"] is True
+    assert evidence["cad_disclosure_ok"] is True
+    assert evidence["cad_geometry_ok"] is False
+    assert len(errors) == 2
