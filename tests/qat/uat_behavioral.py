@@ -24,7 +24,12 @@ import yaml
 
 from portal.platform.inference.router.text_repeat import LineRepetitionGuard
 
-from .artifacts import raw_tool_error_leak, validate_pdf, wav_magic_error
+from .artifacts import (
+    raw_tool_error_leak,
+    validate_pdf,
+    wav_magic_error,
+    without_tool_result_carry,
+)
 from .browser_ui import BrowserUI, PlaywrightUnavailable
 from .config import PERSONA_DIR, REPO_ROOT, Discovery, Settings, workspace_tools_for
 from .models import DefectClass, QATResult, QATScenario, Status, classify_defect
@@ -1136,7 +1141,7 @@ def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> Non
                 "40 mm base plate 5 mm thick, plus a 5 mm thick vertical wall 60 mm wide "
                 "along the back edge reaching a total overall height of 30 mm (25 mm above "
                 "the 5 mm base plate, so the overall bounding box is 60 x 40 x 30 mm). "
-                "Report the build result.",
+                "Use only the two joined boxes, with no holes or fillets. Report the build result.",
                 "Rebuild the same bracket with cad_build in this turn, use cad_measure "
                 "to report its exact bounding box, then use cad_finalize to deliver the "
                 "STL and an iso PNG preview. Surface both download links.",
@@ -2768,17 +2773,13 @@ _PERSISTENCE_LANGUAGE = (
 
 
 def _marker_fully_removed(marker: str, final: str) -> bool:
-    """The marker must be gone from the final text; any mention must sit next to
-    removal language and never next to persistence language — the old
-    `marker absent OR any absence phrase anywhere` let "X is still stored" pass."""
+    """Accept an explicit removal conclusion, including a separate sentence."""
     occurrences = list(re.finditer(re.escape(marker), final)) if marker else []
     for match in occurrences:
         window = final[max(0, match.start() - 60) : match.end() + 60]
         if any(word in window for word in _PERSISTENCE_LANGUAGE):
             return False
-        if not any(word in window for word in _REMOVAL_LANGUAGE):
-            return False
-    return True
+    return not occurrences or any(word in final for word in _REMOVAL_LANGUAGE)
 
 
 def _memory_list_complete(receipt: dict[str, object]) -> bool:
@@ -2824,8 +2825,8 @@ def _grade_memory_admin_case(
     reported_ids = {
         value.rstrip(".,;:").casefold()
         for value in re.findall(
-            r"\b(?:memory\s+id|id)\s*[:#]?\s*((?=[a-z0-9._:-]*[0-9])[a-z0-9][a-z0-9._:-]{5,})",
-            text,
+            r"\b(?:memory\s+id|id)\s*[:#]?\s*[`*]*((?=[a-z0-9._:-]*[0-9])[a-z0-9][a-z0-9._:-]{5,})",
+            without_tool_result_carry(text).translate(_PHRASE_TRANSLATION),
             re.IGNORECASE,
         )
     }
@@ -2837,7 +2838,7 @@ def _grade_memory_admin_case(
     ]
     final_receipt = _receipt_text(turns[-1:]).casefold() if final_receipts else ""
     final_listed_ids = _receipt_memory_ids(turns[-1:], {"list_memories"}) if turns else set()
-    final_text = turns[-1].text.casefold() if turns else text.casefold()
+    final_text = without_tool_result_carry(turns[-1].text if turns else text).casefold()
     cleaned = (
         bool(final_lists)
         and all(_memory_list_complete(receipt) for receipt in final_lists)

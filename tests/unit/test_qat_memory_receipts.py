@@ -176,6 +176,15 @@ def test_memory_list_tags_and_qat_receipt_graders(monkeypatch: Any) -> None:
         [("list_memories", {"total": 0, "memories": []})],
     )
     assert uat._grade_memory_admin_case(admin_case, [at1, at2, at3], {}, at3.text, {}) == []
+    typographic = _turn(
+        "The memory ID `mem‑3001` identified QAT-MEMADMIN-7C1 in the earlier list. "
+        "The final list confirms that the corresponding entry was successfully removed.",
+        [("list_memories", {"total": 0, "memories": []})],
+    )
+    assert (
+        uat._grade_memory_admin_case(admin_case, [at1, at2, typographic], {}, typographic.text, {})
+        == []
+    )
     at2_empty = _turn(
         "Not found.",
         [

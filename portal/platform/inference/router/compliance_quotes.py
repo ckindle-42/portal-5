@@ -17,6 +17,9 @@ _SOURCE_TOOLS = {
     "nerc_cip_requirement",
 }
 _SOURCE_FIELDS = {"text", "verbatim_text"}
+_SCOPE_NOTICE = (
+    "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
+)
 _NOTICE = "\n\nQuotation marks were removed from wording that could not be verified against the retrieved text."
 
 
@@ -68,7 +71,9 @@ class ComplianceQuotes:
     def finish(self) -> str:
         tail = self.clean(self.pending)
         self.pending = ""
-        return tail + (_NOTICE if self.changed else "")
+        if not self.sources:
+            return tail
+        return tail + _SCOPE_NOTICE + (_NOTICE if self.changed else "")
 
     async def frames(self, frames: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
         """Keep complete quote spans together across content deltas."""

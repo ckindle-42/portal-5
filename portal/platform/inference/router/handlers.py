@@ -1187,6 +1187,7 @@ async def _resolve_request_route(
         workspace_id,
         _route_body.get("messages", []),
         current_turn_text=current_turn_text,
+        requested_model=_original_model_id,
         **({"chat_id": body["chat_id"]} if isinstance(body.get("chat_id"), str) else {}),
     )
 

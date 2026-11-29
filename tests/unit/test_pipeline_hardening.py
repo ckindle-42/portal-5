@@ -2582,7 +2582,7 @@ async def test_role_slash_persona_is_recorded_in_route_trace(
     async def prefer_warm(candidates, _workspace_id, _model_hint):
         return candidates
 
-    async def resolve_auto(workspace, _messages, *, current_turn_text=None):
+    async def resolve_auto(workspace, _messages, *, current_turn_text=None, requested_model=None):
         routed_turns.append(current_turn_text)
         return workspace
 

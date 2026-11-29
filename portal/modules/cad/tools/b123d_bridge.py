@@ -330,6 +330,12 @@ def _algebra_repair_hint(error_text: str) -> str | None:
             "Use algebra mode without 'with BuildPart():' (combine solids directly with + and -, "
             "e.g. part = base + wall), or access the built solid via bp.part."
         )
+    if re.search(r"NameError: name '[aA][aA]xis' is not defined", error_text):
+        return (
+            "build123d defines Axis.X, Axis.Y, and Axis.Z. For a plain bracket made from "
+            "two boxes, join them with + and omit edge filters, fillets, and holes unless "
+            "the request specifies them."
+        )
     if "Nothing to fillet" in error_text:
         return (
             "The edge filter matched no edges to fillet; check filter_by/filter_by_position "

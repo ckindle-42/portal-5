@@ -647,7 +647,11 @@ def test_legitimate_non_streaming_turn_reaches_backend(
     import portal.platform.inference.router.handlers as handlers_mod
 
     async def _route(
-        workspace_id: str, _messages: typing.Any, *, current_turn_text: str | None = None
+        workspace_id: str,
+        _messages: typing.Any,
+        *,
+        current_turn_text: str | None = None,
+        requested_model: str | None = None,
     ) -> str:
         return workspace_id
 
@@ -688,7 +692,11 @@ def test_legitimate_streaming_turn_reaches_backend(
     import portal.platform.inference.router.handlers as handlers_mod
 
     async def _route(
-        workspace_id: str, _messages: typing.Any, *, current_turn_text: str | None = None
+        workspace_id: str,
+        _messages: typing.Any,
+        *,
+        current_turn_text: str | None = None,
+        requested_model: str | None = None,
     ) -> str:
         return workspace_id
 

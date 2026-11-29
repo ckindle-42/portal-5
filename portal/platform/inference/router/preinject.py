@@ -28,9 +28,17 @@ from portal.platform.inference.router.routing import (
     claim_pre_layer,
     detect_harmful_intent,
 )
+from portal.platform.inference.router.tools import (
+    _explicitly_requested_tool,
+    _select_explicit_required_tools,
+)
 from portal.platform.inference.router.trace import note as trace_note
 from portal.platform.inference.router.user_text import own_user_text, strip_owui_memory_context
-from portal.platform.inference.router.workspaces import _PERSONA_MAP, WORKSPACES
+from portal.platform.inference.router.workspaces import (
+    _PERSONA_MAP,
+    WORKSPACES,
+    _resolve_persona_tools,
+)
 
 logger = logging.getLogger(__name__)
 _DEPRECATED_ALIAS_LOGGED: set[str] = set()
@@ -305,6 +313,7 @@ async def _suggest_specialist_workspace(
     *,
     current_turn_text: str | None,
     chat_id: Any,
+    requested_model: str | None,
 ) -> None:
     workspace_base = workspace_id.split("::", 1)[0]
     if WORKSPACES.get(workspace_base, {}).get("module") != "general":
@@ -315,6 +324,14 @@ async def _suggest_specialist_workspace(
     if not current_turn_text.strip():
         return
     routing_messages = [{"role": "user", "content": current_turn_text}]
+    effective_tools = _resolve_persona_tools(
+        _PERSONA_MAP.get(requested_model or "") or {}, workspace_id
+    )
+    selected = _select_explicit_required_tools(routing_messages, set(effective_tools))
+    if selected and any(
+        _explicitly_requested_tool(current_turn_text.lower(), name) for name in selected
+    ):
+        return
     detected = await _route_with_chat_cache(routing_messages, chat_id)
     if not detected:
         return
@@ -332,6 +349,7 @@ async def _resolve_auto_routing(
     *,
     current_turn_text: str | None = None,
     chat_id: Any = None,
+    requested_model: str | None = None,
 ) -> str:
     """Run LLM-based and keyword-based auto-routing when workspace_id is 'auto'.
 
@@ -345,6 +363,7 @@ async def _resolve_auto_routing(
             messages,
             current_turn_text=current_turn_text,
             chat_id=chat_id,
+            requested_model=requested_model,
         )
         return workspace_id
     observed_text = own_user_text(messages)
