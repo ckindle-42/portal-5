@@ -1576,15 +1576,9 @@ workspaces:
         # Not the base seat: keep the pre-a537c9d17 effective serving (think unset, no presence pin).
         presence_penalty: null
         think: null
-        # Kept `required` (B0-comparable; the gauntlet driver relaxes it to auto once an
-        # artifact exists). 2026-10-06 pipeline preflight under request-level
-        # tool_choice=auto, "40x20x5 plate with two 4 mm holes": 6/6 delivered through
-        # real generate_part/cad_* calls (STEP+STL URLs), no hallucinated tool names
-        # (2 of the first 6 attempts were aborted by oMLX's memory guard before any
-        # tool call and re-run) — auto is viable here; revisit after the REDEVELOP gauntlet.
-        # Earlier history: the old toolset hallucinated names ("write_note", "render_3d").
-        tool_choice: required
-        tool_choice_verified: true
+        # Capability and conversation-only turns can answer without invoking tools.
+        # The router still requires explicitly requested build, measure, and conversion tools.
+        tool_choice: auto
         # The cad_build → cad_execute → cad_measure → cad_render → cad_finalize
         # measure-and-verify loop (with corrected rebuilds) legitimately runs
         # deeper than the base coding cap — do not inherit it. 2026-11-24:
