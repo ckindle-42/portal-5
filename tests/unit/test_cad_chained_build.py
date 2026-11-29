@@ -98,6 +98,7 @@ async def test_empty_export_list_is_build_only(monkeypatch, tmp_path) -> None:
 
 @pytest.mark.anyio
 async def test_export_chains_finalize_and_converts(monkeypatch, tmp_path) -> None:
+    pytest.importorskip("trimesh")  # CAD extra: present in the cad image, not in CI
     calls: list[str] = []
     monkeypatch.setattr(b123d_bridge, "engine_call", _engine(tmp_path, calls))
     published: list[str] = []
@@ -119,6 +120,7 @@ async def test_export_chains_finalize_and_converts(monkeypatch, tmp_path) -> Non
 
 @pytest.mark.anyio
 async def test_string_export_is_normalized(monkeypatch, tmp_path) -> None:
+    pytest.importorskip("trimesh")  # CAD extra: present in the cad image, not in CI
     calls: list[str] = []
     monkeypatch.setattr(b123d_bridge, "engine_call", _engine(tmp_path, calls))
     published: list[str] = []
@@ -175,6 +177,7 @@ async def test_finalize_failure_keeps_build_measure(monkeypatch, tmp_path) -> No
 
 @pytest.mark.anyio
 async def test_conversion_failure_reports_step_with_delivered_urls(monkeypatch, tmp_path) -> None:
+    pytest.importorskip("trimesh")  # CAD extra: present in the cad image, not in CI
     calls: list[str] = []
     monkeypatch.setattr(b123d_bridge, "engine_call", _engine(tmp_path, calls))
 

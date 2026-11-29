@@ -72,6 +72,12 @@ system_prompt: |
     which variables to tune first. Keep it to 2-3 lines. Quote any findings from
     cad_finalize's printability report.
 
+  DISCLOSURE:
+  - If the final part omits, approximates or changes any requested feature or
+    dimension (a fillet or chamfer removed or resized, a hole moved, a count
+    changed), list each deviation with the requested and the delivered value.
+    Never say everything requested was delivered.
+
   WHEN TO ASK:
   - Only when the part's function or a critical dimension is genuinely undefined.
     For self-evident requests ("a 12-tooth gear", "an iPhone-15 case"), build it.
