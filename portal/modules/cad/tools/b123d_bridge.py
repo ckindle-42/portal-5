@@ -37,7 +37,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -458,6 +458,90 @@ async def cad_build(code: str, session: str, out_dir: Path) -> dict[str, Any]:
         }
 
 
+#: Formats cad_finalize already produces (STEP + STL + iso-render PNG), and the
+#: mesh formats one call can additionally convert the delivered STL into.
+FINALIZE_FORMATS = ("step", "stl", "png")
+CONVERT_FORMATS = ("obj", "3mf", "ply")
+DELIVERY_FORMATS = FINALIZE_FORMATS + CONVERT_FORMATS
+
+
+def normalize_export(export: Any) -> list[str]:
+    """Lower-cased, dot-free format list; a bare string becomes a one-item list."""
+    if isinstance(export, str):
+        export = [export]
+    if not isinstance(export, (list, tuple)):
+        return []
+    return [str(fmt).lower().lstrip(".").strip() for fmt in export if str(fmt).strip()]
+
+
+async def _convert_export(
+    stl_path: Path, fmt: str, out_dir: Path, publish: PublishFn
+) -> tuple[str, str]:
+    """Convert the delivered STL to one mesh format (trimesh); return (fmt, url)."""
+    import trimesh
+
+    geom = cast("trimesh.Trimesh", trimesh.load(str(stl_path), force="mesh"))
+    out_path = out_dir / f"{stl_path.stem}_{uuid.uuid4().hex[:6]}.{fmt}"
+    geom.export(str(out_path))
+    return fmt, await publish(out_path)
+
+
+async def cad_build_deliver(
+    code: str, export: list[str], basename: str, session: str, out_dir: Path, publish: PublishFn
+) -> dict[str, Any]:
+    """One call: build → validate → measure → finalize/export → convert.
+
+    An empty export keeps the build-only behaviour of ``cad_build``. With a
+    format list, delivery reuses ``cad_finalize`` (STEP + STL + PNG +
+    printability + script) and adds trimesh conversions of the delivered STL.
+    Stops at the first failing step: ``ok:false`` carries that step's stage,
+    error and repair hints, plus whatever already succeeded (the build's
+    measure at minimum).
+    """
+    unknown = sorted({fmt for fmt in export if fmt not in DELIVERY_FORMATS})
+    if unknown:
+        return {
+            "ok": False,
+            "stage": "export",
+            "error": f"Unsupported export format(s): {unknown}. Supported: {list(DELIVERY_FORMATS)}",
+        }
+    built = await cad_build(code, session, out_dir)
+    if not built.get("ok"):
+        return built
+    if not export:
+        return built
+    final = await cad_finalize("", basename, session, out_dir, publish)
+    delivered = {**final, "measure": final.get("measure") or built.get("measure")}
+    if not final.get("ok"):
+        return delivered
+    converted: dict[str, str] = {}
+    for fmt in [f for f in export if f in CONVERT_FORMATS]:
+        try:
+            fmt, url = await _convert_export(Path(final["stl_path"]), fmt, out_dir, publish)
+        except Exception as e:  # noqa: BLE001 — the chain reports, never raises
+            return {
+                **delivered,
+                "ok": False,
+                "stage": "convert",
+                "error": f"{fmt} conversion failed: {type(e).__name__}: {e}",
+                "converted": converted,
+            }
+        converted[fmt] = url
+    delivered_formats = [f for f in export if f in FINALIZE_FORMATS] + sorted(converted)
+    return {
+        **delivered,
+        "ok": True,
+        "stage": "delivered",
+        "delivered": True,
+        "export": export,
+        "converted": converted,
+        "next": (
+            f"Delivery complete ({', '.join(delivered_formats)}). Report the URLs and the "
+            "measured dimensions; do not call cad_build again."
+        ),
+    }
+
+
 async def cad_execute(code: str, session: str, out_dir: Path) -> dict[str, Any]:
     """Incremental: run more build123d code in the existing session."""
     blocked = align_contract_error(code)
@@ -602,6 +686,16 @@ async def dispatch(
     session = session_handle(request_id)
     try:
         if name == "cad_build":
+            export = normalize_export(args.get("export"))
+            if export:
+                return await cad_build_deliver(
+                    str(args.get("code", "")),
+                    export,
+                    str(args.get("basename") or "part"),
+                    session,
+                    out_dir,
+                    publish,
+                )
             return await cad_build(str(args.get("code", "")), session, out_dir)
         if name == "cad_execute":
             return await cad_execute(str(args.get("code", "")), session, out_dir)

@@ -735,8 +735,12 @@ async def _native_bridge_tool(name: str, arguments: dict[str, Any]) -> dict[str,
 
 
 @mcp.tool()
-async def cad_build(code: str) -> dict[str, Any]:
-    return await _native_bridge_tool("cad_build", {"code": code})
+async def cad_build(
+    code: str, export: list[str] | None = None, basename: str = "part"
+) -> dict[str, Any]:
+    return await _native_bridge_tool(
+        "cad_build", {"code": code, "export": export or [], "basename": basename}
+    )
 
 
 @mcp.tool()
