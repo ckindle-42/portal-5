@@ -3353,15 +3353,18 @@ workspaces:
       image:
         name: "🖼️  Portal Image Creator"
         module: image
-        model_hint: granite4.1:8b-ctx16k
+        # 2026-11-28 media consolidation A/B: Qwen3.5-9B-oQ4e-mtp (oMLX, ~5.5 GB,
+        # think=false) produced 9x richer image prompts (597 vs 67 chars), tied
+        # edit_image latency (1.51s), and shares one warm media seat with video & music.
+        model_hint: Qwen3.5-9B-oQ4e-mtp
         context_limit: 16384
-        temperature: 0.8
-        top_p: 0.95
+        temperature: 0.7
+        top_p: 0.8
+        top_k: 20
+        presence_penalty: 1.5
         repeat_penalty: 1.0
-        top_k: null
-        sampling_override:
-          reason: granite writes image prompts at 0.8 for variety; the card's 0.0 is for extraction
-          evidence: pending
+        think: false
+        emits_reasoning: false
         tools:
         - generate_image
         - edit_image
@@ -3381,7 +3384,7 @@ workspaces:
           instruction edits, 'z-image' as the fully permissive photoreal fallback. Use
           edit_image(image_url, prompt) to edit an existing image by instruction. Describe what
           you will generate before executing, then return the download link when status is done.
-        description: Generate and edit images with MLX-native MFLUX (flux2-klein / flux3-klein / qwen-2.1 / z-image). Driver granite4.1:8b.
+        description: Generate and edit images with MLX-native MFLUX (flux2-klein / flux3-klein / qwen-2.1 / z-image). Driver Qwen3.5-9B-oQ4e-mtp.
       video:
         module: video
         name: 🎬 Portal Video Creator
@@ -3392,15 +3395,18 @@ workspaces:
           `./launch.sh install-video-mlx` then `portal module enable video`. When the
           `video` module is disabled, sync-config drops this workspace from the
           presets entirely regardless of expose_to_owui.
-        model_hint: granite4.1:8b-ctx16k
+        # 2026-11-28 media consolidation A/B: Qwen3.5-9B-oQ4e-mtp (oMLX, ~5.5 GB,
+        # think=false) produced 4x richer cinematic motion prompts (705 vs 171 chars)
+        # and shares one warm media seat with image & music.
+        model_hint: Qwen3.5-9B-oQ4e-mtp
         context_limit: 16384
-        temperature: 0.8
-        top_p: 0.95
+        temperature: 0.7
+        top_p: 0.8
+        top_k: 20
+        presence_penalty: 1.5
         repeat_penalty: 1.0
-        top_k: null
-        sampling_override:
-          reason: granite writes video prompts at 0.8 for variety; the card's 0.0 is for extraction
-          evidence: pending
+        think: false
+        emits_reasoning: false
         tools:
         - video_start
         - video_status
@@ -3425,24 +3431,21 @@ workspaces:
         module: music
         name: 🎵 Portal Music Producer
         description: |-
-          Generate full songs (lyrics/vocals or instrumental) with ACE-Step 1.5 XL-Turbo on MLX. MiniMax-Music3 8-bit is the selectable fallback (engine=minimax). The music module ships disabled: ./launch.sh install-music, then portal module enable music. Driver lfm2.5:8b.
-        model_hint: lfm2.5:8b-ctx16k
-        # 2026-11-24: ctx8k -> ctx16k twin (same weights, 0 extra bytes) — the 8-tool
-        # music loop plus lyrics overflowed 8k.
+          Generate full songs (lyrics/vocals or instrumental) with ACE-Step 1.5 XL-Turbo on MLX. MiniMax-Music3 8-bit is the selectable fallback (engine=minimax). The music module ships disabled: ./launch.sh install-music, then portal module enable music. Driver Qwen3.5-9B-oQ4e-mtp.
+        # 2026-11-28 music continuity & media consolidation A/B: lfm2.5:8b-ctx16k
+        # collapsed on multi-turn continuity (ORCHID-9) and leaked raw <think> even
+        # at Liquid's card sampling (0.2/80) with zero tools. Qwen3.5-9B-oQ4e-mtp
+        # (oMLX, ~5.5 GB, think=false) passed 3/3 music + ORCHID-9 (3.3s warm) and
+        # shares one warm ~5.5 GB oMLX seat across image/video/music beside ACE-Step.
+        model_hint: Qwen3.5-9B-oQ4e-mtp
         context_limit: 16384
-        temperature: 0.8
-        top_p: 0.95
-        # TASK_SAMPLING_PROFILE_AUDIT_V1: 1.05 is Liquid AI's verified value
-        # (vendor generation_config.json/README + unsloth agree); Finding 3
-        # flagged the fleet's temp/top_k as "suspicious" but they were already
-        # correct — this repeat_penalty was the one real gap. temperature/top_p
-        # above stay as this workspace's deliberate creative-generation tuning,
-        # not overwritten with LFM2.5's base temp=0.2 (see Finding 2).
-        repeat_penalty: 1.05
-        top_k: null
-        sampling_override:
-          reason: lfm2.5 writes music prompts at 0.8 for variety; the card's 0.2 is for extraction
-          evidence: pending
+        temperature: 0.7
+        top_p: 0.8
+        top_k: 20
+        presence_penalty: 1.5
+        repeat_penalty: 1.0
+        think: false
+        emits_reasoning: false
         system_prompt_append: |-
           You generate full songs with music_start. Start the job once, return its job_id, and end
           this turn; generation continues in the background. In a later turn, call
