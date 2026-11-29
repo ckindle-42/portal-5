@@ -63,6 +63,9 @@ def knowledge_facts(progress: Mapping[str, Any]) -> dict[str, Any]:
     detail = _notables_stage(progress).get("similar_to_known")
     if not isinstance(detail, Mapping):
         return {"knowledge": "none loaded (similar_to_known did not run in this receipt)"}
+    if detail.get("status") == "unavailable":
+        reason = str(detail.get("reason") or "embedding failed")
+        return {"knowledge": f"unavailable: {reason}"}
     reliability = detail.get("reliability")
     return {
         "knowledge": "loaded",

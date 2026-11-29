@@ -38,6 +38,7 @@ from .cards import (
     is_alert_event,
     prepare_cards,
 )
+from .embedding import EmbeddingError
 from .generators import GENERATORS as BASE_GENERATORS
 from .generators import SERIES_SPAN_SECONDS, generate
 from .inventory import (
@@ -621,6 +622,43 @@ def _stored_inventory(
     return updated, source_facts, receipt
 
 
+def _similar_or_unavailable(
+    behaviours: Sequence[Behaviour],
+    cards: Sequence[SourceCard],
+    *,
+    index: str,
+    family: str | None,
+    knowledge_store: Path,
+    knowledge_families: Sequence[str] | None,
+    embedder: Any,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Score similar_to_known, or record it unavailable when embedding stays failed."""
+    began = time.monotonic()
+    try:
+        return generate_similar(
+            behaviours,
+            cards,
+            store_path=knowledge_store,
+            run_index=index,
+            expected_family=family,
+            allowed_families=knowledge_families,
+            embedder=embedder,
+        )
+    except EmbeddingError as exc:
+        stats = getattr(embedder, "stats", None)
+        return [], {
+            "status": "unavailable",
+            "reason": str(exc),
+            "existed": len(behaviours),
+            "kept": 0,
+            "skipped_sources": {},
+            "seconds": round(time.monotonic() - began, 3),
+            "store": str(knowledge_store),
+            "run_index": index,
+            "embedding": stats() if callable(stats) else {},
+        }
+
+
 def notables_stage(
     *,
     index: str,
@@ -682,13 +720,13 @@ def notables_stage(
             raise ValueError(
                 "similar_to_known requires --knowledge-store and Pipeline embedding settings"
             )
-        similar, detail = generate_similar(
+        similar, detail = _similar_or_unavailable(
             behaviours,
             cards,
-            store_path=knowledge_store,
-            run_index=index,
-            expected_family=family,
-            allowed_families=knowledge_families,
+            index=index,
+            family=family,
+            knowledge_store=knowledge_store,
+            knowledge_families=knowledge_families,
             embedder=embedder,
         )
         notables = [*similar, *notables]
