@@ -464,13 +464,30 @@ async def cad_execute(code: str, session: str, out_dir: Path) -> dict[str, Any]:
         return {"ok": True, "execute": _text(ex)}
 
 
+async def _shape_error(tool: str, error: str, session: str) -> dict[str, Any]:
+    """Give actionable feedback when the engine hides an empty-session error."""
+    if error == f"Error executing tool {tool}":
+        state = await engine_call("session_state", {}, session)
+        snapshot = _json_tail(_text(state))
+        if (
+            isinstance(snapshot, dict)
+            and snapshot.get("current_shape", False) is None
+            and snapshot.get("objects") == {}
+        ):
+            error = "No shape in this CAD session."
+    result: dict[str, Any] = {"ok": False, "error": error}
+    if _is_empty_session_error(error):
+        result["hint"] = _EMPTY_SESSION_HINT
+    return result
+
+
 async def cad_measure(object_name: str, session: str, out_dir: Path) -> dict[str, Any]:
     res = await engine_call("measure", {"object_name": object_name}, session)
     text = _text(res)
-    out: dict[str, Any] = {"ok": not failed(res), "measure": _json_tail(text) or text}
-    if not out["ok"] and _is_empty_session_error(text):
-        out["hint"] = _EMPTY_SESSION_HINT
-    return out
+    if failed(res):
+        error = await _shape_error("measure", text, session)
+        return {**error, "measure": _json_tail(text) or text}
+    return {"ok": True, "measure": _json_tail(text) or text}
 
 
 async def cad_find_holes(object_name: str, session: str, out_dir: Path) -> dict[str, Any]:
@@ -489,11 +506,7 @@ async def cad_render(
         "render_view", {"direction": direction or "iso", "objects": object_name}, session
     )
     if failed(res) or not res["images"]:
-        err = _text(res) or "render produced no image"
-        out: dict[str, Any] = {"ok": False, "error": err}
-        if _is_empty_session_error(err):
-            out["hint"] = _EMPTY_SESSION_HINT
-        return out
+        return await _shape_error("render_view", _text(res) or "render produced no image", session)
     png = out_dir / f"b3d_{session[-12:]}_{uuid.uuid4().hex[:6]}_{safe_basename(direction)}.png"
     png.write_bytes(res["images"][0])
     return {"ok": True, "png_path": str(png), "png_url": await publish(png), "note": _text(res)}
