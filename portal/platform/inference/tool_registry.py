@@ -62,6 +62,25 @@ TOOL_DISPATCH_MAX_TIMEOUT_S = float(
     os.environ.get("TOOL_DISPATCH_MAX_TIMEOUT_S", str(_PORTAL_CONFIG.tool_dispatch_max_timeout_s))
 )
 
+# Dispatches awaiting their MCP result, keyed by request correlation id. The
+# turn deadline (router/handlers) extends while a dispatch for the request is
+# in flight: a tool call is the pipeline working, not a stalled stream — a
+# single chained CAD call can run minutes on an engine that holds nothing.
+_dispatches_in_flight: dict[str, float] = {}
+
+
+def note_dispatch_started(request_id: str) -> None:
+    if request_id:
+        _dispatches_in_flight[request_id] = time.monotonic()
+
+
+def note_dispatch_finished(request_id: str) -> None:
+    _dispatches_in_flight.pop(request_id, None)
+
+
+def dispatch_in_flight(request_id: str) -> bool:
+    return request_id in _dispatches_in_flight
+
 
 async def _fetch_tools(client: httpx.AsyncClient, base_url: str) -> list[dict[str, Any]] | None:
     """Fetch one server's native MCP tool list."""

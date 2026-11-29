@@ -596,6 +596,12 @@ async def _dispatch_tool_call(
 
     # Dispatch via registry
     t0 = time.monotonic()
+    from portal.platform.inference.tool_registry import (
+        note_dispatch_finished,
+        note_dispatch_started,
+    )
+
+    note_dispatch_started(request_id)
     try:
         result = await tool_registry.dispatch(
             tool_name, arguments, request_id=request_id, workspace_id=workspace_id
@@ -612,6 +618,8 @@ async def _dispatch_tool_call(
         )
         trace_note(portal_timings=add_tool_time(elapsed))
         raise
+    finally:
+        note_dispatch_finished(request_id)
     elapsed = time.monotonic() - t0
     dispatch_error = isinstance(result, dict) and "error" in result
     _trace_tool_completed(
