@@ -981,6 +981,12 @@ def _apply_reasoning_rewrite(
     )
 
 
+def _single_cad_tool_on_omlx(backend_url: str, body: dict[str, Any]) -> bool:
+    return (
+        offered_tool_names(body) == ["cad_build"] and _backend_type_for_url(backend_url) == "omlx"
+    )
+
+
 async def _rescue_empty_hop(
     backend_url: str,
     body: dict[str, Any],
@@ -999,11 +1005,8 @@ async def _rescue_empty_hop(
             logger.info("Recovered explicit CAD conversion from the prior published download")
             return "", [recovered], ""
     rescue_body = {**body, "stream": False}
-    if (
-        body.get("tool_choice") == "required"
-        and offered_tool_names(body) == ["cad_build"]
-        and _backend_type_for_url(backend_url) == "omlx"
-    ):
+    cad_rescue = _single_cad_tool_on_omlx(backend_url, body)
+    if cad_rescue and body.get("tool_choice") == "required":
         # oMLX's forced prefix stops before the first parameter tag. On an
         # empty CAD hop, let the model emit the whole envelope on recovery.
         rescue_body["tool_choice"] = "auto"
@@ -1032,6 +1035,12 @@ async def _rescue_empty_hop(
     if not calls and text and body.get("tools"):
         _, calls = salvage_text_tool_calls(text, body.get("tools"))
         text = "" if calls else text
+    if cad_rescue:
+        # A recovered completion may contain repeated builds. Run at most one
+        # validly framed candidate before giving its tool feedback to the model.
+        calls = [call for call in calls if (call.get("function") or {}).get("name") == "cad_build"][
+            :1
+        ]
     measured: dict[str, Any] = {
         "total_s": max(0.0, time.monotonic() - started),
         "tool_turn": bool(calls),
@@ -1501,6 +1510,14 @@ async def _tool_loop_frames_impl(
                 yield _f
             return
 
+        cad_hop = _single_cad_tool_on_omlx(backend_url, current_body)
+        # Keep the pipeline's required-call check, but let oMLX generate the
+        # entire envelope instead of starting from its forced partial prefix.
+        engine_body = (
+            {**current_body, "tool_choice": "auto"}
+            if cad_hop and current_body.get("tool_choice") == "required"
+            else current_body
+        )
         _freed_for_hop = False
         _connect_retried = False
         _hop_output = False
@@ -1508,12 +1525,12 @@ async def _tool_loop_frames_impl(
             _hop_output = False
             _retry_hop = False
             try:
-                trace_capture(backend_request=current_body)
-                note_stream_engine(backend_url, str(current_body.get("model") or model))
+                trace_capture(backend_request=engine_body)
+                note_stream_engine(backend_url, str(engine_body.get("model") or model))
                 async with _http_client.stream(  # type: ignore[union-attr]
                     "POST",
                     backend_url,
-                    json=current_body,
+                    json=engine_body,
                     **workspace_request_kwargs(_http_client, workspace_id),
                 ) as resp:
                     if resp.status_code != 200:
@@ -1950,6 +1967,12 @@ async def _tool_loop_frames_impl(
         # After stream completes, check if tool calls were emitted
         if finish_reason == "tool_calls":
             all_tool_calls = tool_calls_buf
+            if cad_hop:
+                all_tool_calls = [
+                    call
+                    for call in all_tool_calls
+                    if (call.get("function") or {}).get("name") == "cad_build"
+                ][:1]
 
             if not all_tool_calls:
                 logger.warning(

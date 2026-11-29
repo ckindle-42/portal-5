@@ -314,6 +314,11 @@ def _sanitize_engine_error(text: str) -> str:
 
 def _algebra_repair_hint(error_text: str) -> str | None:
     """Actionable build123d 0.11 algebra-mode hints that build123d-mcp classifies as unknown."""
+    if "NameError: name 'BaseSolid' is not defined" in error_text:
+        return (
+            "BaseSolid is not a build123d primitive. Use Box for a rectangular plate or fin, "
+            "place it with Pos, and fuse solids using +. Use loops for repeated instances."
+        )
     if "No depth provided" in error_text:
         return (
             "In build123d algebra mode, Hole/CounterBoreHole/CounterSinkHole require an explicit "

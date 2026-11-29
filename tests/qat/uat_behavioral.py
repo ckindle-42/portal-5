@@ -2981,13 +2981,15 @@ def _cad_chain_error(turns: list[UATTurn]) -> str | None:
     separate = sorted(successful & {"cad_finalize", "convert_cad"})
     if separate:
         return "delivery used " + ", ".join(separate) + " instead of one cad_build export call"
-    delivered = any(
+    deliveries = sum(
         receipt.get("stage") == "delivered" or "export_count" in receipt
         for tool, receipt in _tool_receipts(turns)
         if tool.casefold() == "cad_build"
     )
-    if not delivered:
+    if not deliveries:
         return "cad_build did not deliver with export (no delivered cad_build receipt)"
+    if deliveries > 1:
+        return f"expected one cad_build export delivery, found {deliveries}"
     return None
 
 

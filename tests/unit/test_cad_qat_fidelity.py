@@ -79,6 +79,12 @@ def test_chain_accepts_one_cad_build_export_delivery() -> None:
     assert _cad_chain_error(turns) is None
 
 
+def test_chain_rejects_duplicate_export_deliveries() -> None:
+    receipt = {"stage": "delivered", "export_count": 3}
+    turns = [_turn([_completed("cad_build", receipt), _completed("cad_build", receipt)])]
+    assert _cad_chain_error(turns) == "expected one cad_build export delivery, found 2"
+
+
 def test_chain_rejects_separate_finalize_delivery() -> None:
     turns = [
         _turn([_completed("cad_build", {"stage": "validated"})]),
