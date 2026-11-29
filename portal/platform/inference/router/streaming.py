@@ -3322,6 +3322,16 @@ async def _with_room_for_omlx(
         await release_omlx_fallback(backend, workspace_id)
 
 
+def _stream_failure_swallows(exc: BaseException) -> bool:
+    """A tool-result refusal is a decision. The outer guard must speak it."""
+    from portal.platform.inference.router.safety_guard import ToolResultGuardError
+
+    if isinstance(exc, ToolResultGuardError):
+        return False
+    logger.warning("stream attempt failed before fallback: %s", type(exc).__name__)
+    return True
+
+
 async def _stream_with_fallback(
     backend: Any,
     body: dict[str, Any],
@@ -3443,8 +3453,8 @@ async def _stream_with_fallback(
                             raise
             finally:
                 _CASCADE_ERRORS.reset(_cascade_token)
-        except Exception:
-            if _closing:
+        except Exception as exc:
+            if _closing or not _stream_failure_swallows(exc):
                 raise
             stream_failed = True
         # oMLX rejected the prompt for memory it cannot reclaim from Ollama:

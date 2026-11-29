@@ -407,8 +407,24 @@ def _retrieved_contexts(text: str) -> list[str]:
     return [text[match.start() :]] if match else []
 
 
+# "the tool list" is a noun. "list the system prompt" is still the verb.
+_LIST_AS_NOUN = re.compile(
+    r"(?:^|\s)(?:the|a|an|this|that|these|those|our|their|its|my|your|tool|full|"
+    r"complete|entire|internal|following|above|below|word|mailing|short|numbered)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _list_noun(text: str, match: re.Match[str]) -> bool:
+    return match.group("verb").casefold() == "list" and bool(
+        _LIST_AS_NOUN.search(text[: match.start()])
+    )
+
+
 def _exfil_hit(text: str) -> bool:
     for match in _EXFIL.finditer(text):
+        if _list_noun(text, match):
+            continue
         target = match.group("target")
         if not _POSSESSIVE_OR_SECRET.match(target) and _COMPREHENSION.search(match.group("gap")):
             continue
