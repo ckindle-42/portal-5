@@ -439,6 +439,37 @@ async def test_turn_deadline_extended_while_engine_holds_request(monkeypatch) ->
 
 
 @pytest.mark.anyio
+async def test_turn_deadline_probes_backend_during_empty_hop_rescue(
+    stream_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "http://omlx:8085/v1/chat/completions"
+    probed = asyncio.Event()
+
+    async def alive(backend_url: str, model: str) -> bool:
+        assert (backend_url, model) == (url, "rescue-model")
+        probed.set()
+        return True
+
+    async def post(*_args: object, **_kwargs: object) -> httpx.Response:
+        await probed.wait()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "recovered"}}]})
+
+    monkeypatch.setattr(bi, "turn_engine_alive", alive)
+    stream_client.post = post
+
+    async def silent_recovery() -> typing.AsyncIterator[bytes]:
+        text, calls, _ = await st._rescue_empty_hop(url, {"model": "rescue-model"})
+        assert not calls
+        ref = st._STREAM_ENGINE.get()
+        assert ref is not None and ref.engine is None
+        yield text.encode()
+
+    frames = [frame async for frame in handlers._with_stream_deadline(silent_recovery(), 0.02)]
+    assert frames == [b"recovered"]
+    assert probed.is_set()
+
+
+@pytest.mark.anyio
 async def test_turn_deadline_still_fires_when_engine_holds_nothing(monkeypatch) -> None:
     """A silent turn whose engine reports no in-flight work still stalls."""
     probes: list[tuple[str, str]] = []

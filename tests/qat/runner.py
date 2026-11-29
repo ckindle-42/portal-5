@@ -1541,7 +1541,7 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
             ),
             tool_telemetry,
         )
-    memory_error = _cad_continuity_memory_error(scenario, tool_telemetry)
+    memory_error = _cad_continuity_tool_error(scenario, tool_telemetry)
     if memory_error:
         return _record_tool_telemetry(
             QATResult(
@@ -1611,17 +1611,26 @@ def _record_tool_telemetry(result: QATResult, telemetry: dict[str, object]) -> Q
     return result
 
 
-def _cad_continuity_memory_error(scenario: QATScenario, telemetry: dict[str, object]) -> str | None:
-    """CAD continuity fails when remember ran; the code name in chat is not enough."""
+def _cad_continuity_tool_error(scenario: QATScenario, telemetry: dict[str, object]) -> str | None:
+    """CAD continuity must use chat context without building or persisting memory."""
     if scenario.scenario_id != "s4-auto-coding-cad-continuity":
         return None
     observed = {
         str(tool).casefold() for tool in telemetry.get("observed_tools") or [] if str(tool).strip()
     }
     durable = sorted(observed & {"remember"})
-    if not durable:
-        return None
-    return "continuity turn wrote durable memory via " + ", ".join(durable)
+    if durable:
+        return "continuity turn wrote durable memory via " + ", ".join(durable)
+    geometry = sorted(
+        name
+        for name in observed
+        if name.startswith("cad_")
+        or name
+        in {"generate_part", "generate_scad", "render_mesh", "render_openscad", "convert_cad"}
+    )
+    if geometry:
+        return "continuity turn attempted unsolicited CAD work via " + ", ".join(geometry)
+    return None
 
 
 def _http_status_failure(scenario_id: str, status_code: int, where: str) -> QATResult | None:
@@ -1854,7 +1863,7 @@ def _run_chat(
                 ),
                 tool_telemetry,
             )
-        memory_error = _cad_continuity_memory_error(scenario, tool_telemetry)
+        memory_error = _cad_continuity_tool_error(scenario, tool_telemetry)
         if memory_error:
             return _record_tool_telemetry(
                 QATResult(

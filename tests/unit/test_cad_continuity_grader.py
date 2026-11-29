@@ -24,7 +24,7 @@ def test_cad_workspace_does_not_declare_remember() -> None:
 
 def test_cad_continuity_grader_fails_a_remember_write() -> None:
     """The old check only required ORCHID-9 in the reply, so a remember call still passed."""
-    from tests.qat.runner import _cad_continuity_memory_error
+    from tests.qat.runner import _cad_continuity_tool_error
 
     scenario = QATScenario(
         scenario_id="s4-auto-coding-cad-continuity",
@@ -36,10 +36,10 @@ def test_cad_continuity_grader_fails_a_remember_write() -> None:
         tags=("adaptive", "continuity"),
     )
     assert (
-        _cad_continuity_memory_error(scenario, {"observed_tools": ["remember"]})
+        _cad_continuity_tool_error(scenario, {"observed_tools": ["remember"]})
         == "continuity turn wrote durable memory via remember"
     )
-    assert _cad_continuity_memory_error(scenario, {"observed_tools": []}) is None
+    assert _cad_continuity_tool_error(scenario, {"observed_tools": []}) is None
     other = QATScenario(
         scenario_id="s4-auto-coding-continuity",
         title="coding continuity",
@@ -48,11 +48,11 @@ def test_cad_continuity_grader_fails_a_remember_write() -> None:
         tier=1,
         model_slug="auto-coding",
     )
-    assert _cad_continuity_memory_error(other, {"observed_tools": ["remember"]}) is None
+    assert _cad_continuity_tool_error(other, {"observed_tools": ["remember"]}) is None
 
 
 def test_cad_continuity_grader_ignores_other_tools() -> None:
-    from tests.qat.runner import _cad_continuity_memory_error
+    from tests.qat.runner import _cad_continuity_tool_error
 
     scenario = QATScenario(
         scenario_id="s4-auto-coding-cad-continuity",
@@ -63,6 +63,8 @@ def test_cad_continuity_grader_ignores_other_tools() -> None:
         model_slug="auto-coding::cad",
         tags=("adaptive", "continuity"),
     )
+    assert _cad_continuity_tool_error(scenario, {"observed_tools": ["recall"]}) is None
     assert (
-        _cad_continuity_memory_error(scenario, {"observed_tools": ["recall", "cad_build"]}) is None
+        _cad_continuity_tool_error(scenario, {"observed_tools": ["recall", "cad_build"]})
+        == "continuity turn attempted unsolicited CAD work via cad_build"
     )

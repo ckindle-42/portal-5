@@ -999,6 +999,7 @@ async def _rescue_empty_hop(
             logger.info("Recovered explicit CAD conversion from the prior published download")
             return "", [recovered], ""
     started = time.monotonic()
+    note_stream_engine(backend_url, str(body.get("model") or model))
     try:
         r = await _http_client.post(  # type: ignore[union-attr]
             backend_url,
@@ -1011,6 +1012,8 @@ async def _rescue_empty_hop(
     except Exception as e:  # noqa: BLE001 — a failed rescue falls back to the no-answer path
         logger.warning("Empty-hop rescue against %s failed: %s", backend_url, e)
         return "", [], ""
+    finally:
+        clear_stream_engine()
     msg = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
     calls = list(msg.get("tool_calls") or [])
     text, inline_reasoning = split_think(str(msg.get("content") or ""))
