@@ -319,6 +319,12 @@ def _algebra_repair_hint(error_text: str) -> str | None:
             "BaseSolid is not a build123d primitive. Use Box for a rectangular plate or fin, "
             "place it with Pos, and fuse solids using +. Use loops for repeated instances."
         )
+    if "NameError: name 'Union' is not defined" in error_text:
+        return (
+            "Combine build123d solids with algebra operators. Start with part = base, "
+            "add each positioned solid with part = part + solid, and cut each hole "
+            "with part = part - cutter."
+        )
     if "No depth provided" in error_text:
         return (
             "In build123d algebra mode, Hole/CounterBoreHole/CounterSinkHole require an explicit "
@@ -414,7 +420,10 @@ def align_contract_error(code: str) -> str | None:
         f"so Pos()*solid places the center, not the corner ({listed}). "
         "Pass align=(Align.MIN, Align.MIN, Align.MIN) when the position is the minimum "
         "corner, or align=(Align.CENTER, Align.CENTER, Align.CENTER) when it is the center, "
-        "and call cad_build again."
+        "then fix every listed call before retrying. For repeated rectangular solids, "
+        "define one helper that calls Box with an explicit align tuple and use it for "
+        "every repetition. For vertical holes, use CENTER on X/Y and MIN on Z when the "
+        "position gives the hole center and starting height."
     )
 
 
