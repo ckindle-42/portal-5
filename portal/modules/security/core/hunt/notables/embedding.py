@@ -18,6 +18,7 @@ EMBED_BATCH_SIZE = 64  # effort budget: maximum accepted by the Pipeline route
 EMBED_CONCURRENCY = 4  # effort budget: the Pipeline embedder admits four batches
 EMBED_WORK_SECONDS = 600.0  # effort budget: embedding work inside the 720-second hunt
 EMBED_RETRIES = 8  # effort budget: retries for Pipeline back-pressure
+EMBED_REQUEST_RETRIES = 2  # effort budget: transport retries; the 120s request timeout stays put
 EMBED_BACKOFF_SECONDS = 8.0  # effort budget: longest fallback wait between retries
 EMBED_TIMEOUT_SECONDS = 120.0  # effort budget: Pipeline route timeout
 THROTTLE_STATUSES = frozenset({429, 503})
@@ -25,6 +26,16 @@ THROTTLE_STATUSES = frozenset({429, 503})
 
 class EmbeddingError(RuntimeError):
     """The Pipeline embedding route failed or returned invalid vectors."""
+
+
+def _request_retry_wait(attempt: int, now: float, deadline: float) -> float | None:
+    """Backoff before another transport attempt, or None when that budget is spent."""
+    if attempt >= EMBED_REQUEST_RETRIES:
+        return None
+    wait = min(EMBED_BACKOFF_SECONDS, float(2**attempt))
+    if now + wait >= deadline:
+        return None
+    return wait
 
 
 def _ordered_vectors(rows: Any, expected: int) -> list[list[float]]:
@@ -137,6 +148,26 @@ class PipelineEmbeddingClient:
                 start, future = pending.pop(0)
                 yield start, future.result()
 
+    def _post_batch(self, texts: list[str], deadline: float) -> httpx.Response:
+        """POST one batch, retrying a transport failure inside the existing timeout."""
+        request_attempt = 0
+        while True:
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                raise EmbeddingError("hunt job deadline exceeded")
+            try:
+                return self._client.post(
+                    self.endpoint,
+                    headers=self._headers,
+                    json={"input": texts, "model": self.model},
+                    timeout=min(self.timeout_seconds, remaining),
+                )
+            except httpx.HTTPError as exc:
+                retried = self._retry_transport(request_attempt, deadline)
+                if retried is None:
+                    raise EmbeddingError(f"Pipeline embedding request failed: {exc}") from exc
+                request_attempt = retried
+
     def _embed_batch(self, texts: list[str], deadline: float) -> list[list[float]]:
         began = self._clock()
         throttle_attempt = 0
@@ -149,18 +180,7 @@ class PipelineEmbeddingClient:
                     assert memory_wait is not None
                     memory_wait.check_wanted()
                 attempt_started = self._clock()
-                remaining = deadline - attempt_started
-                if remaining <= 0:
-                    raise EmbeddingError("hunt job deadline exceeded")
-                try:
-                    response = self._client.post(
-                        self.endpoint,
-                        headers=self._headers,
-                        json={"input": texts, "model": self.model},
-                        timeout=min(self.timeout_seconds, remaining),
-                    )
-                except httpx.HTTPError as exc:
-                    raise EmbeddingError(f"Pipeline embedding request failed: {exc}") from exc
+                response = self._post_batch(texts, deadline)
                 detail = active_seat_memory_wait(response)
                 if detail is not None and memory_wait is not None:
                     if waiting:
@@ -219,6 +239,15 @@ class PipelineEmbeddingClient:
                 float(self._stats["seconds"]) + max(0.0, self._clock() - began - waited), 3
             )
         return ordered
+
+    def _retry_transport(self, attempt: int, deadline: float) -> int | None:
+        """Spend one transport retry. The request timeout is unchanged."""
+        wait = _request_retry_wait(attempt, self._clock(), deadline)
+        if wait is None:
+            return None
+        self._record_retry(wait)
+        self._sleep(wait)
+        return attempt + 1
 
     def _record_throttle(self) -> None:
         with self._lock:
