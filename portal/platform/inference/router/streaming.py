@@ -49,6 +49,7 @@ from portal.platform.inference.router.backend_introspect import (
     make_room_for_omlx,
 )
 from portal.platform.inference.router.client_tools import merge_client_tools
+from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 from portal.platform.inference.router.context_budget import REFUSAL_PREFIX, ContextOverflowError
 from portal.platform.inference.router.context_budget import fit_prompt as fit_context
 from portal.platform.inference.router.correlation import (
@@ -1276,19 +1277,19 @@ async def _tool_loop_frames(
     client_tools_only: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """The tool loop's frames, closed with the usage frame the client asked for."""
-    frames = _with_closing_usage(
-        _tool_loop_frames_impl(
-            backend_url,
-            body,
-            workspace_id,
-            model,
-            persona,
-            effective_tools,
-            start_time,
-            client_tools_only=client_tools_only,
-        ),
+    quotes = ComplianceQuotes() if workspace_id == "auto-compliance" else None
+    frames = _tool_loop_frames_impl(
+        backend_url,
         body,
+        workspace_id,
+        model,
+        persona,
+        effective_tools,
+        start_time,
+        client_tools_only=client_tools_only,
+        quote_filter=quotes,
     )
+    frames = _with_closing_usage(quotes.frames(frames) if quotes else frames, body)
     async for frame in _with_stream_heartbeats(frames, notice=_TOOL_HOP_HEARTBEAT):
         yield frame
 
@@ -1303,6 +1304,7 @@ async def _tool_loop_frames_impl(
     start_time: float | None = None,
     *,
     client_tools_only: bool = False,
+    quote_filter: ComplianceQuotes | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Stream-and-tool-loop implementation (no semaphore ownership).
 
@@ -2016,6 +2018,8 @@ async def _tool_loop_frames_impl(
             )
             carry_tool_calls.extend(action.calls)
             carry_results.extend(dispatch_results)
+            if quote_filter is not None:
+                quote_filter.add_results(dispatch_results)
             assistant_msg["content"] = _content_buf if _content_buf.strip() else None
             if _thinking_allowed and _reasoning_buf:
                 # Keep the OpenAI-compatible history field canonical. The

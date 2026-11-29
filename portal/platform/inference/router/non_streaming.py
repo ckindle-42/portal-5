@@ -25,6 +25,7 @@ from portal.platform.inference.router.backend_introspect import (
     _backend_type_for_url,
 )
 from portal.platform.inference.router.client_tools import merge_client_tools
+from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 from portal.platform.inference.router.context_budget import ContextOverflowError
 from portal.platform.inference.router.context_budget import fit_prompt as fit_context
 from portal.platform.inference.router.correlation import (
@@ -503,6 +504,14 @@ def _apply_non_stream_response(
 
     except Exception:
         pass  # Never let normalisation break a valid response
+
+    if workspace_id == "auto-compliance" and published_results:
+        for choice in data.get("choices") or []:
+            msg = choice.get("message") or {}
+            if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
+                quotes = ComplianceQuotes()
+                quotes.add_results(published_results)
+                msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
 
     if tool_result_carry:
         for choice in data.get("choices") or []:

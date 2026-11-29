@@ -29,16 +29,11 @@ from __future__ import annotations
 import re
 from typing import Any, cast
 
-from portal.modules.compliance.core.candidate_links import (
-    _norm_for_verbatim as _fold,
-)
+from portal.platform.verbatim import QUOTED_SPAN as QUOTED_SPAN
+from portal.platform.verbatim import normalize_verbatim as _fold
 
 __all__ = ["QUOTED_SPAN", "quoted_spans", "resolve_quote"]
 
-#: A quoted span in an answer line — straight or curly double quotes, at least
-#: one non-quote character. Single quotes are deliberately NOT spans: an
-#: apostrophe is ordinary prose and a single-quote span would fire on it.
-QUOTED_SPAN = re.compile(r'"([^"\n]{2,}?)"|“([^“”\n]{2,}?)”')
 
 _INDEX_ATTR = "_citation_by_quote_index"
 
