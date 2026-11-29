@@ -1289,8 +1289,8 @@ async def _tool_loop_frames(
         client_tools_only=client_tools_only,
         quote_filter=quotes,
     )
-    frames = _with_closing_usage(quotes.frames(frames) if quotes else frames, body)
-    async for frame in _with_stream_heartbeats(frames, notice=_TOOL_HOP_HEARTBEAT):
+    usage_frames = _with_closing_usage(quotes.frames(frames) if quotes else frames, body)
+    async for frame in _with_stream_heartbeats(usage_frames, notice=_TOOL_HOP_HEARTBEAT):
         yield frame
 
 
