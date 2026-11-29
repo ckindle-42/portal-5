@@ -450,15 +450,24 @@ async def test_turn_deadline_probes_backend_during_empty_hop_rescue(
         probed.set()
         return True
 
-    async def post(*_args: object, **_kwargs: object) -> httpx.Response:
+    async def post(_url: str, *, json: dict, **_kwargs: object) -> httpx.Response:
+        assert json["tool_choice"] == "auto"
+        assert json["stream"] is False
         await probed.wait()
         return httpx.Response(200, json={"choices": [{"message": {"content": "recovered"}}]})
 
     monkeypatch.setattr(bi, "turn_engine_alive", alive)
+    monkeypatch.setattr(st, "_backend_type_for_url", lambda _url: "omlx")
     stream_client.post = post
 
     async def silent_recovery() -> typing.AsyncIterator[bytes]:
-        text, calls, _ = await st._rescue_empty_hop(url, {"model": "rescue-model"})
+        body = {
+            "model": "rescue-model",
+            "tool_choice": "required",
+            "tools": [{"type": "function", "function": {"name": "cad_build"}}],
+        }
+        text, calls, _ = await st._rescue_empty_hop(url, body)
+        assert body["tool_choice"] == "required"
         assert not calls
         ref = st._STREAM_ENGINE.get()
         assert ref is not None and ref.engine is None

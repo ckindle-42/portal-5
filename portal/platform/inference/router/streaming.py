@@ -998,12 +998,21 @@ async def _rescue_empty_hop(
         if recovered := _recover_cad_conversion(body, set(offered)):
             logger.info("Recovered explicit CAD conversion from the prior published download")
             return "", [recovered], ""
+    rescue_body = {**body, "stream": False}
+    if (
+        body.get("tool_choice") == "required"
+        and offered_tool_names(body) == ["cad_build"]
+        and _backend_type_for_url(backend_url) == "omlx"
+    ):
+        # oMLX's forced prefix stops before the first parameter tag. On an
+        # empty CAD hop, let the model emit the whole envelope on recovery.
+        rescue_body["tool_choice"] = "auto"
     started = time.monotonic()
     note_stream_engine(backend_url, str(body.get("model") or model))
     try:
         r = await _http_client.post(  # type: ignore[union-attr]
             backend_url,
-            json={**body, "stream": False},
+            json=rescue_body,
             **workspace_request_kwargs(_http_client, workspace_id),
         )
         if r.status_code != 200:
