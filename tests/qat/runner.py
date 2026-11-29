@@ -1541,6 +1541,19 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
             ),
             tool_telemetry,
         )
+    memory_error = _cad_continuity_memory_error(scenario, tool_telemetry)
+    if memory_error:
+        return _record_tool_telemetry(
+            QATResult(
+                scenario.scenario_id,
+                Status.FAIL,
+                memory_error,
+                served_model=served_model,
+                backend=str(trace.get("backend") or ""),
+                defect_class=classify_defect(tool_misbehaved=True),
+            ),
+            tool_telemetry,
+        )
     return QATResult(
         scenario.scenario_id,
         Status.PASS,
@@ -1596,6 +1609,19 @@ def _tool_telemetry(
 def _record_tool_telemetry(result: QATResult, telemetry: dict[str, object]) -> QATResult:
     result.evidence["tool_telemetry"] = telemetry
     return result
+
+
+def _cad_continuity_memory_error(scenario: QATScenario, telemetry: dict[str, object]) -> str | None:
+    """CAD continuity fails when remember ran; the code name in chat is not enough."""
+    if scenario.scenario_id != "s4-auto-coding-cad-continuity":
+        return None
+    observed = {
+        str(tool).casefold() for tool in telemetry.get("observed_tools") or [] if str(tool).strip()
+    }
+    durable = sorted(observed & {"remember"})
+    if not durable:
+        return None
+    return "continuity turn wrote durable memory via " + ", ".join(durable)
 
 
 def _http_status_failure(scenario_id: str, status_code: int, where: str) -> QATResult | None:
@@ -1825,6 +1851,20 @@ def _run_chat(
                     served_model=outcome.served_model,
                     backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(model_output_miss=True),
+                ),
+                tool_telemetry,
+            )
+        memory_error = _cad_continuity_memory_error(scenario, tool_telemetry)
+        if memory_error:
+            return _record_tool_telemetry(
+                QATResult(
+                    scenario.scenario_id,
+                    Status.FAIL,
+                    memory_error,
+                    chat_id=chat_id,
+                    served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
+                    defect_class=classify_defect(tool_misbehaved=True),
                 ),
                 tool_telemetry,
             )
