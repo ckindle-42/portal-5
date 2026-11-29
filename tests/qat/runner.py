@@ -1102,7 +1102,7 @@ def _evict_resident_engines(settings: Settings, primary: str) -> list[QATResult]
             checks.append(gate.evict_ollama(client, settings, ollama_resident))
         if omlx_resident:
             checks.append(gate.evict_omlx(client, settings, omlx_resident))
-        if checks and all(row.status is Status.PASS for row in checks):
+        if all(row.status is Status.PASS for row in checks):
             headroom = gate.wait_for_ollama_headroom(client, settings, primary)
             if headroom is not None:
                 checks.append(headroom)
