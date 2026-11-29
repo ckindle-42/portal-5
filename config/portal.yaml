@@ -1600,7 +1600,6 @@ workspaces:
         - read_word_document
         - web_search
         - web_fetch
-        - remember
         - recall
         - kb_search
         - render_mesh

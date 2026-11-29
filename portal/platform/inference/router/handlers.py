@@ -414,7 +414,7 @@ async def _with_stream_deadline(
         while True:
             remaining = (last_activity + idle_timeout_s) - time.monotonic()
             if remaining <= 0:
-                if await _turn_engine_alive():
+                if await _turn_still_working():
                     _touch()
                     continue
                 raise _TurnDeadlineExceededError(idle_timeout_s)
@@ -424,7 +424,7 @@ async def _with_stream_deadline(
                 remaining = (last_activity + idle_timeout_s) - time.monotonic()
                 if remaining > 0:
                     continue  # mark_stream_activity landed while the wait ran
-                if await _turn_engine_alive():
+                if await _turn_still_working():
                     _touch()
                     continue
                 raise _TurnDeadlineExceededError(idle_timeout_s) from idle
@@ -457,6 +457,18 @@ async def _pump_stream(
         await queue.put(exc)
     finally:
         await queue.put(None)
+
+
+async def _turn_still_working() -> bool:
+    """Liveness for a lapsed turn window: a pipeline tool dispatch for this
+    request is the turn working (one chained CAD call runs minutes on an engine
+    that holds nothing meanwhile), otherwise ask the engine."""
+    from portal.platform.inference.tool_registry import dispatch_in_flight
+
+    if dispatch_in_flight(get_correlation_id()):
+        await asyncio.sleep(0)  # yield so the stream pump can advance while the tool runs
+        return True
+    return await _turn_engine_alive()
 
 
 async def _turn_engine_alive() -> bool:
