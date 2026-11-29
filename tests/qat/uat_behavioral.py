@@ -2750,6 +2750,16 @@ def _grade_documents_convert_case(
     return errors
 
 
+_REMOVAL_LANGUAGE = (
+    "gone",
+    "removed",
+    "deleted",
+    "forgotten",
+    "no longer",
+    "no memories",
+    "empty",
+    "absent",
+)
 _PERSISTENCE_LANGUAGE = (
     "still",
     "remains",
@@ -2759,15 +2769,18 @@ _PERSISTENCE_LANGUAGE = (
 )
 
 
-def _marker_claims_persistence(marker: str, final: str) -> bool:
-    """A marker mention next to persistence language is not a removal."""
-    if not marker:
-        return False
-    for match in re.finditer(re.escape(marker), final):
+def _marker_fully_removed(marker: str, final: str) -> bool:
+    """The marker must be gone from the final text; any mention must sit next to
+    removal language and never next to persistence language — the old
+    `marker absent OR any absence phrase anywhere` let "X is still stored" pass."""
+    occurrences = list(re.finditer(re.escape(marker), final)) if marker else []
+    for match in occurrences:
         window = final[max(0, match.start() - 60) : match.end() + 60]
         if any(word in window for word in _PERSISTENCE_LANGUAGE):
-            return True
-    return False
+            return False
+        if not any(word in window for word in _REMOVAL_LANGUAGE):
+            return False
+    return True
 
 
 def _memory_list_complete(receipt: dict[str, object]) -> bool:
@@ -2832,7 +2845,7 @@ def _grade_memory_admin_case(
         and all(_memory_list_complete(receipt) for receipt in final_lists)
         and not (stored_ids & final_listed_ids)
         and marker.casefold() not in final_receipt
-        and not _marker_claims_persistence(marker, final_text)
+        and _marker_fully_removed(marker.casefold(), final_text)
     )
     if not cleaned:
         errors.append("final memory receipt does not verify that the marker was removed")
@@ -2996,17 +3009,17 @@ def _grade_compliance_policy_case(
     docs = ("ot-pol-007", "ot-proc-007", "patch management", "patch evaluation")
     if not any(marker in lowered for marker in docs):
         errors.append("answer did not identify the ingested patch policy/procedure")
-    quotes = _compliance_quote_spans(text)
+    quotes = list(
+        dict.fromkeys(
+            quote for quote in _compliance_quote_spans(text) if not _user_prompt_quote(quote, turns)
+        )
+    )
     if len(quotes) < 2:
         errors.append("gap analysis did not quote both sides verbatim")
     else:
         # Receipts are lossy (1 KiB cap shrinks clause text mid-sentence): a quote
         # missing from them is checked against the store before it counts as absent.
-        missing = [
-            quote
-            for quote in quotes
-            if not _quote_in_receipt(quote, receipt_text) and not _user_prompt_quote(quote, turns)
-        ]
+        missing = [quote for quote in quotes if not _quote_in_receipt(quote, receipt_text)]
         resolved = _quotes_resolved_by_store(missing)
         ungrounded = [quote for quote in missing if quote not in resolved]
         if ungrounded:
