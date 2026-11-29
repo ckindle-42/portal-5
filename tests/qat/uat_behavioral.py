@@ -3864,7 +3864,9 @@ def _preset_display_name(state: Any, case: UATCase) -> str:
 
 
 def _browser_artifact_urls(ui: BrowserUI, text: str) -> tuple[str, ...]:
-    dom = ui.last_artifact_links()
+    from .owui_client import is_published_artifact_url
+
+    dom = tuple(url for url in ui.last_artifact_links() if is_published_artifact_url(url))
     return tuple(dict.fromkeys([*dom, *artifact_urls({"content": text})]))
 
 

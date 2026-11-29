@@ -1015,6 +1015,11 @@ def _clean_artifact_url(raw: str) -> str:
     return raw[:end]
 
 
+def is_published_artifact_url(url: str) -> bool:
+    """True for the publish contract `/api/v1/files/{id}/content/{name}`."""
+    return _PUBLISHED_FILE_RE.search(urlsplit(url).path) is not None
+
+
 def artifact_urls(message: dict) -> tuple[str, ...]:
     found: list[str] = []
     for match in ARTIFACT_URL_RE.findall(visible_text(message)):
