@@ -440,8 +440,9 @@ async def cad_build(code: str, session: str, out_dir: Path) -> dict[str, Any]:
         validated_ok = not failed(val) and "PASS" in vtext.split("\n", 1)[0]
         next_step = (
             "Build validated (NOT DELIVERED YET). Do not call cad_build again if measure matches "
-            "the requested dimensions; call cad_measure if asked to verify, then call "
-            "cad_finalize(basename=...) now to deliver STEP, STL, and PNG."
+            "the requested dimensions. Call cad_measure if asked to verify. Call "
+            "cad_finalize(basename=...) if the user wants files; for a build-only request, "
+            "report the validated result now."
             if validated_ok
             else "Validation failed — fix the script and call cad_build again."
         )
