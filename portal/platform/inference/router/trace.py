@@ -233,8 +233,25 @@ def _receipt_add(receipt: dict[str, Any], key: str, value: Any) -> None:
         receipt[key] = clean
 
 
+def _put_memory_ids(receipt: dict[str, Any], name: str, values: list[Any]) -> None:
+    """Every memory id, not a 5-id prefix. The byte fit drops a tail and flags it."""
+    key = f"{name}_ids"
+    if key in receipt:
+        return
+    ids = [
+        str(item["id"])[:120]
+        for item in values
+        if isinstance(item, dict) and isinstance(item.get("id"), (str, int))
+    ]
+    if ids:
+        receipt[key] = ids
+
+
 def _receipt_visit_list(name: str, values: list[Any], receipt: dict[str, Any], depth: int) -> None:
     _receipt_add(receipt, f"{name}_count", len(values))
+    if name.casefold() in {"memory", "memories"}:
+        _put_memory_ids(receipt, name, values)
+        return
     ids = [
         item["id"]
         for item in values[:5]
@@ -250,9 +267,36 @@ def _receipt_visit_list(name: str, values: list[Any], receipt: dict[str, Any], d
         ]
     if ids:
         _receipt_add(receipt, f"{name}_ids", ids)
-    if name.casefold() not in {"memory", "memories"}:
-        for item in values[:5]:
-            _receipt_visit(item, receipt, name, depth + 1)
+    for item in values[:5]:
+        _receipt_visit(item, receipt, name, depth + 1)
+
+
+def _fit_receipt(receipt: dict[str, Any]) -> None:
+    while receipt:
+        encoded = json.dumps(receipt, separators=(",", ":")).encode("utf-8")
+        if len(encoded) <= TOOL_RECEIPT_MAX_BYTES:
+            return
+        shrunk = False
+        for key in ("memories_ids", "memory_ids"):
+            ids = receipt.get(key)
+            if isinstance(ids, list) and len(ids) > 1:
+                receipt[key] = ids[:-1]
+                receipt[f"{key}_truncated"] = True
+                shrunk = True
+                break
+        if shrunk:
+            continue
+        long_key = max(
+            (k for k, v in receipt.items() if isinstance(v, str) and len(v) > 120),
+            key=lambda k: len(receipt[k]),
+            default=None,
+        )
+        if long_key is not None:
+            overflow = len(encoded) - TOOL_RECEIPT_MAX_BYTES
+            keep = max(120, len(receipt[long_key]) - overflow - 8)
+            receipt[long_key] = receipt[long_key][:keep]
+            continue
+        receipt.pop(next(reversed(receipt)))
 
 
 def _receipt_visit(value: Any, receipt: dict[str, Any], parent: str = "", depth: int = 0) -> None:
@@ -284,20 +328,7 @@ def _tool_receipt(parsed: dict[str, Any] | None) -> dict[str, Any]:
         return {}
     receipt: dict[str, Any] = {}
     _receipt_visit(parsed, receipt)
-    while receipt:
-        encoded = json.dumps(receipt, separators=(",", ":")).encode("utf-8")
-        overflow = len(encoded) - TOOL_RECEIPT_MAX_BYTES
-        if overflow <= 0:
-            break
-        long_key = max(
-            (k for k, v in receipt.items() if isinstance(v, str) and len(v) > 120),
-            key=lambda k: len(receipt[k]),
-            default=None,
-        )
-        if long_key is not None:
-            receipt[long_key] = receipt[long_key][: max(120, len(receipt[long_key]) - overflow - 8)]
-            continue
-        receipt.pop(next(reversed(receipt)))
+    _fit_receipt(receipt)
     return receipt
 
 

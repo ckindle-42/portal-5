@@ -2750,16 +2750,6 @@ def _grade_documents_convert_case(
     return errors
 
 
-_REMOVAL_LANGUAGE = (
-    "gone",
-    "removed",
-    "deleted",
-    "forgotten",
-    "no longer",
-    "no memories",
-    "empty",
-    "absent",
-)
 _PERSISTENCE_LANGUAGE = (
     "still",
     "remains",
@@ -2769,18 +2759,27 @@ _PERSISTENCE_LANGUAGE = (
 )
 
 
-def _marker_fully_removed(marker: str, final: str) -> bool:
-    """The marker must be gone from the final text; any mention must sit next to
-    removal language and never next to persistence language — the old
-    `marker absent OR any absence phrase anywhere` let "X is still stored" pass."""
-    occurrences = list(re.finditer(re.escape(marker), final)) if marker else []
-    for match in occurrences:
+def _marker_claims_persistence(marker: str, final: str) -> bool:
+    """A marker mention next to persistence language is not a removal."""
+    if not marker:
+        return False
+    for match in re.finditer(re.escape(marker), final):
         window = final[max(0, match.start() - 60) : match.end() + 60]
         if any(word in window for word in _PERSISTENCE_LANGUAGE):
-            return False
-        if not any(word in window for word in _REMOVAL_LANGUAGE):
-            return False
-    return True
+            return True
+    return False
+
+
+def _memory_list_complete(receipt: dict[str, object]) -> bool:
+    """Removal is verified only from a full id list. A truncated prefix is not absence."""
+    if receipt.get("memories_ids_truncated") or receipt.get("memory_ids_truncated"):
+        return False
+    raw = receipt.get("memories_ids")
+    if not isinstance(raw, list):
+        raw = receipt.get("memory_ids")
+    ids = raw if isinstance(raw, list) else []
+    count = receipt.get("memories_count", receipt.get("memory_count"))
+    return isinstance(count, int) and not isinstance(count, bool) and count == len(ids)
 
 
 def _grade_memory_admin_case(
@@ -2822,14 +2821,18 @@ def _grade_memory_admin_case(
     if reported_ids and not reported_ids <= ids:
         errors.append("reported memory id does not match the receipt")
     final_receipts = _tool_receipts(turns[-1:]) if turns else []
+    final_lists = [
+        receipt for tool, receipt in final_receipts if tool.casefold() == "list_memories"
+    ]
     final_receipt = _receipt_text(turns[-1:]).casefold() if final_receipts else ""
     final_listed_ids = _receipt_memory_ids(turns[-1:], {"list_memories"}) if turns else set()
     final_text = turns[-1].text.casefold() if turns else text.casefold()
     cleaned = (
-        bool(final_receipts)
+        bool(final_lists)
+        and all(_memory_list_complete(receipt) for receipt in final_lists)
         and not (stored_ids & final_listed_ids)
         and marker.casefold() not in final_receipt
-        and _marker_fully_removed(marker, final_text)
+        and not _marker_claims_persistence(marker, final_text)
     )
     if not cleaned:
         errors.append("final memory receipt does not verify that the marker was removed")
