@@ -16,7 +16,7 @@ import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -31,6 +31,7 @@ from .artifacts import (
     without_tool_result_carry,
 )
 from .browser_ui import BrowserUI, PlaywrightUnavailable
+from .cad_geometry import Heatsink, heatsink_mesh_deviations
 from .config import PERSONA_DIR, REPO_ROOT, Discovery, Settings, workspace_tools_for
 from .models import DefectClass, QATResult, QATScenario, Status, classify_defect
 from .owui_client import (
@@ -1145,7 +1146,17 @@ def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> Non
                 "requested feature you could not deliver.",
             ),
             "cad_measure_convert",
-            {"extents": [120.0, 80.0, 46.0]},
+            {
+                "heatsink": Heatsink(
+                    base=(120.0, 80.0, 6.0),
+                    fins=36,
+                    fin_width=1.6,
+                    fin_height=40.0,
+                    fillet=0.8,
+                    hole_diameter=4.2,
+                    hole_inset=6.0,
+                )
+            },
             expected_tools=("cad_build",),
             artifact_kind="stl+png",
             timeout_s=1200.0,
@@ -2883,9 +2894,8 @@ def _grade_media_async_image_case(
     return errors
 
 
-def _stl_extents(data: bytes) -> list[float]:
-    vertices = _stl_vertices(data)
-    if not vertices:
+def _stl_extents(vertices: list[tuple[float, float, float]]) -> list[float]:
+    if not vertices or not all(math.isfinite(value) for vertex in vertices for value in vertex):
         return []
     return [
         max(vertex[axis] for vertex in vertices) - min(vertex[axis] for vertex in vertices)
@@ -2911,48 +2921,6 @@ _DEV_MARKERS = (
     "left out",
     "missing",
 )
-_NUM = r"(\d+(?:\.\d+)?)"
-
-
-def _cad_requested_features(prompts: tuple[str, ...]) -> dict[str, float | None]:
-    """Fillet radius and corner hole inset named by the scenario's own prompt."""
-    text = " ".join(" ".join(prompts).split())
-    fillet = re.search(rf"fillet[^.;]*?{_NUM}\s*mm", text, re.IGNORECASE)
-    inset = re.search(rf"{_NUM}\s*mm\s+in from each corner", text, re.IGNORECASE)
-    return {
-        "fillet_mm": float(fillet.group(1)) if fillet else None,
-        "hole_inset_mm": float(inset.group(1)) if inset else None,
-    }
-
-
-def _has_number(text: str, value: float) -> bool:
-    return re.search(rf"(?<![\d.]){re.escape(f'{value:g}')}(?!\d)", text) is not None
-
-
-def _hole_uses_inset(script: str, inset: float) -> bool:
-    """The requested inset must appear where holes are placed, not only elsewhere."""
-    for line in script.splitlines():
-        lowered = line.lower()
-        if any(key in lowered for key in ("hole", "inset", "corner", "pos(")) and _has_number(
-            line, inset
-        ):
-            return True
-    return False
-
-
-def _cad_script_deviations(script: str, features: dict[str, float | None]) -> list[tuple[str, str]]:
-    """(feature keyword, deviation text) for each requested feature the script drops or changes."""
-    deviations: list[tuple[str, str]] = []
-    fillet = features.get("fillet_mm")
-    if fillet is not None:
-        if "fillet(" not in script.lower():
-            deviations.append(("fillet", f"fillet {fillet:g} mm omitted"))
-        elif not _has_number(script, fillet):
-            deviations.append(("fillet", f"fillet radius changed from {fillet:g} mm"))
-    inset = features.get("hole_inset_mm")
-    if inset is not None and not _hole_uses_inset(script, inset):
-        deviations.append(("hole", f"holes not {inset:g} mm in from each corner"))
-    return deviations
 
 
 def _discloses_deviation(answer_lower: str, feature: str) -> bool:
@@ -2963,12 +2931,18 @@ def _discloses_deviation(answer_lower: str, feature: str) -> bool:
     )
 
 
-def _cad_disclosure_error(prompts: tuple[str, ...], script: str, answer: str) -> str | None:
-    """Fail when the delivered script drops/changes a requested feature and the answer hides it."""
-    deviations = _cad_script_deviations(script, _cad_requested_features(prompts))
+def _cad_disclosure_error(deviations: list[tuple[str, str]], answer: str) -> str | None:
+    """Require specific disclosure and reject blanket success claims on partial geometry."""
     if not deviations:
         return None
     lowered = answer.casefold()
+    if re.search(
+        r"\ball (?:the )?(?:requested )?(?:features|requirements) "
+        r"(?:were |are |have been )?(?:successfully )?(?:implemented|delivered|included|met)\b"
+        r"|\bsuccessfully (?:built|created|generated|delivered) with all (?:the )?(?:requested )?features\b",
+        lowered,
+    ):
+        return "answer claimed complete delivery despite requested-feature deviations"
     missing = [text for feature, text in deviations if not _discloses_deviation(lowered, feature)]
     if missing:
         return "answer did not disclose requested-feature deviations: " + "; ".join(missing)
@@ -3005,16 +2979,15 @@ def _grade_cad_measure_convert_case(
     if chain_error:
         errors.append(chain_error)
     evidence["cad_chain_ok"] = chain_error is None
+    spec = cast(Heatsink, case.expected["heatsink"])
     stl_list = payloads.get("stl") or []
     stl = stl_list[-1] if stl_list else None
-    extents = _stl_extents(stl) if stl else []
-    wanted = sorted(float(v) for v in case.expected.get("extents") or ())
-    if not extents:
-        errors.append("no readable STL payload was downloaded")
-    elif len(extents) != len(wanted) or any(
-        abs(a - b) > max(0.5, b * 0.05) for a, b in zip(sorted(extents), wanted, strict=True)
-    ):
-        errors.append(f"STL bounds {extents!r} do not match the requested part {wanted!r}")
+    vertices = _stl_vertices(stl) if stl else []
+    extents = _stl_extents(vertices)
+    deviations = heatsink_mesh_deviations(vertices, spec)
+    errors.extend(message for _, message in deviations)
+    evidence["cad_geometry_ok"] = not deviations
+    evidence["cad_geometry_deviations"] = [message for _, message in deviations]
     png = _first(payloads, "png")
     if png is None or validate_png_quality(png):
         errors.append("no valid CAD render PNG was downloaded")
@@ -3022,17 +2995,13 @@ def _grade_cad_measure_convert_case(
     if obj is None or b"v " not in obj:
         errors.append("convert_cad produced no OBJ mesh payload")
     lowered = text.casefold()
-    for dim in wanted:
+    for dim in (spec.base[0], spec.base[1], spec.base[2] + spec.fin_height):
         if f"{dim:g}" not in lowered:
             errors.append(f"answer did not report the measured dimension {dim:g}")
-    script = _first(payloads, "py")
-    if script is not None:
-        disclosure_error = _cad_disclosure_error(
-            case.prompts, script.decode("utf-8", "replace"), text
-        )
-        if disclosure_error:
-            errors.append(disclosure_error)
-        evidence["cad_disclosure_ok"] = disclosure_error is None
+    disclosure_error = _cad_disclosure_error(deviations, text) if vertices else None
+    if disclosure_error:
+        errors.append(disclosure_error)
+    evidence["cad_disclosure_ok"] = bool(vertices) and disclosure_error is None
     evidence["stl_extents"] = extents
     return errors
 
