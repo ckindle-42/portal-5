@@ -1654,13 +1654,80 @@
   },
   {
     "name": "cad_build",
-    "description": "PRIMARY CAD PATH. Build a part from a complete build123d Python script in a fresh session (reset, execute, measure, validate in one call). Units mm, Z-up. Start with `from build123d import *`; use algebra mode only (no `with BuildPart():`), combine solids with + and -, and end with show(part, 'part'). Every Box, Cylinder, Cone, Torus, Sphere, and Wedge must pass align=: the default origin is the center, so Pos(x, y, z) * Box(...) puts the center at (x, y, z), not the corner. Use align=(Align.MIN, Align.MIN, Align.MIN) for a minimum corner and align=(Align.CENTER, Align.CENTER, Align.CENTER) for a center. Omitting align fails the call. For a repeated corner-anchored box, define `def box(w, d, h): return Box(w, d, h, align=(Align.MIN, Align.MIN, Align.MIN))` and use box for every instance. For a hole through the base, use Cylinder with align=(Align.CENTER, Align.CENTER, Align.MIN), then position it. Hole/CounterBoreHole/CounterSinkHole do NOT accept align= and require depth= in algebra mode (or subtract Cylinder(r, h, align=...)). Returns ok, measure (volume/bbox/topology), validate (validity gate). On failure read error, last_error, and repair_hints in the returned JSON (do not call last_error as a tool), fix the script, and call cad_build again. Once ok:true and measure matches the requested dimensions, stop calling cad_build. Report the validation for a build-only request. When the user wants files, measurements delivered as artifacts, or a format conversion, pass export instead: one call then also finalizes (STEP + STL + PNG + printability, via the finalize stage) and converts the delivered STL, returning every URL. Do NOT call cad_finalize or convert_cad after an export delivery. If the built part cannot include a requested feature or dimension, state each deviation (requested vs delivered) in the answer; never claim every requested feature was delivered.",
+    "description": "PRIMARY CAD PATH. For a rectangular finned plate with full-depth, evenly spaced straight fins, use finned_plate with dimensions, root_radius and corner_holes as requested. Omit code when using finned_plate. For other geometry, supply one complete build123d Python script. Both paths reset, execute, measure and validate in one call. Units mm, Z-up. Start with `from build123d import *`; use algebra mode only (no `with BuildPart():`), combine solids with + and -, and end with show(part, 'part'). Every Box, Cylinder, Cone, Torus, Sphere, and Wedge must pass align=: the default origin is the center, so Pos(x, y, z) * Box(...) puts the center at (x, y, z), not the corner. Use align=(Align.MIN, Align.MIN, Align.MIN) for a minimum corner and align=(Align.CENTER, Align.CENTER, Align.CENTER) for a center. Omitting align fails the call. For a repeated corner-anchored box, define `def box(w, d, h): return Box(w, d, h, align=(Align.MIN, Align.MIN, Align.MIN))` and use box for every instance. For a hole through the base, use Cylinder with align=(Align.CENTER, Align.CENTER, Align.MIN), then position it. Hole/CounterBoreHole/CounterSinkHole do NOT accept align= and require depth= in algebra mode (or subtract Cylinder(r, h, align=...)). Returns ok, measure (volume/bbox/topology), validate (validity gate). On failure read error, last_error, and repair_hints in the returned JSON (do not call last_error as a tool), fix the script, and call cad_build again. Once ok:true and measure matches the requested dimensions, stop calling cad_build. Report the validation for a build-only request. When the user wants files, measurements delivered as artifacts, or a format conversion, pass export instead: one call then also finalizes (STEP + STL + PNG + printability, via the finalize stage) and converts the delivered STL, returning every URL. Do NOT call cad_finalize or convert_cad after an export delivery. If the built part cannot include a requested feature or dimension, state each deviation (requested vs delivered) in the answer; never claim every requested feature was delivered.",
     "parameters": {
       "type": "object",
       "properties": {
         "code": {
           "type": "string",
-          "description": "Complete build123d algebra-mode script. Box/Cylinder/Cone/Torus/Sphere/Wedge must pass align= (Align.MIN for a corner, Align.CENTER for a center); Hole/CounterBoreHole/CounterSinkHole require depth= and take no align=."
+          "description": "Complete build123d algebra-mode script. Omit when supplying finned_plate. Box/Cylinder/Cone/Torus/Sphere/Wedge must pass align= (Align.MIN for a corner, Align.CENTER for a center); Hole/CounterBoreHole/CounterSinkHole require depth= and take no align=."
+        },
+        "finned_plate": {
+          "type": "object",
+          "description": "Parametric rectangular finned plate. Fins run the full depth along Y and are evenly spaced along X. All lengths in mm. Use this instead of code for straight-finned heatsinks.",
+          "properties": {
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Base width (X), the direction of fin placement."
+            },
+            "depth": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Base depth (Y), also the length of each fin."
+            },
+            "base_thickness": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "fin_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fin_thickness": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "fin_height": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Fin height above the base."
+            },
+            "root_radius": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Fillet radius at both roots of every fin. Omit for sharp roots."
+            },
+            "corner_holes": {
+              "type": "object",
+              "description": "Four vertical bores through the base plate only. Omit if holes are not requested.",
+              "properties": {
+                "diameter": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "inset": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Distance of each center from its two nearest edges."
+                }
+              },
+              "required": [
+                "diameter",
+                "inset"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "width",
+            "depth",
+            "base_thickness",
+            "fin_count",
+            "fin_thickness",
+            "fin_height"
+          ],
+          "additionalProperties": false
         },
         "export": {
           "type": "array",
@@ -1676,10 +1743,7 @@
           "description": "Short file name for the part when exporting, e.g. sensor_enclosure.",
           "default": "part"
         }
-      },
-      "required": [
-        "code"
-      ]
+      }
     },
     "timeout_s": 900
   },

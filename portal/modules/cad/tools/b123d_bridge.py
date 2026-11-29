@@ -40,6 +40,9 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+from pydantic import ValidationError
+
+from portal.modules.cad.tools.finned_plate import FinnedPlate
 
 logger = logging.getLogger(__name__)
 
@@ -551,7 +554,9 @@ async def cad_build_deliver(
         "converted": converted,
         "next": (
             f"Delivery complete ({', '.join(delivered_formats)}). Report the URLs and the "
-            "measured dimensions; do not call cad_build again."
+            "measured dimensions. Compare every requested feature against the delivered part. "
+            "State any omissions plainly and avoid claiming complete fulfillment if a feature "
+            "is missing or unverified. Do not call cad_build again."
         ),
     }
 
@@ -689,6 +694,48 @@ TOOL_NAMES = (
 )
 
 
+async def _dispatch_build(
+    args: dict[str, Any], session: str, out_dir: Path, publish: PublishFn
+) -> dict[str, Any]:
+    code = str(args.get("code") or "")
+    profile = None
+    if args.get("finned_plate") is not None:
+        if code.strip():
+            return {
+                "ok": False,
+                "stage": "input",
+                "error": "Supply code or finned_plate, not both.",
+            }
+        try:
+            profile = FinnedPlate.model_validate(args["finned_plate"])
+            code = profile.script()
+        except ValidationError as exc:
+            return {
+                "ok": False,
+                "stage": "input",
+                "error": exc.json(include_input=False, include_context=False, include_url=False),
+            }
+    if not code.strip():
+        return {"ok": False, "stage": "input", "error": "Supply code or finned_plate."}
+    export = normalize_export(args.get("export"))
+    if export:
+        result = await cad_build_deliver(
+            code,
+            export,
+            str(args.get("basename") or "part"),
+            session,
+            out_dir,
+            publish,
+        )
+    else:
+        result = await cad_build(code, session, out_dir)
+    if profile is not None and result.get("ok"):
+        result["finned_plate"] = profile.model_dump()
+        if profile.corner_holes is not None:
+            result["hole_depth"] = profile.base_thickness
+    return result
+
+
 async def dispatch(
     name: str,
     args: dict[str, Any],
@@ -700,17 +747,7 @@ async def dispatch(
     session = session_handle(request_id)
     try:
         if name == "cad_build":
-            export = normalize_export(args.get("export"))
-            if export:
-                return await cad_build_deliver(
-                    str(args.get("code", "")),
-                    export,
-                    str(args.get("basename") or "part"),
-                    session,
-                    out_dir,
-                    publish,
-                )
-            return await cad_build(str(args.get("code", "")), session, out_dir)
+            return await _dispatch_build(args, session, out_dir, publish)
         if name == "cad_execute":
             return await cad_execute(str(args.get("code", "")), session, out_dir)
         if name == "cad_measure":

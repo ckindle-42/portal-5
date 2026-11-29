@@ -35,6 +35,7 @@ from starlette.responses import JSONResponse, Response
 from portal.modules.cad.tools import b123d_bridge
 from portal.modules.cad.tools.b123d_emitter import emit_build123d
 from portal.modules.cad.tools.capabilities import cad_capabilities, cad_status
+from portal.modules.cad.tools.finned_plate import FinnedPlate
 from portal.modules.cad.tools.mesh_validator import validate_mesh
 from portal.modules.cad.tools.scad_emitter import FN_DEFAULT, EmitError, emit_scad
 from portal.platform.data_loader import load_data
@@ -736,10 +737,19 @@ async def _native_bridge_tool(name: str, arguments: dict[str, Any]) -> dict[str,
 
 @mcp.tool()
 async def cad_build(
-    code: str, export: list[str] | None = None, basename: str = "part"
+    code: str = "",
+    export: list[str] | None = None,
+    basename: str = "part",
+    finned_plate: FinnedPlate | None = None,
 ) -> dict[str, Any]:
     return await _native_bridge_tool(
-        "cad_build", {"code": code, "export": export or [], "basename": basename}
+        "cad_build",
+        {
+            "code": code,
+            "export": export or [],
+            "basename": basename,
+            "finned_plate": finned_plate.model_dump() if finned_plate is not None else None,
+        },
     )
 
 
