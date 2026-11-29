@@ -1146,7 +1146,7 @@ def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> Non
                 "to report its exact bounding box, then use cad_finalize to deliver the "
                 "STL and an iso PNG preview. Surface both download links.",
                 "Call convert_cad directly on the STL filename delivered above with "
-                "target_format='obj' (do not re-run cad_measure) and surface the "
+                "to_format='obj' (do not re-run cad_measure) and surface the "
                 "converted OBJ download link. Confirm the measured dimensions match "
                 "60 x 40 x 30.",
             ),

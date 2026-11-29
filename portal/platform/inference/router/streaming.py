@@ -48,6 +48,7 @@ from portal.platform.inference.router.backend_introspect import (
     free_ollama_for_omlx,
     make_room_for_omlx,
 )
+from portal.platform.inference.router.cad_conversion import _recover_cad_conversion
 from portal.platform.inference.router.client_tools import merge_client_tools
 from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 from portal.platform.inference.router.context_budget import REFUSAL_PREFIX, ContextOverflowError
@@ -70,6 +71,7 @@ from portal.platform.inference.router.eval_gate import (
     apply_eval_scope,
     filter_bite_client_tools,
     note_tools_exposed,
+    offered_tool_names,
     resolve_bite_tool_pool,
 )
 from portal.platform.inference.router.metrics import (
@@ -991,6 +993,11 @@ async def _rescue_empty_hop(
     text, from which ``salvage_text_tool_calls`` recovers the call.
     Returns ``(answer_text, tool_calls, reasoning_text)``; all empty when the
     retry has nothing."""
+    if workspace_id == "auto-coding::cad":
+        offered = offered_tool_names(body)
+        if recovered := _recover_cad_conversion(body, set(offered)):
+            logger.info("Recovered explicit CAD conversion from the prior published download")
+            return "", [recovered], ""
     started = time.monotonic()
     try:
         r = await _http_client.post(  # type: ignore[union-attr]
