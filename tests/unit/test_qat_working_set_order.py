@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from tests.qat import gate, runner
 from tests.qat.config import Discovery, Settings
 from tests.qat.models import GateReport, QATResult, QATScenario, Status
@@ -86,7 +88,7 @@ def test_working_set_order_residency_and_rerun_failed(tmp_path: Path, monkeypatc
         "run_gate",
         lambda _settings, phase: gated_phases.append(phase) or GateReport(phase=phase, ok=True),
     )
-    monkeypatch.setattr(runner, "_evict_resident_engines", lambda _settings: [])
+    monkeypatch.setattr(runner, "_evict_resident_engines", lambda _settings, _primary: [])
     monkeypatch.setattr(
         runner,
         "_execute_one",
@@ -116,3 +118,38 @@ def test_working_set_order_residency_and_rerun_failed(tmp_path: Path, monkeypatc
     assert by_id["s5-c1"].evidence["model_residency"] == "swapped"
     assert by_id["s5-c2"].evidence["model_residency"] == "resident"
     assert by_id["s5-r2"].evidence["model_residency"] == "swapped"
+
+
+def test_ollama_handoff_waits_for_headroom_after_residency_release(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    gib = 1024**3
+    snapshots = iter([14 * gib, 42 * gib])
+    reads: list[int] = []
+
+    def engine(request: httpx.Request) -> httpx.Response:
+        match request.url.path:
+            case "/api/tags":
+                return httpx.Response(
+                    200, json={"models": [{"name": "research", "size": 20 * gib}]}
+                )
+            case "/api/show":
+                return httpx.Response(200, json={})
+            case "/v1/models/status":
+                available = next(snapshots)
+                reads.append(available)
+                return httpx.Response(
+                    200, json={"final_ceiling": available, "current_model_memory": 0}
+                )
+            case _:
+                raise AssertionError(request.url.path)
+
+    settings = Settings.load(env_file=tmp_path / ".env")
+    monkeypatch.setattr(gate, "_poll_pause", lambda _seconds: None)
+    with httpx.Client(transport=httpx.MockTransport(engine)) as client:
+        result = gate.wait_for_ollama_headroom(client, settings, "research")
+
+    assert result is not None and result.status is Status.PASS
+    assert reads == [14 * gib, 42 * gib]
+    assert result.evidence["initial_headroom_gib"] == 14
+    assert result.evidence["final_headroom_gib"] == 42

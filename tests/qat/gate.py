@@ -7,8 +7,9 @@ back to /v1/models/loaded) and only resident models are unloaded. The unload
 itself is asynchronous (HTTP 202): the gate polls residency for
 OMLX_EVICT_SETTLE_S before reporting PASS, since Metal memory is reclaimed
 over the next seconds. Ollama keep_alive 0 is asynchronous too: /api/ps is
-polled until release progress stalls or confirms the model is gone. The retained
-MLX media services (mlx-speech :8918,
+polled until release progress stalls or confirms the model is gone. At an
+intra-phase Ollama handoff, the shared-memory counter must also show capacity
+for the next installed model. The retained MLX media services (mlx-speech :8918,
 mflux :8933, video-mlx :8935) are memory-pressure reporters only — never killed.
 """
 
@@ -185,6 +186,60 @@ def evict_ollama(client: httpx.Client, settings: Settings, resident: list[str]) 
     if isinstance(blocked, QATResult):
         return blocked
     return _wait_ollama_unloaded(client, settings, resident, started, blocked)
+
+
+def wait_for_ollama_headroom(
+    client: httpx.Client, settings: Settings, model: str
+) -> QATResult | None:
+    """Wait for the shared-memory counter to confirm an Ollama handoff fits."""
+    from portal.platform.inference.load_guard import _MARGIN, _estimate_ollama_need, model_key
+
+    try:
+        tags = _get(client, f"{settings.ollama_url}/api/tags")
+        tags.raise_for_status()
+        model_size = next(
+            (
+                int(entry.get("size", 0))
+                for entry in tags.json().get("models", [])
+                if model_key(entry.get("name", "")) == model_key(model)
+            ),
+            0,
+        )
+        if not model_size:
+            return None
+        show = client.post(f"{settings.ollama_url}/api/show", json={"model": model}, timeout=10.0)
+        details = show.json() if show.is_success else {}
+        required = _estimate_ollama_need(model_size, details, model) + _MARGIN
+        started = time.monotonic()
+        first_headroom: float | None = None
+        while True:
+            status = _get(client, f"{settings.omlx_url}/v1/models/status", settings.omlx_headers())
+            status.raise_for_status()
+            live = status.json()
+            headroom = float(live["final_ceiling"]) - float(live["current_model_memory"])
+            if first_headroom is None:
+                first_headroom = headroom
+            elapsed = time.monotonic() - started
+            if headroom >= required or elapsed >= MEMORY_HOLD_BUDGET_S:
+                break
+            _poll_pause(OLLAMA_EVICT_POLL_S)
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+        return QATResult("gate-ollama-headroom", Status.BLOCKED, f"headroom unreadable: {exc}")
+
+    gib = 1024**3
+    return QATResult(
+        "gate-ollama-headroom",
+        Status.PASS if headroom >= required else Status.BLOCKED,
+        f"shared memory for {model}: {headroom / gib:.1f} GiB available, "
+        f"{required / gib:.1f} GiB needed with margin",
+        evidence={
+            "model": model,
+            "initial_headroom_gib": round(first_headroom / gib, 3),
+            "final_headroom_gib": round(headroom / gib, 3),
+            "required_gib": round(required / gib, 3),
+            "waited_s": round(elapsed, 3),
+        },
+    )
 
 
 def _request_ollama_unload(

@@ -969,7 +969,7 @@ def _execute(
             continue
         primary = _gpu_primary(scenario)
         was_resident = primary is not None and resident_primary == primary
-        resident_primary, eviction_failure = _evict_on_primary_change(
+        resident_primary, eviction_failure, eviction_checks = _evict_on_primary_change(
             settings, resident_primary, scenario
         )
         if eviction_failure is not None:
@@ -980,6 +980,8 @@ def _execute(
             result.duration_s = time.monotonic() - started
             _record_slow_seat(result)
         _apply_residency(result, scenario, primary, was_resident)
+        if eviction_checks:
+            result.evidence["model_swap_preflight"] = [row.to_dict() for row in eviction_checks]
         _annotate(scenario, result)
         _stamp_lineage(result, state.provenance)
         state.results.append(result)
@@ -1067,43 +1069,44 @@ def _gpu_primary(scenario: QATScenario) -> str | None:
 
 def _evict_on_primary_change(
     settings: Settings, previous: str | None, scenario: QATScenario
-) -> tuple[str | None, QATResult | None]:
-    """Return the tracked primary, and a precondition failure when eviction fails."""
+) -> tuple[str | None, QATResult | None, list[QATResult]]:
+    """Require observed release and headroom before dispatching after a model swap."""
     primary = _gpu_primary(scenario)
     if primary is None:
-        return previous, None
-    if previous is not None and previous != primary:
-        failed = [
-            row
-            for row in (_evict_resident_engines(settings) or [])
-            if row.status is not Status.PASS
-        ]
-        if failed:
-            detail = "; ".join(row.detail for row in failed)
-            return primary, QATResult(
-                scenario.scenario_id,
-                Status.FAIL,
-                f"precondition failed: intra-phase eviction: {detail}",
-                defect_class=classify_defect(infra_hop_failed=True),
-                evidence={"eviction": [row.to_dict() for row in failed]},
-            )
-    return primary, None
+        return previous, None, []
+    if previous is None or previous == primary:
+        return primary, None, []
+    checks = _evict_resident_engines(settings, primary)
+    failed = [row for row in checks if row.status is not Status.PASS]
+    if not failed:
+        return primary, None, checks
+    detail = "; ".join(row.detail for row in failed)
+    return (
+        previous,
+        QATResult(
+            scenario.scenario_id,
+            Status.BLOCKED,
+            f"precondition failed: intra-phase eviction: {detail}",
+            defect_class=classify_defect(infra_hop_failed=True),
+        ),
+        checks,
+    )
 
 
-def _evict_resident_engines(settings: Settings) -> list[QATResult]:
-    failed: list[QATResult] = []
+def _evict_resident_engines(settings: Settings, primary: str) -> list[QATResult]:
+    checks: list[QATResult] = []
     with httpx.Client(timeout=15.0) as client:
         _, ollama_resident = gate.ollama_residency(client, settings)
         _, omlx_resident = gate.omlx_residency(client, settings)
         if ollama_resident:
-            row = gate.evict_ollama(client, settings, ollama_resident)
-            if row.status is not Status.PASS:
-                failed.append(row)
+            checks.append(gate.evict_ollama(client, settings, ollama_resident))
         if omlx_resident:
-            row = gate.evict_omlx(client, settings, omlx_resident)
-            if row.status is not Status.PASS:
-                failed.append(row)
-    return failed
+            checks.append(gate.evict_omlx(client, settings, omlx_resident))
+        if checks and all(row.status is Status.PASS for row in checks):
+            headroom = gate.wait_for_ollama_headroom(client, settings, primary)
+            if headroom is not None:
+                checks.append(headroom)
+    return checks
 
 
 def _checkpoint_result(run_dir: Path, result: QATResult) -> None:
