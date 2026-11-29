@@ -1833,12 +1833,15 @@ def _downstream_reserve(cards: Sequence[SourceCard]) -> dict[str, int]:
         for card in cards
         if "alerts" in card_consumers(card) or card.kind_facts.get("alert_lines")
     }
+    # Downstream sub-modules share the tail budget rather than hitting every
+    # individual cap simultaneously; reserve alerts + exact counts + one
+    # secondary verification share so discovery is not over-trimmed.
+    secondary = min(REVIEW_HEAD * WINDOW_SUB_WINDOWS, MAX_SEEDS * MAX_ENTITIES_PER_SEED) // 2
     parts = {
         "alerts": len(alert_sources) * ALERT_WINDOWS,
         "exact_counts": EXACT_COUNT_BUDGET,
         "deviation_series": 1,
-        "source_windows": REVIEW_HEAD * WINDOW_SUB_WINDOWS,
-        "relate": MAX_SEEDS * MAX_ENTITIES_PER_SEED,
+        "secondary_downstream": secondary,
     }
     return {**parts, "total": sum(parts.values())}
 
@@ -2094,7 +2097,7 @@ def _execute_priced_sources(
         kept, dropped = plan_joint(
             pending,
             req_left,
-            wall_left,
+            None if wall_left is None else wall_left * concurrency,
             priority=_read_priority,
             request_cost=partial(_price_requests, prices),
             second_cost=partial(_price_seconds, prices),
