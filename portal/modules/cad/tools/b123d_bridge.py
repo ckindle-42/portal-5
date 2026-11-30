@@ -694,6 +694,27 @@ TOOL_NAMES = (
 )
 
 
+def _feature_decision_repair(exc: ValidationError) -> dict[str, str]:
+    """Actionable repair when a required feature decision was omitted outright."""
+    missing = sorted(
+        {
+            str(err["loc"][0])
+            for err in exc.errors()
+            if err["type"] == "missing" and len(err["loc"]) == 1
+        }
+        & {"root_radius", "corner_holes"}
+    )
+    if not missing:
+        return {}
+    repair = (
+        f"finned_plate requires an explicit decision for {', '.join(missing)} in the same "
+        "cad_build call: copy the requested values. root_radius takes the requested fillet "
+        "radius (0 for sharp roots); corner_holes takes "
+        '{"diameter": <mm>, "inset": <mm>} or null when no corner bores are requested.'
+    )
+    return {"repair_hints": repair}
+
+
 async def _dispatch_build(
     args: dict[str, Any], session: str, out_dir: Path, publish: PublishFn
 ) -> dict[str, Any]:
@@ -723,6 +744,7 @@ async def _dispatch_build(
                 "ok": False,
                 "stage": "input",
                 "error": exc.json(include_input=False, include_context=False, include_url=False),
+                **_feature_decision_repair(exc),
             }
     if not code.strip():
         return {"ok": False, "stage": "input", "error": "Supply code or finned_plate."}
@@ -740,6 +762,7 @@ async def _dispatch_build(
         result = await cad_build(code, session, out_dir)
     if profile is not None and result.get("ok"):
         result["finned_plate"] = profile.model_dump()
+        result["applied_features"] = profile.applied_features()
         if profile.corner_holes is not None:
             result["hole_depth"] = profile.base_thickness
     return result

@@ -18,7 +18,10 @@ class CornerHoles(BaseModel):
 
 
 class FinnedPlate(BaseModel):
-    """A rectangular plate with full-depth fins along Y and symmetric X spacing."""
+    """A rectangular plate with full-depth fins along Y and symmetric X spacing.
+
+    root_radius (0 = sharp) and corner_holes (null = none) are required decisions.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -28,8 +31,8 @@ class FinnedPlate(BaseModel):
     fin_count: Annotated[int, Field(gt=0)]
     fin_thickness: Length
     fin_height: Length
-    root_radius: Radius = 0
-    corner_holes: CornerHoles | None = None
+    root_radius: Radius
+    corner_holes: CornerHoles | None
 
     @model_validator(mode="after")
     def validate_clearance(self) -> Self:
@@ -48,6 +51,16 @@ class FinnedPlate(BaseModel):
             if inset <= radius or min(self.width, self.depth) <= 2 * (inset + radius):
                 raise ValueError("the four corner bores must fit inside the plate without overlap")
         return self
+
+    def applied_features(self) -> dict[str, object]:
+        """What the compiled script applies, with explicit absence for skipped features."""
+        return {
+            "fin_count": self.fin_count,
+            "root_radius": self.root_radius,
+            "root_fillet_edge_count": 2 * self.fin_count if self.root_radius else 0,
+            "corner_holes": self.corner_holes.model_dump() if self.corner_holes else None,
+            "corner_hole_count": 4 if self.corner_holes else 0,
+        }
 
     def script(self) -> str:
         """Produce the same self-contained source that is executed and delivered."""
