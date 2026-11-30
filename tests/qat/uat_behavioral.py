@@ -39,6 +39,7 @@ from .owui_client import (
     ArtifactDownloadError,
     OWUIClient,
     TurnStalledError,
+    _clean_artifact_url,
     artifact_urls,
 )
 
@@ -2949,6 +2950,34 @@ def _cad_disclosure_error(deviations: list[tuple[str, str]], answer: str) -> str
     return None
 
 
+_ANSWER_PUBLISHED_RE = re.compile(
+    r"https?://[^\s\"'<>\\]+/api/v1/files/([0-9a-fA-F-]{8,})/content/[^\s\"'<>\\)\]]+"
+)
+
+
+def _cad_inline_link_error(turns: list[UATTurn], text: str) -> str | None:
+    """Raw answer links must be the URL the tool published; a valid attachment
+    cannot cover a malformed inline link."""
+    trusted: dict[str, str] = {}
+    for _tool, receipt in _tool_receipts(turns):
+        for value in receipt.values():
+            if isinstance(value, str):
+                for match in _ANSWER_PUBLISHED_RE.finditer(value):
+                    trusted.setdefault(match.group(1), match.group(0))
+    if not trusted:
+        return None
+    hosts = {netloc for url in trusted.values() if (netloc := urlsplit(url).netloc)}
+    for match in _ANSWER_PUBLISHED_RE.finditer(without_tool_result_carry(text)):
+        raw = _clean_artifact_url(match.group(0))
+        published = trusted.get(match.group(1))
+        if published is not None:
+            if raw != published:
+                return f"answer inline artifact link {raw} is not the published URL {published}"
+        elif hosts and urlsplit(raw).netloc not in hosts:
+            return f"answer inline artifact link {raw} does not use the published host"
+    return None
+
+
 def _cad_chain_error(turns: list[UATTurn]) -> str | None:
     """Delivery must be one cad_build carrying export, never cad_finalize/convert_cad."""
     successful = set().union(*(_successful_tools(turn) for turn in turns)) if turns else set()
@@ -2979,6 +3008,10 @@ def _grade_cad_measure_convert_case(
     if chain_error:
         errors.append(chain_error)
     evidence["cad_chain_ok"] = chain_error is None
+    inline_error = _cad_inline_link_error(turns, text)
+    if inline_error:
+        errors.append(inline_error)
+    evidence["cad_inline_links_ok"] = inline_error is None
     spec = cast(Heatsink, case.expected["heatsink"])
     stl_list = payloads.get("stl") or []
     stl = stl_list[-1] if stl_list else None

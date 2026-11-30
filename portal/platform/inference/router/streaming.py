@@ -61,9 +61,11 @@ from portal.platform.inference.router.correlation import (
 )
 from portal.platform.inference.router.download_links import (
     DownloadLineFilter,
+    PublishedLinkGuard,
     missing_published_suffix,
     offers_file_creation,
     prior_office_filenames,
+    published_url_map,
     successful_file_creation,
 )
 from portal.platform.inference.router.eval_gate import (
@@ -1422,6 +1424,7 @@ async def _tool_loop_frames_impl(
     _calls_dispatched = 0
     finalizer_pending = False
     _download_lines = DownloadLineFilter(prior_office_filenames(body.get("messages")))
+    _link_guard = PublishedLinkGuard(lambda: published_url_map(carry_results))
     _successful_creation = False
     if not offers_file_creation(current_body.get("tools")):
         _download_lines.mark_successful_creation()  # no file tools offered: pass through
@@ -1673,7 +1676,7 @@ async def _tool_loop_frames_impl(
                                 line = f"data: {json.dumps(obj)}"
 
                         if isinstance(_ct, str) and _ct:
-                            _shown_download = _download_lines.feed(_ct)
+                            _shown_download = _link_guard.feed(_download_lines.feed(_ct))
                             if _shown_download != _ct:
                                 delta = dict(delta, content=_shown_download)
                                 choice = dict(choice, delta=delta)
@@ -1806,7 +1809,7 @@ async def _tool_loop_frames_impl(
                 )
                 _record_error(workspace_id, "unparsed_tool_call")
                 _visible_held = _think_filter.feed(drop_unparsed_markup(_held))
-                _visible_held = _download_lines.feed(_visible_held)
+                _visible_held = _link_guard.feed(_download_lines.feed(_visible_held))
                 if _visible_held:
                     _held_chunk = {
                         "id": request_id,
@@ -1872,7 +1875,7 @@ async def _tool_loop_frames_impl(
                 _reasoning_seen = _reasoning_seen or bool(_rreasoning)
                 finish_reason = "tool_calls"
             elif _rtext:
-                _shown_rescue = _download_lines.feed(_rtext)
+                _shown_rescue = _link_guard.feed(_download_lines.feed(_rtext))
                 if _shown_rescue:
                     _rescued = {
                         "id": request_id,
@@ -1892,7 +1895,7 @@ async def _tool_loop_frames_impl(
                     _content_emitted = True
 
         if finish_reason != "tool_calls":
-            _download_tail = _download_lines.finish()
+            _download_tail = _link_guard.feed(_download_lines.finish()) + _link_guard.finish()
             if _download_tail:
                 for _f in _route(
                     _held_frames, _content_chunk(request_id, workspace_id, _download_tail)
@@ -2071,7 +2074,7 @@ async def _tool_loop_frames_impl(
                 successful_file_creation(result) for result in dispatch_results
             ):
                 _successful_creation = True
-                _released_downloads = _download_lines.mark_successful_creation()
+                _released_downloads = _link_guard.feed(_download_lines.mark_successful_creation())
                 if _released_downloads:
                     yield _content_chunk(request_id, workspace_id, _released_downloads)
             current_body["messages"] = (

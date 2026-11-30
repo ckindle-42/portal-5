@@ -174,6 +174,146 @@ def missing_published_suffix(answer: str, results: list[dict[str, Any]] | None) 
     return "\n\n" + "\n".join(links)
 
 
+# A model echoing a published URL can garble the host (chat.chat.host) or drop
+# it; the answer must carry exactly the URL the tool returned.
+_URL_JUNK_TAIL = set(",.;:!\"'*_`")
+_LINK_STARTS = ("https://", "http://", "/api/v1/files/")
+_MAX_LINK_START = max(len(start) for start in _LINK_STARTS)
+_URL_SPAN_STOP = re.compile(r"[\s\"'<>\\)\]]")
+#: A span longer than any published URL is prose, not a link to hold.
+_URL_SPAN_CAP = 4096
+
+
+def _strip_link_junk(url: str) -> str:
+    end = len(url)
+    while end > 0 and url[end - 1] in _URL_JUNK_TAIL:
+        end -= 1
+    return url[:end]
+
+
+def published_url_map(results: list[dict[str, Any]]) -> dict[str, str]:
+    """File id → the absolute URL a tool actually published this turn."""
+    mapping: dict[str, str] = {}
+    for url in _published_urls(results):
+        match = _PUBLISHED_ID_RE.search(url)
+        if match is not None:
+            mapping.setdefault(match.group(1), url)
+    return mapping
+
+
+def canonical_published_span(span: str, trusted: dict[str, str]) -> str:
+    """One completed URL span, rewritten to the trusted URL when its id was published."""
+    match = _PUBLISHED_FILE_RE.search(span)
+    if match is None:
+        return span
+    url = _strip_link_junk(match.group(0))
+    id_match = _PUBLISHED_ID_RE.search(url)
+    if id_match is None:
+        return span
+    trusted_url = trusted.get(id_match.group(1))
+    if trusted_url is None or url == trusted_url:
+        return span
+    return f"{span[: match.start()]}{trusted_url}{span[match.start() + len(url) :]}"
+
+
+def canonicalize_published_links(text: str, results: list[dict[str, Any]] | None) -> str:
+    """Rewrite published-file URLs in a completed answer to the tool's URLs."""
+    trusted = published_url_map(results or [])
+    if not trusted:
+        return text
+    parts: list[str] = []
+    pos = 0
+    for match in _PUBLISHED_FILE_RE.finditer(text):
+        url = _strip_link_junk(match.group(0))
+        id_match = _PUBLISHED_ID_RE.search(url)
+        trusted_url = trusted.get(id_match.group(1)) if id_match is not None else None
+        if trusted_url is None or url == trusted_url:
+            continue
+        parts.append(text[pos : match.start()])
+        parts.append(trusted_url)
+        parts.append(text[match.start() + len(url) : match.end()])
+        pos = match.end()
+    if not parts:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _partial_start_tail(text: str) -> int:
+    """Trailing characters that may still grow into a URL start."""
+    for length in range(min(len(text), _MAX_LINK_START), 0, -1):
+        tail = text[-length:]
+        if any(len(start) > length and start.startswith(tail) for start in _LINK_STARTS):
+            return length
+    return 0
+
+
+def _next_link_start(text: str, pos: int) -> int | None:
+    found: int | None = None
+    for start in _LINK_STARTS:
+        index = text.find(start, pos)
+        if index != -1 and (found is None or index < found):
+            found = index
+    return found
+
+
+class PublishedLinkGuard:
+    """Streamed prose keeps only tool-published URLs: a URL span is held until
+    its terminating character, then re-emitted as the URL the tool returned.
+
+    Text without a URL start streams through unchanged; only the span itself
+    is ever held.
+    """
+
+    def __init__(self, trusted: Callable[[], dict[str, str]]) -> None:
+        self._trusted = trusted
+        self._pending = ""
+        self._url: str | None = None
+
+    def feed(self, text: str) -> str:
+        data = f"{self._pending}{text}"
+        self._pending = ""
+        out: list[str] = []
+        pos = 0
+        url: str | None = self._url
+        self._url = None
+        while pos < len(data):
+            if url is None:
+                start = _next_link_start(data, pos)
+                if start is None:
+                    keep = _partial_start_tail(data[pos:])
+                    out.append(data[pos : len(data) - keep] if keep else data[pos:])
+                    if keep:
+                        self._pending = data[-keep:]
+                    break
+                out.append(data[pos:start])
+                url = data[start]
+                pos = start + 1
+                continue
+            stop = _URL_SPAN_STOP.search(data, pos)
+            if stop is None:
+                url += data[pos:]
+                if len(url) > _URL_SPAN_CAP:
+                    out.append(url)
+                    url = None
+                break
+            url += data[pos : stop.start()]
+            out.append(canonical_published_span(url, self._trusted()))
+            url = None
+            pos = stop.start()
+        self._url = url
+        return "".join(out)
+
+    def finish(self) -> str:
+        """Flush a held span and any partial start as ordinary text."""
+        pending, held = self._pending, self._url
+        self._pending = ""
+        self._url = None
+        if held is None:
+            return pending
+        return pending + canonical_published_span(held, self._trusted())
+
+
 def _creates_files(name: str) -> bool:
     return name.startswith("create_") or name == "convert_document"
 

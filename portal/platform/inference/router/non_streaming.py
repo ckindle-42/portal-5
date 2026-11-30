@@ -33,6 +33,7 @@ from portal.platform.inference.router.correlation import (
     workspace_request_kwargs,
 )
 from portal.platform.inference.router.download_links import (
+    canonicalize_published_links,
     missing_published_suffix,
     offers_file_creation,
     prior_office_filenames,
@@ -440,13 +441,14 @@ async def _run_non_streaming_chain(
 
 
 def _attach_published_links(data: dict[str, Any], results: list[dict[str, Any]] | None) -> None:
-    """Append OWUI file links a tool published when the answer omitted them."""
+    """Canonicalise echoed links to the tool's URLs; append any the answer omitted."""
     if not results:
         return
     for choice in data.get("choices") or []:
         msg = choice.get("message") or {}
         if msg.get("tool_calls") or not isinstance(msg.get("content"), str):
             continue
+        msg["content"] = canonicalize_published_links(msg["content"], results)
         msg["content"] += missing_published_suffix(msg["content"], results)
 
 
