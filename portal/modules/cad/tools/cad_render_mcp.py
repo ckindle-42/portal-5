@@ -746,7 +746,7 @@ async def cad_build(
         "cad_build",
         {
             "code": code,
-            "export": export or [],
+            "export": export,
             "basename": basename,
             "finned_plate": finned_plate.model_dump() if finned_plate is not None else None,
         },
