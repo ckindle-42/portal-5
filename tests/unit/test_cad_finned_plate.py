@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from collections import Counter
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
 import jsonschema
 import pytest
 
-from portal.modules.cad.tools import b123d_bridge
+from portal.modules.cad.tools import b123d_bridge, cad_render_mcp
 from portal.modules.cad.tools.finned_plate import FinnedPlate
 
 PART = FinnedPlate(
@@ -25,12 +26,28 @@ PART = FinnedPlate(
 )
 
 
-def test_parametric_input_matches_pipeline_schema() -> None:
+def _manifest_build_parameters() -> dict[str, Any]:
     manifest = Path(__file__).parents[2] / "config/inference/tools_manifest_cad_render_mcp.json"
-    tool = next(tool for tool in json.loads(manifest.read_text()) if tool["name"] == "cad_build")
+    return next(t for t in json.loads(manifest.read_text()) if t["name"] == "cad_build")[
+        "parameters"
+    ]
+
+
+def test_parametric_input_matches_pipeline_schema() -> None:
     args = {"finned_plate": PART.model_dump(), "export": ["stl", "obj", "png"]}
-    jsonschema.validate(args, tool["parameters"])
+    jsonschema.validate(args, _manifest_build_parameters())
     assert b123d_bridge.align_contract_error(PART.script()) is None
+
+
+def test_manifest_requires_an_export_decision_only_for_finned_plate() -> None:
+    schema = _manifest_build_parameters()
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"finned_plate": PART.model_dump()}, schema)
+    jsonschema.validate({"finned_plate": PART.model_dump(), "export": []}, schema)
+    jsonschema.validate({"finned_plate": PART.model_dump(), "export": ["stl", "obj"]}, schema)
+    # Legacy code-only callers keep the optional-export contract.
+    jsonschema.validate({"code": "part = 1"}, schema)
+    jsonschema.validate({"code": "part = 1", "export": []}, schema)
 
 
 def test_model_geometry_contains_36_fins_72_roots_and_four_bores() -> None:
@@ -83,3 +100,55 @@ async def test_dispatch_blocks_incompatible_dimensions_before_engine(monkeypatch
     assert result["stage"] == "input"
     assert "adjacent fin centers" in result["error"]
     deliver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_export_decision_is_an_actionable_repair(monkeypatch, tmp_path) -> None:
+    build = AsyncMock()
+    deliver = AsyncMock()
+    monkeypatch.setattr(b123d_bridge, "cad_build", build)
+    monkeypatch.setattr(b123d_bridge, "cad_build_deliver", deliver)
+    result = await b123d_bridge.dispatch(
+        "cad_build", {"finned_plate": PART.model_dump()}, "req-1", tmp_path, AsyncMock()
+    )
+    assert result["ok"] is False and result["stage"] == "input"
+    assert "export" in result["error"] and "build-only" in result["error"]
+    assert result["repair_hints"] == result["error"]
+    build.assert_not_awaited()
+    deliver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_empty_export_is_an_explicit_build_only_decision(monkeypatch, tmp_path) -> None:
+    build = AsyncMock(return_value={"ok": True, "stage": "validated", "delivered": False})
+    deliver = AsyncMock()
+    monkeypatch.setattr(b123d_bridge, "cad_build", build)
+    monkeypatch.setattr(b123d_bridge, "cad_build_deliver", deliver)
+    result = await b123d_bridge.dispatch(
+        "cad_build",
+        {"finned_plate": PART.model_dump(), "export": []},
+        "req-1",
+        tmp_path,
+        AsyncMock(),
+    )
+    assert result["ok"] is True and result["delivered"] is False
+    assert result["finned_plate"] == PART.model_dump()
+    assert result["hole_depth"] == 6
+    build.assert_awaited_once()
+    deliver.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_forwards_the_export_decision_unchanged(monkeypatch, tmp_path) -> None:
+    forwarded: list[Any] = []
+
+    async def fake_dispatch(name, args, request_id, out_dir, publish):
+        forwarded.append(args["export"])
+        return {"ok": True}
+
+    monkeypatch.setattr(b123d_bridge, "dispatch", fake_dispatch)
+    monkeypatch.setattr(cad_render_mcp, "_out_dir", lambda: tmp_path)
+    await cad_render_mcp.cad_build(finned_plate=PART)
+    await cad_render_mcp.cad_build(finned_plate=PART, export=[])
+    await cad_render_mcp.cad_build(finned_plate=PART, export=["stl", "obj"])
+    assert forwarded == [None, [], ["stl", "obj"]]

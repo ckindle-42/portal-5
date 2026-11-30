@@ -698,6 +698,7 @@ async def _dispatch_build(
     args: dict[str, Any], session: str, out_dir: Path, publish: PublishFn
 ) -> dict[str, Any]:
     code = str(args.get("code") or "")
+    raw_export = args.get("export")
     profile = None
     if args.get("finned_plate") is not None:
         if code.strip():
@@ -706,6 +707,14 @@ async def _dispatch_build(
                 "stage": "input",
                 "error": "Supply code or finned_plate, not both.",
             }
+        if not isinstance(raw_export, list) or any(
+            not isinstance(fmt, str) or not fmt.strip() for fmt in raw_export
+        ):
+            repair = (
+                "finned_plate requires an explicit export list. Supply the requested formats, "
+                'for example export=["stl", "obj", "png"], or export=[] for build-only.'
+            )
+            return {"ok": False, "stage": "input", "error": repair, "repair_hints": repair}
         try:
             profile = FinnedPlate.model_validate(args["finned_plate"])
             code = profile.script()
@@ -717,7 +726,7 @@ async def _dispatch_build(
             }
     if not code.strip():
         return {"ok": False, "stage": "input", "error": "Supply code or finned_plate."}
-    export = normalize_export(args.get("export"))
+    export = normalize_export(raw_export)
     if export:
         result = await cad_build_deliver(
             code,
