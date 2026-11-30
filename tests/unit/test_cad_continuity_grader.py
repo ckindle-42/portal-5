@@ -65,6 +65,8 @@ def test_cad_continuity_grader_ignores_other_tools() -> None:
     )
     assert _cad_continuity_tool_error(scenario, {"observed_tools": ["recall"]}) is None
     assert (
-        _cad_continuity_tool_error(scenario, {"observed_tools": ["recall", "cad_build"]})
-        == "continuity turn attempted unsolicited CAD work via cad_build"
+        _cad_continuity_tool_error(
+            scenario, {"observed_tools": ["recall", "generate_part", "cad_build"]}
+        )
+        == "continuity turn attempted unsolicited CAD work via cad_build, generate_part"
     )
