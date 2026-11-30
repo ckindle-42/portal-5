@@ -25,9 +25,7 @@ import json
 import re
 from typing import Any
 
-from portal.modules.compliance.core.candidate_links import (
-    _norm_for_verbatim as _fold,
-)
+from portal.platform.verbatim import normalize_verbatim as _fold
 
 __all__ = [
     "READING_CHAR_BUDGET",
