@@ -1566,11 +1566,17 @@ def _localisation_of(anchors: Mapping[str, Localisation], source_id: str) -> Loc
 
 def _read_priority(
     item: tuple[str, list[SourceCard], SourceFacts, float],
-) -> tuple[float, int, str, str]:
-    """Peaked then wide sources are planned first, so the file plan inside them is paid first."""
+) -> tuple[int, float, int, str, str]:
+    """Role-bearing sources precede roleless telemetry when the read plan is trimmed."""
     facts = item[2]
     size = sum(file.events for file in facts.files) or facts.events
-    return (-facts.count_cv, -size, facts.index, facts.sourcetype)
+    evidence = any(
+        card.kind == "alert"
+        or bool(card.kind_facts.get("alert_lines"))
+        or (card.kind == "activity" and any(card.roles.values()))
+        for card in item[1]
+    )
+    return (0 if evidence else 1, -facts.count_cv, -size, facts.index, facts.sourcetype)
 
 
 def _schedule_sources(
