@@ -8,10 +8,10 @@ host/source rarity table. The pivot window is the episode: the measured activity
 seed's identities, bounded by the run's own time range, never a fixed ±1 h.
 
 S3: a head case is anchored by a verified notable, an admitted flow, or a host/time neighbour
-transition with two evidence pieces. Episodes meet on the spine's neighbour links. A shared
-entity chains units only when it is not ambient (spread past 1/e of the corpus's hosts or
-sources); a ubiquitous value cannot merge components or raise the score. One signal is a
-notable, not a case. Ambient episode-only components stay diagnostic and sort after the head.
+transition with two evidence pieces. A signal meets other signals on a distinctive key and
+keeps only the nearest episode on each source; ambient keys attach once and do not chain.
+Spine neighbour links are not transitive glue. One signal is a notable, not a case.
+Ambient episode-only components stay diagnostic and sort after the head.
 """
 
 from __future__ import annotations
@@ -68,6 +68,7 @@ _PROGRAM_FIELD = "program"  # a template source keys its actor on the program, n
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _CLF_TIME = re.compile(r"\[\d{1,2}/\w{3}/\d{4}:")  # an access-log timestamp is not an identity
 _SOURCE_IN_QUERY = re.compile(r'source="([^"]+)"')  # the source path the read actually named
+_EVIDENCE_DROP = frozenset({"query", "source_choices"})
 _UNIT_PAIR = re.compile(r"""\bunit=("[^"]*"|'[^']*'|[^\s,;]+)""")
 _FILE_TOKEN = re.compile(r"""[^\s,;()\[\]{}"']+""")
 # attack-signal generators rank ahead of the statistical ones when seeds are chosen
@@ -1075,21 +1076,32 @@ def _novelty_rows(out: Path, index: str) -> list[dict[str, Any]]:
     ]
 
 
-def _novelty_units(rows: Sequence[Mapping[str, Any]]) -> list[CaseUnit]:
+def _novelty_key(value: str, paths: Mapping[str, Mapping[str, set[str]]]) -> str:
+    """The value's own entity key. A shared class label must not chain every candidate."""
+    return _pick_key(paths.get(value.casefold()) or {}) or f"value:{value.casefold()}"
+
+
+def _novelty_units(
+    rows: Sequence[Mapping[str, Any]],
+    paths: Mapping[str, Mapping[str, set[str]]],
+    ranks: Mapping[str, int],
+) -> list[CaseUnit]:
     """A set-novelty candidate is a signal unit so a two-event episode can hold a case."""
     units: list[CaseUnit] = []
-    for rank, row in enumerate(rows):
+    for offset, row in enumerate(rows):
         measure = row.get("measure")
         measure = measure if isinstance(measure, Mapping) else {}
         entities = [item for item in row.get("entities") or () if isinstance(item, Mapping)]
         if not entities:
             continue
+        notable_id = str(row.get("notable_id") or "")
+        value = str(entities[0].get("value") or "")
         units.append(
             CaseUnit(
-                str(row.get("notable_id") or ""),
+                notable_id,
                 "signal",
-                f"class:{row.get('basis')}",
-                str(entities[0].get("value") or ""),
+                _novelty_key(value, paths),
+                value,
                 str(row.get("source_id") or ""),
                 str(row.get("host") or ""),
                 float(_number(row.get("first_seen")) or 0.0),
@@ -1098,10 +1110,10 @@ def _novelty_units(rows: Sequence[Mapping[str, Any]]) -> list[CaseUnit]:
                 lines=tuple(
                     item for item in row.get("evidence") or () if isinstance(item, Mapping)
                 ),
-                notable_id=str(row.get("notable_id") or ""),
+                notable_id=notable_id,
                 generator=str(row.get("generator") or ""),
                 measure=float(_number(measure.get("value")) or 0.0),
-                rank=rank,
+                rank=ranks.get(notable_id, len(ranks) + offset),
             )
         )
     return units
@@ -1177,42 +1189,6 @@ def _span_block(left: CaseUnit, right: CaseUnit) -> str:
     return ""
 
 
-def _link_chain(
-    parent: dict[str, str],
-    span: dict[str, tuple[float, float]],
-    group: Sequence[CaseUnit],
-    counters: dict[str, int],
-) -> None:
-    """Chain one distinctive value: consecutive spans within the gap, capped at a day."""
-    ordered = sorted((unit for unit in group if unit.kind != "flow"), key=_unit_order)
-    for before, after in zip(ordered, ordered[1:], strict=False):
-        blocked = _span_block(before, after)
-        if blocked:
-            counters[blocked] += 1
-            continue
-        _union_within(parent, span, before.unit_id, after.unit_id, counters)
-
-
-def _link_flows(
-    parent: dict[str, str],
-    span: dict[str, tuple[float, float]],
-    group: Sequence[CaseUnit],
-    counters: dict[str, int],
-) -> None:
-    """A flow unions the episodes at its own endpoint sources inside the case window."""
-    episodes = [unit for unit in group if unit.kind != "flow"]
-    for flow in (unit for unit in group if unit.kind == "flow"):
-        for unit in episodes:
-            if unit.source_id not in flow.endpoints:
-                continue
-            blocked = _span_block(flow, unit)
-            if blocked == "window":
-                counters["window"] += 1
-            if blocked:
-                continue
-            _union_within(parent, span, flow.unit_id, unit.unit_id, counters)
-
-
 def _nearest_episode(unit: CaseUnit, episodes: Sequence[CaseUnit]) -> CaseUnit | None:
     """The closest episode whose span may join this unit. Ambient keys attach once."""
     best: CaseUnit | None = None
@@ -1263,34 +1239,83 @@ def _key_ambient(key: str, prevalence: Mapping[str, EntityPrevalence]) -> bool:
     return is_sentinel_value(key.split(":", 1)[-1])
 
 
-def _link_neighbours(
-    parent: dict[str, str],
-    span: dict[str, tuple[float, float]],
-    units: Sequence[CaseUnit],
-    pairs: frozenset[tuple[str, str]],
-    counters: dict[str, int],
-) -> None:
-    """Join episodes the spine already linked on one host inside the neighbour window."""
-    present = {unit.unit_id for unit in units if unit.kind == "episode"}
-    for left, right in sorted(pairs):
-        if left in present and right in present:
-            _union_within(parent, span, left, right, counters)
-
-
 def _unit_order(unit: CaseUnit) -> tuple[float, float, str]:
     return (unit.start, unit.end, unit.unit_id)
 
 
+def _link_same_notable(
+    parent: dict[str, str],
+    span: dict[str, tuple[float, float]],
+    units: Sequence[CaseUnit],
+    counters: dict[str, int],
+) -> None:
+    """One notable is one occurrence, whatever entity keys it carries."""
+    grouped: dict[str, list[CaseUnit]] = defaultdict(list)
+    for unit in units:
+        if unit.notable_id:
+            grouped[unit.notable_id].append(unit)
+    for group in grouped.values():
+        head = group[0]
+        for other in group[1:]:
+            _union_within(parent, span, head.unit_id, other.unit_id, counters)
+
+
+def _nearest_per_source(unit: CaseUnit, episodes: Sequence[CaseUnit]) -> list[CaseUnit]:
+    """The closest episode on each source whose span may join this unit."""
+    best: dict[str, tuple[tuple[float, float, str], CaseUnit]] = {}
+    for episode in episodes:
+        if _span_block(unit, episode):
+            continue
+        if unit.end < episode.start:
+            gap = episode.start - unit.end
+        elif episode.end < unit.start:
+            gap = unit.start - episode.end
+        else:
+            gap = 0.0
+        key = (gap, episode.start, episode.unit_id)
+        current = best.get(episode.source_id)
+        if current is None or key < current[0]:
+            best[episode.source_id] = (key, episode)
+    return [item[1] for item in best.values()]
+
+
+def _link_star(
+    parent: dict[str, str],
+    span: dict[str, tuple[float, float]],
+    group: Sequence[CaseUnit],
+    counters: dict[str, int],
+) -> None:
+    """Signals on one distinctive key meet each other. Episodes attach once per source."""
+    episodes = [unit for unit in group if unit.kind == "episode"]
+    signals = sorted((unit for unit in group if unit.kind == "signal"), key=_unit_order)
+    for before, after in zip(signals, signals[1:], strict=False):
+        blocked = _span_block(before, after)
+        if blocked:
+            counters[blocked] += 1
+            continue
+        _union_within(parent, span, before.unit_id, after.unit_id, counters)
+    for signal in signals:
+        for episode in _nearest_per_source(signal, episodes):
+            _union_within(parent, span, signal.unit_id, episode.unit_id, counters)
+    for flow in (unit for unit in group if unit.kind == "flow"):
+        candidates = [
+            unit for unit in episodes if not flow.endpoints or unit.source_id in flow.endpoints
+        ]
+        for episode in _nearest_per_source(flow, candidates):
+            _union_within(parent, span, flow.unit_id, episode.unit_id, counters)
+
+
 def _case_groups(
     units: Sequence[CaseUnit],
-    pairs: frozenset[tuple[str, str]],
+    _pairs: frozenset[tuple[str, str]],
     prevalence: Mapping[str, EntityPrevalence],
 ) -> tuple[list[list[CaseUnit]], dict[str, int]]:
-    """Neighbours first. Distinctive keys chain; ambient keys attach a signal and stop."""
+    """Star from signals. Ambient keys attach once. Neighbour pairs are not union edges."""
     parent = {unit.unit_id: unit.unit_id for unit in units}
     span = {unit.unit_id: (unit.start, unit.end) for unit in units}
     counters = {"links": 0, "gap": 0, "window": 0, "ambient": 0}
-    _link_neighbours(parent, span, units, pairs, counters)
+    _link_same_notable(parent, span, units, counters)
+    _link_novelty(parent, span, units, counters)
     by_key: dict[str, list[CaseUnit]] = defaultdict(list)
     for unit in units:
         by_key[unit.key].append(unit)
@@ -1299,9 +1324,7 @@ def _case_groups(
             counters["ambient"] += 1
             _link_ambient(parent, span, group, counters)
             continue
-        _link_chain(parent, span, group, counters)
-        _link_flows(parent, span, group, counters)
-    _link_novelty(parent, span, units, counters)
+        _link_star(parent, span, group, counters)
     components: dict[str, list[CaseUnit]] = defaultdict(list)
     for unit in units:
         components[_root(parent, unit.unit_id)].append(unit)
@@ -1388,8 +1411,22 @@ def _case_evidence(
     events: Mapping[str, Mapping[str, Any]],
     line_index: Mapping[str, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Keyed store rows first, then unresolved signal lines. Breadth before depth."""
-    rows: list[dict[str, Any]] = []
+    """The anchor signal's own keyed rows. Episode breadth must not crowd them out."""
+    signal_rows = _evidence_rows(
+        [unit for unit in members if unit.kind == "signal"], events, line_index
+    )
+    keyed = [row for row in signal_rows if _keyed_row(row)]
+    if keyed:
+        return keyed[:CASE_EVIDENCE_ROWS]
+    return _evidence_rows(members, events, line_index)
+
+
+def _append_event_ids(
+    rows: list[dict[str, Any]],
+    members: Sequence[CaseUnit],
+    events: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Breadth across members' event ids. True when the evidence cap is full."""
     queues = [list(unit.event_ids) for unit in members]
     depth = 0
     while len(rows) < CASE_EVIDENCE_ROWS and any(depth < len(queue) for queue in queues):
@@ -1397,17 +1434,27 @@ def _case_evidence(
             if depth >= len(queue):
                 continue
             stored = events.get(queue[depth])
-            if stored is not None and _append_evidence(
-                rows,
-                {
-                    key: value
-                    for key, value in {**stored, "event_id": queue[depth]}.items()
-                    if key != "query"
-                },
-            ):
-                return rows
+            if stored is None:
+                continue
+            row = {
+                key: value
+                for key, value in {**stored, "event_id": queue[depth]}.items()
+                if key not in _EVIDENCE_DROP
+            }
+            if _append_evidence(rows, row):
+                return True
         depth += 1
+    return False
+
+
+def _append_stored_lines(
+    rows: list[dict[str, Any]],
+    members: Sequence[CaseUnit],
+    line_index: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Signal lines that resolve to a stored event, one source-copy depth at a time."""
     seen = {str(row.get("raw_sha256") or "") for row in rows}
+    fanned: list[list[dict[str, Any]]] = []
     for unit in members:
         for stored in _stored_matches(unit, line_index):
             digest = str(stored.get("raw_sha256") or "")
@@ -1415,10 +1462,27 @@ def _case_evidence(
                 continue
             if digest:
                 seen.add(digest)
-            if _append_evidence(
-                rows, {key: value for key, value in stored.items() if key != "query"}
-            ):
-                return rows
+            fanned.append(_source_copies(stored))
+    depth = 0
+    while len(rows) < CASE_EVIDENCE_ROWS and any(depth < len(group) for group in fanned):
+        for group in fanned:
+            if depth >= len(group):
+                continue
+            if _append_evidence(rows, group[depth]):
+                return True
+        depth += 1
+    return False
+
+
+def _evidence_rows(
+    members: Sequence[CaseUnit],
+    events: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keyed store rows first, then unresolved signal lines. Breadth before depth."""
+    rows: list[dict[str, Any]] = []
+    if _append_event_ids(rows, members, events) or _append_stored_lines(rows, members, line_index):
+        return rows
     for unit in members:
         for item in unit.lines:
             if _append_evidence(
@@ -1539,18 +1603,20 @@ def _prevalence_report(
     }
 
 
+def _best_signal_rank(members: Sequence[CaseUnit]) -> int:
+    ranks = [unit.rank for unit in members if unit.kind == "signal"]
+    return min(ranks) if ranks else 10**9
+
+
 def _case_sort_key(case: Mapping[str, Any]) -> tuple[Any, ...]:
-    """Head before diagnostic; verified anchor and keyed evidence before breadth."""
-    evidence = case.get("evidence") or ()
-    keyed = int(case.get("keyed_evidence") or 0)
-    fraction = keyed / len(evidence) if evidence else 0.0
+    """Anchor distinctiveness and anchor strength, before source or member breadth."""
+    rank = case.get("best_signal_rank")
+    strength = 1.0 / (1.0 + int(rank if rank is not None else 10**9))
     return (
         1 if case.get("diagnostic") else 0,
         -int(case.get("anchor_quality") or 0),
-        -fraction,
-        -float(case.get("distinctiveness") or 0.0),
-        -float(case.get("score") or 0.0),
-        float(case.get("start") or 0.0),
+        -(float(case.get("distinctiveness") or 0.0) + strength),
+        int(case.get("size") or 0),
         str(case.get("case_id") or ""),
     )
 
@@ -1585,9 +1651,7 @@ def _case_from_members(
     neighbour_links = _neighbour_hits(members, pairs)
     anchor = _pick_anchor(members, verified, prevalence)
     quality = _anchor_quality(anchor, members, verified, neighbour_links)
-    distinctiveness = max(
-        (_unit_distinctiveness(unit, prevalence) for unit in members), default=0.0
-    )
+    distinctiveness = _unit_distinctiveness(anchor, prevalence)
     ranked = [
         anchor,
         *sorted(
@@ -1648,6 +1712,8 @@ def _case_record(
         "signal_free": signal_free,
         "diagnostic": diagnostic,
         "anchor_quality": quality,
+        "anchor_rank": anchor.rank,
+        "best_signal_rank": _best_signal_rank(members),
         "distinctiveness": round(distinctiveness, 8),
         "verified_members": verified_members,
         "keyed_evidence": sum(1 for row in evidence if _keyed_row(row)),
@@ -1783,8 +1849,14 @@ def build_cases(
     index = str(read_json(out / SOURCES_FILE).get("index") or "")
     novelties = [] if judged_only else _novelty_rows(out, index)
     related = [*related, *novelties]
-    units.extend(_signal_units([*rows, *related], paths, shares))
-    units.extend(_novelty_units(novelties))
+    combined = [*rows, *related]
+    ranks: dict[str, int] = {}
+    for rank, row in enumerate(combined):
+        notable_id = str(row.get("notable_id") or "")
+        if notable_id:
+            ranks.setdefault(notable_id, rank)
+    units.extend(_signal_units(combined, paths, shares))
+    units.extend(_novelty_units(novelties, paths, ranks))
     inventory = load_inventory(out / INVENTORY_FILE)
     flows = [item for item in inventory.get("flows") or () if isinstance(item, Mapping)]
     flow_units, flows_skipped = _flow_units(flows, identity, paths)
@@ -1815,6 +1887,23 @@ def build_cases(
     }
 
 
+def _named_sources(query: str, fallback: str) -> list[str]:
+    """Every source the read named, in query order. A row can sit in more than one of them."""
+    named = list(dict.fromkeys(_SOURCE_IN_QUERY.findall(query)))
+    if named:
+        return named
+    return [fallback] if fallback else []
+
+
+def _source_copies(stored: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """One evidence row per source the query named. The first copy keeps the row's own source."""
+    base = {key: value for key, value in stored.items() if key not in _EVIDENCE_DROP}
+    choices = [str(item) for item in stored.get("source_choices") or () if str(item)]
+    if not choices:
+        return [base]
+    return [{**base, "source": choice} for choice in choices]
+
+
 def _event_rows(out: Path, identity: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Every stored event the spine can name, keyed by the spine's content hash."""
     from .spine import event_id
@@ -1831,11 +1920,12 @@ def _event_rows(out: Path, identity: Mapping[str, Mapping[str, Any]]) -> dict[st
         text = str(raw or "")
         moment = float(ts or 0.0)
         identifier = event_id(str(source_id), str(host or ""), moment, text)
-        named = _SOURCE_IN_QUERY.search(str(query or ""))
         sources = (identity.get(str(source_id)) or {}).get("sources") or [""]
+        choices = _named_sources(str(query or ""), str(sources[0]))
         found[identifier] = {
             "host": str(host or ""),
-            "source": named.group(1) if named else str(sources[0]),
+            "source": choices[0] if choices else "",
+            "source_choices": choices,
             "sourcetype": str(source_id).partition(":")[2],
             "time": moment,
             "raw_sha256": hashlib.sha256(text.encode()).hexdigest(),
@@ -2092,10 +2182,20 @@ def main(argv: list[str] | None = None, *, search: Search | None = None) -> int:
     return 0
 
 
+def _stored_related(out: Path) -> list[dict[str, Any]]:
+    """Related notables the live relate stage already wrote. Offline rebuild must keep them."""
+    path = out / RELATE_FILE
+    if not path.is_file():
+        return []
+    return [
+        dict(item) for item in read_json(path).get("notables") or () if isinstance(item, Mapping)
+    ]
+
+
 def _cases_main(out: Path) -> int:
     """Offline case assembly: the stored run is the proof surface, no Splunk needed."""
     try:
-        built = build_cases(out)
+        built = build_cases(out, _stored_related(out))
     except (FileNotFoundError, ValueError) as error:
         print(f"relate: {error}", file=sys.stderr)
         return 2

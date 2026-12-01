@@ -9,14 +9,14 @@ from .generators import Notable, _interleave
 
 MERGE_METHODS = ("blocks", "interleave", "rrf", "weighted")
 DEFAULT_MERGE = "weighted"  # leave-one-family-out winner; docs/hunt/GENERATOR_WEIGHTS_REPORT.md
+UNMEASURED_WEIGHT = 1  # a generator the weights were never measured for keeps a unit share
 DEFAULT_WEIGHTS = {
     "deviation": 26,
     "misfit": 6,
     "similar_to_known": 31,
-    "alerts": 0,
+    "alerts": UNMEASURED_WEIGHT,
     "peer_rare": 0,
 }  # measured LOFO step coverage at top 50 x100; docs/hunt/GENERATOR_WEIGHTS_REPORT.md
-UNMEASURED_WEIGHT = 1  # a generator the weights were never measured for keeps a unit share
 MEASURED_SOURCE = "measured"  # the vector came from the scoreboard's marginal pass
 RRF_K = 60  # reciprocal-rank fusion constant (Cormack et al. 2009); never per-corpus
 # The families whose labelled runs may train merge weights (LOFO). botsv2 and any proof index
