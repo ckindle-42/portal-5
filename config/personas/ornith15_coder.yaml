@@ -7,10 +7,10 @@ module: coding
 category: coding
 ide_expose: true
 # Added 2026-08-26 for the MoE-vs-dense IDE-lane comparison ([[project_local_dev_ide_moe_vs_dense]]).
-# Ollama GGUF, MoE 35B-A3B, uncensored. Distinct from the existing
-# deepreinforce-ai/Ornith-1.0-35B already in the fleet -- this is the
-# newer 1.5 release, K_M quant (not the i1-GGUF imatrix variant per
-# explicit operator choice). ~58.6 tok/s decode measured direct.
+# Ollama GGUF, MoE 35B-A3B, uncensored. Rebuilt 2026-12-01 from the ressl
+# direct abliteration of Ornith-1.5-35B-A3B (was the 0xKitkat merge).
+# Distinct from the existing deepreinforce-ai/Ornith-1.0-35B already in
+# the fleet -- this is the newer 1.5 release, Q4_K_M.
 # supports_tools:true verified via a direct /api/chat tool-call probe
 # (clean tool_calls, correctly typed arguments).
 system_prompt: |

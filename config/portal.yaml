@@ -901,7 +901,7 @@ workspaces:
         router: false
         name: 🗑️ Portal Uncensored Throwaway (Ornith-1.5)
         description: Same general-purpose uncensored lane, alternate backend — Ornith-1.5-35B-A3B uncensored MoE (added 2026-08-26). Untested for conversational quality vs the HauhauCS primary; pick this to compare.
-        model_hint: portal5/ornith15-35b:q4_K_M-ctx256k
+        model_hint: portal5/ornith15ab-35b:q4_K_M-ctx256k
         repeat_penalty: 1.05
         context_limit: 32768
         keep_alive: 10m
@@ -1732,7 +1732,7 @@ workspaces:
         think: null
       ornith15-coder:
         module: "coding"
-        model_hint: "portal5/ornith15-35b:q4_K_M-ctx256k"
+        model_hint: "portal5/ornith15ab-35b:q4_K_M-ctx256k"
         context_limit: 262144
         predict_limit: 16384
         # sampling: ornith card (2026-10-20 settings_audit served_vs_card fix)

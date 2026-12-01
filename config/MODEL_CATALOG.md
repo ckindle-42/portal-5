@@ -2328,17 +2328,17 @@ The near-identical repo name to the existing uncensored-heretic entry is exactly
 
 ### `hf.co/mradermacher/Ornith-1.5-35B-A3B-Uncensored-GGUF:Q4_K_M` — DROPPED (not installed; pruned 2026-10-28)
 
-The bare (undecorated) pull tag for the model documented below as `portal5/ornith15-35b:q4_K_M-ctx256k`. Same registration/provenance rationale as the other two bare-tag entries above: kept in `config/backends.yaml`'s `general` group 2026-08-27 for the `bench-ornith15-coder` bench workspace (which the completed bench_repair run actually used) and as an `auto-uncensored-throwaway` variant backend; the ctx256k tag is used for the workspace's primary/default routing.
+The bare (undecorated) pull tag for the model documented below as `portal5/ornith15ab-35b:q4_K_M-ctx256k`. Same registration/provenance rationale as the other two bare-tag entries above: kept in `config/backends.yaml`'s `general` group 2026-08-27 for the `bench-ornith15-coder` bench workspace (which the completed bench_repair run actually used) and as an `auto-uncensored-throwaway` variant backend; the ctx256k tag is used for the workspace's primary/default routing.
 
 ---
 
-### `portal5/ornith15-35b:q4_K_M-ctx256k`
+### `portal5/ornith15ab-35b:q4_K_M-ctx256k`
 
-Added 2026-08-26 for the MoE-vs-dense IDE-lane comparison (persona `ornith15-coder`, variant of `auto-coding`). Ollama GGUF, MoE 35B-A3B, uncensored, **K_M quant per explicit operator choice** (not the i1-GGUF imatrix variant of the same release). Distinct from the existing `deepreinforce-ai/Ornith-1.0-35B-GGUF` already in the fleet — this is the newer 1.5 release from a different publisher (mradermacher's community GGUF of the 1.5 checkpoint). `config/backends.yaml` registers it in `ollama-coding`. `supports_tools: true` verified via a direct `/api/chat` tool-call probe. Measured ~58.6 tok/s decode. ctx256k derived tag as above -- confirmed completing an 87,665-token prompt in 570s (~154 tok/s effective prefill, slower than the other two).
+Added 2026-08-26 for the MoE-vs-dense IDE-lane comparison (persona `ornith15-coder`, variant of `auto-coding`); **rebuilt 2026-12-01 from the ressl direct abliteration** (was the 0xKitkat merge, `portal5/ornith15-35b`, now retained installed until the live swap is proven). Ollama GGUF, MoE 35B-A3B, uncensored, Q4_K_M. Base chain is `ornith-ai/Ornith-1.5-35B-A3B` only — a direct abliteration (1 biprojection pass, llama.cpp GGUF conversion), not a merge. `config/backends.yaml` registers it in `ollama-coding` and `ollama-general`. `supports_tools: true` verified via a direct `/api/chat` tool-call probe. ctx256k derived tag: `PARAMETER num_ctx 262144` baked via `ollama create`, RENDERER/PARSER `ornith`, card sampling (temp 1 / top_p 0.95 / top_k 20).
 
 ## Why
 
-Ornith 1.0 and 1.5 are different model versions from different repos, not a re-quant of the same weights — kept as fully separate catalog entries, not folded together.
+Ornith 1.0 and 1.5 are different model versions from different repos, not a re-quant of the same weights — kept as fully separate catalog entries, not folded together. The 0xKitkat merge was replaced after the P40 screen (2026-12-01): it dropped streams ("Stream ended without finish_reason") in 2 of 4 task-2 runs and overthought; the ressl direct abliteration passed 2/2 with full JSON match (`~/.claude/orchestrate/bench/p40_ornith15_20261130/UNCENSORED_BUILDS.md`, DIAG.md).
 
 ---
 
