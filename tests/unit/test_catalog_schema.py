@@ -332,7 +332,7 @@ def test_general_uncensored_seats_inkling_abliterated_with_general_failover() ->
     variants = {
         "throwaway": "portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k",
         "throwaway-gemma4-heretic": "portal5/gemma4-26b-heretic:q4_K_M-ctx256k",
-        "throwaway-ornith15": "portal5/ornith15-35b:q4_K_M-ctx256k",
+        "throwaway-ornith15": "portal5/ornith15ab-35b:q4_K_M-ctx256k",
         "creative": "fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx24k",
     }
     assert {name: cfg["model_hint"] for name, cfg in seat["variants"].items()} == variants

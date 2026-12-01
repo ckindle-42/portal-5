@@ -60,7 +60,7 @@ cat ~/binresearch/router_fw/05_report.md
 | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M` | Analysis loop — thinking, slow, strong (**default**) |
 | `portal5/gemma4-26b-heretic:q4_K_M-ctx256k` | Scaffold interview (fastest) + rapid-fire analysis |
 | `portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k` | Rapid-fire analysis |
-| `portal5/ornith15-35b:q4_K_M-ctx256k` | Rapid-fire analysis |
+| `portal5/ornith15ab-35b:q4_K_M-ctx256k` | Rapid-fire analysis |
 
 `--model` (or `llm.model`) pins the analysis model and skips the prompt. `num_ctx` is
 raised to 262144 automatically.

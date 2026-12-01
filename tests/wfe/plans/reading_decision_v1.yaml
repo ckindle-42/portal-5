@@ -25,4 +25,4 @@ workloads:
       challengers:
         - portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k
         - portal5/gemma4-26b-heretic:q4_K_M-ctx256k
-        - portal5/ornith15-35b:q4_K_M-ctx256k
+        - portal5/ornith15ab-35b:q4_K_M-ctx256k

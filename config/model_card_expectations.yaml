@@ -411,7 +411,7 @@ models:
     verified: true
     source: "https://huggingface.co/deepreinforce-ai/Ornith-1.0-35B + https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B (generation_config.json) (2026-09-25)"
     recommended_sampling: {temperature: 1.0, top_p: 0.95, top_k: 20}
-    prompt_contract: "Qwen3.6-35B-A3B finetune. Card agentic evals run at 1.0/0.95 (Terminal-Bench/NL2Repo at 1.0/1.0) with a modified Qwen chat template (chat_template.jinja in the repo). portal5/ornith15-35b is the 0xKitkat uncensored build (GGUF base_model chain: Ornith-1.5 + wangzhang Qwen3.6 abliterated)."
+    prompt_contract: "Qwen3.6-35B-A3B finetune. Card agentic evals run at 1.0/0.95 (Terminal-Bench/NL2Repo at 1.0/1.0) with a modified Qwen chat template (chat_template.jinja in the repo). portal5/ornith15ab-35b is the ressl direct abliteration of Ornith-1.5-35B-A3B (1 biprojection pass, llama.cpp GGUF; base chain Ornith-1.5 only, not a merge), Q4_K_M. P40 (2026-12-01) passed 2/2 task-2 runs with full JSON match; the prior 0xKitkat merge dropped streams in 2 of 4."
   north-mini-code:
     status: verified-card
     verified: true

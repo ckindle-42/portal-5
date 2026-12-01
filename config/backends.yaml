@@ -110,7 +110,7 @@ backends:
     supports_tools: true
   - id: portal5/gemma4-26b-heretic:q4_K_M-ctx256k
     supports_tools: true
-  - id: portal5/ornith15-35b:q4_K_M-ctx256k
+  - id: portal5/ornith15ab-35b:q4_K_M-ctx256k
     supports_tools: true
   - id: huihui_ai/Qwen3.6-abliterated:27b
     supports_tools: true
@@ -380,7 +380,7 @@ backends:
     supports_tools: true
   - id: portal5/gemma4-26b-heretic:q4_K_M-ctx256k
     supports_tools: true
-  - id: portal5/ornith15-35b:q4_K_M-ctx256k
+  - id: portal5/ornith15ab-35b:q4_K_M-ctx256k
     supports_tools: true
   - id: omnicoder2:9b-q4_k_m
     supports_tools: true

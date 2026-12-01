@@ -50,7 +50,7 @@ MODEL_MENU = [
     (DEFAULT_MODEL, "Qwen3.8-27B dense — thinking, slow, strong (default)"),
     ("portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k", "HauhauCS 35B-A3B MoE — rapid-fire"),
     ("portal5/gemma4-26b-heretic:q4_K_M-ctx256k", "Gemma-4-26B-A4B MoE — rapid-fire (fastest)"),
-    ("portal5/ornith15-35b:q4_K_M-ctx256k", "Ornith-1.5 35B-A3B MoE — rapid-fire"),
+    ("portal5/ornith15ab-35b:q4_K_M-ctx256k", "Ornith-1.5 35B-A3B MoE — rapid-fire"),
 ]
 DEFAULT_NUM_CTX = 262144
 

@@ -214,7 +214,7 @@ class _StreamClient:
 
 TRACE_SEATS = [
     ("auto-daily", "hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k"),
-    ("auto-general-uncensored::throwaway-ornith15", "portal5/ornith15-35b:q4_K_M-ctx256k"),
+    ("auto-general-uncensored::throwaway-ornith15", "portal5/ornith15ab-35b:q4_K_M-ctx256k"),
 ]
 
 
