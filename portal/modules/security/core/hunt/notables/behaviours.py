@@ -32,6 +32,7 @@ from .sample import (
     ScanCache,
     SourceFacts,
     accel_summaries,
+    adaptive_span_seconds,
     file_omitted,
     inclusive_end,
     localise,
@@ -42,6 +43,7 @@ from .sample import (
     read_windows,
     route_filter,
     source_windows,
+    splunk_span,
 )
 from .sample import (
     window_bounds as window_bounds,
@@ -1112,6 +1114,7 @@ def _select_source_bursts(
     per_source_z: Mapping[str, Sequence[tuple[float, float]]],
     bucket_shift: Mapping[float, float],
     limit: int,
+    span_seconds: int = BEHAVIOUR_BURST_SPAN_SECONDS,
 ) -> dict[str, list[tuple[float, float]]]:
     """Top residual-z four-hour bursts per source, filled with remaining raw-z peaks."""
     half = max(1, limit // 2)
@@ -1131,9 +1134,7 @@ def _select_source_bursts(
                 if len(chosen) >= limit:
                     break
         if chosen:
-            selected[sourcetype] = [
-                (stamp, stamp + BEHAVIOUR_BURST_SPAN_SECONDS) for stamp in sorted(chosen)
-            ]
+            selected[sourcetype] = [(stamp, stamp + span_seconds) for stamp in sorted(chosen)]
     return selected
 
 
@@ -1142,7 +1143,7 @@ def _burst_windows_by_source(
     scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
     per_window: int,
 ) -> dict[str, list[tuple[float, float]]]:
-    """One four-hour tstats query to locate each sampled source's peak burst windows."""
+    """One tstats query, bucketed to the capture span, locating each sampled source's peaks."""
     sampled = [
         facts for _sid, _grp, facts, _st in scheduled if not _is_complete_source(facts, per_window)
     ]
@@ -1151,7 +1152,10 @@ def _burst_windows_by_source(
     index = sampled[0].index
     start = min(facts.first for facts in sampled)
     end = inclusive_end(max(facts.last for facts in sampled))
-    query = f"| tstats count where index={_quote(index)} by sourcetype _time span=4h"
+    span = adaptive_span_seconds(start, end)
+    query = (
+        f"| tstats count where index={_quote(index)} by sourcetype _time span={splunk_span(span)}"
+    )
     try:
         result = executor.read(
             query, start, end, kind="behaviour_burst_plan", row_cap=BEHAVIOUR_BURST_SERIES_ROWS
@@ -1187,7 +1191,7 @@ def _burst_windows_by_source(
         stamp: max(0.0, statistics.median(vals)) if len(vals) >= 3 else 0.0
         for stamp, vals in bucket_zs.items()
     }
-    return _select_source_bursts(per_source_z, bucket_shift, BEHAVIOUR_BURST_WINDOWS)
+    return _select_source_bursts(per_source_z, bucket_shift, BEHAVIOUR_BURST_WINDOWS, span)
 
 
 def _merge_row_sets(

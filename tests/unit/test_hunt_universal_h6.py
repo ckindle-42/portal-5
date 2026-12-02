@@ -223,43 +223,53 @@ def _spine_store(out: Path, entities: list[tuple], episodes: list[tuple], totals
 
 
 def test_daemon_process_drops_out_but_a_sparse_escalation_stays(tmp_path: Path) -> None:
-    """A process holding half its source is telemetry; a low-share process identity is a pivot."""
+    """A ubiquitous process drops; a sparse process, device, or named object stays."""
     out = tmp_path
     entities = [
         ("process", "svc.exe", "i:st", 60),
         ("process", "escalate.exe", "i:st", 2),
         ("device", "host-a", "i:st", 5),
+        ("device", "always", "i:st", 50),
         ("object", "path=/x", "i:st", 3),
+        ("object", "v1=slot", "i:st", 2),
+        ("object", "none", "i:st", 2),
         ("user", "anna", "i:st", 4),
     ]
     episodes = [
         ("ep1", "process", "svc.exe", "i:st", "host-a", 0.0, 100.0, "[]", 60),
         ("ep2", "process", "escalate.exe", "i:st", "host-a", 10.0, 12.0, "[]", 2),
         ("ep3", "device", "host-a", "i:st", "host-a", 0.0, 100.0, "[]", 5),
+        ("ep3b", "device", "always", "i:st", "host-a", 0.0, 100.0, "[]", 50),
         ("ep4", "object", "path=/x", "i:st", "host-a", 20.0, 21.0, "[]", 3),
+        ("ep4b", "object", "v1=slot", "i:st", "host-a", 22.0, 23.0, "[]", 2),
+        ("ep4c", "object", "none", "i:st", "host-a", 24.0, 25.0, "[]", 2),
         ("ep5", "user", "anna", "i:st", "host-a", 30.0, 31.0, "[]", 4),
     ]
     _spine_store(out, entities, episodes, {"i:st": 100})
     units, _paths, shares = relate._spine_units(out)
     keys = {unit.key for unit in units}
-    assert keys == {"user:anna", "process:escalate.exe"}
+    assert keys == {"user:anna", "process:escalate.exe", "device:host-a", "object:path=/x"}
     assert shares[("process:escalate.exe", "i:st")] < relate.PROCESS_UBIQUITY
     assert shares[("process:svc.exe", "i:st")] >= relate.PROCESS_UBIQUITY
 
 
 def test_signal_units_skip_static_slots_and_daemon_processes(tmp_path: Path) -> None:
-    """Signals never link through device/object slots or a ubiquitous daemon process key."""
+    """Signals skip template slots, sentinels and ubiquitous keys, and keep sparse resources."""
     paths: dict[str, dict[str, set[str]]] = {
         "svc.exe": {"process:svc.exe": {"i:st"}},
         "escalate.exe": {"process:escalate.exe": {"i:st"}},
         "host-a": {"device:host-a": {"i:st"}},
         "path=/x": {"object:path=/x": {"i:st"}},
+        "v1=slot": {"object:v1=slot": {"i:st"}},
+        "none": {"object:none": {"i:st"}},
     }
     shares = {
         ("process:svc.exe", "i:st"): 0.6,
         ("process:escalate.exe", "i:st"): 0.02,
         ("device:host-a", "i:st"): 0.05,
         ("object:path=/x", "i:st"): 0.03,
+        ("object:v1=slot", "i:st"): 0.01,
+        ("object:none", "i:st"): 0.01,
     }
     rows = [
         {
@@ -274,11 +284,17 @@ def test_signal_units_skip_static_slots_and_daemon_processes(tmp_path: Path) -> 
                 {"role": "object", "value": "escalate.exe"},
                 {"role": "object", "value": "host-a"},
                 {"role": "object", "value": "path=/x"},
+                {"role": "object", "value": "v1=slot"},
+                {"role": "object", "value": "none"},
             ],
         }
     ]
     units = relate._signal_units(rows, paths, shares)
-    assert [unit.key for unit in units] == ["process:escalate.exe"]
+    assert [unit.key for unit in units] == [
+        "process:escalate.exe",
+        "device:host-a",
+        "object:path=/x",
+    ]
 
 
 def test_multisource_burst_attacker_stays_non_ambient(tmp_path: Path) -> None:

@@ -35,6 +35,7 @@ import duckdb
 
 from ..engine import Search, _literal_term_segments, _search_literal
 from ..executor import executor_for
+from .behaviours import EXAMPLE_CHARS
 from .inventory import INVENTORY_FILE, load_inventory
 from .knowledge import PROOF_INDEXES
 from .receipt import progress_update, read_json, write_json
@@ -664,6 +665,7 @@ def _related_rows(
         )
         anchor = supports[0]
         event_id = hashlib.sha256("|".join(map(str, identity)).encode()).hexdigest()[:16]
+        source_id = f"{index}:{row.get('sourcetype') or row.get('source') or ''}"
         relations = [
             {
                 "seed_id": support["seed_id"],
@@ -676,12 +678,13 @@ def _related_rows(
         related.append(
             {
                 "notable_id": f"relate-{event_id}",
+                "content_key": f"relate:{source_id}:{event_id}",
                 "generator": "relate",
                 "basis": "identity_episode",
                 "what": raw[:EVIDENCE_CHARS],
                 "unjudged": True,
                 "entities": [{"role": "related_entity", "value": value} for value in shared],
-                "source_id": f"{index}:{row.get('sourcetype') or row.get('source') or ''}",
+                "source_id": source_id,
                 "first_seen": item["time"],
                 "last_seen": item["time"],
                 "measure": {"name": "relation_support", "value": round(score, 8)},
@@ -993,16 +996,22 @@ def _share_of(
     return float(seen.get((key, source_id), 0.0)) / total if total else 0.0
 
 
-UNIT_EXCLUDED_KINDS = frozenset({"device", "object"})  # static template slots, never case pivots
-PROCESS_UBIQUITY = 0.5  # a process holding half its source's events is that source's daemon
+PROCESS_UBIQUITY = 0.5  # a value holding half its source's events is that source's constant
+_TEMPLATE_SLOT = re.compile(r"^v\d+$", re.IGNORECASE)  # positional template word, not a resource
+
+
+def _positional_slot(value: str) -> bool:
+    return _TEMPLATE_SLOT.fullmatch(value.split("=", 1)[0].strip()) is not None
 
 
 def _unit_admitted(key: str, share: float) -> bool:
-    """Device and object slots never link cases, and a ubiquitous daemon is telemetry, not a pivot."""
-    kind = key.partition(":")[0]
-    if kind in UNIT_EXCLUDED_KINDS:
-        return False
-    return not (kind == "process" and share >= PROCESS_UBIQUITY)
+    """Keep a sparse resource; drop a daemon, a constant, a sentinel, or a template slot."""
+    kind, _, value = key.partition(":")
+    if kind == "process":
+        return share < PROCESS_UBIQUITY
+    if kind not in {"device", "object"}:
+        return True
+    return share < PROCESS_UBIQUITY and not is_sentinel_value(value) and not _positional_slot(value)
 
 
 def _signal_span(row: Mapping[str, Any]) -> tuple[float, float] | None:
@@ -2336,7 +2345,7 @@ def _event_rows(out: Path, identity: Mapping[str, Mapping[str, Any]]) -> dict[st
             "sourcetype": str(source_id).partition(":")[2],
             "time": moment,
             "raw_sha256": hashlib.sha256(text.encode()).hexdigest(),
-            "line": text[:EVIDENCE_CHARS],
+            "line": text[:EXAMPLE_CHARS],
             "query": str(query or ""),
             "earliest": moment - 1,
             "latest": moment + 1,

@@ -17,7 +17,15 @@ from ..executor import HuntExecutor
 from .behaviours import Behaviour, BehaviourIdentity, behaviour_identity
 from .cards import SourceCard, card_consumers, is_alert_event
 from .parse import parse_row
-from .sample import BEHAVIOUR_SOURCES, SourceFacts, read_windows, route_filter, source_windows
+from .sample import (
+    BEHAVIOUR_SOURCES,
+    SourceFacts,
+    adaptive_span_seconds,
+    read_windows,
+    route_filter,
+    source_windows,
+    splunk_span,
+)
 from .spine import is_sentinel_value
 
 NOTABLE_BUDGET = 300  # effort budget: notables kept per generator
@@ -641,7 +649,10 @@ def hourly_series(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Per-source event counts by hour, read from indexed terms only."""
     began = time.monotonic()
-    query = f"| tstats count where index={_quote(index)} by sourcetype _time span=4h"
+    query = (
+        "| tstats count where index="
+        f"{_quote(index)} by sourcetype _time span={splunk_span(adaptive_span_seconds(start, end))}"
+    )
     try:
         result = executor.read(query, start, end, kind="deviation_series", row_cap=SERIES_ROWS)
     except Exception as exc:  # noqa: BLE001 -- a failed series read is declared coverage
@@ -706,6 +717,7 @@ def _source_deviations(
     index_start: float,
     *,
     eligible_sources: set[str] | frozenset[str] | None = None,
+    span_seconds: int = SERIES_SPAN_SECONDS,
 ) -> tuple[list[Notable], list[Notable], dict[str, Any]]:
     per_source, shifts = _bucket_shifts(grouped)
     bursts: list[tuple[float, str, float, int, float]] = []
@@ -723,16 +735,18 @@ def _source_deviations(
         firsts.append((series[0][0] - index_start, name, series[0][0]))
     bursts.sort(key=lambda item: (-item[0], item[1]))
     firsts.sort(key=lambda item: (-item[0], item[1]))
-    series_query = f"| tstats count where index={_quote(index)} by sourcetype _time span=4h"
+    series_query = f"| tstats count where index={_quote(index)} by sourcetype _time span={splunk_span(span_seconds)}"
+    width = "four hours" if span_seconds == SERIES_SPAN_SECONDS else splunk_span(span_seconds)
+    bucket = "four-hour" if span_seconds == SERIES_SPAN_SECONDS else splunk_span(span_seconds)
     burst_notables = [
         _make(
             generator="deviation",
             basis="source_burst",
-            what=f"source {name} burst to {count} events in four hours",
+            what=f"source {name} burst to {count} events in {width}",
             entities=(("source", name),),
             source_id=f"{index}:{name}",
             first_seen=hour,
-            last_seen=hour + SERIES_SPAN_SECONDS,
+            last_seen=hour + span_seconds,
             counts={"events": count},
             measure_name="robust_z",
             measure_value=adj,
@@ -742,7 +756,7 @@ def _source_deviations(
                     "line": f"sourcetype={name} at={hour:.0f} count={count} z={raw_z} adj={adj}",
                     "query": series_query,
                     "earliest": hour,
-                    "latest": hour + SERIES_SPAN_SECONDS,
+                    "latest": hour + span_seconds,
                 },
             ),
         )
@@ -756,17 +770,17 @@ def _source_deviations(
             entities=(("source", name),),
             source_id=f"{index}:{name}",
             first_seen=hour,
-            last_seen=hour + SERIES_SPAN_SECONDS,
+            last_seen=hour + span_seconds,
             counts={},
             measure_name="seconds_after_index_start",
             measure_value=round(late, 3),
-            why="first four-hour bucket this source was observed in, relative to the index start",
+            why=f"first {bucket} bucket this source was observed in, relative to the index start",
             evidence=(
                 {
                     "line": f"sourcetype={name} first_at={hour:.0f}",
                     "query": series_query,
                     "earliest": hour,
-                    "latest": hour + SERIES_SPAN_SECONDS,
+                    "latest": hour + span_seconds,
                 },
             ),
         )
@@ -1001,8 +1015,9 @@ def generate(
             else min((series[0][0] for series in grouped.values() if series), default=start)
         )
         eligible = {card.sourcetype for card in cards if "behaviours" in card_consumers(card)}
+        span_seconds = adaptive_span_seconds(start, end)
         bursts, firsts, detail = _source_deviations(
-            grouped, index, origin, eligible_sources=eligible or None
+            grouped, index, origin, eligible_sources=eligible or None, span_seconds=span_seconds
         )
         behaviour_bursts, burst_detail = _behaviour_bursts(behaviours, behaviour_peaks or {})
         bursts, unified_detail = _unified_bursts(bursts, behaviour_bursts)
