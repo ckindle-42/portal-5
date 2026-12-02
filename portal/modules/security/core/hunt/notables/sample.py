@@ -812,7 +812,11 @@ def _meta_rows(
 
 
 def cadence_facts(
-    executor: HuntExecutor, index: str, start: float, end: float
+    executor: HuntExecutor,
+    index: str,
+    start: float,
+    end: float,
+    remap: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, tuple[int, int, float]], list[str]]:
     """Per sourcetype: active days, days spanned and the variation of daily counts."""
     rows, reason = _read_range(
@@ -824,16 +828,19 @@ def cadence_facts(
         row_cap=CADENCE_ROWS,
     )
     notes = [f"cadence:{reason}"] if reason else []
-    grouped: dict[str, list[tuple[float, int]]] = {}
+    grouped: dict[str, dict[float, int]] = {}
     for row in rows:
         name = str(row.get("sourcetype") or "")
         if not name:
             continue
+        if remap:
+            name = remap.get(name, name)
         stamp = _number(row.get("_time")) or 0.0
-        grouped.setdefault(name, []).append((stamp, _count(row.get("count"))))
+        slot = grouped.setdefault(name, {})
+        slot[stamp] = slot.get(stamp, 0) + _count(row.get("count"))
     found: dict[str, tuple[int, int, float]] = {}
-    for name, series in grouped.items():
-        series.sort()
+    for name, buckets in grouped.items():
+        series = sorted(buckets.items())
         counts = [count for _stamp, count in series]
         active = sum(1 for count in counts if count > 0)
         span = max(1, int(round((series[-1][0] - series[0][0]) / 86400.0)) + 1)
@@ -850,14 +857,15 @@ def cadence_facts(
 def _group_meta(
     rows: Iterable[Mapping[str, Any]], key: str, value: str
 ) -> dict[str, list[tuple[str, int]]]:
-    grouped: dict[str, list[tuple[str, int]]] = {}
+    grouped: dict[str, dict[str, int]] = {}
     for row in rows:
         owner = str(row.get(key) or "")
         name = str(row.get(value) or "")
         if not owner or not name:
             continue
-        grouped.setdefault(owner, []).append((name, _count(row.get("count"))))
-    return grouped
+        slot = grouped.setdefault(owner, {})
+        slot[name] = slot.get(name, 0) + _count(row.get("count"))
+    return {owner: sorted(names.items()) for owner, names in grouped.items()}
 
 
 def shared_source_names(by_type: Mapping[str, Iterable[str]]) -> set[str]:
@@ -889,6 +897,72 @@ def sourcetype_renames(executor: HuntExecutor) -> tuple[dict[str, str], list[str
     return found, []
 
 
+def _canonical_volume(
+    rows: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
+    """Volume rows with case-only duplicate sourcetypes folded into one canonical spelling.
+
+    The canonical spelling is the variant carrying the most events (ties sort first);
+    `remap` folds every other metadata row set under it, and the exact raw and renamed
+    names a query needs still travel in `search_sourcetype` and the rename map.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    spans: dict[str, dict[str, tuple[float, float]]] = {}
+    for row in rows:
+        name = str(row.get("sourcetype") or "")
+        if not name:
+            continue
+        fold = name.casefold()
+        slot = counts.setdefault(fold, {})
+        slot[name] = slot.get(name, 0) + _count(row.get("count"))
+        first = _number(row.get("first")) or 0.0
+        last = _number(row.get("last")) or 0.0
+        known = spans.setdefault(fold, {}).get(name)
+        if known:
+            spans[fold][name] = (min(known[0], first), max(known[1], last))
+        else:
+            spans[fold][name] = (first, last)
+    remap: dict[str, str] = {}
+    notes: list[str] = []
+    for variants in counts.values():
+        if len(variants) < 2:
+            continue
+        canonical = sorted(variants.items(), key=lambda item: (-item[1], item[0]))[0][0]
+        notes.append(f"sourcetype_case_merged:{','.join(sorted(variants))}->{canonical}")
+        for name in variants:
+            remap[name] = canonical
+    merged: dict[str, dict[str, Any]] = {}
+    for fold, variants in counts.items():
+        names = sorted(variants)
+        canonical = remap.get(names[0], names[0])
+        firsts = [spans[fold][name][0] for name in names if spans[fold][name][0]]
+        lasts = [spans[fold][name][1] for name in names if spans[fold][name][1]]
+        merged[canonical] = {
+            "sourcetype": canonical,
+            "count": sum(variants.values()),
+            "first": min(firsts) if firsts else 0.0,
+            "last": max(lasts) if lasts else 0.0,
+        }
+    return sorted(merged.values(), key=lambda row: str(row["sourcetype"])), remap, notes
+
+
+def _remap_sourcetype(
+    rows: Sequence[Mapping[str, Any]], remap: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """Metadata rows re-owned by their sourcetype's canonical spelling."""
+    if not remap:
+        return [dict(row) for row in rows]
+    return [
+        {
+            **row,
+            "sourcetype": remap.get(
+                str(row.get("sourcetype") or ""), str(row.get("sourcetype") or "")
+            ),
+        }
+        for row in rows
+    ]
+
+
 def index_facts(
     executor: HuntExecutor, index: str, start: float, end: float
 ) -> tuple[list[SourceFacts], list[str]]:
@@ -907,23 +981,27 @@ def index_facts(
         notes.append(f"volume_metadata:{reason}")
     if not volume:
         return [], notes + ["index_metadata_empty"]
+    volume_rows, remap, case_notes = _canonical_volume(volume)
+    notes.extend(case_notes)
     renames, rename_notes = sourcetype_renames(executor)
     notes.extend(rename_notes)
     sources, source_reason = _meta_rows(
         executor, index, "by sourcetype source host", start, end, span=True
     )
     hosts, host_reason = _meta_rows(executor, index, "by sourcetype host", start, end)
-    cadence, cadence_notes = cadence_facts(executor, index, start, end)
+    cadence, cadence_notes = cadence_facts(executor, index, start, end, remap=remap or None)
     notes.extend(cadence_notes)
     for label, cause in (("source", source_reason), ("host", host_reason)):
         if cause:
             notes.append(f"{label}_metadata:{cause}")
+    sources = _remap_sourcetype(sources, remap)
+    hosts = _remap_sourcetype(hosts, remap)
     by_source = _group_meta(sources, "sourcetype", "source")
     by_host = _group_meta(hosts, "sourcetype", "host")
     by_file = _group_files(sources)
     shared = shared_source_names({k: [s for s, _ in v] for k, v in by_source.items()})
     facts: list[SourceFacts] = []
-    for row in sorted(volume, key=lambda item: str(item.get("sourcetype") or "")):
+    for row in volume_rows:
         name = str(row.get("sourcetype") or "")
         if not name:
             continue
@@ -1017,9 +1095,11 @@ def _rows_span(rows: Sequence[_FileRow]) -> tuple[float, float]:
 
 def _file_hosts(rows: Sequence[_FileRow]) -> tuple[str, ...]:
     """The hosts a file appears on, or none when they are too many to be worth naming."""
-    ranked = [
-        row.host for row in sorted(rows, key=lambda item: (-item.count, item.host)) if row.host
-    ]
+    ranked = list(
+        dict.fromkeys(
+            row.host for row in sorted(rows, key=lambda item: (-item.count, item.host)) if row.host
+        )
+    )
     if len(ranked) > MAX_HOST_NAMES:
         return ()
     return tuple(sorted(ranked))

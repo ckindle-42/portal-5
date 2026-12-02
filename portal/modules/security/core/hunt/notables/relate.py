@@ -68,7 +68,7 @@ _PROGRAM_FIELD = "program"  # a template source keys its actor on the program, n
 _IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _CLF_TIME = re.compile(r"\[\d{1,2}/\w{3}/\d{4}:")  # an access-log timestamp is not an identity
 _SOURCE_IN_QUERY = re.compile(r'source="([^"]+)"')  # the source path the read actually named
-_EVIDENCE_DROP = frozenset({"query", "source_choices"})
+_EVIDENCE_DROP = frozenset({"query", "source_choices", "source_id"})
 _UNIT_PAIR = re.compile(r"""\bunit=("[^"]*"|'[^']*'|[^\s,;]+)""")
 _FILE_TOKEN = re.compile(r"""[^\s,;()\[\]{}"']+""")
 # attack-signal generators rank ahead of the statistical ones when seeds are chosen
@@ -1359,22 +1359,46 @@ def _line_key(text: str) -> str:
     return text[:200].casefold()
 
 
+_STORED_TIME_SLACK = 1.0  # seconds of float slack when a row must fall inside a unit's span
+
+
 def _stored_line_index(
     events: Mapping[str, Mapping[str, Any]],
-) -> dict[str, Mapping[str, Any]]:
-    """Stored events keyed by line prefix, so a signal line can resolve to a keyed row."""
-    found: dict[str, Mapping[str, Any]] = {}
+) -> dict[str, list[Mapping[str, Any]]]:
+    """Stored events grouped by line prefix, so a signal line can resolve to a keyed row."""
+    found: dict[str, list[Mapping[str, Any]]] = {}
     for row in events.values():
         line = str(row.get("line") or "")
         if len(line) >= 8:
-            found.setdefault(_line_key(line), row)
+            found.setdefault(_line_key(line), []).append(row)
+    return found
+
+
+def _stored_candidates(
+    unit: CaseUnit, rows: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Rows this unit may be verified against: its own source, host and time window.
+
+    A line prefix alone never verifies across sources or outside the unit's span.
+    """
+    found: list[Mapping[str, Any]] = []
+    for row in rows:
+        source = str(row.get("source_id") or "")
+        if unit.source_id and source and source.casefold() != unit.source_id.casefold():
+            continue
+        if unit.host and str(row.get("host") or "").casefold() != unit.host.casefold():
+            continue
+        moment = float(row.get("time") or 0.0)
+        if moment < unit.start - _STORED_TIME_SLACK or moment > unit.end + _STORED_TIME_SLACK:
+            continue
+        found.append(row)
     return found
 
 
 def _stored_matches(
-    unit: CaseUnit, line_index: Mapping[str, Mapping[str, Any]]
+    unit: CaseUnit, line_index: Mapping[str, Sequence[Mapping[str, Any]]]
 ) -> list[Mapping[str, Any]]:
-    """Signal lines that are a stored event and still carry this unit's value."""
+    """Signal lines that are a stored event of this unit's source and window."""
     value = unit.value.casefold()
     found: list[Mapping[str, Any]] = []
     seen: set[str] = set()
@@ -1382,18 +1406,16 @@ def _stored_matches(
         line = str(item.get("line") or "")
         if len(line) < 8:
             continue
-        stored = line_index.get(_line_key(line))
-        if stored is None:
-            continue
-        raw = str(stored.get("line") or "").casefold()
-        if value and value not in raw and value not in line.casefold():
-            continue
-        digest = str(stored.get("raw_sha256") or "")
-        if digest and digest in seen:
-            continue
-        if digest:
-            seen.add(digest)
-        found.append(stored)
+        for stored in _stored_candidates(unit, line_index.get(_line_key(line), ())):
+            raw = str(stored.get("line") or "").casefold()
+            if value and value not in raw and value not in line.casefold():
+                continue
+            digest = str(stored.get("raw_sha256") or "")
+            if digest and digest in seen:
+                continue
+            if digest:
+                seen.add(digest)
+            found.append(stored)
     return found
 
 
@@ -1409,7 +1431,7 @@ def _append_evidence(rows: list[dict[str, Any]], row: Mapping[str, Any]) -> bool
 def _case_evidence(
     members: Sequence[CaseUnit],
     events: Mapping[str, Mapping[str, Any]],
-    line_index: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> list[dict[str, Any]]:
     """The anchor signal's own keyed rows. Episode breadth must not crowd them out."""
     signal_rows = _evidence_rows(
@@ -1450,7 +1472,7 @@ def _append_event_ids(
 def _append_stored_lines(
     rows: list[dict[str, Any]],
     members: Sequence[CaseUnit],
-    line_index: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> bool:
     """Signal lines that resolve to a stored event, one source-copy depth at a time."""
     seen = {str(row.get("raw_sha256") or "") for row in rows}
@@ -1477,7 +1499,7 @@ def _append_stored_lines(
 def _evidence_rows(
     members: Sequence[CaseUnit],
     events: Mapping[str, Mapping[str, Any]],
-    line_index: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> list[dict[str, Any]]:
     """Keyed store rows first, then unresolved signal lines. Breadth before depth."""
     rows: list[dict[str, Any]] = []
@@ -1519,7 +1541,7 @@ def _case_member(unit: CaseUnit) -> dict[str, Any]:
 def _unit_verified(
     unit: CaseUnit,
     events: Mapping[str, Mapping[str, Any]],
-    line_index: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> bool:
     """Verified when an event id or an evidence line resolves to a stored keyed event."""
     if any(identifier in events for identifier in unit.event_ids):
@@ -1633,7 +1655,7 @@ def _case_from_members(
     related_ids: Collection[str],
     pairs: frozenset[tuple[str, str]],
     prevalence: Mapping[str, EntityPrevalence],
-    line_index: Mapping[str, Mapping[str, Any]],
+    line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> dict[str, Any] | None:
     """A case needs two independent pieces of evidence; one signal is only a notable."""
     sources = sorted({unit.source_id for unit in members if unit.source_id})
@@ -1926,6 +1948,7 @@ def _event_rows(out: Path, identity: Mapping[str, Mapping[str, Any]]) -> dict[st
             "host": str(host or ""),
             "source": choices[0] if choices else "",
             "source_choices": choices,
+            "source_id": str(source_id),
             "sourcetype": str(source_id).partition(":")[2],
             "time": moment,
             "raw_sha256": hashlib.sha256(text.encode()).hexdigest(),

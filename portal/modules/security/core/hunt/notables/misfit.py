@@ -14,6 +14,7 @@ MISFIT_GENERATOR = "misfit"
 MISFIT_MIN_COVERAGE = 0.9  # a source is otherwise well understood from this card coverage up
 MISFIT_MAX_SHARE = 0.01  # a well-understood source still keeps its misfit share below this
 MISFIT_NOTABLE_BUDGET = NOTABLE_BUDGET  # effort budget: misfit notables kept per run
+MISFIT_NOVEL_KEEP = 8  # effort budget: rarest shapes a novel source keeps when its share is high
 
 
 def source_coverage(cards: Sequence[SourceCard]) -> dict[str, float]:
@@ -41,15 +42,15 @@ def _shape_decision(events: int, lines_read: int, misfit_lines: int, card_covera
 def _trim_novel(
     groups: dict[str, list[tuple[float, MisfitShape, float, int]]], novel_sources: set[str]
 ) -> int:
-    """A discarded source contributes its rarest in-threshold shape, not the whole tail."""
+    """A high-share source keeps a bounded set of its rarest shapes, not just one."""
     trimmed = 0
     for source_id in novel_sources:
         group = groups.get(source_id)
-        if not group or len(group) <= 1:
+        if not group or len(group) <= MISFIT_NOVEL_KEEP:
             continue
         group.sort(key=lambda item: (item[0], item[1].shape))
-        trimmed += len(group) - 1
-        groups[source_id] = group[:1]
+        trimmed += len(group) - MISFIT_NOVEL_KEEP
+        groups[source_id] = group[:MISFIT_NOVEL_KEEP]
     return trimmed
 
 

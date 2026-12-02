@@ -17,7 +17,7 @@ import duckdb
 
 from ..engine import _literal_term_segments
 from ..executor import REQUEST_BUDGET_EXHAUSTED, HuntExecutor, plan_joint
-from .cards import SourceCard, card_consumers
+from .cards import SourceCard, card_consumers, counter_telemetry
 from .parse import parse_row
 from .receipt import read_json, write_json
 from .sample import (
@@ -564,6 +564,76 @@ def _row_time(row: Mapping[str, Any]) -> float:
         return 0.0
 
 
+def _residual_events(
+    group: Sequence[SourceCard],
+    rows: Sequence[Mapping[str, Any]],
+    claimed: set[int],
+    windows: Sequence[tuple[float, float]],
+) -> tuple[dict[str, list[ExampleEvent]], set[int]]:
+    """Open-world fallback: parseable events no sampled partition claimed, by structure.
+
+    Out-of-partition events are extracted under the first card structure that reads
+    them instead of being discarded to the misfit tail as if they were unparseable.
+    """
+    found: dict[str, list[ExampleEvent]] = {}
+    claimed_residual: set[int] = set()
+    for index, row in enumerate(rows):
+        if index in claimed:
+            continue
+        raw = str(row.get("_raw") or "")
+        ts = _row_time(row)
+        for card in group:
+            parsed = parse_row(raw, card.fmt, card.columns, card.template_model)
+            if not parsed.fields:
+                continue
+            keep = EXAMPLE_CHARS if card.fmt in STRUCTURED_FORMATS else UNSTRUCTURED_RAW_CHARS
+            earliest, latest = _window_for(ts, windows)
+            found.setdefault(card.card_id, []).append(
+                ExampleEvent(
+                    card.source_id,
+                    str(row.get("host") or ""),
+                    ts,
+                    raw[:keep],
+                    parsed.fields,
+                    earliest,
+                    latest,
+                )
+            )
+            claimed_residual.add(index)
+            break
+    return found, claimed_residual
+
+
+def _key_residual(
+    con: duckdb.DuckDBPyConnection,
+    group: Sequence[SourceCard],
+    facts: SourceFacts,
+    residual: Mapping[str, list[ExampleEvent]],
+    receipts: list[dict[str, Any]],
+    measurement_cards: set[str] | frozenset[str],
+) -> int:
+    """Open-world keyed rows for parseable events no sampled partition claimed."""
+    total = 0
+    for card in group:
+        extra = residual.get(card.card_id)
+        if not extra or not _uses_behaviours(card, measurement_cards):
+            continue
+        plan = (
+            measurement_identity_plan(extra)
+            if card.card_id in measurement_cards
+            else identity_plan(card, extra)
+        )
+        rows = keyed_rows(card, facts, extra, plan)
+        if rows:
+            con.executemany(_INSERT, rows)
+        total += len(rows)
+        for receipt in receipts:
+            if receipt.get("card_id") == card.card_id:
+                receipt["events_residual"] = len(extra)
+                break
+    return total
+
+
 def collect_misfits(
     source_id: str,
     rows: Sequence[Mapping[str, Any]],
@@ -874,9 +944,11 @@ def _file_rows(source_id: str, read: RowSet) -> list[dict[str, Any]]:
 
 
 def _is_complete_source(facts: SourceFacts, per_window: int) -> bool:
-    """Whole-range read only when the source fits the row budget and the wide-source ceiling."""
+    """Whole-range read only when the source fits the row budget and its span is known."""
     return (
         0 < facts.events <= per_window * BEHAVIOUR_WINDOWS
+        and facts.first > 0.0
+        and facts.last >= facts.first
         and facts.source_count <= min(len(facts.sources), BEHAVIOUR_SOURCES)
         and read_mode(facts.events) == "whole"
     )
@@ -924,6 +996,11 @@ def _absorb_whole(found: RowSet, part: RowSet) -> None:
         found.route = part.route
 
 
+def _whole_clamped(facts: SourceFacts, start: float, end: float) -> tuple[float, float]:
+    """Bisection never leaves the source's own observed `[first, last]` span."""
+    return max(start, facts.first), min(end, inclusive_end(facts.last))
+
+
 def _read_whole_span(
     executor: HuntExecutor,
     facts: SourceFacts,
@@ -933,6 +1010,7 @@ def _read_whole_span(
     slots: int,
 ) -> tuple[list[RowSet], int]:
     """One half-open window; replace a ceiling-sized page with its two halves."""
+    start, end = _whole_clamped(facts, start, end)
     if slots <= 0 or end <= start:
         missed = RowSet()
         missed.notes.append("capped")
@@ -948,12 +1026,22 @@ def _read_whole_span(
     slots -= 1
     if _whole_splits(read, start, end, depth, slots):
         mid = start + (end - start) / 2.0
-        left, slots = _read_whole_span(executor, facts, start, mid, depth + 1, slots - 1)
-        right, slots = _read_whole_span(executor, facts, mid, end, depth + 1, slots + 1)
+        left, slots = _read_whole_span(executor, facts, start, mid, depth + 1, slots)
+        right, slots = _read_whole_span(executor, facts, mid, end, depth + 1, slots)
         return [*left, *right], slots
     if len(read.rows) >= _WHOLE_WINDOW_CEILING:
         read.notes.append("capped")
     return [read], slots
+
+
+def _whole_read_censored(read: RowSet, facts: SourceFacts) -> bool:
+    """A whole read that hit a cap, a failed page, or a count mismatch did not cover it."""
+    if len(read.rows) != facts.events:
+        return True
+    return any(
+        note == "capped" or note == REQUEST_BUDGET_EXHAUSTED or note.startswith("read_failed:")
+        for note in read.notes
+    )
 
 
 def _read_whole_source(executor: HuntExecutor, facts: SourceFacts) -> RowSet:
@@ -1212,6 +1300,9 @@ def read_behaviour_source(
         read.coverage = "whole"
         if len(read.rows) != facts.events:
             read.notes.append(f"source_count_mismatch:{len(read.rows)}/{facts.events}")
+        if _whole_read_censored(read, facts):
+            read.read_mode = "whole_censored"
+            read.coverage = "partial"
         return read
     # sampled slices keep the per-read ceiling; only the whole read spends the full share
     per_window = min(per_window, BEHAVIOUR_EVENTS_PER_WINDOW)
@@ -1376,7 +1467,7 @@ def _key_source(
             anchors=anchors,
             value_spans=value_spans,
         )
-    mode = read_mode_of(facts, per_window, anchors or value_spans)
+    mode = read.read_mode or read_mode_of(facts, per_window, anchors or value_spans)
     receipts: list[dict[str, Any]] = []
     overrides: dict[str, dict[str, Any]] = {}
     total = 0
@@ -1411,6 +1502,9 @@ def _key_source(
         )
         receipt["identity"] = summary
         receipts.append(receipt)
+    residual, residual_claimed = _residual_events(group, read.rows, claimed, windows)
+    claimed |= residual_claimed
+    total += _key_residual(con, group, facts, residual, receipts, measurement_cards)
     misfits, misfit_stats = collect_misfits(source_id, read.rows, windows, claimed)
     return receipts, total, overrides, misfits, misfit_stats, _file_rows(source_id, read)
 
@@ -1573,7 +1667,11 @@ def _read_priority(
     evidence = any(
         card.kind == "alert"
         or bool(card.kind_facts.get("alert_lines"))
-        or (card.kind == "activity" and any(card.roles.values()))
+        or (
+            card.kind == "activity"
+            and any(card.roles.values())
+            and not counter_telemetry(card.kind_facts)
+        )
         for card in item[1]
     )
     return (0 if evidence else 1, -facts.count_cv, -size, facts.index, facts.sourcetype)
@@ -1670,7 +1768,7 @@ def _behaviour_receipt(
         "events_scanned": sum(int(item.get("events_scanned") or 0) for item in receipts),
         "read_modes": {
             mode: sum(1 for item in receipts if item.get("read_mode") == mode)
-            for mode in ("whole", "anchored", "sampled")
+            for mode in ("whole", "whole_censored", "anchored", "sampled")
         },
         "store": str(store_path),
         "seconds": round(time.monotonic() - began, 3),
@@ -1706,6 +1804,7 @@ def _source_incomplete(
         reason == REQUEST_BUDGET_EXHAUSTED
         or reason == "capped"
         or reason.startswith("read_failed:")
+        or reason.startswith("source_count_mismatch:")
         or "budget_exhausted" in reason
         or "deadline_exceeded" in reason
         for reason in reasons

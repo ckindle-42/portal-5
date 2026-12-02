@@ -47,6 +47,11 @@ MAX_ANSWER_CHARS = 4000  # effort budget: characters read from one model answer
 MAX_BASIS_CHARS = 240  # effort budget: the model's own reason kept on the card
 CARD_SEED = 0
 NUMERIC_SHARE_FOR_MEASUREMENT = 0.5  # a measurement stream is mostly numeric samples
+IDENTITY_SHARE_FOR_ACTIVITY = (
+    0.1  # activity carries recurring actor/object identities in its values
+)
+CADENCE_CV_FOR_REGULAR = 1.0  # a fixed-cadence stream's per-bucket counts barely vary
+CADENCE_ACTIVE_SHARE = 0.5  # a fixed-cadence stream is present in most of its buckets
 CARD_CONCURRENCY = 2  # effort budget: the seat serves one request at a time
 CARDS_REQUEST_BUDGET = 120  # effort budget: cards' share of ~200 model requests per hunt
 
@@ -447,13 +452,41 @@ def cadence_facts(facts: SourceFacts) -> dict[str, Any]:
     }
 
 
+def counter_telemetry(facts: Mapping[str, Any]) -> bool:
+    """Structurally true of fixed-cadence counter/metric streams, from no field or value name.
+
+    Mostly numeric values, almost no recurring identities, and a steady, ever-present
+    cadence: what an activity stream of who-did-what-to-what never looks like.
+    """
+    numeric = float(facts.get("numeric_share") or 0.0)
+    identity = float(facts.get("identity_share") or 0.0)
+    cv = float(facts.get("count_cv") or 0.0)
+    active = float(facts.get("active_share") or 0.0)
+    periods = int(facts.get("periods") or 0)
+    return (
+        numeric >= NUMERIC_SHARE_FOR_MEASUREMENT
+        and identity < IDENTITY_SHARE_FOR_ACTIVITY
+        and periods >= 2
+        and active >= CADENCE_ACTIVE_SHARE
+        and cv <= CADENCE_CV_FOR_REGULAR
+    )
+
+
 def reconcile_kind(kind: str, facts: Mapping[str, Any]) -> tuple[str, str | None]:
-    """Facts overrule a measurement claim that is not numeric; other conflicts are recorded."""
+    """Facts overrule a claim the sample contradicts; other conflicts are recorded."""
     numeric = float(facts.get("numeric_share") or 0.0)
     if kind == "measurement" and numeric < NUMERIC_SHARE_FOR_MEASUREMENT:
         return "activity", f"facts_override:measurement_numeric_share={numeric:.2f}"
     if kind == "activity" and numeric >= NUMERIC_SHARE_FOR_MEASUREMENT:
-        return kind, f"kind_conflict:activity_numeric_share={numeric:.2f}"
+        if counter_telemetry(facts):
+            identity = float(facts.get("identity_share") or 0.0)
+            cv = float(facts.get("count_cv") or 0.0)
+            return (
+                "measurement",
+                f"structural_override:counter_cadence:numeric_share={numeric:.2f}"
+                f":identity_share={identity:.2f}:count_cv={cv:.2f}",
+            )
+        return "activity", f"kind_conflict:activity_numeric_share={numeric:.2f}"
     return kind, None
 
 
