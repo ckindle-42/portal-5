@@ -34,6 +34,7 @@ JUDGE_STATEMENT_CHARS = 1200  # effort budget: characters of the notable stateme
 JUDGE_PROMPT_CHARS = 6000  # effort budget: an 8K-context seat
 CASE_CACHE_VERSION = 1  # bumped when the case prompt or verification changes
 CASE_MAX_MEMBERS = 20  # effort budget: members named to the judge
+CASE_MEMBER_STATEMENT_CHARS = 160  # effort budget: one member's notable statement in the prompt
 CASE_MAX_TIMELINE = 30  # effort budget: timeline rows shown to the judge
 CASE_MAX_EVIDENCE = 6  # effort budget: raw events shown for one case
 CASE_PROMPT_CHARS = 6000  # effort budget: an 8K-context seat
@@ -122,6 +123,18 @@ def _measure_line(notable: Mapping[str, Any]) -> str:
     return f"measure: {name} = {_number(value)}"
 
 
+def _action_line(notable: Mapping[str, Any]) -> str:
+    """The action a template-source statement collapsed away, shown once as its own fact."""
+    what = str(notable.get("what") or "")
+    for item in notable.get("entities") or ():
+        if not isinstance(item, Mapping) or str(item.get("role") or "") != "action":
+            continue
+        value = str(item.get("value") or "").strip()
+        if value and value not in what:
+            return f"action: {value[:JUDGE_STATEMENT_CHARS]}"
+    return ""
+
+
 def notable_body(notable: Mapping[str, Any]) -> str:
     """The compact statement plus a few example events, without the question."""
     entities = "; ".join(
@@ -129,21 +142,13 @@ def notable_body(notable: Mapping[str, Any]) -> str:
         for item in notable.get("entities", [])
         if isinstance(item, Mapping)
     )
-    reliability = notable.get("generator_reliability")
-    if reliability is None:
-        reliability_line = ""
-    else:
-        try:
-            reliability_line = f"generator reliability (measured AUC): {float(reliability):.3f}"
-        except (TypeError, ValueError):
-            reliability_line = ""
     return "\n".join(
         part
         for part in (
             str(notable.get("what") or "")[:JUDGE_STATEMENT_CHARS],
+            _action_line(notable),
             f"entities: {entities}" if entities else "",
             f"generator: {notable.get('generator')} / {notable.get('basis')}",
-            reliability_line,
             _measure_line(notable),
             f"why raised: {notable.get('why')}",
             "nearest known items:",
@@ -523,7 +528,8 @@ def _member_verified(
     if kind == "flow":
         endpoints = [str(item) for item in member.get("endpoints") or ()]
         groups = [facts.by_source.get(_tail(item), ()) for item in endpoints]
-        groups = groups or [tuple(facts.raws.values())]
+        if not groups or not any(groups):
+            return False, "flow_endpoints_unresolved"
         if all(any(value in raw for raw, _ in group) for group in groups):
             return True, "flow_value_in_raw"
         return False, "flow_value_absent"
@@ -539,6 +545,12 @@ def verify_case(
     members: list[dict[str, Any]] = []
     for member in case.get("members") or ():
         item = dict(member) if isinstance(member, Mapping) else {}
+        if item.get("type") == "signal":
+            statement = str(
+                (notables.get(str(item.get("notable_id") or "")) or {}).get("what") or ""
+            )
+            if statement:
+                item["what"] = statement
         ok, reason = _member_verified(item, facts, notables)
         if not ok:
             item["unverified"] = True
@@ -570,9 +582,16 @@ def _case_member_lines(case: Mapping[str, Any]) -> list[str]:
             for part in (str(member.get("source_id") or ""), str(member.get("host") or ""))
             if part
         )
-        lines.append(
-            f"- {member.get('type')} {member.get('value')}" + (f" [{where}]" if where else "")
-        )
+        endpoints = [str(item) for item in member.get("endpoints") or ()]
+        statement = str(member.get("what") or "")
+        line = f"- {member.get('type')} {member.get('value')}"
+        if endpoints:
+            line += " " + " -> ".join(endpoints)
+        if where:
+            line += f" [{where}]"
+        if statement and statement != member.get("value"):
+            line += f" | {statement[:CASE_MEMBER_STATEMENT_CHARS]}"
+        lines.append(line)
         if len(lines) >= CASE_MAX_MEMBERS:
             break
     return lines
@@ -631,6 +650,28 @@ def case_prompt(case: Mapping[str, Any], *, explain: bool = False) -> str:
     return (CASE_QUESTION + "\n" + instruction + "\n\nCASE:\n" + case_body(case))[
         :CASE_PROMPT_CHARS
     ]
+
+
+CASE_ORDER_HEAD = 50  # p_yes orders the head; the tail keeps the case score's order
+
+
+def _case_p_yes(case: Mapping[str, Any]) -> float | None:
+    try:
+        return float(case["p_yes"]) if case.get("p_yes") is not None else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def case_order(cases: Sequence[Mapping[str, Any]], *, head: int = CASE_ORDER_HEAD) -> list[int]:
+    """p_yes orders the head only; an unjudged case sinks but is never dropped."""
+    indices = list(range(len(cases)))
+    top = indices[:head]
+    judged = sorted(
+        (index for index in top if _case_p_yes(cases[index]) is not None),
+        key=lambda index: (-(_case_p_yes(cases[index]) or 0.0), index),
+    )
+    unjudged = [index for index in top if _case_p_yes(cases[index]) is None]
+    return judged + unjudged + indices[head:]
 
 
 def _case_cached(

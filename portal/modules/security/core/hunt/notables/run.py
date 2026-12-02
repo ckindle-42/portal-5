@@ -49,7 +49,7 @@ from .inventory import (
     inventory_summary,
     load_inventory,
 )
-from .judge_notables import judge_all
+from .judge_notables import case_order, judge_all, judge_cases
 from .merge import DEFAULT_MERGE, MEASURED_SOURCE, merge_notables
 from .misfit import MISFIT_GENERATOR, generate_misfit
 from .parse import MIN_PARTITION_LINES, FieldStat, TemplateModel
@@ -780,6 +780,54 @@ def read_notables(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _judge_run_cases(
+    out: Path,
+    client: JudgeClient,
+    model: str,
+    *,
+    deadline_seconds: float,
+    request_budget: int | None,
+    explain: bool,
+) -> dict[str, Any]:
+    """Verify and judge the run's cases, then write the unified ordered cases.json.
+
+    Every case stays: a no answer or an exhausted budget marks the case unjudged explicitly.
+    """
+    from .relate import CASES_FILE, RELATE_FILE  # relate imports run; bind at call time
+
+    path = out / CASES_FILE
+    if not path.is_file():
+        legacy = out / RELATE_FILE
+        if not legacy.is_file():
+            return {}
+        payload = read_json(legacy)
+    else:
+        payload = read_json(path)
+    cases = [dict(item) for item in payload.get("cases") or () if isinstance(item, Mapping)]
+    budget = request_budget if request_budget is not None else (None if deadline_seconds > 0 else 0)
+    judged, receipt = judge_cases(
+        cases,
+        out=out,
+        client=client,
+        model=model,
+        request_budget=budget,
+        deadline_seconds=max(0.0, deadline_seconds),
+        explain=explain,
+    )
+    order = case_order(judged)
+    ordered = [judged[index] for index in order]
+    for rank, case in enumerate(ordered):
+        case["rank"] = rank
+    stored = payload.get("receipt")
+    stored = dict(stored) if isinstance(stored, dict) else {}
+    stored["case_judge"] = receipt
+    payload["receipt"] = stored
+    payload["cases"] = ordered
+    # compact, matching the builder: the payload is large and only machines read it
+    path.write_text(json.dumps(payload))
+    return receipt
+
+
 def judge_stage(
     *,
     out: Path,
@@ -790,21 +838,42 @@ def judge_stage(
     max_notables: int | None = None,
     explain: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Judge all rows, or annotate a bounded Stage 1 prefix, and save the result."""
+    """Judge the run's verified cases, then the notables, inside one effort budget."""
     path = out / NOTABLES_FILE
     rows = read_notables(path)
     candidates = rows if max_notables is None else rows[: max(0, max_notables)]
+    case_judge = _judge_run_cases(
+        out,
+        client,
+        model,
+        deadline_seconds=deadline_seconds,
+        request_budget=request_budget,
+        explain=explain,
+    )
+    remaining = max(0.0, deadline_seconds - float(case_judge.get("seconds") or 0.0))
+    notable_budget = (
+        request_budget if request_budget is not None else (None if remaining > 0 else 0)
+    )
     judged, receipt = judge_all(
         candidates,
         client=client,
         model=model,
         cache_path=out / "cache" / "judge.json",
-        request_budget=request_budget,
-        deadline_seconds=deadline_seconds,
+        request_budget=notable_budget,
+        deadline_seconds=remaining,
         explain=explain,
     )
-    http_errors = int(receipt["unjudged_reasons"].get("http_error", 0))
-    _check_http_error_rate("judge_stage", http_errors, int(receipt["requests"]), model)
+    http_errors = int(receipt["unjudged_reasons"].get("http_error", 0)) + int(
+        case_judge.get("unjudged_reasons", {}).get("http_error", 0)
+    )
+    _check_http_error_rate(
+        "judge_stage",
+        http_errors,
+        int(receipt["requests"]) + int(case_judge.get("requests") or 0),
+        model,
+    )
+    if case_judge:
+        receipt["case_judge"] = case_judge
     if max_notables is None:
         receipt["ranking"] = {"order": "merged_file_order"}
         policy = "stage1_rank"

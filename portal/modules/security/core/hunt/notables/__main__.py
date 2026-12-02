@@ -230,6 +230,18 @@ def _print_judge(receipt: dict[str, Any]) -> None:
         f"wall={receipt.get('seconds')}s served={receipt.get('served_models', [])} "
         f"-> {receipt.get('file')}"
     )
+    cases = _mapping(receipt.get("case_judge"))
+    if cases:
+        print(
+            f"case judge: cases={cases.get('cases', 0)} verified={cases.get('verified', 0)} "
+            f"unverified={cases.get('unverified', 0)} "
+            f"anchors={cases.get('unverified_anchors', {})} "
+            f"judged={cases.get('judged', 0)} unjudged={cases.get('unjudged', 0)} "
+            f"reasons={cases.get('unjudged_reasons', {})} "
+            f"requests={cases.get('requests', 0)} cached={cases.get('cached', 0)} "
+            f"budget={cases.get('request_budget')} unasked={cases.get('unasked', 0)} "
+            f"model_seconds={cases.get('model_seconds', 0)} -> cases.json"
+        )
 
 
 def _print_notables(receipt: dict[str, Any]) -> None:

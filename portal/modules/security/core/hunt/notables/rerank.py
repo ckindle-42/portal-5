@@ -30,7 +30,7 @@ from typing import Any
 
 from ..judge import DEFAULT_KEY_ENV, JudgeClient, OpenAICompatibleClient, chat_completions_endpoint
 from . import stage2 as stage2_run
-from .judge_notables import judge_cases
+from .judge_notables import CASE_ORDER_HEAD, case_order, judge_cases
 from .receipt import read_json, utc_now, write_json
 from .relate import CASES_FILE, RELATE_FILE
 from .scoreboard import (
@@ -63,7 +63,6 @@ FUSION_WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)  # candidate p_yes weights, chosen 
 RECALL_CUTS = (50, 100)
 COUNCIL_DEADLINE_SECONDS = 720.0  # effort budget: the hunt job wall time for the second pass
 COUNCIL_PROBE_CALLS = 4  # effort budget: calibration sample measuring the council rate
-CASE_ORDER_HEAD = 50  # p_yes orders the head; the tail keeps the case score's order
 CASE_JUDGE_DEADLINE_SECONDS = 720.0  # effort budget: the case judge's wall time
 DECISION_RANK = {"SUPPORT": 0, "REJECT": 2}  # absent / REVISE / ESCALATE -> 1 (abstain)
 REPORT_FILE = "rerank.json"
@@ -516,25 +515,6 @@ def score(
     for family in families.values():
         write_json(family.run / REPORT_FILE, report)
     return report
-
-
-def _case_p_yes(case: Mapping[str, Any]) -> float | None:
-    try:
-        return float(case["p_yes"]) if case.get("p_yes") is not None else None
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def case_order(cases: Sequence[Mapping[str, Any]], *, head: int = CASE_ORDER_HEAD) -> list[int]:
-    """p_yes orders the head only; an unjudged case sinks but is never dropped."""
-    indices = list(range(len(cases)))
-    top = indices[:head]
-    judged = sorted(
-        (index for index in top if _case_p_yes(cases[index]) is not None),
-        key=lambda index: (-(_case_p_yes(cases[index]) or 0.0), index),
-    )
-    unjudged = [index for index in top if _case_p_yes(cases[index]) is None]
-    return judged + unjudged + indices[head:]
 
 
 def judged_only_cases(cases: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
