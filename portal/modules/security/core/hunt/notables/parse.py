@@ -626,7 +626,14 @@ def choose_partition(parsed: Sequence[Parsed]) -> Partition | None:
             distinct.setdefault(name, set()).add(value)
     best: tuple[int, float, int, str, tuple[str, ...]] | None = None
     for name, values in distinct.items():
-        if len(values) < 2 or len(values) > MAX_PARTITIONS or len(values) >= present[name]:
+        # a partition key is low-cardinality categorical: its values recur, and it is
+        # neither near-unique per event (instance/ID-like) nor all-numeric (counter-like)
+        if (
+            len(values) < 2
+            or len(values) > MAX_PARTITIONS
+            or len(values) * 2 > present[name]
+            or _all_numeric(values)
+        ):
             continue
         if present[name] * 2 < populated or _time_ordered(parsed, name):
             continue
