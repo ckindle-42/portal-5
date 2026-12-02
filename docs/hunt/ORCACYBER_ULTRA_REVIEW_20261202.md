@@ -282,12 +282,13 @@ for any model this size, and each has a deterministic scaffold that fixes it.
 
 ### 2.1 Wrong ask #1 — absolute yes/no calibration on single items
 
-`judge_cell` (`judge.py:272-320`) reads p_yes from `top_logprobs` yes/no token mass on an
-8-token answer (`JUDGE_ANSWER_TOKENS`, `judge.py:18`). A 26B asked "is this an intrusion,
-yes or no" about *one* notable, with no comparison class, produces saturated logprobs:
+`judge_cell` (`judge.py:272-338`) reads p_yes from `top_logprobs` yes/no token mass on an
+8-token answer (`JUDGE_ANSWER_TOKENS`, `judge.py:18`) — normalised yes-mass over
+yes+no mass (`judge.py:335-338`). A 26B asked "is this an intrusion, yes or no" about
+*one* notable, with no comparison class, produces saturated logprobs:
 **[measured]** 290/291 `similar_to_known` rows on santos at p ≥ 0.99
 (`DEEP_DIVE_3.md` §5.2); the judge's yes-rate is flat across margin bands; the 0.5 gate is
-meaningless and the codebase already knows it (`judge.py:226-250` documents yes-always as
+meaningless and the codebase already knows it (`judge.py:227-249` documents yes-always as
 model bias). Then `_case_escalation = p_yes × log1p(score)` (`judge_notables.py:692-699`)
 multiplies a saturated number by a structural score — the escalation ordering is
 effectively `log1p(score)` with noise.
@@ -527,6 +528,492 @@ In the order a real hunter touches an unknown SIEM:
 
 None of these is corpus-specific; all of them are what the current generators' measures
 *approximate badly*.
+
+---
+
+## 4. Q4 — Every remaining crutch, and its exact universal replacement
+
+Ordered by severity. "Literal" = a string that names a vendor, format, or OS convention
+and changes behaviour when it matches.
+
+### 4.1 `spine.py` — 56 field-name literals across six sets
+
+**[code]** `_PROCESS_FIELDS` (13, `spine.py:51-67`), `_FILE_FIELDS` (13,
+`spine.py:68-84`), `_USER_FIELDS` (13, `spine.py:85-102`), `_HOST_FIELDS` (7,
+`spine.py:103-105`), `_DOMAIN_FIELDS` (5, `spine.py:106`), `_URL_FIELDS` (5,
+`spine.py:107`). These decide `classify()`'s field-kind override
+(`_kind_of_key`/`_field_kind`, `spine.py:229-242,303-316`) — the entity type of a value
+when its *shape* is ambiguous. Windows/Linux/Splunk vocabularies are covered
+(`image`, `cmdline`, `acct`, `auid`…); Azure (`userPrincipalName`, `SourceSystem`),
+GCP (`principalEmail`, `methodName`), K8s (`user.username`, `objectRef.resource`),
+CloudTrail object leaves, and OT conventions are not — there the shape fallback must
+carry everything, and shapes are ambiguous exactly where names are not
+(`\d{1,3}` port vs numeric id; single-label hostname vs process name).
+
+**Exact replacement — generalise the existing learner, don't add names.** `field_kinds`
+(`spine.py:457-486`) already *learns* user fields per source from value behaviour
+(recurrence, bucket spread, `_user_shaped`). Extend the same learner to all kinds: for
+each `(source, field)`, classify a bounded sample of values with `classify("", value)`
+(shape-only) and declare the field's kind by the modal shape — ≥ 90 % address-shaped →
+`address`; ≥ 90 % `file_shape` → `file`; ≥ 90 % executable-basename-shaped on a source
+whose role vector has an actor → `process`; multi-label hostname → `hostname`; the
+existing `field_kinds` rule stays as the `user` case. The name lists then demote to a
+*prior* used only to break ties on otherwise-50/50 fields — or are deleted outright,
+which is testable: run both paths on the build families and the vulhub batches and
+compare spine receipts. The learner's inputs (`FieldStat` examples per card,
+`entities_for`'s scan tokens) already exist; nothing new needs to be read.
+
+### 4.2 `inventory.py` — 30 structural field literals
+
+**[code]** `_STRUCTURAL_FIELDS` (`inventory.py:55-88`, 30 names: `path`, `image`,
+`cmdline`, `src_ip`, …) decides which non-role fields may be *enumerated*
+(`_candidates`, `inventory.py:295-308`).
+
+**Exact replacement — enumerate by value shape, not name.** A field is enumerable
+material if a bounded sample of its values is entity-shaped: run `classify()` over the
+card's `FieldStat` examples (already held per card) and require ≥ 50 % hits of any
+identity kind (`address`, `hostname`, `user`, `file`, `process`, `hash`, `domain`,
+`registry`) plus the existing cardinality gate (`_selectable`, `inventory.py:290-292`).
+The estate vocabulary probe (`VOCABULARY_QUERY`, `inventory.py:47`) already tells us
+which names exist; the shape test tells us which ones matter, in any language. Keep the
+role fields first (unchanged — roles are our own vocabulary, not a crutch).
+
+### 4.3 `cards.py` / `sample.py` / `generators.py` — the alert-recognition literals
+
+**[code]** Four cooperating literals decide what a detection *is*:
+`ALERT_EVENT_TYPE = "alert"` + `FAST_ALERT` Suricata regex (`cards.py:36-37`, used in
+`is_alert_line` `cards.py:201-211`); `ALERT_TERM = 'event_type="alert"'` — the search
+term the alert probe greps for (`sample.py:28`, used in `read_alert_rows`
+`sample.py:1755-1774` and the JSON-sample gate `run.py:383-407`); and the
+entity/label fallbacks `ALERT_ENTITY_FIELDS = ("src","dest","user")` /
+`ALERT_LABEL_FIELDS = ("signature","alert.signature")` (`generators.py:34-35`).
+
+**Exact replacement — recognise detections by value statistics, consume them as
+corroboration.** A detection stream is structurally: (a) a low-cardinality action-like
+field whose values recur across hosts (a signature vocabulary), plus (b) two
+identity-bearing fields (endpoints), plus (c) optionally an ordinal outcome/severity-ish
+field. All three are computable from `FieldStat` (distinct counts, recurrence, shape
+hits via `classify`). Concretely: add `detection_shape(card) -> bool` beside
+`counter_telemetry` (`cards.py:455-472`) using those three tests; drive `kind="alert"`
+from it; delete `is_alert_line`'s two literals (or keep them as *one* recogniser inside
+the shape test, clearly marked as a seed example, not the gate); replace the
+`read_alert_rows` term-grep with the normal per-file read (the recogniser classifies the
+rows we already read); and take alert entities from the card's role fields with the
+spine's `classify()` as fallback — which needs no names — deleting
+`ALERT_ENTITY_FIELDS`/`ALERT_LABEL_FIELDS`. The Suricata `signature` field will still
+be found: it is a low-cardinality recurring field on a two-endpoint source, which is
+what the shape test detects.
+
+### 4.4 `relate.py` — `SET_NOVELTY_FIELD = "unit"` and the `unit=` regex
+
+**[code]** `relate.py:63` and `_UNIT_PAIR` (`relate.py:75`); `_class_values`
+(`relate.py:1102-1119`) builds class sets only from `unit=` pairs and file paths.
+
+**Exact replacement — one class mechanism, all class-bearing kinds.** Extend
+`class_token` (`spine.py:292-300`) to derive: file extension (exists), process basename
+(exists), domain suffix (last two labels), registry hive (first path segment), ARN
+service (2nd colon segment), and *any KV field whose value set on a host is ≥
+`SET_NOVELTY_MIN_CLASS_VALUES` and recurring* — which is what `unit=` actually is. Then
+`_class_values` becomes "every value a row contributes to any class-bearing kind",
+`SET_NOVELTY_FIELD` is deleted, and the systemd case falls out of the generic rule
+exactly as `.php` files already do.
+
+### 4.5 `sample.py` — the six accelerated-model names
+
+**[code]** `ACCEL_MODELS = ("Authentication","Endpoint","Intrusion_Detection",
+"Network_Resolution","Network_Traffic","Web")` (`sample.py:50-57`), and `_model_root`
+(`inventory.py:205-213`) maps summarization titles *only* onto those six names — any
+other model returns `""` and is dropped.
+
+**Exact replacement — discover, don't enumerate.** The summarization endpoint
+(`ACCEL_QUERY`, `inventory.py:45`) already returns every accelerated model's title.
+Derive the `datamodel=` name from the title mechanically (`tstats:DM_<app>_<Model>` →
+strip the `tstats:DM_` prefix and the app segment; validate with one
+`summariesonly=true` count probe — the validation query already exists in
+`accel_probe_query`, `sample.py:314-319`). On the current lab the six names fall out of
+the discovery; on a Splunk ES or custom-model deployment rung 1 stops being dead code.
+
+### 4.6 `merge.py` — the LOFO weight vector as a fixed head quota
+
+**[code]** `DEFAULT_WEIGHTS` (`merge.py:13-19`: deviation 26, misfit 6,
+similar_to_known 31, alerts 1, peer_rare 0) applied as a deficit round-robin quota
+(`_weighted`, `merge.py:77-96`).
+
+**Exact replacement — fuse calibrated scores, not generator quotas.** Two changes, one
+mechanical and one structural. Mechanically: weight each generator by its *per-run*
+measured reliability, not a frozen family marginal — `similar._reliability`
+(`similar.py:145-177`) already computes this every run and the merge ignores it; the
+marginal pass (`marginal_weights`, `merge.py:44-74`) exists for the stored-run case.
+Structurally: replace the quota with per-notable score fusion — every generator emits a
+score on a common scale (its measure normalised within-generator, times its reliability),
+then fuse by RRF (`_rrf`, `merge.py:119-139`, already implemented and unused by default)
+or by direct score summation. A quota cannot represent "deviation produced garbage on
+this estate"; a reliability-weighted score can. Keep `DEFAULT_MERGE`/`PORTAL_HUNT_MERGE_WEIGHTS`
+as the delivery mechanism (fail-loud logic in `_chosen_weights`, `merge.py:142-163`, is
+right and stays).
+
+### 4.7 `relate.py` — the un-LOFO'd case weights and the binary distinctiveness
+
+**[code]** `CASE_WEIGHTS = (1.0, 1.0, 1.0, 1.0, 1.0)` (`relate.py:60`) — the plan
+(`ORCACYBER_HUNT_PLAN.md` §2.5) says "weights are LOFO-selected, none per-corpus".
+`_score_distinctiveness` (`relate.py:1648-1657`) is 0/1.
+
+**Exact replacement — LOFO the five weights over the build families (the machinery
+exists: `marginal_weights` over case-recall marginals, the same re-merge method used for
+generators), and make `w4` consume the graded `1/(hosts × sources)` that
+`_entity_prevalence` (`relate.py:786-817`) already computes.** With a graded w4 and a
+LOFO'd w1, an eight-source ambient chain stops out-scoring a verified two-source case
+by arithmetic (§1.1).
+
+### 4.8 Lesser literals, each with its replacement
+
+| where | literal | replacement |
+|---|---|---|
+| `spine.py:121-140` | `_SENTINEL_VALUES` (16 placeholder strings) | mostly universal conventions; derive the string cases the way the address cases already are — a value appearing in ≥ X % of events across ≥ 3 sources is a placeholder (frequency-learned, no list) |
+| `spine.py:260-264` | `_arn_shape` prefixes `arn:` | generalise to "URN shape": ≥ 6 colon-separated segments, first two alphabetic, remainder alphanumeric — covers ARNs, resource IDs, and cloud principal strings without naming AWS |
+| `relate.py:72` | `_CLF_TIME` regex to suppress timestamps as identities | reuse the multi-format timestamp parser the scoreboard already has (`event_time`, `scoreboard.py:290-312`) — one shape test, all timestamp dialects |
+| `behaviours.py:346` | `_measurement_field`'s ignored-name set (`_time`, `ts`, `host`, `*_id`…) | structural: skip fields whose values parse as timestamps (same parser) and fields whose identity-stats say counter (recurrence 1, monotone — `_time_ordered`, `parse.py:659-671`, already detects this for partitions) |
+| `generators.py:36,38` | `ALERT_SLOT_ROLES`/`ALERT_PEER_ROLES` role names | not crutches — roles are this system's own vocabulary; keep |
+| `knowledge.py:27-58` | `PROOF_INDEXES`/`TRAINING_INDEXES` corpus names | not crutches — they are the honesty discipline; keep, and keep raising `PROOF_INDEXES` on every new entry point |
+| `behaviours.py:63,65` | `SPLUNK_MAX_RESULT_ROWS = 10_000`, `_WHOLE_WINDOW_CEILING` | deployment facts of the transport, not vendor hunting knowledge; keep as declared transport limits |
+
+**The honest total:** after §4.1–4.7 there is no literal left in the hunt path that
+names a vendor, OS, file format, or dataset — the remaining strings are this system's
+own role vocabulary, transport limits, and the proof-index discipline. That is the
+zero-literal universality the brief asks for, and it is reachable without touching
+`config/` or budgets.
+
+---
+
+## 5. Q5 — Real-world stress-test criteria for a universal hunter
+
+The brief asks for the *exact strict acceptance criteria* that prove a universal hunter
+works rather than overfitting. Criteria below are split into **metrics** (per corpus),
+**invariants** (machine-checkable properties, offline), **failure modes** (fixtures that
+must not crash or silently degrade), and **the corpus matrix**. Nothing here raises
+Splunk or model budgets (per the brief's `do not`).
+
+### 5.1 Metrics (per corpus, always side by side with their ceilings)
+
+1. **Step recall, strict mode, @50 and @all** — unchanged definition
+   (`scoreboard.py`), with the C0 reachability ceiling, `evidence_absent`, and per-step
+   cause beside every number. A ratio never appears without its denominator.
+2. **Case purity @5 and @10** (top-k mean of `purity` from `scoreboard.py:1207-1242`) —
+   the product metric. Current state: wheeler `0.0` @5. Target bands, per corpus class:
+   build families ≥ 0.5 @5; held-out corpora ≥ 0.3 @5; vulhub batches ≥ 0.5 @5 (canary
+   corpora, near-tautological).
+3. **Case recall per scenario** (strict rule, exists) @5/@10/@20 cases.
+4. **Member precision** — fraction of a case's members that are evidence-bearing
+   (signal/flow/novelty) vs ambient episodes. New metric; current state is invisible.
+   Target: head cases ≥ 0.5.
+5. **Generator table** — `existed`, `kept`, `attribution@50`, `marginal@50` (exists),
+   **plus per-generator judge yes-rate and stratified AUC on judged rows**. Acceptance
+   band for yes-rates on mixed corpora: 20–80 %; a generator outside the band is
+   miscalibrated by definition (alerts at 91 % fails this today).
+6. **Cost** — searches, requests, wall seconds, events read, read fraction per source
+   (exists), plus **coverage-of-identity**: fraction of the estate's entity-bearing
+   sources for which at least one complete value list exists.
+7. **Zero-knowledge condition** — every metric above must be produced with no knowledge
+   store, no `similar_to_known`, and no `PORTAL_HUNT_*` tuning env vars set. A hunter
+   that only works with labels is not universal.
+
+### 5.2 Invariants (offline, unit-testable, every release)
+
+1. Two-evidence rule: no case in `cases.json` with `pieces < 2` (checked;
+   `evidence_violations` exists in the receipt — keep it at 0).
+2. Judged-only views never contain unjudged members; promotion never admits an unjudged
+   row into a judged-only view (exists as tests; keep).
+3. `PROOF_INDEXES` refusal fires from every entry point (exists; extend to any new
+   entry point).
+4. Determinism: same inputs → byte-identical `notables.jsonl` ordering and
+   `cases.json` scores (seeded models, sorted collections). Add as a CI property test.
+5. Statement quality: no notable's `what` contains a `*` wildcard from a template slot;
+   no card with `understood=true` has an all-wildcard role plan (§2.3's fail-loud rule).
+6. Every censored read has a reason in *both* the receipt and the ledger (exists; keep
+   as a gate).
+7. **Constant provenance**: every module-level constant in `notables/` carries a
+   `# LOFO …` or `# effort budget` comment; a CI grep fails new unannotated constants.
+   The H-slices' own lesson — `CASE_WEIGHTS` shipped as `(1,1,1,1,1)` against a plan
+   that said LOFO — is the failure mode this gate exists to prevent.
+8. One route per source: no query whose `by`-clause names a parse-only field (exists;
+   keep).
+9. Read-scope honesty: a source read at `whole_censored`/`sampled` never feeds an
+   index-wide claim (first-seen, prevalence) without its `first_seen_replaced` /
+   `counted_from` marker (partially exists via `exact_counts`/`apply_inventory`; make
+   it a property of every notable fact block).
+
+### 5.3 Failure-mode fixtures (must not crash, must degrade loudly)
+
+- duplicate ingest (same events under two sourcetypes) → 0 flows, no double-counted
+  cases (exists as a D9 test; keep);
+- sourcetype rename where tsidx and search names differ → probed, never a silent zero
+  (exists; keep);
+- mixed-format sourcetype (plain syslog + JSON under one name) → partitions or honest
+  `unparsed_share` (exists via `choose_partition`; keep);
+- single-host estate → peer-rarity denominators must not collapse (§3.3's fix, tested
+  by a one-host fixture asserting peer_rare's measure is not constant-1);
+- 100+ sourcetype estate → per-source read floor holds, planner declares the rest
+  (§1.3's fix);
+- zero-alert estate → `alerts.existed = 0`, no crash, head unaffected;
+- all-measurement estate (OT/ICS numeric telemetry) → measurement cards fallback
+  (exists, `measurement_fallback_card_ids`, `behaviours.py:868-878`);
+- non-English field vocabulary (Azure/GCP/K8s JSON fixtures, new) → entity extraction
+  parity with the name lists (§4.1's test);
+- container churn (vulhub): a source whose files rotate hourly → file map refreshes,
+  reads land in the current file;
+- 2-event scenarios → set-novelty or episode-burst must surface or the run must print
+  `not_generically_surfaceable` with the reason (the plan's D8 honesty rule).
+
+### 5.4 The corpus matrix and pass bars
+
+Train on nothing (zero-knowledge), evaluate on everything, frozen constants:
+
+| corpus | role | pass bar (strict) |
+|---|---|---|
+| kyoushi / santos / russell (`_v2`) | build (regression only) | no regression: recall@50, case purity@5, case recall each ≥ current |
+| botsv2 (226M) | wide control | `keys_reachable` ceiling reported with per-key cause; censored steps ≤ 6/14; ≥ 1 strict case in top 20; every generator's yes-rate in band |
+| botsv1 | held-out proof | strict @50 ≥ 6/18 held or better; cases@10 ≥ 7/18 held |
+| hb_ait_wheeler | held-out proof (the purity killer) | **top-5 case purity ≥ 0.3** (today 0.0); line recall ≥ 12/20 @50 held |
+| hb_cloudobs_aws | held-out proof (cloud vocab) | strict @50 ≥ 10/35 (today 3); ≥ 1 strict case naming an artefact |
+| 334 vulhub environments (batched, zero-knowledge) | live arbitrary-telemetry proof | per batch of ≥ 8 containers: every canary anomaly caught strictly @20; ≥ 1 case linking ≥ 2 containers; false-positive case rate on non-canary containers reported, not thresholded |
+
+**Overfitting discipline** (already the house rule, restated as a gate): any constant
+changed after seeing a proof corpus's number voids the proof; every acceptance must be
+reached with constants frozen at the build-family LOFO values; the scoreboard prints
+which numbers are learned-data and which are proof-data (`ORCACYBER_HUNT_PLAN.md` §5
+step 4-5).
+
+---
+
+## 6. Q6 — Concrete, ordered redesign roadmap (Slices U1…U12)
+
+Slices are lane-sized, independently testable offline against stored runs, and ordered
+by expected impact per unit of work. U1–U3 fix the three architectural errors of §1;
+U4–U6 fix calibration and the model's job; U7–U9 remove the crutches; U10–U12 are the
+product and proof layers. Dependencies are stated; parallel groups are marked.
+
+### U1 — Case scoring that breadth cannot win (P0; `relate.py`)
+
+**Change.** (a) Make `_score_distinctiveness` (`relate.py:1648-1657`) return the graded
+`1/(hosts × sources)` from `_entity_prevalence` instead of 0/1. (b) LOFO the five
+`CASE_WEIGHTS` (`relate.py:60`) over the build families on case-recall@10 + purity@5
+marginals, reusing `merge.marginal_weights`'s method; store them beside
+`DEFAULT_WEIGHTS` with a `weights_source` receipt. (c) Count `sources` as *distinct
+role-vector classes* (`_role_vector`, `relate.py:1444-1449`, already exists) rather than
+distinct sourcetype strings. (d) Add a member-precision term (evidence-bearing members ÷
+members). (e) Disarm the campaign bypass: `hub_penalty` applies whenever the anchor key
+is ambient, whatever the campaign flag; `campaign` may only waive the *coherence* term.
+
+**Unit gates.** Fixtures: an 8-source ambient chain scores below a 2-source
+verified-anchor case; a graded-distinctiveness fixture (1 host vs 10 hosts) orders
+correctly; every weight in the receipt names its LOFO fold.
+
+**Live gate (orchestrator).** Re-score the stored wheeler run offline first
+(`python -m …notables.relate --cases <run>`); then a fresh wheeler run:
+**top-5 case purity > 0** (today 0.0), mean purity ≥ 0.1 (today 0.029), with santos /
+kyoushi / russell case #1 purity unchanged or better.
+
+### U2 — Index-wide fact block on every notable (P0; `generators.py`, `inventory.py`, `run.py`)
+
+**Change.** Extend `exact_counts` (`generators.py:526-600`) from a peer_rare-only,
+count-replacing step into a shared post-generation pass over the merged head: for each
+notable's entity values, one bounded `tstats` batch returning `dc(host)`, `count`,
+`min(_time)`, `dc(sourcetype)` — write them onto the notable as
+`counts.index_hosts / index_events / index_first_seen / index_sources`. Budget: reuse
+`EXACT_COUNT_BUDGET` (300) and the `_downstream_reserve` machinery
+(`behaviours.py:1954-1975`). Consumers: the judge prompt (§2.2/U5), the case score's
+distinctiveness (U1, index-wide instead of sample-wide), and seed ranking in
+`_seed_records` (`relate.py:446-525`).
+
+**Unit gates.** Mocked executor returns fixed tstats; a notable with
+`index_hosts = 1/214` renders that in `notable_body`; a rarity claim that fails
+index-wide (value on 80 % of hosts) is demoted or dropped with a receipt line.
+
+**Live gate.** cloudobs strict @50 ≥ 10/35 (today 3); judge stratified AUC on
+deviation/misfit improves without a model change (re-score stored runs with the fact
+block replayed into prompts via a cache-bump).
+
+### U3 — Read budget that scales with the estate (P0; `behaviours.py`, `sample.py`)
+
+**Change.** Replace `per_window_events`'s constant division (`behaviours.py:784-787`)
+with: per-source floor `min(BEHAVIOUR_EVENTS_PER_WINDOW, …)` — a source always reads at
+least one full window cap; total target `max(BEHAVIOUR_TOTAL_EVENTS, sources × floor ×
+BEHAVIOUR_WINDOWS)`; the request/wall planner (`_execute_priced_sources`,
+`behaviours.py:2197-2269`) already trims with declared reasons, so the ceiling becomes
+the planner's, not the constant's. Add a non-volume localisation rung: entity-span
+anchors from U2's facts (the value's own `min(_time)…max(_time)`), alongside
+`anchor_windows` (`behaviours.py:1069-1096`), so a quiet corpus is localised by its
+identities, not only its peaks.
+
+**Unit gates.** A 100-source fixture gives every source the floor and declares the trim;
+a 3-source fixture is unchanged; a quiet-attack fixture is localised by value spans, not
+bursts.
+
+**Live gate.** botsv2: censored steps ≤ 6/14 (from 9/14) with `keys_reachable` causes
+unchanged or better; no build-family regression; `searches.total ≤ 2000`.
+
+### U4 — Generator recalibration (P1; `generators.py`, `misfit.py`, `relate.py`, `merge.py`)
+
+**Change.** (a) Delete or re-derive the first-seen bases: normalise
+`seconds_after_index_start` by index span and replace sample first-seen with
+`index_first_seen` from U2 (§3.1). (b) `peer_rare`: index-wide prevalence measure and
+role-vector peer groups (§3.3). (c) `alerts`: `estate_detection: true`, `p_yes = 1.0`
+by construction, excluded from judge strata and budget; entity from card roles +
+`classify`; rank by entity rarity not occurrence count (§3.4). (d) `set_novelty`:
+generalise `class_token` to domain-suffix / registry-hive / ARN-service / any recurring
+KV class; delete `SET_NOVELTY_FIELD` and `_UNIT_PAIR` (§4.4). (e) New generator —
+**enum-rarity**: rare values of low-cardinality action-like fields, from the card's
+`FieldStat` + complete lists (§3.8.5). (f) New generator — **singleton values** from
+complete lists (events == 1, hosts == 1) (§3.8.6). (g) Merge: reliability-weighted score
+fusion (RRF) replacing the quota, weights from per-run measured reliability where
+available (§4.6).
+
+**Unit gates.** Each generator's measure is a function of index facts on mocked
+executors; the merge receipt carries `weights_source != "default"` when a measured file
+exists; `set_novelty` fires on a domain-class fixture with no `unit=` anywhere.
+
+**Live gate.** santos alerts yes-rate leaves the 91 % band by construction (alerts are
+not judged); cloudobs/botsv1 held-out numbers move or the slice says why not; LOFO
+marginals shift measurably (the fold table is printed).
+
+### U5 — The judge's job: listwise ranking with baseline contrast (P1; `judge_notables.py`, `judge.py`)
+
+**Change.** (a) Batch listwise prompts: 10–20 notables per call, rank-position score,
+two shuffles; replaces itemwise `judge_all` for ordering (keep itemwise only for the
+`explain=True` product annotations). (b) `notable_body` gains the deterministic fact
+block from U2 and a matched peer example line. (c) `case_body` gains the computed chain
+narrative — ordered role transitions with gaps, entity prevalence, detection
+corroboration count — rendered from data the case already holds (§2.4). (d) Abstain
+token ("unsure") with an explicit `unjudged` accounting; never counts as a no.
+
+**Unit gates.** Prompt-fidelity tests (the shape of the fact block and chain narrative);
+rank-position → score mapping; budget covers ≥ 3× the pending set at the measured rate
+(mocked client).
+
+**Live gate.** Offline re-judge of stored santos/wheeler runs with the cache version
+bumped: stratified AUC up, yes-rate de-saturated into the 20–80 % band, judged coverage
+≥ 90 % of pending (today the tail is unjudged).
+
+### U6 — Vocabulary-agnostic typing (P1; `spine.py`, `inventory.py`, `cards.py`, `sample.py`)
+
+**Change.** §4.1 (learned field kinds for all entity kinds), §4.2 (shape-based
+enumerable-field selection), §4.3 (detection shape recognition; delete the four alert
+literals), §4.5 (accelerated-model discovery). All are local, testable changes with the
+machinery already in the named functions.
+
+**Unit gates.** Azure/GCP/K8s JSON fixtures (new files under `tests/unit/fixtures/`):
+entity extraction parity with the name lists; a Suricata fast-log fixture still
+recognised as detections by shape; a custom-model summarization payload maps to a
+`datamodel=` name.
+
+**Live gate.** Build families: spine receipts' `events_without_entity` not worse;
+vulhub batch: no regression in canary catch; on the lab, `accelerated` non-empty without
+the six names (they are discovered instead).
+
+### U7 — Semantic slots for free-text cards (P2; `cards.py`, `behaviours.py`, `parse.py`)
+
+**Change.** §2.3: type template slots by value shape across matched lines; name slots by
+type; fail cards with no identity-bearing slot; `what` never renders `*`; the model card
+call (if kept) confirms a typed plan instead of inventing one; `_measurement_field`'s
+name list replaced by structural tests (§4.8).
+
+**Unit gates.** The `to * * * * * *` fixture produces a failed card, not a notable; a
+`v3`-is-an-address fixture names the slot `object_addr`.
+
+**Live gate.** Statement-has-content rate 100 % on a fresh family run; judge AUC on
+template-source notables improves.
+
+### U8 — Episode generators (P2; new module `notables/episodes.py`, `spine.py`, `run.py`)
+
+**Change.** Two generators over the spine the case builder already reads:
+(a) **episode-burst** — an episode whose event count is ≥ k robust deviations above the
+entity's own episode-count distribution (same median/MAD arithmetic as
+`_robust_z`, `generators.py:637-644`, applied per entity across its episodes);
+(b) **episode-transition** — an episode pair on one host, complementary role vectors
+(the `_can_attach_neighbour` test, `relate.py:1459-1471`, already exists), whose gap is
+below the entity's own median — surfaced as a notable, not only as case glue.
+Wire into `notables_stage` (`run.py:680-776`) with `existed/kept` receipts like every
+other generator.
+
+**Unit gates.** A cadence fixture: a 40× episode scores, a steady one does not; a
+complementary-role pair links, a same-role pair does not.
+
+**Live gate.** Mean case purity and member precision rise on build families (the anchor
+becomes an episode, not an aggregate); `exfiltration-service` (2 events, santos) either
+surfaces via episode-transition or prints its `not_generically_surfaceable` reason.
+
+### U9 — Case admission tightening (P2; `relate.py`)
+
+**Change.** `_enough_evidence` (`relate.py:1618-1630`): the "two sources" arm requires
+the two sources to be *role-vector complementary* (they must be able to decide different
+kinds of steps — the test exists at `_roles_complement`, `relate.py:1452-1456`), and a
+case with zero evidence-bearing members (no signal, flow, or novelty) is a diagnostic,
+excluded from the case population metrics (still written to `cases.json`, flagged).
+
+**Unit gates.** The two-ambient-episodes-on-two-sources fixture is not admitted as a
+case; the same pair with complementary role vectors is.
+
+**Live gate.** Mean purity rises mechanically (the population is no longer flooded);
+head cases unchanged (they were already anchored).
+
+### U10 — Product path: cases are the product (P2; `product_jobs.py`, `run.py`)
+
+**Change.** The leads view (`leads_view`, `product_jobs.py:968-995`) ranks cases first
+(case head with evidence), then notables; `LEADS_LIMIT = 10` (`product_jobs.py:60`)
+splits into a case head (e.g. 5) and a notable head (5); the judge action
+(`_judge_stage_action`, `product_jobs.py:446-459`) judges the case head with the U5
+chain narrative before any notable. `_judge_order` (`run.py:919-935`) — the
+similar-first Stage-2 ordering that stage2 still consumes — is replaced by the U5
+listwise order.
+
+**Unit gates.** View pagination unchanged; case head present whenever `cases.json`
+exists.
+
+**Live gate.** A product-path hunt on a family run: `hunt_leads` returns cases with
+evidence rows; `judge_selection.policy` names the case-first policy.
+
+### U11 — Determinism and constant-provenance gates (P2; CI, `scripts/`, tests)
+
+**Change.** §5.2's invariants 4, 5, 7 as CI: a determinism property test over a stored
+run (same input tree → identical `notables.jsonl` bytes); a statement-quality lint over
+generated notables; the constant-provenance grep. No behaviour change.
+
+### U12 — Live proof matrix (orchestrator-owned)
+
+**Change.** None in code beyond a run script: the §5.4 matrix as
+`coding_task/scratch/`-runnable commands (zero-knowledge, frozen constants, per-corpus
+scoreboard invocations), the vulhub batch harness wired to the canary checks, and the
+frozen-constants rule asserted (no `PORTAL_HUNT_*` env set in any proof run).
+
+**Order and parallelism.** U1 → U2 → U3 (sequential; U1 is pure scoring on stored runs,
+U2 feeds U1's and U5's data, U3 changes reads). U4 ∥ U5 ∥ U6 after U2. U7 ∥ U8 ∥ U9
+after U4. U10 after U5. U11 anytime. U12 last, orchestrator-run.
+
+---
+
+## 7. What this review did not do, and what would falsify it
+
+- No live Splunk query, no model call, no run of the pipeline was made. Every measured
+  number is quoted from the brief and the three planning documents; every mechanism is
+  read from `aa1bed326`. The causal chains from mechanism to measured number
+  (§1.1's scoring arithmetic → wheeler purity; §1.3's budget arithmetic → botsv2
+  censoring; §1.4's head composition → cloudobs head recall) are **[reasoned]** and are
+  falsifiable in one offline step each: re-score the stored runs with the one change
+  applied (U1 offline case rebuild; U4 offline re-merge) and check the number moves.
+- The `hb_*` held-out corpora and the vulhub batches were not opened; their failures are
+  explained from the build families' code paths plus the brief's numbers. If, for
+  example, wheeler's top-5 cases turn out to be anchored by *verified signals* with high
+  purity inside them but zero keyed-evidence rows (a `_case_purity` hashing mismatch
+  rather than a ranking failure), §1.1's diagnosis of wheeler is wrong and U1 will not
+  fix it — check `cases.json` head members' `raw_sha256` against the keys before
+  dispatching U1.
+- The counts of literals (56 spine, 30 inventory, 16 sentinels) were counted
+  mechanically at `aa1bed326`; if a slice lands between this review and a dispatch,
+  recount.
+- The judge's listwise ranking claim (§2.1) is a design argument, not a measurement; it
+  should be A/B'd on a stored run (offline re-judge) before the itemwise path is
+  retired.
+
 
 ---
 
