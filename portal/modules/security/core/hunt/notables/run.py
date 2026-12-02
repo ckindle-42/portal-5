@@ -380,7 +380,10 @@ def facts_by_source(cards: Sequence[SourceCard]) -> dict[str, SourceFacts]:
     return facts
 
 
-def _sample_source(executor: Any, facts: SourceFacts) -> tuple[SourceFacts, Any]:
+def _sample_source(
+    executor: Any, facts: SourceFacts
+) -> tuple[SourceFacts, Any, list[dict[str, Any]]]:
+    """The baseline sample stays unskewed: alert probe rows come back separately."""
     read = read_card_sample(executor, facts, kind="source_sample")
     sampled_alerts = sum(1 for row in read.rows if is_alert_event(row))
     json_sample = any(str(row.get("_raw") or "").lstrip().startswith("{") for row in read.rows)
@@ -394,11 +397,14 @@ def _sample_source(executor: Any, facts: SourceFacts) -> tuple[SourceFacts, Any]
                 per_window=ALERT_PROBE_LINES,
                 kind="alert_probe",
             )
-        alerts = [row for row in probe.rows if is_alert_event(row)]
-        if alerts:
-            seen = {str(row.get("_raw") or "") for row in read.rows}
-            read.rows.extend(row for row in alerts if str(row.get("_raw") or "") not in seen)
-    return facts, read
+        seen = {str(row.get("_raw") or "") for row in read.rows}
+        alerts = [
+            row
+            for row in probe.rows
+            if is_alert_event(row) and str(row.get("_raw") or "") not in seen
+        ]
+        return facts, read, alerts
+    return facts, read, []
 
 
 def _card_receipt(card: SourceCard, notes: Sequence[str]) -> dict[str, Any]:
@@ -463,10 +469,12 @@ def cards_stage(
     cache = CardCache(out / "cache" / "cards")
     with ThreadPoolExecutor(max_workers=min(len(facts) or 1, executor.budget.concurrency)) as pool:
         sampled = list(pool.map(lambda item: _sample_source(executor, item), facts))
-    reads = {f"{item.index}:{item.sourcetype}": read for item, read in sampled}
+    reads = {f"{item.index}:{item.sourcetype}": read for item, read, _alerts in sampled}
     prepared: list[Prepared] = []
-    for item, read in sampled:
+    for item, read, alerts in sampled:
         prepared.extend(prepare_cards(item, read.rows, read.windows, model))
+        if alerts:  # the probe's alert rows ask about their own structure, never skew the sample
+            prepared.extend(prepare_cards(item, alerts, read.windows, model))
     answers, answer_stats = answer_cards(prepared, client, model, cache)
     cards = assemble_cards(prepared, answers)
     http_errors, unparsed = _card_failure_counts(cards, answers)

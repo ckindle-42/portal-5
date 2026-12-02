@@ -866,22 +866,28 @@ def _behaviour_deviations(
 
 
 def _behaviour_bursts(
-    behaviours: Sequence[Behaviour], peaks: Mapping[BehaviourIdentity, int]
+    behaviours: Sequence[Behaviour],
+    peaks: Mapping[BehaviourIdentity, tuple[int, float]],
 ) -> tuple[list[Notable], dict[str, Any]]:
     """Rank four-hour behaviour peaks against the other behaviours in their source."""
     by_source: dict[str, list[Behaviour]] = {}
     for behaviour in behaviours:
         by_source.setdefault(behaviour.source_id, []).append(behaviour)
-    ranked: list[tuple[float, int, Behaviour, int]] = []
+    ranked: list[tuple[float, int, Behaviour, int, float]] = []
     for rows in by_source.values():
-        values = [peaks.get(behaviour_identity(behaviour), 0) for behaviour in rows]
+        values = []
+        windows = []
+        for behaviour in rows:
+            peak, window = peaks.get(behaviour_identity(behaviour), (0, 0.0))
+            values.append(peak)
+            windows.append(window)
         logs = [math.log1p(value) for value in values]
         median = statistics.median(logs)
         mad = statistics.median(abs(value - median) for value in logs)
         source_events = sum(behaviour.events for behaviour in rows)
-        for behaviour, peak in zip(rows, values, strict=True):
+        for behaviour, peak, window in zip(rows, values, windows, strict=True):
             score = (math.log1p(peak) - median) / (mad + 0.5)
-            ranked.append((score, peak, behaviour, source_events))
+            ranked.append((score, peak, behaviour, source_events, window))
     ranked.sort(
         key=lambda item: (
             -item[0],
@@ -917,12 +923,12 @@ def _behaviour_bursts(
                 {
                     "line": behaviour.example_raw,
                     "query": behaviour.example_query,
-                    "earliest": behaviour.example_earliest,
-                    "latest": behaviour.example_latest,
+                    "earliest": window,
+                    "latest": window + SERIES_SPAN_SECONDS,
                 },
             ),
         )
-        for score, peak, behaviour, _source_events in ranked[:DEVIATION_BEHAVIOUR_BUDGET]
+        for score, peak, behaviour, _source_events, window in ranked[:DEVIATION_BEHAVIOUR_BUDGET]
     ]
     return found, {"existed": len(ranked), "kept": len(found)}
 
@@ -967,7 +973,7 @@ def generate(
     behaviours: Sequence[Behaviour],
     source_stats: Mapping[str, Mapping[str, Any]],
     enabled: Sequence[str],
-    behaviour_peaks: Mapping[BehaviourIdentity, int] | None = None,
+    behaviour_peaks: Mapping[BehaviourIdentity, tuple[int, float]] | None = None,
 ) -> tuple[list[Notable], dict[str, Any]]:
     """Run each enabled generator on its own and keep a bounded, ordered slice of each."""
     began = time.monotonic()

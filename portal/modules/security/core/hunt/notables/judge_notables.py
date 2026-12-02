@@ -6,7 +6,7 @@ import json
 import math
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -466,7 +466,13 @@ def _tail(value: str) -> str:
 
 
 def load_case_facts(out: Path) -> CaseFacts:
-    """Read every stored event and spine episode once; the judge never searches for a check."""
+    """Read every stored event and spine episode once; the judge never searches for a check.
+
+    Evidence relate gathered by search is not in the behaviour store, so its lines are read
+    from relate's own receipt and checked the same deterministic way.
+    """
+    from .relate import RELATE_FILE  # relate imports run, which imports this module: bind at call
+
     raws: dict[str, tuple[str, str]] = {}
     if (out / STORE_FILE).is_file():
         con = duckdb.connect(str(out / STORE_FILE), read_only=True)
@@ -481,6 +487,19 @@ def load_case_facts(out: Path) -> CaseFacts:
     grouped: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for text, source_id in raws.values():
         grouped[_tail(source_id)].append((text, source_id))
+    stored = out / RELATE_FILE
+    if stored.is_file():
+        payload = json.loads(stored.read_text())
+        for row in (payload.get("notables") or ()) if isinstance(payload, Mapping) else ():
+            if not isinstance(row, Mapping):
+                continue
+            source_id = str(row.get("source_id") or "")
+            for item in row.get("evidence") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                line = str(item.get("line") or "").casefold()
+                if line:
+                    grouped[_tail(source_id)].append((line, source_id))
     episodes: dict[str, tuple[str, ...]] = {}
     if (out / SPINE_FILE).is_file():
         con = duckdb.connect(str(out / SPINE_FILE), read_only=True)
@@ -783,15 +802,24 @@ def _case_measured_budget(
 
 
 def _notable_index(out: Path) -> dict[str, Mapping[str, Any]]:
-    path = out / "notables.jsonl"
+    """Every notable the run holds: the head file plus the rows relate wrote in its own receipt."""
+    from .relate import RELATE_FILE  # relate imports run, which imports this module: bind at call
+
     index: dict[str, Mapping[str, Any]] = {}
-    if not path.is_file():
-        return index
-    for line in path.read_text().splitlines():
-        if line.strip():
-            row = json.loads(line)
-            if isinstance(row, dict) and row.get("notable_id"):
-                index[str(row["notable_id"])] = row
+
+    def admit(rows: Iterable[Any]) -> None:
+        for row in rows:
+            if isinstance(row, Mapping) and row.get("notable_id"):
+                index.setdefault(str(row["notable_id"]), row)
+
+    head = out / "notables.jsonl"
+    if head.is_file():
+        admit(json.loads(line) for line in head.read_text().splitlines() if line.strip())
+    stored = out / RELATE_FILE
+    if stored.is_file():
+        payload = json.loads(stored.read_text())
+        if isinstance(payload, Mapping):
+            admit(row for row in payload.get("notables") or () if isinstance(row, Mapping))
     return index
 
 

@@ -413,7 +413,8 @@ def field_kinds(
         if not _may_hold_a_user(key, roles):
             continue
         distinct = len(seen)
-        if not 2 <= distinct <= USER_VALUE_BUDGET:
+        # a one- or two-value field is a static enum, never a user identity
+        if not 3 <= distinct <= USER_VALUE_BUDGET:
             continue
         if presence[key] / distinct < USER_RECURRENCE:
             continue
@@ -429,7 +430,7 @@ def _may_hold_a_user(key: tuple[str, str], roles: Mapping[tuple[str, str], str] 
         return False
     if roles is None:
         return True
-    return roles.get(key) in ("actor", "to", "object")
+    return roles.get(key) in ("actor", "to")
 
 
 def _user_shaped(value: str) -> bool:

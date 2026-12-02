@@ -97,6 +97,7 @@ class ExampleEvent:
     fields: Mapping[str, str]
     earliest: float
     latest: float
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ class Behaviour:
     example_raw: str
     example_earliest: float
     example_latest: float
+    example_source: str = ""
 
 
 BehaviourIdentity = tuple[str, ...]
@@ -199,9 +201,9 @@ _COLUMNS = (
     "source_id VARCHAR, host VARCHAR, ts DOUBLE, actor_field VARCHAR, actor VARCHAR, "
     "action_field VARCHAR, action VARCHAR, object_field VARCHAR, object VARCHAR, "
     "actor_mode VARCHAR, action_mode VARCHAR, object_mode VARCHAR, "
-    "raw VARCHAR, query VARCHAR, earliest DOUBLE, latest DOUBLE"
+    "raw VARCHAR, query VARCHAR, earliest DOUBLE, latest DOUBLE, source VARCHAR"
 )
-_INSERT = "INSERT INTO events VALUES (" + ",".join("?" for _ in range(16)) + ")"
+_INSERT = "INSERT INTO events VALUES (" + ",".join("?" for _ in range(17)) + ")"
 _MISFIT_COLUMNS = (
     "source_id VARCHAR, shape VARCHAR, events INTEGER, hosts INTEGER, "
     "first_seen DOUBLE, last_seen DOUBLE, examples VARCHAR"
@@ -506,9 +508,9 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def reproduction_query(facts: SourceFacts, terms: Sequence[str]) -> str:
+def reproduction_query(facts: SourceFacts, terms: Sequence[str], source: str = "") -> str:
     """Every literal role value together, so the query selects this behaviour, not a common word."""
-    route, _ = route_filter(facts, BEHAVIOUR_SOURCES)
+    route = f"source={_quote(source)}" if source else route_filter(facts, BEHAVIOUR_SOURCES)[0]
     selected = [value for value in terms if value][:MAX_TERMS]
     picked = [segment for value in selected for segment in _literal_term_segments(value)]
     tail = " " + " ".join(_quote(value) for value in picked) if picked else ""
@@ -552,6 +554,7 @@ def _extract(
                 parsed.fields,
                 earliest,
                 latest,
+                str(row.get("source") or ""),
             )
         )
     return found, matched, unparsed
@@ -597,6 +600,7 @@ def _residual_events(
                     parsed.fields,
                     earliest,
                     latest,
+                    str(row.get("source") or ""),
                 )
             )
             claimed_residual.add(index)
@@ -750,7 +754,7 @@ def keyed_rows(
         terms = _query_terms(plan, event.fields)
         if plan.action_field == "measurement" and plan.objects:
             terms.append(event.fields.get(plan.objects[0][0], ""))
-        query = reproduction_query(facts, terms)
+        query = reproduction_query(facts, terms, source=event.source)
         rows.append(
             (
                 event.source_id,
@@ -769,6 +773,7 @@ def keyed_rows(
                 query,
                 event.earliest,
                 event.latest,
+                event.source,
             )
         )
     return rows
@@ -833,7 +838,8 @@ def aggregate_events(con: duckdb.DuckDBPyConnection) -> tuple[list[Behaviour], i
         " max(ts) AS last_seen, count(DISTINCT NULLIF(host, '')) AS hosts,"
         " count(DISTINCT NULLIF(actor, '')) AS actors, arg_min(ts, ts) AS example_time,"
         " arg_min(query, ts) AS example_query, arg_min(raw, ts) AS example_raw,"
-        " min(ts) AS example_earliest, max(ts) AS example_latest"
+        " arg_min(earliest, ts) AS example_earliest, arg_min(latest, ts) AS example_latest,"
+        " arg_min(source, ts) AS example_source"
         " FROM events GROUP BY ALL"
     )
     row = con.execute("SELECT count(*) FROM behaviour_all").fetchone()
@@ -1670,7 +1676,11 @@ def _localisation_of(anchors: Mapping[str, Localisation], source_id: str) -> Loc
 def _read_priority(
     item: tuple[str, list[SourceCard], SourceFacts, float],
 ) -> tuple[int, float, int, str, str]:
-    """Role-bearing sources precede roleless telemetry when the read plan is trimmed."""
+    """Role-bearing sources precede roleless telemetry when the read plan is trimmed.
+
+    Within one class the smaller source reads first: a giant multi-file source must not
+    spend the plan before every smaller role-bearing source has had its share.
+    """
     facts = item[2]
     size = sum(file.events for file in facts.files) or facts.events
     evidence = any(
@@ -1683,7 +1693,7 @@ def _read_priority(
         )
         for card in item[1]
     )
-    return (0 if evidence else 1, -facts.count_cv, -size, facts.index, facts.sourcetype)
+    return (0 if evidence else 1, -facts.count_cv, size, facts.index, facts.sourcetype)
 
 
 def _schedule_sources(
@@ -1914,6 +1924,7 @@ def _prepare_behaviour_store(path: Path, resume: bool) -> duckdb.DuckDBPyConnect
         path.unlink(missing_ok=True)
     con = duckdb.connect(str(path))
     con.execute(f"CREATE TABLE IF NOT EXISTS events ({_COLUMNS})")
+    con.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS source VARCHAR")
     con.execute(f"CREATE TABLE IF NOT EXISTS misfits ({_MISFIT_COLUMNS})")
     con.execute(f"CREATE TABLE IF NOT EXISTS misfit_stats ({_MISFIT_STATS_COLUMNS})")
     for table in ("behaviour_all", "behaviours", "source_stats"):
@@ -2218,9 +2229,7 @@ def _execute_priced_sources(
         )
         if measured or not kept:
             trimmed.extend(
-                _trim_pending(
-                    dropped or pending, prices, "request_plan_trimmed", req_left, wall_left
-                )
+                _trim_pending(dropped, prices, "request_plan_trimmed", req_left, wall_left)
             )
             if not kept:
                 break
@@ -2384,7 +2393,7 @@ def _process_behaviour_sources(
     queries_at_plan = int(getattr(getattr(executor, "budget", None), "queries", 0) or 0)
     try:
         anchors, current = _localise_sources(executor, scheduled, per_window, accel_models)
-        burst_plan = {} if anchors else _burst_windows_by_source(executor, scheduled, per_window)
+        burst_plan = _burst_windows_by_source(executor, scheduled, per_window)
         localisation = _merge_localisation(prior_localisation, current)
         concurrency = max(1, int(getattr(getattr(executor, "budget", None), "concurrency", 1) or 1))
         prices = _source_prices(
@@ -2557,8 +2566,10 @@ def load_behaviours(path: Path) -> list[Behaviour]:
     return [Behaviour(*row) for row in rows]
 
 
-def load_behaviour_peaks(path: Path, bucket_seconds: float) -> dict[BehaviourIdentity, int]:
-    """Largest event bucket for every kept behaviour in the stored read slice."""
+def load_behaviour_peaks(
+    path: Path, bucket_seconds: float
+) -> dict[BehaviourIdentity, tuple[int, float]]:
+    """Largest event bucket for every kept behaviour, with that bucket's own window start."""
     key = list(_BEHAVIOUR_IDENTITY_COLUMNS)
     selected = ",".join(f"b.{name}" for name in key)
     joined = " AND ".join(f"e.{name}=b.{name}" for name in key)
@@ -2571,16 +2582,19 @@ def load_behaviour_peaks(path: Path, bucket_seconds: float) -> dict[BehaviourIde
       FROM events e JOIN eligible b ON {joined}
       GROUP BY ALL
     ), peaks AS (
-      SELECT {output_key}, max(n) AS peak FROM counts GROUP BY ALL
+      SELECT {output_key}, max(n) AS peak, arg_max(bucket, n) AS peak_bucket FROM counts GROUP BY ALL
     )
-    SELECT {output_key}, peak FROM peaks
+    SELECT {output_key}, peak, peak_bucket FROM peaks
     """
     con = duckdb.connect(str(path), read_only=True)
     try:
         rows = con.execute(query, [bucket_seconds]).fetchall()
     finally:
         con.close()
-    return {tuple(str(value) for value in row[:-1]): int(row[-1]) for row in rows}
+    return {
+        tuple(str(value) for value in row[:-2]): (int(row[-2]), float(row[-1]) * bucket_seconds)
+        for row in rows
+    }
 
 
 def load_source_stats(path: Path) -> dict[str, dict[str, Any]]:

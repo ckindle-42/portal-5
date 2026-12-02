@@ -455,6 +455,8 @@ def _seed_records(
     Seed selection ranks every notable on the evidence relate itself pivots on — the
     within-source share of the identity entities it carries — with the attack-signal
     generators first, not on the notable's position in the merged (interleaved) file.
+    At most two seeds share one (source, primary identity), so a repetitive value cannot
+    burn every slot.
     """
     candidates: list[dict[str, Any]] = []
     for position, row in enumerate(rows):
@@ -483,8 +485,23 @@ def _seed_records(
             candidate["position"],
         )
     )
+    picked: list[dict[str, Any]] = []
+    per_seed_key: dict[tuple[str, str, str], int] = defaultdict(int)
+    for candidate in candidates:
+        entity = candidate["entities"][0]
+        seed_key = (
+            candidate["source_id"],
+            str(entity["role"]),
+            str(entity["value"]).casefold(),
+        )
+        if per_seed_key[seed_key] >= 2:  # one repetitive identity must not burn every seed slot
+            continue
+        per_seed_key[seed_key] += 1
+        picked.append(candidate)
+        if len(picked) >= MAX_SEEDS:
+            break
     seeds: list[dict[str, Any]] = []
-    for rank, candidate in enumerate(candidates[:MAX_SEEDS]):
+    for rank, candidate in enumerate(picked):
         row = candidate["row"]
         source_id = candidate["source_id"]
         entities = candidate["entities"]
@@ -763,16 +780,35 @@ def _ambient_spread(count: int, total: int) -> bool:
     return total > 1 and count / total > 1.0 / math.e
 
 
+AMBIENT_PERSIST_SHARE = 0.5  # broad persistence: half the run's span, not one concentrated burst
+
+
+def _temporally_persistent(span: tuple[float, float], run_low: float, run: float) -> bool:
+    """True when a key's episodes cover a broad share of the run, not one burst."""
+    if run <= 0:
+        return True
+    return span[1] - span[0] >= AMBIENT_PERSIST_SHARE * run
+
+
 def _entity_prevalence(
-    hosts: int, sources: int, value: str, n_hosts: int, n_sources: int
+    hosts: int,
+    sources: int,
+    value: str,
+    n_hosts: int,
+    n_sources: int,
+    persistent: bool = True,
 ) -> EntityPrevalence:
-    """Distinctiveness is inverse prevalence. Ambient and sentinel values score zero."""
+    """Distinctiveness is inverse prevalence. Ambient and sentinel values score zero.
+
+    A wide multi-source spread alone is a campaign, not noise: the sources test only
+    marks a value ambient when it also persists across the run instead of one burst.
+    """
     ambient = (
         hosts < 1
         or sources < 1
         or is_sentinel_value(value)
         or _ambient_spread(hosts, n_hosts)
-        or _ambient_spread(sources, n_sources)
+        or (_ambient_spread(sources, n_sources) and persistent)
     )
     distinctiveness = 0.0 if ambient else 1.0 / (hosts * sources)
     return EntityPrevalence(hosts, sources, round(distinctiveness, 8), ambient)
@@ -870,22 +906,27 @@ def _spine_units(
                 events for (key, source), events in seen.items() if source == source_id
             )
     shares = {key: _share_of(seen, totals, key[0], key[1]) for key in seen}
-    units = [
-        CaseUnit(
-            str(episode_id),
-            "episode",
-            f"{kind}:{str(value).casefold()}",
-            str(value),
-            str(source_id),
-            str(host or ""),
-            float(start),
-            float(end),
-            tuple(json.loads(str(event_ids or "[]"))),
-            measure=float(events or 0),
-            share=shares.get((f"{kind}:{str(value).casefold()}", str(source_id)), 0.0),
+    units: list[CaseUnit] = []
+    for episode_id, kind, value, source_id, host, start, end, event_ids, events in episodes:
+        key = f"{kind}:{str(value).casefold()}"
+        share = shares.get((key, str(source_id)), 0.0)
+        if not _unit_admitted(key, share):
+            continue
+        units.append(
+            CaseUnit(
+                str(episode_id),
+                "episode",
+                key,
+                str(value),
+                str(source_id),
+                str(host or ""),
+                float(start),
+                float(end),
+                tuple(json.loads(str(event_ids or "[]"))),
+                measure=float(events or 0),
+                share=share,
+            )
         )
-        for episode_id, kind, value, source_id, host, start, end, event_ids, events in episodes
-    ]
     return units, paths, shares
 
 
@@ -898,7 +939,7 @@ def _spine_graph(
     con = duckdb.connect(str(out / SPINE_FILE), read_only=True)
     try:
         episodes = con.execute(
-            "SELECT entity_kind, value, source_id, host FROM episodes"
+            "SELECT entity_kind, value, source_id, host, start_time, end_time FROM episodes"
         ).fetchall()
         links = con.execute("SELECT episode_id, neighbour_id FROM episode_links").fetchall()
     finally:
@@ -906,9 +947,10 @@ def _spine_graph(
     hosts: dict[str, set[str]] = defaultdict(set)
     sources: dict[str, set[str]] = defaultdict(set)
     values: dict[str, str] = {}
+    spans: dict[str, tuple[float, float]] = {}
     corpus_hosts: set[str] = set()
     corpus_sources: set[str] = set()
-    for kind, value, source_id, host in episodes:
+    for kind, value, source_id, host, start, end in episodes:
         key = f"{kind}:{str(value).casefold()}"
         values.setdefault(key, str(value))
         source = str(source_id or "")
@@ -919,9 +961,19 @@ def _spine_graph(
         if place:
             hosts[key].add(place)
             corpus_hosts.add(place)
+        low, high = float(start or 0.0), float(end or 0.0)
+        first, last = spans.get(key, (low, low))
+        spans[key] = (min(first, low), max(last, high))
+    run_low = min(span[0] for span in spans.values()) if spans else 0.0
+    run = max(span[1] for span in spans.values()) - run_low if spans else 0.0
     prevalence = {
         key: _entity_prevalence(
-            len(hosts[key]), len(sources[key]), values[key], len(corpus_hosts), len(corpus_sources)
+            len(hosts[key]),
+            len(sources[key]),
+            values[key],
+            len(corpus_hosts),
+            len(corpus_sources),
+            persistent=_temporally_persistent(spans[key], run_low, run),
         )
         for key in values
     }
@@ -941,16 +993,53 @@ def _share_of(
     return float(seen.get((key, source_id), 0.0)) / total if total else 0.0
 
 
+UNIT_EXCLUDED_KINDS = frozenset({"device", "object"})  # static template slots, never case pivots
+PROCESS_UBIQUITY = 0.5  # a process holding half its source's events is that source's daemon
+
+
+def _unit_admitted(key: str, share: float) -> bool:
+    """Device and object slots never link cases, and a ubiquitous daemon is telemetry, not a pivot."""
+    kind = key.partition(":")[0]
+    if kind in UNIT_EXCLUDED_KINDS:
+        return False
+    return not (kind == "process" and share >= PROCESS_UBIQUITY)
+
+
 def _signal_span(row: Mapping[str, Any]) -> tuple[float, float] | None:
-    """When the signal occurred: its evidence line, else the behaviour's own span."""
+    """When the signal occurred: its evidence line, else the behaviour's own span.
+
+    A multi-day span localizes to one hour around the example time, so the signal never
+    widens a case past `CASE_MAX_SPAN_SECONDS` and block every join in `_span_block`.
+    """
+    span = _evidence_span(row)
+    if span is not None:
+        low, high = span
+        if high - low > CASE_MAX_SPAN_SECONDS:
+            anchor = _span_anchor(row, low, high)
+            low, high = anchor - 1800.0, anchor + 1800.0
+        return low, high
+    first, last = _number(row.get("first_seen")), _number(row.get("last_seen"))
+    if first is None:
+        return None
+    if last is None or last - first > CASE_MAX_SPAN_SECONDS:
+        return float(first), float(first) + 3600.0
+    return float(first), float(last)
+
+
+def _evidence_span(row: Mapping[str, Any]) -> tuple[float, float] | None:
     for item in row.get("evidence") or ():
         if isinstance(item, Mapping) and _number(item.get("earliest")) is not None:
             low = float(_number(item.get("earliest")) or 0.0)
             return low, float(_number(item.get("latest")) or low)
-    first, last = _number(row.get("first_seen")), _number(row.get("last_seen"))
-    if first is None:
-        return None
-    return float(first), float(last if last is not None else first)
+    return None
+
+
+def _span_anchor(row: Mapping[str, Any], low: float, high: float) -> float:
+    """The example time inside the span: its first_seen, else the span's own start."""
+    first = _number(row.get("first_seen"))
+    if first is not None and low <= first <= high:
+        return float(first)
+    return low
 
 
 def _signal_units(
@@ -975,7 +1064,7 @@ def _signal_units(
                 continue
             value = str(entity.get("value") or "")
             key = _pick_key(paths.get(value.casefold()) or {})
-            if not key:
+            if not key or not _unit_admitted(key, float(shares.get((key, source_id), 0.0))):
                 continue
             units.append(
                 CaseUnit(
@@ -1011,9 +1100,13 @@ def _class_values(raw: str) -> set[tuple[str, str]]:
     for token in _FILE_TOKEN.findall(raw):
         if "/" not in token and "\\" not in token:
             continue
-        hit = classify("", token)
+        # the path is the class value; a URL query or fragment is not
+        path = token.split("?", 1)[0].split("#", 1)[0]
+        if not path or path.endswith("..."):
+            continue
+        hit = classify("", path)
         if hit is not None and hit.kind == FILE and hit.class_token:
-            found.add((hit.class_token, token))
+            found.add((hit.class_token, path))
     return found
 
 
@@ -1037,6 +1130,7 @@ def _novelty_row(
         "notable_id": f"set-novelty-{identifier}",
         "generator": "set_novelty",
         "basis": "class_set_novelty",
+        "content_key": f"set_novelty:{host}:{kind}:{value}",
         "what": f"{kind} value {value!r} seen {len(ordered)} time(s) only on {host}",
         "why": f"a rare member of a {kind} class this host otherwise produces",
         "entities": [{"role": "object", "value": value}],
@@ -2204,24 +2298,36 @@ def _source_copies(stored: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{**base, "source": choice} for choice in choices]
 
 
+def _stored_event_rows(store: Path) -> list[tuple[Any, ...]]:
+    """The store's events; older stores without the per-row source column read without it."""
+    con = duckdb.connect(str(store), read_only=True)
+    try:
+        try:
+            return con.execute(
+                "SELECT source_id, host, ts, raw, query, source FROM events"
+            ).fetchall()
+        except (duckdb.BinderException, duckdb.CatalogException):
+            return con.execute("SELECT source_id, host, ts, raw, query, '' FROM events").fetchall()
+    finally:
+        con.close()
+
+
 def _event_rows(out: Path, identity: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Every stored event the spine can name, keyed by the spine's content hash."""
     from .spine import event_id
 
     if not (out / STORE_FILE).is_file():
         return {}
-    con = duckdb.connect(str(out / STORE_FILE), read_only=True)
-    try:
-        rows = con.execute("SELECT source_id, host, ts, raw, query FROM events").fetchall()
-    finally:
-        con.close()
     found: dict[str, dict[str, Any]] = {}
-    for source_id, host, ts, raw, query in rows:
+    for source_id, host, ts, raw, query, source in _stored_event_rows(out / STORE_FILE):
         text = str(raw or "")
         moment = float(ts or 0.0)
         identifier = event_id(str(source_id), str(host or ""), moment, text)
-        sources = (identity.get(str(source_id)) or {}).get("sources") or [""]
-        choices = _named_sources(str(query or ""), str(sources[0]))
+        if str(source or ""):
+            choices = [str(source)]  # the row's own source: no cloning across the query's sources
+        else:
+            sources = (identity.get(str(source_id)) or {}).get("sources") or [""]
+            choices = _named_sources(str(query or ""), str(sources[0]))
         found[identifier] = {
             "host": str(host or ""),
             "source": choices[0] if choices else "",
