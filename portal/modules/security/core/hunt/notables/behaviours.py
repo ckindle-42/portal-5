@@ -1509,10 +1509,19 @@ def _key_source(
     return receipts, total, overrides, misfits, misfit_stats, _file_rows(source_id, read)
 
 
+def _declared_accel_models(inventory: Mapping[str, Any] | None) -> tuple[str, ...] | None:
+    """The estate's declared accelerated model names; None when no inventory declares any."""
+    declared = (inventory or {}).get("accelerated")
+    if not isinstance(declared, list):
+        return None
+    return tuple(str(item.get("model") or "") for item in declared if isinstance(item, Mapping))
+
+
 def _localise_sources(
     executor: HuntExecutor,
     scheduled: Sequence[tuple[str, list[SourceCard], SourceFacts, float]],
     per_window: int,
+    accel_models: Sequence[str] | None = None,
 ) -> tuple[dict[str, Localisation], dict[str, Any]]:
     """Rung 1/2 once per wide source, over that source's own span: the windows it is narrowed to."""
     sampled = [
@@ -1530,7 +1539,7 @@ def _localise_sources(
     batches: list[dict[str, Any]] = []
     notes: list[str] = []
     for index, sources in sorted(by_index.items()):
-        summaries, probe_notes = accel_summaries(executor, index)
+        summaries, probe_notes = accel_summaries(executor, index, accel_models)
         notes.extend(probe_notes)
         widths = {
             source_id: localise_width(facts.last - facts.first) for source_id, facts in sources
@@ -2368,12 +2377,13 @@ def _process_behaviour_sources(
     prior_localisation: Mapping[str, Any],
     measurement_cards: set[str] | frozenset[str],
     cards: Sequence[SourceCard] = (),
+    accel_models: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     reserve = _downstream_reserve(cards)
     previous = _hold_reserve(executor, int(reserve["total"]))
     queries_at_plan = int(getattr(getattr(executor, "budget", None), "queries", 0) or 0)
     try:
-        anchors, current = _localise_sources(executor, scheduled, per_window)
+        anchors, current = _localise_sources(executor, scheduled, per_window, accel_models)
         burst_plan = {} if anchors else _burst_windows_by_source(executor, scheduled, per_window)
         localisation = _merge_localisation(prior_localisation, current)
         concurrency = max(1, int(getattr(getattr(executor, "budget", None), "concurrency", 1) or 1))
@@ -2502,6 +2512,7 @@ def collect_behaviours(
             prior_localisation,
             measurement_cards,
             cards,
+            _declared_accel_models(stored_lists),
         )
         behaviours, existed = aggregate_events(con)
     finally:

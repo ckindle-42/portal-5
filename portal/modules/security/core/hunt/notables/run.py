@@ -66,7 +66,7 @@ from .sample import (
     shared_source_names,
 )
 from .similar import SIMILAR_GENERATOR, generate_similar
-from .spine import spine_from_store
+from .spine import DETECTION_EVENTS_FILE, spine_from_store, write_detection_events
 from .window_activity import resolve_source_windows
 
 HTTP_ERROR_THRESHOLD = 0.20
@@ -659,6 +659,16 @@ def _similar_or_unavailable(
         }
 
 
+def _merge_detections(out: Path, receipt: dict[str, Any]) -> None:
+    """Persist the alerts generator's read slice and rebuild the spine so detections join episodes."""
+    detail = receipt.get("alerts")
+    events = detail.pop("detection_events", []) if isinstance(detail, dict) else []
+    if not events:
+        return
+    write_detection_events(out / DETECTION_EVENTS_FILE, events)
+    receipt["spine"] = spine_from_store(out)
+
+
 def notables_stage(
     *,
     index: str,
@@ -706,6 +716,7 @@ def notables_stage(
         else None,
     )
     receipt["skipped_sources"] = {}
+    _merge_detections(out, receipt)
     if MISFIT_GENERATOR in enabled:
         started = time.monotonic()
         misfits, misfit_stats, misfit_notes = load_misfits(store)

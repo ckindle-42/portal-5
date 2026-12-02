@@ -288,8 +288,8 @@ def load_inventory(path: Any) -> dict[str, Any]:
 
 
 def _selectable(stat: FieldStat) -> bool:
-    """A reviewable field: present, and small enough that one aggregation decides completeness."""
-    return 1 <= stat.distinct <= INVENTORY_MAX_VALUES
+    """A reviewable field: variable in the sample, and small enough that one aggregation decides completeness."""
+    return 2 <= stat.distinct <= INVENTORY_MAX_VALUES
 
 
 def _candidates(card: SourceCard) -> list[tuple[str, str, FieldStat]]:
@@ -767,6 +767,8 @@ def _datamodel_values(
     only: str = "",
 ) -> tuple[AcceleratedModel | None, str, list[dict[str, Any]], str, float]:
     """The first accelerated model that answers this source; the aggregate is its own probe."""
+    if not prober.accelerated():
+        return None, "", [], "", 0.0
     paths = prober.source(card)
     if not paths.tstats_name:
         return None, "", [], "", 0.0
@@ -1876,6 +1878,50 @@ def _consumers(cards: Sequence[SourceCard]) -> dict[str, frozenset[str]]:
     return {source: frozenset(names) for source, names in found.items()}
 
 
+def _marginal_index(
+    document: Mapping[str, Any],
+) -> dict[tuple[str, str, str], tuple[float, float]]:
+    """(source, field, value) -> (first, last) from complete one-field lists; parts collapse."""
+    per_part: dict[tuple[str, str, str, str], tuple[float, float]] = {}
+    for record in document.get("fields") or ():
+        if not isinstance(record, Mapping) or record.get("status") != "complete":
+            continue
+        source_id = str(record.get("source_id") or "")
+        part = record.get("part")
+        part_key = str(part.get("value") or "") if isinstance(part, Mapping) else ""
+        field = str(record.get("field") or "")
+        for item in record.get("values") or ():
+            if not isinstance(item, Mapping):
+                continue
+            first = _number(item.get("first_seen"))
+            if first <= 0:
+                continue
+            last = max(_number(item.get("last_seen")), first)
+            key = (source_id, part_key, field, str(item.get("value") or ""))
+            old = per_part.get(key)
+            per_part[key] = (min(first, old[0]), max(last, old[1])) if old else (first, last)
+    found: dict[tuple[str, str, str], tuple[float, float]] = {}
+    for (source_id, _part, field, value), span in per_part.items():
+        merged_key = (source_id, field, value)
+        old = found.get(merged_key)
+        found[merged_key] = (min(span[0], old[0]), max(span[1], old[1])) if old else span
+    return found
+
+
+def _marginal_hit(
+    marginal: Mapping[tuple[str, str, str], tuple[float, float]],
+    source_id: str,
+    pairs: Sequence[tuple[str, str]],
+) -> tuple[float, float] | None:
+    """The earliest complete-list span among the behaviour's literal identities: never a conjunction."""
+    hits = [
+        span
+        for field, value in pairs
+        if (span := marginal.get((source_id, field, value))) is not None
+    ]
+    return min(hits, key=lambda item: (item[0], item[1])) if hits else None
+
+
 def apply_inventory(
     behaviours: Sequence[Behaviour],
     document: Mapping[str, Any],
@@ -1886,22 +1932,37 @@ def apply_inventory(
     tables = _joint_index(
         [item for item in document.get("joints") or () if isinstance(item, Mapping)]
     )
+    marginal = _marginal_index(document)
     corrected: list[Behaviour] = []
     replaced = 0
+    exact_joints = 0
+    marginal_hits = 0
     seen = _seen_keys(behaviours)
     for behaviour in behaviours:
         pairs = tuple(sorted(_literal_pairs(behaviour)))
         table = tables.get(behaviour.source_id) or {}
-        hit = table.get(pairs) if pairs else None
+        joint = table.get(pairs) if pairs else None
+        from_joint = joint is not None and joint[0] > 0
+        hit = (
+            joint
+            if from_joint
+            else (_marginal_hit(marginal, behaviour.source_id, pairs) if pairs else None)
+        )
         if hit is None or hit[0] <= 0:
             corrected.append(behaviour)
             continue
         replaced += 1
+        if from_joint:
+            exact_joints += 1
+        else:
+            marginal_hits += 1
         corrected.append(replace(behaviour, first_seen=hit[0], last_seen=max(hit[1], hit[0])))
     candidates = _unseen_candidates(document, seen, facts, _consumers(cards))
     summary = inventory_summary(document)
     return [*corrected, *candidates], {
         "first_seen_replaced": replaced,
+        "first_seen_exact_joint": exact_joints,
+        "first_seen_marginal": marginal_hits,
         "candidates": len(candidates),
         "flows": summary["flows"],
         "flows_skipped": summary["flows_skipped"],
