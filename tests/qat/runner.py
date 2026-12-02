@@ -1413,6 +1413,8 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
                     f"arm approval ttl = {state.settings.arm_approval_ttl_s}s",
                 )
             )
+        if "lab" in scenario.tags:
+            checks.append(preflight.run_lab_ready(state.settings))
     if not checks:
         return QATResult(scenario.scenario_id, Status.SKIP, "no probe targets for scenario")
     worst = Status.FAIL if any(c.status is Status.FAIL for c in checks) else Status.PASS

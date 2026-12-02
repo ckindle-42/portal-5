@@ -496,6 +496,32 @@ def _unload_omlx_one(
     return None, False
 
 
+OMLX_MEMORY_SETTLE_S = 15.0
+OMLX_MEMORY_IDLE_BYTES = 1024**3
+
+
+def _wait_omlx_memory_settled(client: httpx.Client, settings: Settings) -> str:
+    """Wait briefly for oMLX's memory-projection counter to reflect the unload."""
+    deadline = time.monotonic() + OMLX_MEMORY_SETTLE_S
+    last_mem: float | None = None
+    while True:
+        try:
+            resp = _get(client, f"{settings.omlx_url}/v1/models/status", settings.omlx_headers())
+            if not resp.is_success:
+                return ""
+            live = resp.json()
+            mem = float(live.get("current_model_memory", 0.0))
+        except (httpx.HTTPError, ValueError, TypeError):
+            return ""
+        last_mem = mem
+        if mem <= OMLX_MEMORY_IDLE_BYTES or time.monotonic() >= deadline:
+            break
+        time.sleep(OMLX_EVICT_SETTLE_STEP_S)
+    if last_mem is None:
+        return ""
+    return f"oMLX memory settled at {last_mem / (1024**3):.1f} GiB"
+
+
 def evict_omlx(client: httpx.Client, settings: Settings, resident: list[str]) -> QATResult:
     """Unload residency-confirmed models, then wait for async unload completion."""
     already_cold: list[str] = []
@@ -524,7 +550,10 @@ def evict_omlx(client: httpx.Client, settings: Settings, resident: list[str]) ->
             idle_deadline = time.monotonic() + OMLX_EVICT_IDLE_TIMEOUT_S
         stuck = [n for n in names if n in resident]
         if not stuck and result.status is not Status.FAIL:
+            settled_detail = _wait_omlx_memory_settled(client, settings)
             detail = f"evicted {len(resident)} oMLX model(s)"
+            if settled_detail:
+                detail += f"; {settled_detail}"
             if already_cold:
                 detail += f"; 404 confirmed cold: {', '.join(already_cold)}"
             return QATResult("gate-evict-omlx", Status.PASS, detail)
