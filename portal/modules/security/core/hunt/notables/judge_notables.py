@@ -23,7 +23,7 @@ from ..judge import (
     JudgeResult,
     judge_cell,
 )
-from .spine import SPINE_FILE, STORE_FILE, event_id
+from .spine import SPINE_FILE, STORE_FILE, event_id, read_detection_events
 
 JUDGE_CONCURRENCY = 2  # effort budget: the seat serves one request at a time
 JUDGE_PROBE_CALLS = 8  # effort budget: calibration sample that measures the seat's call rate
@@ -465,6 +465,12 @@ def _tail(value: str) -> str:
     return value.rsplit(":", 1)[-1].rsplit("/", 1)[-1]
 
 
+def _merge_detection_raws(out: Path, raws: dict[str, tuple[str, str]]) -> None:
+    """Alert rows join the same event index the behaviour store already filled."""
+    for item in read_detection_events(out):
+        raws.setdefault(item.event_id, (item.raw.casefold(), item.source_id))
+
+
 def load_case_facts(out: Path) -> CaseFacts:
     """Read every stored event and spine episode once; the judge never searches for a check.
 
@@ -484,6 +490,7 @@ def load_case_facts(out: Path) -> CaseFacts:
             text = str(raw or "")
             key = event_id(str(source_id), str(host or ""), float(ts or 0.0), text)
             raws[key] = (text.casefold(), str(source_id))
+    _merge_detection_raws(out, raws)
     grouped: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for text, source_id in raws.values():
         grouped[_tail(source_id)].append((text, source_id))

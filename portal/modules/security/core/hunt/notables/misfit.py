@@ -13,7 +13,7 @@ from .sample import SourceFacts
 from .spine import ADDRESS, DOMAIN, FILE, HASH, HOSTNAME, classify
 
 MISFIT_GENERATOR = "misfit"
-MISFIT_MIN_COVERAGE = 0.9  # a source is otherwise well understood from this card coverage up
+MISFIT_MIN_COVERAGE = 0.5  # a source is otherwise well understood from this card coverage up
 MISFIT_MAX_SHARE = 0.01  # a well-understood source still keeps its misfit share below this
 MISFIT_NOTABLE_BUDGET = NOTABLE_BUDGET  # effort budget: misfit notables kept per run
 MISFIT_NOVEL_KEEP = 8  # effort budget: rarest shapes a novel source keeps when its share is high

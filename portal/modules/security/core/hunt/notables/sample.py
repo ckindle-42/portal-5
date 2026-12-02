@@ -207,6 +207,23 @@ def read_mode(events: int, *, whole_budget: int = WHOLE_READ_MAX_EVENTS) -> str:
     return "whole" if events <= whole_budget else "anchored"
 
 
+def adaptive_span_seconds(start: float, end: float) -> int:
+    """Bucket width from the observed span: 5m under 2h, 15m under 6h, 1h under 24h, else 4h."""
+    span = max(0.0, float(end) - float(start))
+    if span < 7200:
+        return 300
+    if span < 21600:
+        return 900
+    if span < 86400:
+        return 3600
+    return 14400
+
+
+def splunk_span(seconds: int) -> str:
+    """The tstats span token for a bucket width from `adaptive_span_seconds`."""
+    return {300: "5m", 900: "15m", 3600: "1h", 14400: "4h"}.get(int(seconds), f"{int(seconds)}s")
+
+
 def localise_width(span: float) -> float:
     """The finest span that keeps a source's range inside the localiser's bucket budget."""
     if span <= 0:

@@ -219,7 +219,64 @@ def _multi_label_hostname(token: str) -> bool:
     return not labels[-2].isdigit() and 2 <= len(labels[-1]) <= 24
 
 
+_VERSION_TOKEN = re.compile(r"^v\d+(?:\.\d+)*$", re.IGNORECASE)
+_DATE_TOKEN = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[tT]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})?)?$")
+_API_SEGMENT = re.compile(r"[A-Za-z0-9._~-]{1,128}")
+_STRUCTURED_OBJECT_FORMATS = frozenset({"json", "kv", "delimited"})
+_READ_MODES = frozenset({"whole", "whole_censored", "anchored", "sampled"})
+
+
+def _kind_of_key(key: str) -> str | None:
+    if key in _PROCESS_FIELDS:
+        return PROCESS
+    if key in _FILE_FIELDS:
+        return FILE
+    if key in _USER_FIELDS:
+        return USER
+    if key in _DOMAIN_FIELDS:
+        return DOMAIN
+    if key in _HOST_FIELDS:
+        return HOSTNAME
+    if key in _URL_FIELDS:
+        return FILE
+    return None
+
+
+def _bare_token(token: str) -> str:
+    return token.strip().strip("/\\")
+
+
+def _skipped_token(token: str) -> bool:
+    """A pure date, version or sentinel is not a resource identity."""
+    body = _bare_token(token)
+    if not body or is_sentinel_value(token) or is_sentinel_value(body):
+        return True
+    if _VERSION_TOKEN.match(body) or _DATE_TOKEN.match(body):
+        return True
+    parts = [part for part in re.split(r"[/\\]", body) if part]
+    return bool(parts) and all(part.isdigit() for part in parts)
+
+
+def _arn_shape(token: str) -> bool:
+    if _skipped_token(token) or not token.casefold().startswith("arn:"):
+        return False
+    rest = token[4:]
+    return ":" in rest and any(char.isalnum() for char in rest)
+
+
+def _api_path(token: str) -> bool:
+    path = token.split("?", 1)[0].split("#", 1)[0]
+    if not path.startswith("/") or path.startswith("//") or _skipped_token(path):
+        return False
+    parts = [part for part in path.split("/") if part]
+    if len(parts) < 2 or not all(_API_SEGMENT.fullmatch(part) for part in parts):
+        return False
+    return not all(_VERSION_TOKEN.match(part) for part in parts)
+
+
 def _file_shape(token: str) -> bool:
+    if _api_path(token):
+        return True
     path = token.split("?", 1)[0].split("#", 1)[0].rstrip("/\\")
     if not path:
         return False
@@ -244,20 +301,19 @@ def class_token(kind: str, value: str) -> str:
 
 
 def _field_kind(name: str) -> str | None:
+    """The structural kind of a key, its dotted leaf, or the parent of a bare `.name` leaf."""
     key = name.casefold().replace("-", "_")
-    if key in _PROCESS_FIELDS:
-        return PROCESS
-    if key in _FILE_FIELDS:
-        return FILE
-    if key in _USER_FIELDS:
-        return USER
-    if key in _DOMAIN_FIELDS:
-        return DOMAIN
-    if key in _HOST_FIELDS:
-        return HOSTNAME
-    if key in _URL_FIELDS:
-        return FILE
-    return None
+    found = _kind_of_key(key)
+    if found is not None:
+        return found
+    leaf = key.rsplit(".", 1)[-1]
+    if leaf == key:
+        return None
+    found = _kind_of_key(leaf)
+    if found is not None or leaf != "name":
+        return found
+    parent = key[: -(len(leaf) + 1)].rsplit(".", 1)[-1]
+    return _kind_of_key(parent)
 
 
 def _shape_kind(token: str) -> str | None:
@@ -265,6 +321,8 @@ def _shape_kind(token: str) -> str | None:
         return HASH
     if _is_address(token):
         return ADDRESS
+    if _arn_shape(token):
+        return USER
     if _registry_shape(token):
         return REGISTRY
     if _multi_label_hostname(token):
@@ -314,11 +372,12 @@ def _sentinel_hit(kind: str, token: str) -> bool:
 def classify(name: str, value: str) -> EntityHit | None:
     """The entity a field value carries, by shape first and by the field's structural kind."""
     token = _strip_port(_clean(value))
-    if token.count("@") == 1:
+    field_kind = _field_kind(name)
+    # A user field keeps local@domain; every other field still contributes the domain.
+    if token.count("@") == 1 and field_kind != USER:
         token = token.split("@")[-1]
     if len(token) < 2 or any(char.isspace() for char in token):
         return None
-    field_kind = _field_kind(name)
     kind = HASH if _HEX.match(token) else ADDRESS if _is_address(token) else None
     if kind is None and field_kind in (PROCESS, FILE, USER):
         kind = field_kind
@@ -347,7 +406,7 @@ def _scan_tokens(raw: str) -> Iterable[tuple[str, str]]:
     for token in _TOKEN.findall(raw):
         if "=" in token:
             continue
-        yield "", token.split("@")[-1] if token.count("@") == 1 else token
+        yield "", token
 
 
 def entities_for(
@@ -398,6 +457,7 @@ def entities_for(
 def field_kinds(
     events: Sequence[SpineEvent],
     roles: Mapping[tuple[str, str], str] | None = None,
+    formats: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[tuple[str, str], str]:
     """Fields whose values recur and are not addresses or shapes behave like user fields."""
     values: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -410,11 +470,12 @@ def field_kinds(
                 values[key].add(_clean(value))
     chosen: dict[tuple[str, str], str] = {}
     for key, seen in values.items():
-        if not _may_hold_a_user(key, roles):
+        if not _may_hold_a_user(key, roles, formats):
             continue
         distinct = len(seen)
-        # a one- or two-value field is a static enum, never a user identity
-        if not 3 <= distinct <= USER_VALUE_BUDGET:
+        # A structured object may name two resources; every other field needs a third value.
+        floor = 2 if (roles or {}).get(key) == "object" else 3
+        if not floor <= distinct <= USER_VALUE_BUDGET:
             continue
         if presence[key] / distinct < USER_RECURRENCE:
             continue
@@ -425,15 +486,25 @@ def field_kinds(
     return chosen
 
 
-def _may_hold_a_user(key: tuple[str, str], roles: Mapping[tuple[str, str], str] | None) -> bool:
+def _may_hold_a_user(
+    key: tuple[str, str],
+    roles: Mapping[tuple[str, str], str] | None,
+    formats: Mapping[tuple[str, str], str] | None = None,
+) -> bool:
     if _field_kind(key[1]) is not None:
         return False
     if roles is None:
         return True
-    return roles.get(key) in ("actor", "to")
+    role = roles.get(key)
+    if role in ("actor", "to"):
+        return True
+    # Template slots are positional words; a named json/kv/delimited object is a resource.
+    return role == "object" and (formats or {}).get(key, "") in _STRUCTURED_OBJECT_FORMATS
 
 
 def _user_shaped(value: str) -> bool:
+    if _arn_shape(value) or _api_path(value):
+        return True
     return bool(_USER_SHAPE.match(value)) and any(char.isalpha() for char in value)
 
 
@@ -672,10 +743,11 @@ def build_spine(
     events: Sequence[SpineEvent],
     out_path: Path,
     roles: Mapping[tuple[str, str], str] | None = None,
+    formats: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Write entities.duckdb from read events: entity rows, episodes and neighbour links."""
     began = time.monotonic()
-    overrides = field_kinds(events, roles)
+    overrides = field_kinds(events, roles, formats)
     hits: dict[str, list[EntityHit]] = {}
     host_of_event: dict[str, str] = {event.event_id: event.host for event in events}
     groups: dict[tuple[str, str, str, str], list[tuple[float, str]]] = defaultdict(list)
@@ -762,7 +834,7 @@ def build_spine(
 def read_mode(receipt: Mapping[str, Any]) -> str:
     """whole when the allocated budget covered the source, anchored on a value span, else sampled."""
     stored = str(receipt.get("read_mode") or "")
-    if stored in ("whole", "anchored", "sampled"):
+    if stored in _READ_MODES:
         return stored
     selection = str(receipt.get("selection") or "")
     if selection.startswith("full source range"):
@@ -811,6 +883,18 @@ def _roles_of(cards: Iterable[Any]) -> dict[tuple[str, str], str]:
         for role in ("actor", "from", "to", "object"):
             for name in card.roles.get(role, ()):
                 found.setdefault((card.source_id, name), role)
+    return found
+
+
+def _formats_of(cards: Iterable[Any]) -> dict[tuple[str, str], str]:
+    """Card format of each object field. A structured card wins over a template card."""
+    found: dict[tuple[str, str], str] = {}
+    for card in cards:
+        fmt = str(getattr(card, "fmt", "") or "")
+        for name in (getattr(card, "roles", {}) or {}).get("object", ()):
+            key = (card.source_id, name)
+            if key not in found or fmt in _STRUCTURED_OBJECT_FORMATS:
+                found[key] = fmt
     return found
 
 
@@ -939,8 +1023,9 @@ def spine_from_store(
 
     events = events_from_store(out, store)
     events, detections, duplicates = _with_detections(events, out)
-    roles = _roles_of(load_cards(out))
-    receipt = build_spine(events, out / SPINE_FILE, roles)
+    cards = load_cards(out)
+    roles = _roles_of(cards)
+    receipt = build_spine(events, out / SPINE_FILE, roles, _formats_of(cards))
     if detections:
         receipt["detections"] = {
             "file": DETECTION_EVENTS_FILE,
