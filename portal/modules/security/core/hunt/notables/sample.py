@@ -1192,21 +1192,26 @@ def read_windows(
     return found
 
 
-def sample_files(facts: SourceFacts, cap: int = SAMPLE_FILES) -> tuple[IndexFile, ...]:
-    """Ranked files round-robin by lead host, so every host contributes before one host repeats."""
+def _host_round_robin(files: Sequence[IndexFile]) -> list[IndexFile]:
+    """Files round-robin by lead host, so every host contributes before one host repeats."""
     groups: dict[str, list[IndexFile]] = {}
-    for item in facts.files:
+    for item in files:
         groups.setdefault(item.hosts[0] if item.hosts else "", []).append(item)
     queues = [
-        sorted(files, key=lambda item: (-item.events, item.path))
-        for _host, files in sorted(groups.items())
+        sorted(group, key=lambda item: (-item.events, item.path))
+        for _host, group in sorted(groups.items())
     ]
     picked: list[IndexFile] = []
-    while len(picked) < cap and any(queues):
+    while any(queues):
         for queue in queues:
-            if queue and len(picked) < cap:
+            if queue:
                 picked.append(queue.pop(0))
-    return tuple(picked)
+    return picked
+
+
+def sample_files(facts: SourceFacts, cap: int = SAMPLE_FILES) -> tuple[IndexFile, ...]:
+    """Ranked files round-robin by lead host, so every host contributes before one host repeats."""
+    return tuple(_host_round_robin(facts.files)[:cap])
 
 
 def _file_window(
@@ -1444,7 +1449,7 @@ def _plan_files(
     planned: list[tuple[IndexFile, str, list[tuple[float, float, int, bool]]]] = []
     skipped: list[FileRead] = []
     reading = 0
-    for item in facts.files:
+    for item in _host_round_robin(facts.files):
         if host and item.hosts and host not in item.hosts:
             _omit_file(executor, facts, item, "", per_read, source_id, "host_mismatch")
             skipped.append(
@@ -1517,7 +1522,7 @@ def _file_reads(
     if item.events <= per_window:
         bounds = _file_windows(item, 1) or [(facts.first, inclusive_end(facts.last))]
         return [(bounds[0][0], bounds[-1][1], max(1, item.events), False)]
-    own = _file_windows(item, _file_window_count(item.events, per_window, per_window))
+    own = _file_windows(item, _file_window_count(item.events, per_window, per_read))
     bounds = own or _spread_windows(
         source_bounds, _file_window_count(item.events, per_window, per_read)
     )
