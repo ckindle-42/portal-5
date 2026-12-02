@@ -1781,7 +1781,7 @@ def _evidence_rows(
 
 
 def _case_member(unit: CaseUnit) -> dict[str, Any]:
-    return {
+    member = {
         "type": unit.kind,
         "id": unit.unit_id,
         "value": unit.value,
@@ -1794,6 +1794,9 @@ def _case_member(unit: CaseUnit) -> dict[str, Any]:
         "generator": unit.generator,
         "unjudged": unit.kind == "signal" and unit.p_yes is None,
     }
+    if unit.endpoints:
+        member["endpoints"] = list(unit.endpoints)
+    return member
 
 
 def _alert_evidence_verified(unit: CaseUnit) -> bool:

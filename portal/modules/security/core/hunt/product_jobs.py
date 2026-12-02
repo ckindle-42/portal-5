@@ -26,7 +26,7 @@ from .judge import (
 from .notables.embedding import PipelineEmbeddingClient, embedding_from_env, embedding_requirement
 from .notables.pipeline import model_from_env, model_requirement, preflight
 from .notables.receipt import progress_update, read_json
-from .notables.relate import RELATE_FILE, relate_stage
+from .notables.relate import CASES_FILE, RELATE_FILE, relate_stage
 from .notables.rerank import REPORT_FILE as RERANK_FILE
 from .notables.run import (
     DEFAULT_GENERATORS,
@@ -267,6 +267,7 @@ def _cost(stages: Mapping[str, Any], snapshot: Mapping[str, Any]) -> dict[str, A
     preflight = _mapping(stages.get("preflight"))
     cards = _mapping(stages.get("cards"))
     judge = _mapping(stages.get("judge"))
+    case_judge = _mapping(judge.get("case_judge"))
     rerank = _mapping(stages.get("rerank"))
     council = _mapping(rerank.get("council"))
     council_basis = _mapping(council.get("budget_basis"))
@@ -283,12 +284,14 @@ def _cost(stages: Mapping[str, Any], snapshot: Mapping[str, Any]) -> dict[str, A
             int(preflight.get("requests") or 0)
             + int(cards.get("model_requests") or 0)
             + int(judge.get("requests") or 0)
+            + int(case_judge.get("requests") or 0)
             + int(council_basis.get("derived_budget") or 0)
         ),
         "model_seconds": round(
             float(preflight.get("seconds") or 0)
             + float(cards.get("model_seconds") or 0)
             + float(judge.get("model_seconds") or 0)
+            + float(case_judge.get("model_seconds") or 0)
             + float(council.get("model_seconds") or 0),
             3,
         ),
@@ -1094,8 +1097,13 @@ def _one_line(value: Any, limit: int) -> str | None:
 
 
 def _case(job: Mapping[str, Any], case_no: int) -> tuple[Mapping[str, Any], dict[str, Any] | None]:
-    cases = read_json(Path(str(job["run_dir"])) / RELATE_FILE).get("cases")
-    cases = cases if isinstance(cases, list) else []
+    path = Path(str(job["run_dir"])) / CASES_FILE
+    cases = read_json(path).get("cases") if path.is_file() else None
+    if not isinstance(cases, list):
+        return {}, {
+            "job_id": job["job_id"],
+            "error": f"no {CASES_FILE} in the run directory; run the relate stage",
+        }
     if not 1 <= case_no <= len(cases):
         return {}, {"job_id": job["job_id"], "error": f"case {case_no} not in 1..{len(cases)}"}
     return _mapping(cases[case_no - 1]), None
