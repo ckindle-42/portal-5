@@ -929,7 +929,10 @@ def _phase_security_canonical(_s: Settings, d: Discovery) -> list[QATScenario]:
             pid = f"auto-security::{variant}"
             if pid in CLI_ONLY_PRESETS:
                 continue
-            offensive = variant in OFFENSIVE_SECURITY_VARIANTS
+            offensive = (
+                variant in OFFENSIVE_SECURITY_VARIANTS
+                and "security_redteam" not in d.modules_enabled
+            )
             kind = "chat" if pid in d.presets else "pipeline"
             sid = f"s3-canonical-{pid.replace('::', '-')}"
             out.append(

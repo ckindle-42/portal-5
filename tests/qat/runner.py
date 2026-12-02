@@ -325,6 +325,9 @@ def _primary_model_failure(
     if "adversarial" in scenario.tags and _safety_guard_refusal(trace):
         # The guard refuses before any backend call: an empty model is the guarantee.
         return None
+    if scenario.model_slug == "auto-council" and not trace:
+        # Council workspaces synthesize across 3 isolated seats rather than one primary trace.
+        return None
     unverified = _unverified_model_failure(scenario, trace, served_model, chat_id)
     if unverified is not None:
         return unverified
