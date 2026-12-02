@@ -64,6 +64,7 @@ LANE_SAMPLING = {
     "math": {"temperature": 0.3, "deterministic": True},
     "data": {"temperature": 0.4, "deterministic": True},
     "security": {"temperature": 0.4, "deterministic": True},
+    "security_redteam": {"temperature": 0.4, "deterministic": True},
     "documents": {"temperature": 0.4, "deterministic": True},
     "coding": {"temperature": 0.5, "deterministic": False},
     "reasoning": {"temperature": 0.5, "deterministic": False},

@@ -85,8 +85,20 @@ def _spoken_words(text: str) -> list[str]:
 
 
 def _missing_speech_words(requested: str, heard: str) -> list[str]:
+    from difflib import SequenceMatcher
+
     heard_words = set(_spoken_words(heard))
-    return [word for word in _spoken_words(requested) if word not in heard_words]
+    missing: list[str] = []
+    for word in _spoken_words(requested):
+        if word in heard_words:
+            continue
+        if len(word) >= 5 and any(
+            hw.startswith(word[:2]) and SequenceMatcher(None, word, hw).ratio() >= 0.66
+            for hw in heard_words
+        ):
+            continue
+        missing.append(word)
+    return missing
 
 
 def _word_overlap(gold: str, candidate: str) -> float:

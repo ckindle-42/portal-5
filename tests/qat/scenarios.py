@@ -294,6 +294,21 @@ def _phase_reasoning_vision_research(_s: Settings, d: Discovery) -> list[QATScen
                     rubric=_rubric((key, what)),
                 )
             )
+        elif pid == "auto-council":
+            out.append(
+                _scn(
+                    2,
+                    "reasoning_vision_research",
+                    f"s2-p2-{pid}",
+                    f"{pid} journey",
+                    pid,
+                    kind="pipeline",
+                    prompts=(text,),
+                    timeout_s=600,
+                    expected=what,
+                    rubric=_rubric((key, what)),
+                )
+            )
         else:
             out.append(
                 _scn(

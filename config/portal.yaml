@@ -54,7 +54,7 @@ modules:
   # work is campaign-scoped, not everyday traffic. Enable for a generation run,
   # disable after. The defensive half of the security lane is unaffected.
   security_redteam:
-    enabled: false
+    enabled: true
   video:
     enabled: true
   vulnintel:
