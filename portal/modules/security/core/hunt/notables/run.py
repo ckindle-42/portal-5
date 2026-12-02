@@ -815,7 +815,7 @@ def _judge_run_cases(
         explain=explain,
     )
     order = case_order(judged)
-    ordered = [judged[index] for index in order]
+    ordered = [{**judged[index], "unjudged": judged[index].get("p_yes") is None} for index in order]
     for rank, case in enumerate(ordered):
         case["rank"] = rank
     stored = payload.get("receipt")

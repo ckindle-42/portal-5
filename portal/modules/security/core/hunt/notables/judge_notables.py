@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -652,7 +653,7 @@ def case_prompt(case: Mapping[str, Any], *, explain: bool = False) -> str:
     ]
 
 
-CASE_ORDER_HEAD = 50  # p_yes orders the head; the tail keeps the case score's order
+CASE_ORDER_HEAD = 50  # judged escalation orders the head; the tail keeps the case score's order
 
 
 def _case_p_yes(case: Mapping[str, Any]) -> float | None:
@@ -662,13 +663,27 @@ def _case_p_yes(case: Mapping[str, Any]) -> float | None:
         return None
 
 
+def _case_escalation(case: Mapping[str, Any]) -> float:
+    """Judge confidence folded with the structural score; saturated p_yes cannot outrank it."""
+    p_yes = _case_p_yes(case) or 0.0
+    try:
+        score = max(float(case.get("score") or 0.0), 0.0)
+    except (TypeError, ValueError):
+        score = 0.0
+    return p_yes * math.log1p(score)
+
+
 def case_order(cases: Sequence[Mapping[str, Any]], *, head: int = CASE_ORDER_HEAD) -> list[int]:
-    """p_yes orders the head only; an unjudged case sinks but is never dropped."""
+    """Escalation = p_yes x log1p(score) orders the head; an unjudged case sinks, never drops."""
     indices = list(range(len(cases)))
     top = indices[:head]
     judged = sorted(
         (index for index in top if _case_p_yes(cases[index]) is not None),
-        key=lambda index: (-(_case_p_yes(cases[index]) or 0.0), index),
+        key=lambda index: (
+            -_case_escalation(cases[index]),
+            -(_case_p_yes(cases[index]) or 0.0),
+            index,
+        ),
     )
     unjudged = [index for index in top if _case_p_yes(cases[index]) is None]
     return judged + unjudged + indices[head:]
