@@ -24,6 +24,7 @@ GIT_MCP_PORT = int(os.getenv("GIT_MCP_PORT", "8950"))
 _CALL_TIMEOUT_S = float(os.getenv("GIT_MCP_CALL_TIMEOUT_S", "60"))
 _FIELD_SEP = "\x1f"
 _IDENTITY = ("-c", "user.name=jarvis-git-mcp", "-c", "user.email=jarvis@portal5.local")
+_PLACEHOLDER_PREFIXES = ("/home/", "/root/")
 
 
 class _TypedMCPServer(MCPServer):
@@ -59,6 +60,22 @@ def _live_checkout() -> Path:
     return Path(__file__).resolve().parents[4]
 
 
+def _placeholder_hint(repo_path: str, raw: Path, resolved: Path) -> str | None:
+    """Nonexistent generic-home paths get a pass-'~'-verbatim hint; never a rewrite."""
+    try:
+        if resolved.exists():
+            return None
+    except OSError:
+        pass
+    if not any(raw.is_relative_to(p) or resolved.is_relative_to(p) for p in _PLACEHOLDER_PREFIXES):
+        return None
+    return (
+        f"{repo_path} does not exist. If the task named a '~/...' path, pass it verbatim: "
+        "the server expands '~' to the host home directory; do not substitute "
+        "'/home/user' or '/root' for '~'."
+    )
+
+
 def _resolve_repo(repo_path: str) -> Path:
     """One caller-named repo path, or ValueError. Never the live checkout."""
     path = Path(repo_path).expanduser()
@@ -68,6 +85,9 @@ def _resolve_repo(repo_path: str) -> Path:
     live = _live_checkout().resolve()
     if resolved == live or resolved.is_relative_to(live):
         raise ValueError("the git MCP never operates on the live Portal checkout")
+    hint = _placeholder_hint(repo_path, path, resolved)
+    if hint:
+        raise ValueError(hint)
     allow = os.getenv("GIT_MCP_ALLOW_ROOT", "")
     if allow:
         root = Path(allow).expanduser().resolve()
@@ -128,7 +148,9 @@ async def git_status(repo_path: str) -> dict[str, Any]:
     Working-tree status of one repository: branch line plus porcelain entries.
 
     Args:
-        repo_path: Absolute path of the git repository to inspect.
+        repo_path: Absolute or '~/...' path of the git repository to inspect. Pass
+            '~/...' verbatim: the server expands '~' to the host home; never
+            substitute '/home/user'.
     """
     return await _run_repo_tool(
         repo_path, lambda repo: _git(repo, "status", "--porcelain=v1", "-b")
@@ -141,7 +163,9 @@ async def git_log(repo_path: str, max_count: int = 10) -> dict[str, Any]:
     Recent commits as sha / author / date / subject records.
 
     Args:
-        repo_path: Absolute path of the git repository to inspect.
+        repo_path: Absolute or '~/...' path of the git repository to inspect. Pass
+            '~/...' verbatim: the server expands '~' to the host home; never
+            substitute '/home/user'.
         max_count: How many commits to return (default 10).
     """
     count = max(1, min(int(max_count), 100))
@@ -172,7 +196,9 @@ async def git_diff(repo_path: str) -> dict[str, Any]:
     Combined staged and unstaged diff of the working tree against HEAD.
 
     Args:
-        repo_path: Absolute path of the git repository to inspect.
+        repo_path: Absolute or '~/...' path of the git repository to inspect. Pass
+            '~/...' verbatim: the server expands '~' to the host home; never
+            substitute '/home/user'.
     """
     return await _run_repo_tool(repo_path, lambda repo: _git(repo, "diff", "HEAD"))
 
@@ -188,7 +214,9 @@ async def git_commit(
     Stage the named files (optional) and commit the repository.
 
     Args:
-        repo_path: Absolute path of the git repository to change.
+        repo_path: Absolute or '~/...' path of the git repository to change. Pass
+            '~/...' verbatim: the server expands '~' to the host home; never
+            substitute '/home/user'.
         message: Commit message; required and non-empty.
         files: Optional paths (repo-relative) to stage before committing.
     """
@@ -213,7 +241,9 @@ async def git_push(repo_path: str, remote: str = "origin", branch: str = "") -> 
     Push the current HEAD of one repository to a remote.
 
     Args:
-        repo_path: Absolute path of the git repository to push.
+        repo_path: Absolute or '~/...' path of the git repository to push. Pass
+            '~/...' verbatim: the server expands '~' to the host home; never
+            substitute '/home/user'.
         remote: Remote name (default origin).
         branch: Optional target branch; HEAD is pushed to this branch name.
     """
