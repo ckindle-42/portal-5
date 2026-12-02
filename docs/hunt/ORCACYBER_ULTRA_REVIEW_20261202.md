@@ -272,4 +272,261 @@ ranker needs are one cheap `tstats` away and are not being collected.
 
 ---
 
-*Section 2 (Q2 — code-assist vs local models) continues below.*
+## 2. Q2 — Code-assist versus a 26B local judge (`gemma-4-26b-a4b-it-QAT-4bit`)
+
+The question is not "is the 26B good enough" — the measured evidence says its *content
+judgement is sane* (flow to `169.254.169.254` scored 0.999 while a routine
+`systemd-logind` session scored 0.001, `DEEP_DIVE_3.md` §5.4; botsv2 judge AUC 0.971 on a
+clean stratum). The question is **what we ask it to do**. Six asks are structurally wrong
+for any model this size, and each has a deterministic scaffold that fixes it.
+
+### 2.1 Wrong ask #1 — absolute yes/no calibration on single items
+
+`judge_cell` (`judge.py:272-320`) reads p_yes from `top_logprobs` yes/no token mass on an
+8-token answer (`JUDGE_ANSWER_TOKENS`, `judge.py:18`). A 26B asked "is this an intrusion,
+yes or no" about *one* notable, with no comparison class, produces saturated logprobs:
+**[measured]** 290/291 `similar_to_known` rows on santos at p ≥ 0.99
+(`DEEP_DIVE_3.md` §5.2); the judge's yes-rate is flat across margin bands; the 0.5 gate is
+meaningless and the codebase already knows it (`judge.py:226-250` documents yes-always as
+model bias). Then `_case_escalation = p_yes × log1p(score)` (`judge_notables.py:692-699`)
+multiplies a saturated number by a structural score — the escalation ordering is
+effectively `log1p(score)` with noise.
+
+**Replacement — listwise ranking, not itemwise calibration.** Ask the model to *order*
+10–20 notables by suspicion in one prompt and use rank position as the score
+(`rank / (n−1)`), optionally two chains with different shuffles to break ties. Rank
+entropy in a listwise prompt is the discrimination a small model actually has; absolute
+logprob calibration is not. One 20-item call replaces 20 itemwise calls, so the measured
+budget (`judge_all`, `judge_notables.py:350-452`) covers the whole pending set instead of
+the prefix `pending[:budget]` (`judge_notables.py:402-407`) — which today judges a
+merge-order-biased sample and leaves the tail unjudged.
+
+### 2.2 Wrong ask #2 — judging without baseline contrast
+
+`notable_body` (`judge_notables.py:139-161`) renders `what`, entities, generator/basis,
+the measure line, `why`, nearest-known items and up to 3 example events. It never renders
+the population: how many hosts exist, how many carry this value, whether the actor did
+this before, whether peers do it. A senior hunter's first move on any candidate is the
+baseline ("is 445 outbound unique to this host?"). The 26B cannot know that from one row,
+and the facts are already computed and simply not shown — `exact_counts`
+(`generators.py:526-600`), `_entity_prevalence` (`relate.py:786-817`), cadence stats
+(`behaviours.py:239-277`).
+
+**Replacement — a deterministic fact block in every prompt:** `hosts_with_value =
+3/214 · index_first_seen = day 6 of 30 · actor_action_history = 4 prior distinct actions
+· class_set_size = 1 of 37 on this host · estate_detections_on_entity = 0`. Collect these
+index-wide (§6 U2), attach to the notable at generation time, render in `notable_body`.
+This converts the judge's question from "does this look scary" (priors do the work, badly)
+to "is this deviation from a stated baseline an intrusion" — which is the question a 26B
+can actually answer.
+
+### 2.3 Wrong ask #3 — free-text role guessing on template cards
+
+`_template_card` (`cards.py:783-822`) hands the judge notables whose `what` is built from
+positional slots (`v1..v6`) and whose action is the raw template string. The measured
+consequence is content-free statements the model cannot act on
+(`DEEP_DIVE_3.md` §5.6). No amount of judge tuning fixes a prompt whose subject is `to *
+* * * * *`.
+
+**Replacement — semantic slot typing before the model ever sees the card:** the spine
+already classifies values shape-first (`classify`, `spine.py:372-392`). Apply it per slot
+across the template's matched lines: a slot whose values are ≥ 90 % addresses is an
+*address* slot; ≥ 90 % user-shaped is a *user* slot; low-cardinality recurring is an
+*action-enum* slot. Name the slot by its type in the card (`object_addr`, not `v3`), and
+fail the card (`understood=False`, reason `no_semantic_slots`) when no slot carries an
+identity — a hunter with nothing to say about a source should say so, not emit `*`. The
+model, if asked at all, should be asked to *confirm* a typed plan ("these are the typed
+slots; which is the actor?"), not to invent one.
+
+### 2.4 Wrong ask #4 — case judging without an attack-chain narrative
+
+`case_body` (`judge_notables.py:648-667`) lists the anchor, window, up to 6 evidence rows,
+20 members, 30 timeline rows. It is a *ledger*, not a *hypothesis*. A 26B reading a member
+list answers on the loudest member (usually the longest raw line). What makes a case an
+intrusion is the **ordered transition structure**: entity X observed at role `from` in
+source A at t0, role `actor` in source B at t0+40m, role `to` in source C at t0+2h — an
+ingress→execution→egress shape. That structure is deterministic: the case already carries
+`transitions` with endpoint roles (`relate.py:2141-2150`) and the timeline.
+
+**Replacement — render the chain, ask about the chain:** a computed narrative block
+("role sequence: from(web) → actor(audit) → to(dns); gaps 40m, 80m; entity prevalence
+1/214 hosts; detections naming entity: 2") followed by "does this ordered cross-source
+sequence match an intrusion pattern (ingress→execution→persistence→egress) rather than
+routine operation?". This is exactly the summary a senior hunter writes before asking for
+a second opinion, and it is 20 lines of deterministic code over data the case already
+holds.
+
+### 2.5 Wrong ask #5 — re-judging the estate's own detections
+
+See §1.6. An alert notable judged "yes" at 91 % is the model restating the input.
+**Replacement:** mark alert notables `estate_detection: true`, set `p_yes = 1.0` by
+construction (or exclude them from judging entirely), exclude the stratum from pooled AUC
+(`JUDGE_POOLED_GENERATORS`, `scoreboard.py:51`, already excludes `similar_to_known` —
+add `alerts`), and spend the saved budget on the detections' *entities*: one call per
+case that asks "this case's entities are named by K detections — is the rest of the chain
+consistent with what was detected?"
+
+### 2.6 Wrong ask #6 — one call per structure for card roles
+
+See §1.7. `answer_cards` (`cards.py:699-748`) burns up to 120 requests/hunt on role JSON
+that `identity_plan` overrides. **Replacement:** ask the model only where structure is
+genuinely ambiguous — kind conflicts after `reconcile_kind` (`cards.py:475-490`) — and
+batch the rest (one call presenting 10 typed field tables, asking which are identities).
+Or drop the call on JSON sources entirely: field names like `src_ip`/`user` are
+self-describing and the deterministic typer (§2.3) covers them.
+
+### 2.7 The deterministic code-assist that should exist and does not
+
+A senior hunter on an unknown SIEM runs a small set of deterministic queries before ever
+reading an analyst's intuition into a log. The pipeline has the machinery for all of these
+and implements none of them as first-class generators:
+
+| primitive | machinery that exists | what is missing |
+|---|---|---|
+| **index-wide first-seen per (entity, host)** — "this host never ran this before" | inventory lists carry `first_seen` per value (`inventory.py:916-925`); `exact_counts` proves index-wide counting works | no generator ranks `index_first_seen` vs the host's own history; `deviation`'s first-seen bases are sample-relative and unnormalised |
+| **per-actor baseline deviation** — "user X did 6 new things today" | the events table has per-event `(actor, action)`; DuckDB does the rest | no generator computes an actor's action-set distance (Jaccard/TF-IDF) to its own prior window or to peer actors |
+| **peer-group contrast by role vector** | `CARD_KIND_CONSUMERS`/roles give per-source role vectors; plan §2.4 signal 3 specced it | `peer_rare`'s peer group is "hosts of the same source" (`source_stats`, `behaviours.py:853-857`), not "hosts with the same role vector" |
+| **singleton/rare value enumeration** — "values seen once, index-wide" | complete lists *are* value→count tables | no generator; the lists feed only flows and 32 unseen candidates (`inventory.py:1979-2022`) |
+| **enum-field rarity** — "this action value is rare for this field" | `FieldStat.variety` and distinct counts exist per card | no generator ranks rare values of a low-cardinality action field (the CloudTrail case) |
+| **episode burst vs own cadence** | episodes carry event ids and spans; `segments` knows the entity's median gap | no generator emits "entity E's episode is 40× its median gap" |
+| **hypothesis disconfirmation** — "is this value also on peer hosts?" | `exact_counts`/`_probe_hosts` are exactly this query | only used to replace counts and prove flow hosts, never to *drop* a notable whose rarity claim fails index-wide |
+| **entropy/compression of value distributions** | trivial over `FieldStat` value sets | absent; would deterministically separate enum-like action fields from free-text ones (the card typer's hardest case) |
+
+These are not enhancements — they are the difference between a hunter and a sampler. None
+of them needs a model; all of them make the model's remaining job (ordering, chain
+judgement) tractable for 26B parameters.
+
+---
+
+## 3. Q3 — Notable generation critique, generator by generator
+
+Ground rules for the critique: a generator is high-value if its *measure* is a fact about
+the index (not the sample), its *head share* tracks its measured reliability, and its
+*statement* is judgeable. Judged by those rules:
+
+### 3.1 `deviation` — 26/50 head slots, half of it measuring estate age
+
+Four bases (`generate`, `generators.py:980-1041`):
+
+- `source_burst` (`_source_deviations`, `generators.py:714-797`): robust-z volume peaks
+  per source, fleet-shift adjusted. **Fine as a localisation signal, weak as a notable** —
+  a burst says "something happened", not "something bad", and on 334-container vulhub
+  estates *everything* bursts. Its `what` ("source X burst to N events") is a volume fact
+  the judge can only guess at.
+- `source_first_seen` (`generators.py:765-788`): ranks `seconds_after_index_start`,
+  **unnormalised by index span**. On a 30-day index the newest source at day 29 outranks
+  one at day 2 regardless of anything. This measures estate age. It is one of the two
+  largest deviation bases in the head.
+- `behaviour_first_seen` (`generators.py:800-826`): same measure computed from the
+  *sample* — with newest-biased reads the measure is where the read landed, not when the
+  behaviour first occurred. The inventory replacement path exists
+  (`apply_inventory` → `first_seen_replaced`, `inventory.py:1925-1976`) and only fires for
+  behaviours whose literals appear in complete lists.
+- `behaviour_burst` (`generators.py:882-947`): a behaviour's peak 4-hour bucket vs the
+  other behaviours of its source. Reasonable — but admitted into the source-burst
+  allocation only above the source baseline (`DEVIATION_BURST_ALLOWANCE = 2`,
+  `generators.py:42,950-966`).
+
+**Verdict:** keep `source_burst` and `behaviour_burst`; delete or completely re-derive
+both first-seen bases (normalise by index span *and* replace sample first-seen with
+index-wide first-seen from the lists). Roughly half of the 26-slot share currently ranks
+an artifact.
+
+### 3.2 `similar_to_known` — 31/50 slots at below-chance reliability
+
+A label-trained embedding ranker (`similar.py:373-425`) over LOFO knowledge, 300 rows by
+relative margin (`SIMILAR_NOTABLE_BUDGET`, `similar.py:19`), judge-saturating prompt,
+measured reliability AUC 0.443 on santos / 0.993 set-novelty aside
+(`DEEP_DIVE_2.md` §3.6). It is the largest single head consumer. **Verdict:** keep it as
+an *ordering hint* attached to other generators' notables (`nearest_known` already rides
+along, `judge_notables.py:83-102`) and drop it as an independent head quota — or weight it
+by its per-run measured reliability (`_reliability`, `similar.py:145-177`, which is
+computed every run and then ignored by the merge).
+
+### 3.3 `peer_rare` — weight 0 for a reason, and the reason is the denominators
+
+`rarity` (`generators.py:415-436`) = `host_share × actor_share`, both from
+`source_stats` — *the read*, not the index. Two degeneracies:
+
+- On a single-host source (CloudTrail, most cloud and OT logs) `hosts_possible = 1`, so
+  the host factor is always 1 and rarity collapses to the actor factor.
+- The actor factor counts *distinct actors within the behaviour* over actors seen in the
+  read — a behaviour keyed on a common actor (a role ARN, `root`, a service account) is
+  never rare no matter how rare its action is. That is precisely the cloudobs case: rare
+  actions by common principals score nothing.
+
+**Verdict:** the instinct (peer-relative rarity) is right; the implementation measures the
+sample against itself. Replace with index-wide prevalence (`dc(host)`, `dc(value)` via
+`tstats`, the `exact_counts` machinery) and peer groups defined by role vector (§2.7).
+Until then, weight 0 is correct.
+
+### 3.4 `alerts` — right instinct, wrong product
+
+See §1.6/§2.5. Additionally: the entity/label fallbacks are hardcoded English/Suricata
+field names (`ALERT_ENTITY_FIELDS = ("src","dest","user")`,
+`ALERT_LABEL_FIELDS = ("signature","alert.signature")`, `generators.py:34-35`); the read
+is 8 newest-slices × 1000 (`generators.py:32-33`), which can miss older detections on a
+long history; and `measure = occurrences` (raw count) ranks *frequent* detections first —
+the opposite of what a triage wants. **Verdict:** keep as a detection *collector* for the
+spine and case corroboration; stop judging them; rank by rarity of the detection *entity*,
+not the count of the alert.
+
+### 3.5 `misfit` — the most universal generator, under-weighted at 6
+
+Shape mining is vocabulary-free by construction (`line_shape`,
+`behaviours.py:221-228`; `collect_misfits`, `behaviours.py:643-712`), gated correctly
+(card coverage ≥ 0.5, misfit share ≤ 1 %, novel-source trim — `misfit.py:16-22,35-60`),
+and its measure (`share_of_source_lines`) is a real rarity fact. The 85 % yes-rate on
+santos is the judge answering the *content* of the example lines (which on an attack
+corpus skew attack-y) — a symptom of §2.2 (no baseline in prompt), not of the generator.
+**Verdict:** keep, raise weight, and give the judge the shape's population context
+("this shape is 1 of 4,000 shapes on this source; the source is 99 % parsed"). The
+carriers (`_carriers`, `misfit.py:120-129`) already do shape-only entity extraction —
+this is the pattern the alert generator should have used.
+
+### 3.6 `set_novelty` — right idea, two classes, one of them a literal
+
+`_class_values` (`relate.py:1102-1119`) recognises exactly two class sets: `unit=` pairs
+via a regex (`_UNIT_PAIR`, `relate.py:75`; `SET_NOVELTY_FIELD = "unit"`,
+`relate.py:63`) and file paths with extensions via `classify`. The plan §2.4 signal 5
+specced it generally: same-extension sets, same-parent process sets, same-path-shape
+sets. `class_token` (`spine.py:292-300`) already derives extension and process-basename
+classes; nothing derives domain-suffix sets, ARN-service sets, registry-hive sets,
+parent-process sets. **Verdict:** keep, generalise the class-token function, delete the
+`unit=` literal (a systemd unit name is just a value in a KV field whose peers form the
+class — the generic mechanism covers it).
+
+### 3.7 `relate` — the best generator, starved
+
+See §1.5. The identity-pivot query with time-sorted retrieval is the only mechanism that
+follows an attacker across sources. It deserves the head's budget, not 40 seeds. Its
+`relation_score` (within-source share weighted by seed rank, `relate.py:647-707`) is
+sound. **Verdict:** scale seeds with estate and seed quality, and let relate's related
+rows into the head as first-class notables (they are already written to `notables.jsonl`
+as `unjudged: true` — they need the judge's listwise pass, §2.1).
+
+### 3.8 The missing generators (what a SOC analyst actually does first)
+
+In the order a real hunter touches an unknown SIEM:
+
+1. **Enumerate the identities** (users, hosts, processes) — *partially exists* (inventory
+   lists), never surfaced as a product.
+2. **First-seen per host** — the highest-signal cheap query in hunting. Missing (§2.7).
+3. **Authentication outcome sequences** — failed-then-success, new logon type,
+   first-time peer-to-peer logon. Structurally available (outcome-role fields + time),
+   completely absent.
+4. **Per-actor new-behaviour** — the user's action set today vs their own history.
+   Missing.
+5. **Rare action values** — enum-field rarity. Missing (the cloudobs killer).
+6. **Singleton values** — values seen once index-wide, from complete lists. Missing.
+7. **Egress/ingress asymmetry** — bytes in vs out per pair (plan §2.4 signal 2). Missing.
+8. **Cross-source role transitions** — the flow signal, currently list-gated to zero on
+   wide estates (§1.5).
+9. **Detection corroboration** — detections joined to episode chains as a scoring term.
+   Partially in the spine, not in any score.
+
+None of these is corpus-specific; all of them are what the current generators' measures
+*approximate badly*.
+
+---
+
