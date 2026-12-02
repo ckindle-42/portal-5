@@ -57,6 +57,8 @@ CASE_LINK_GAP_SECONDS = 4 * 3600.0  # the spine's episode adjacency window
 CASE_MIN_EVIDENCE = 2  # a case is two independent pieces of evidence, never one signal
 CASE_EVIDENCE_ROWS = 20  # effort budget: evidence rows kept beside a case
 CASE_WEIGHTS = (1.0, 1.0, 1.0, 1.0, 1.0)  # sources, signals, anchor, distinctiveness, coherence
+MAX_DIRECT_NEIGHBOURS = 4  # direct spine neighbours one signal or flow star may attach
+CASE_BURST_COHERENCE = 0.5  # temporal score of a one-hour span; tighter spans stay coherent
 SET_NOVELTY_FIELD = "unit"  # the structural field a systemd unit name arrives in
 SET_NOVELTY_MIN_CLASS_VALUES = 3  # a host has a routine class once it produces this many values
 SET_NOVELTY_MAX_EVENTS = 2  # a two-event step still needs a unit that can hold it
@@ -117,8 +119,10 @@ def _identity_fields(out: Path) -> dict[str, dict[str, Any]]:
                 "sourcetype": str(card.get("sourcetype") or ""),
                 "search_sourcetype": "",
                 "shared_sources": [],
+                "kind": "",
             },
         )
+        _remember_kind(entry, card)
         if actor_field:
             entry["actor_field"] = actor_field
         if action_field:
@@ -143,6 +147,13 @@ def _identity_fields(out: Path) -> dict[str, dict[str, Any]]:
     for entry in info.values():
         entry["shared_sources"].extend(s for s in entry["sources"] if s.casefold() in shared)
     return info
+
+
+def _remember_kind(entry: dict[str, Any], card: Mapping[str, Any]) -> None:
+    """Keep an activity or alert kind when a later card for the source is measurement."""
+    kind = str(card.get("kind") or "")
+    if kind and str(entry.get("kind") or "") not in {"activity", "alert"}:
+        entry["kind"] = kind
 
 
 def _route(info: Mapping[str, Any]) -> str:
@@ -405,6 +416,27 @@ def _seed_priority(row: Mapping[str, Any]) -> int:
     return _SEED_GENERATOR_PRIORITY.get(str(row.get("generator") or ""), 2)
 
 
+def _source_has_roles(info: Mapping[str, Any]) -> bool:
+    """True when the card names any role field, so a zero-role stream can be set aside."""
+    roles = info.get("roles")
+    if not isinstance(roles, Mapping):
+        return False
+    return any(roles.get(name) for name in _ROLE_ORDER)
+
+
+def _seed_stream_rank(row: Mapping[str, Any], identity: Mapping[str, Mapping[str, Any]]) -> int:
+    """0 role-bearing activity/alert, 1 other role-bearing, 2 measurement or zero-role."""
+    if str(row.get("generator") or "") == "alerts":
+        return 0
+    info = identity.get(str(row.get("source_id") or "")) or {}
+    kind = str(info.get("kind") or "")
+    if kind == "measurement" or not _source_has_roles(info):
+        return 2
+    if kind in {"activity", "alert"}:
+        return 0
+    return 1
+
+
 def _seed_distinctiveness(entities: Sequence[Mapping[str, Any]]) -> float:
     """The strongest identity a notable carries: its max within-source share."""
     return max((float(entity.get("weight", 0.0) or 0.0) for entity in entities), default=0.0)
@@ -445,6 +477,7 @@ def _seed_records(
         )
     candidates.sort(
         key=lambda candidate: (
+            _seed_stream_rank(candidate["row"], identity),
             _seed_priority(candidate["row"]),
             -_seed_distinctiveness(candidate["entities"]),
             candidate["position"],
@@ -1305,15 +1338,140 @@ def _link_star(
             _union_within(parent, span, flow.unit_id, episode.unit_id, counters)
 
 
+def _role_vector(source_id: str, identity: Mapping[str, Mapping[str, Any]]) -> frozenset[str]:
+    info = identity.get(source_id) or {}
+    roles = info.get("roles")
+    if not isinstance(roles, Mapping):
+        return frozenset()
+    return frozenset(str(name) for name, fields in roles.items() if fields)
+
+
+def _roles_complement(left: frozenset[str], right: frozenset[str]) -> bool:
+    """Different role vectors, with one side able to decide a step."""
+    if not left or not right or left == right:
+        return False
+    return bool(left & _DECIDING_ROLES or right & _DECIDING_ROLES)
+
+
+def _can_attach_neighbour(
+    episode: CaseUnit, neighbour: CaseUnit, identity: Mapping[str, Mapping[str, Any]]
+) -> bool:
+    """Same host, adjacent span, and complementary source roles. No same-source glue."""
+    if neighbour.kind != "episode" or neighbour.source_id == episode.source_id:
+        return False
+    if not episode.host or episode.host.casefold() != neighbour.host.casefold():
+        return False
+    if _span_block(episode, neighbour):
+        return False
+    return _roles_complement(
+        _role_vector(episode.source_id, identity), _role_vector(neighbour.source_id, identity)
+    )
+
+
+def _neighbour_index(pairs: frozenset[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
+    found: dict[str, set[str]] = defaultdict(set)
+    for left, right in pairs:
+        found[left].add(right)
+        found[right].add(left)
+    return {key: tuple(sorted(value)) for key, value in found.items()}
+
+
+def _accepted_neighbour(
+    episode: CaseUnit,
+    neighbour_id: str,
+    present: set[str],
+    taken: set[str],
+    home: Mapping[str, int],
+    anchored: set[int],
+    by_id: Mapping[str, CaseUnit],
+    identity: Mapping[str, Mapping[str, Any]],
+) -> CaseUnit | None:
+    """The neighbour episode itself, never another star and never a second hop."""
+    if neighbour_id in present or home.get(neighbour_id) in anchored:
+        return None
+    neighbour = by_id.get(neighbour_id)
+    if neighbour is None or neighbour.source_id in taken:
+        return None
+    if not _can_attach_neighbour(episode, neighbour, identity):
+        return None
+    return neighbour
+
+
+def _attach_star(
+    components: list[list[CaseUnit]],
+    index: int,
+    adjacent: Mapping[str, tuple[str, ...]],
+    anchored: set[int],
+    home: Mapping[str, int],
+    by_id: Mapping[str, CaseUnit],
+    identity: Mapping[str, Mapping[str, Any]],
+    counters: dict[str, int],
+) -> None:
+    """Attach up to the direct-neighbour cap onto this star. Do not follow onward links."""
+    group = components[index]
+    present = {unit.unit_id for unit in group}
+    taken: set[str] = set()
+    added = 0
+    origins = [unit for unit in group if unit.kind == "episode"]
+    for episode in origins:
+        if added >= MAX_DIRECT_NEIGHBOURS:
+            return
+        for neighbour_id in adjacent.get(episode.unit_id, ()):
+            if added >= MAX_DIRECT_NEIGHBOURS:
+                return
+            neighbour = _accepted_neighbour(
+                episode, neighbour_id, present, taken, home, anchored, by_id, identity
+            )
+            if neighbour is None:
+                continue
+            taken.add(neighbour.source_id)
+            group.append(neighbour)
+            present.add(neighbour.unit_id)
+            added += 1
+            counters["neighbour_attached"] += 1
+            counters["links"] += 1
+            other = home.get(neighbour.unit_id)
+            if other is not None and other != index:
+                components[other] = [
+                    unit for unit in components[other] if unit.unit_id != neighbour.unit_id
+                ]
+
+
+def _attach_direct_neighbours(
+    components: list[list[CaseUnit]],
+    pairs: frozenset[tuple[str, str]],
+    identity: Mapping[str, Mapping[str, Any]],
+    counters: dict[str, int],
+) -> list[list[CaseUnit]]:
+    """One hop from a signal or flow star. Neighbour links are not union-find edges."""
+    by_id = {unit.unit_id: unit for group in components for unit in group}
+    adjacent = _neighbour_index(pairs)
+    anchored = {
+        index
+        for index, group in enumerate(components)
+        if any(unit.kind in {"signal", "flow"} for unit in group)
+    }
+    home = {
+        unit.unit_id: index
+        for index, group in enumerate(components)
+        for unit in group
+        if unit.kind == "episode"
+    }
+    for index in sorted(anchored):
+        _attach_star(components, index, adjacent, anchored, home, by_id, identity, counters)
+    return [group for group in components if group]
+
+
 def _case_groups(
     units: Sequence[CaseUnit],
-    _pairs: frozenset[tuple[str, str]],
+    pairs: frozenset[tuple[str, str]],
     prevalence: Mapping[str, EntityPrevalence],
+    identity: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[list[list[CaseUnit]], dict[str, int]]:
-    """Star from signals. Ambient keys attach once. Neighbour pairs are not union edges."""
+    """Star from signals. Ambient keys attach once. Neighbours join a star one hop only."""
     parent = {unit.unit_id: unit.unit_id for unit in units}
     span = {unit.unit_id: (unit.start, unit.end) for unit in units}
-    counters = {"links": 0, "gap": 0, "window": 0, "ambient": 0}
+    counters = {"links": 0, "gap": 0, "window": 0, "ambient": 0, "neighbour_attached": 0}
     _link_same_notable(parent, span, units, counters)
     _link_novelty(parent, span, units, counters)
     by_key: dict[str, list[CaseUnit]] = defaultdict(list)
@@ -1328,31 +1486,131 @@ def _case_groups(
     components: dict[str, list[CaseUnit]] = defaultdict(list)
     for unit in units:
         components[_root(parent, unit.unit_id)].append(unit)
-    return [components[node] for node in sorted(components)], counters
+    grouped = [components[node] for node in sorted(components)]
+    if pairs:
+        grouped = _attach_direct_neighbours(grouped, pairs, identity or {}, counters)
+    return grouped, counters
 
 
-def _case_score(
+def _observation_key(unit: CaseUnit) -> str:
+    """One observation: the evidence lines, else the event ids, else the unit itself."""
+    digests = sorted(
+        {
+            hashlib.sha1(str(item.get("line") or "").encode()).hexdigest()[:16]
+            for item in unit.lines
+            if len(str(item.get("line") or "")) >= 8
+        }
+    )
+    if digests:
+        return "h:" + unit.source_id.casefold() + ":" + "|".join(digests)
+    if unit.event_ids:
+        return "e:" + "|".join(sorted(unit.event_ids))
+    return "u:" + unit.unit_id
+
+
+def _observation_count(members: Sequence[CaseUnit]) -> int:
+    return len({_observation_key(unit) for unit in members if unit.kind == "signal"})
+
+
+def _enough_evidence(
+    sources: Sequence[str],
+    observations: int,
+    flows: Sequence[CaseUnit],
+    novelties: Sequence[CaseUnit],
+) -> bool:
+    """Two sources, two observations, a flow, or a class-set. Duplicate ids do not qualify."""
+    return bool(
+        len(sources) >= CASE_MIN_EVIDENCE
+        or observations >= CASE_MIN_EVIDENCE
+        or (sources and flows)
+        or (sources and novelties)
+    )
+
+
+def _temporal_coherence(members: Sequence[CaseUnit]) -> float:
+    """Compactness in time. Host count is not a penalty."""
+    span = max(unit.end for unit in members) - min(unit.start for unit in members)
+    return 1.0 / (1.0 + max(0.0, span) / 3600.0)
+
+
+def _campaign_case(
+    sources: int, observations: int, quality: int, flows: int, neighbours: int
+) -> bool:
+    """A verified, flowing, transitioning, or multi-source case is a campaign, not a hub."""
+    if quality > 0 or flows > 0 or neighbours > 0:
+        return True
+    return sources >= CASE_MIN_EVIDENCE and observations >= 1
+
+
+def _score_distinctiveness(
+    anchor: CaseUnit, prevalence: Mapping[str, EntityPrevalence], *, campaign: bool
+) -> float:
+    """Indexed non-ambient entities score 1. Missing keys and incoherent hubs score 0."""
+    info = prevalence.get(anchor.key)
+    if info is None or info.hosts < 1 or info.sources < 1 or is_sentinel_value(anchor.value):
+        return 0.0
+    if info.ambient and not campaign:
+        return 0.0
+    return 1.0
+
+
+def _hub_penalty(
+    anchor: CaseUnit,
+    prevalence: Mapping[str, EntityPrevalence],
+    *,
+    campaign: bool,
+    temporal: float,
+    sources: float,
+) -> float:
+    """Drop source-breadth credit only for a wide ambient key with no burst or signal."""
+    info = prevalence.get(anchor.key)
+    if campaign or temporal >= CASE_BURST_COHERENCE:
+        return 0.0
+    if info is None or not info.ambient or info.hosts <= 1 or info.sources <= 1:
+        return 0.0
+    return sources
+
+
+def _case_score_terms(
     members: Sequence[CaseUnit],
     sources: int,
-    generators: int,
+    observations: int,
     anchor: CaseUnit,
-    distinctiveness: float,
-) -> float:
-    """The plan's five terms. Distinctiveness is inverse prevalence, never within-source share."""
+    prevalence: Mapping[str, EntityPrevalence],
+    quality: int,
+    flows: int,
+    neighbour_links: int,
+) -> dict[str, float]:
+    """Five OrcaCyber terms plus a hub penalty. Rank uses the resulting score only."""
+    temporal = round(_temporal_coherence(members), 8)
+    transitions = min(neighbour_links, MAX_DIRECT_NEIGHBOURS)
+    signals = float(observations + flows + transitions)
+    sources_n = float(sources)
+    campaign = _campaign_case(sources, observations, quality, flows, neighbour_links)
+    distinctiveness = _score_distinctiveness(anchor, prevalence, campaign=campaign)
+    strength = round(float(quality) / 3.0, 8)
+    penalty = _hub_penalty(
+        anchor, prevalence, campaign=campaign, temporal=temporal, sources=sources_n
+    )
     w1, w2, w3, w4, w5 = CASE_WEIGHTS
-    span = max(unit.end for unit in members) - min(unit.start for unit in members)
-    hosts = len({unit.host for unit in members if unit.host})
-    if anchor.kind == "signal":
-        strength = 1.0 / (1.0 + anchor.rank)
-    elif anchor.kind == "flow":
-        strength = min(1.0, anchor.measure / CASE_MIN_EVIDENCE)
-    else:
-        strength = distinctiveness
-    coherence = 1.0 / (1.0 + span / 3600.0) / (1.0 + max(0, hosts - 1))
-    return round(
-        w1 * sources + w2 * generators + w3 * strength + w4 * distinctiveness + w5 * coherence,
+    score = round(
+        w1 * sources_n
+        + w2 * signals
+        + w3 * strength
+        + w4 * distinctiveness
+        + w5 * temporal
+        - penalty,
         8,
     )
+    return {
+        "independent_sources": sources_n,
+        "independent_signals": signals,
+        "anchor_strength": strength,
+        "distinctiveness": distinctiveness,
+        "coherence": temporal,
+        "hub_penalty": penalty,
+        "score": score,
+    }
 
 
 def _line_key(text: str) -> str:
@@ -1538,24 +1796,42 @@ def _case_member(unit: CaseUnit) -> dict[str, Any]:
     }
 
 
+def _alert_evidence_verified(unit: CaseUnit) -> bool:
+    """A detection-reader alert is verified by its own Splunk evidence, not the behaviour store."""
+    if unit.generator != "alerts":
+        return False
+    for item in unit.lines:
+        line = str(item.get("line") or "")
+        query = str(item.get("query") or "")
+        earliest = _number(item.get("earliest"))
+        latest = _number(item.get("latest"))
+        if len(line) < 8 or not query or earliest is None or latest is None:
+            continue
+        if latest < unit.start - _STORED_TIME_SLACK or earliest > unit.end + _STORED_TIME_SLACK:
+            continue
+        return True
+    return False
+
+
 def _unit_verified(
     unit: CaseUnit,
     events: Mapping[str, Mapping[str, Any]],
     line_index: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> bool:
-    """Verified when an event id or an evidence line resolves to a stored keyed event."""
+    """Verified when an event id, a stored line, or alert evidence resolves."""
+    if _alert_evidence_verified(unit):
+        return True
     if any(identifier in events for identifier in unit.event_ids):
         return True
     return bool(_stored_matches(unit, line_index))
 
 
 def _unit_distinctiveness(unit: CaseUnit, prevalence: Mapping[str, EntityPrevalence]) -> float:
+    """Rarity tie-break. An unindexed key is not treated as maximally rare."""
     info = prevalence.get(unit.key)
-    if info is not None:
-        return info.distinctiveness
-    if is_sentinel_value(unit.value):
+    if info is None or info.hosts < 1 or info.sources < 1:
         return 0.0
-    return 1.0
+    return info.distinctiveness
 
 
 def _neighbour_hits(members: Sequence[CaseUnit], pairs: frozenset[tuple[str, str]]) -> int:
@@ -1631,16 +1907,8 @@ def _best_signal_rank(members: Sequence[CaseUnit]) -> int:
 
 
 def _case_sort_key(case: Mapping[str, Any]) -> tuple[Any, ...]:
-    """Anchor distinctiveness and anchor strength, before source or member breadth."""
-    rank = case.get("best_signal_rank")
-    strength = 1.0 / (1.0 + int(rank if rank is not None else 10**9))
-    return (
-        1 if case.get("diagnostic") else 0,
-        -int(case.get("anchor_quality") or 0),
-        -(float(case.get("distinctiveness") or 0.0) + strength),
-        int(case.get("size") or 0),
-        str(case.get("case_id") or ""),
-    )
+    """Rank by the unified score, then case id. Score is the only ordering axis."""
+    return (-float(case.get("score") or 0.0), str(case.get("case_id") or ""))
 
 
 def _rank_cases(cases: list[dict[str, Any]]) -> None:
@@ -1660,20 +1928,25 @@ def _case_from_members(
     """A case needs two independent pieces of evidence; one signal is only a notable."""
     sources = sorted({unit.source_id for unit in members if unit.source_id})
     signals = sorted({unit.notable_id for unit in members if unit.notable_id})
-    generators = len(
-        {unit.generator for unit in members if unit.kind == "signal" and unit.generator}
-    )
+    observations = _observation_count(members)
     flows = [unit for unit in members if unit.kind == "flow"]
     novelties = [unit for unit in members if unit.generator == "set_novelty"]
-    if not (
-        len(sources) >= 2 or len(signals) >= 2 or (sources and flows) or (sources and novelties)
-    ):
+    if not _enough_evidence(sources, observations, flows, novelties):
         return None
     verified = {unit.unit_id for unit in members if _unit_verified(unit, events, line_index)}
     neighbour_links = _neighbour_hits(members, pairs)
     anchor = _pick_anchor(members, verified, prevalence)
     quality = _anchor_quality(anchor, members, verified, neighbour_links)
-    distinctiveness = _unit_distinctiveness(anchor, prevalence)
+    terms = _case_score_terms(
+        members,
+        len(sources),
+        observations,
+        anchor,
+        prevalence,
+        quality,
+        len(flows),
+        neighbour_links,
+    )
     ranked = [
         anchor,
         *sorted(
@@ -1692,14 +1965,14 @@ def _case_from_members(
         signals,
         flows,
         novelties,
-        generators,
         anchor,
         related_ids,
         prevalence,
-        distinctiveness,
         quality,
         len(verified),
         neighbour_links,
+        terms,
+        observations,
     )
 
 
@@ -1711,14 +1984,14 @@ def _case_record(
     signals: Sequence[str],
     flows: Sequence[CaseUnit],
     novelties: Sequence[CaseUnit],
-    generators: int,
     anchor: CaseUnit,
     related_ids: Collection[str],
     prevalence: Mapping[str, EntityPrevalence],
-    distinctiveness: float,
     quality: int,
     verified_members: int,
     neighbour_links: int,
+    terms: Mapping[str, float],
+    observations: int,
 ) -> dict[str, Any]:
     """The case payload. Diagnostics sit beside the score so a live run can see them."""
     signal_free = not signals and not flows
@@ -1728,15 +2001,16 @@ def _case_record(
         "case_id": hashlib.sha1("|".join(identifiers).encode()).hexdigest()[:16],
         "anchor_entity": anchor.value,
         "anchor_episode": anchor.unit_id if anchor.kind == "episode" else "",
-        "score": _case_score(members, len(sources), generators, anchor, distinctiveness),
-        "pieces": len(sources) + len(signals) + len(flows),
+        "score": terms["score"],
+        "score_terms": {key: value for key, value in terms.items() if key != "score"},
+        "pieces": len(sources) + observations + len(flows),
         "size": len(members),
         "signal_free": signal_free,
         "diagnostic": diagnostic,
         "anchor_quality": quality,
         "anchor_rank": anchor.rank,
         "best_signal_rank": _best_signal_rank(members),
-        "distinctiveness": round(distinctiveness, 8),
+        "distinctiveness": terms["distinctiveness"],
         "verified_members": verified_members,
         "keyed_evidence": sum(1 for row in evidence if _keyed_row(row)),
         "neighbour_transitions": neighbour_links,
@@ -1839,6 +2113,7 @@ def _case_receipt(
         "signal_free_cases": sum(1 for case in cases if case.get("signal_free")),
         "ambient_keys": counters["ambient"],
         "neighbour_pairs": len(pairs),
+        "neighbour_attached": counters.get("neighbour_attached", 0),
         "links": counters["links"],
         "censored": {
             "gap": counters["gap"],
@@ -1883,7 +2158,7 @@ def build_cases(
     flows = [item for item in inventory.get("flows") or () if isinstance(item, Mapping)]
     flow_units, flows_skipped = _flow_units(flows, identity, paths)
     units.extend(flow_units)
-    groups, counters = _case_groups(units, pairs, prevalence)
+    groups, counters = _case_groups(units, pairs, prevalence, identity)
     related_ids = {str(row.get("notable_id") or "") for row in related}
     events = _event_rows(out, identity)
     line_index = _stored_line_index(events)
