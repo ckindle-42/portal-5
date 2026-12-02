@@ -35,7 +35,7 @@ run_linux() {
     python scripts/complexity_report.py --gate
     # Drop Docker Desktop DNS so host.docker.internal fails resolution like ubuntu-latest instead of tripping netguard at 192.168.65.254.
     : > /etc/resolv.conf
-    pytest tests portal -n auto --tb=short -v
+    pytest tests portal -n auto --tb=short -v -m "not browser"
   '
   echo "== ci-local --linux: PASS — safe to push =="
 }

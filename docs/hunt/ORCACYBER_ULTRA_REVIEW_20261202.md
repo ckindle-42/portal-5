@@ -12,6 +12,23 @@ Causal chains connecting code to those numbers are labelled **[code]** (mechanis
 source), **[measured]** (number quoted from the brief/deep dives), or **[reasoned]**
 (inference from the two, chain written out).
 
+## Orchestrator correction (2026-12-02) — read before U1
+
+Section 7's falsifier was run on the stored `e1ee6032c` runs (offline, no model or Splunk calls). It changes U1:
+
+- **Wheeler's 0.0 top-5 purity is partly an ordering cutoff, not only a scoring fault.** The pure
+  attack case (`keyed 1/1`, `foothold`/`wpscan`) was judged `p_yes 0.996` and sits at rank 66 of 69.
+  `case_order` (`judge_notables.py`, `CASE_ORDER_HEAD = 50`) re-orders only the first 50 cases by
+  structural score; anything judged beyond that keeps its tail position. By its own escalation value
+  it belongs at rank 1.
+- **`independent_signals` is not a small integer.** It is 99 on wheeler's case #0 (score 114, 276
+  members) and 88 on santos's #0. Component size dominates the score, not source breadth. Components
+  reach 795 members (santos).
+- **Only 2 of wheeler's 69 cases hold any keyed evidence row**, so re-ranking alone caps top-5 purity
+  at 0.4 and one of the two is judged 0.018. Case granularity, evidence selection and the Judge's
+  contrast (U5) are needed to reach the 0.3 bar.
+- The escalation (`sudo`) cases are judged below 0.08 on wheeler, santos and kyoushi: a Judge-input gap for U5.
+
 ---
 
 ## 0. The verdict in one page
