@@ -338,12 +338,17 @@ def summary_window(rows: Iterable[Mapping[str, Any]]) -> tuple[float, float] | N
     return (min(firsts), inclusive_end(max(lasts)))
 
 
-def accel_summaries(executor: HuntExecutor, index: str) -> tuple[list[AccelSummary], list[str]]:
-    """One summariesonly probe per accelerated model: which cover this index, over what window."""
+def accel_summaries(
+    executor: HuntExecutor, index: str, models: Sequence[str] | None = None
+) -> tuple[list[AccelSummary], list[str]]:
+    """One summariesonly probe per accelerated model: which cover this index, over what window.
+
+    An explicit model list probes only those names (an empty list probes nothing); None keeps
+    the legacy probe of every known model."""
     found: list[AccelSummary] = []
     notes: list[str] = []
     end = time.time() + 1.0
-    for model in ACCEL_MODELS:
+    for model in ACCEL_MODELS if models is None else models:
         rows, reason = _read_range(
             executor,
             accel_probe_query(model, index),

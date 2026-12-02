@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 import statistics
 import time
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ..engine import _literal_term_segments
 from ..executor import HuntExecutor
 from .behaviours import Behaviour, BehaviourIdentity, behaviour_identity
 from .cards import SourceCard, card_consumers, is_alert_event
@@ -25,6 +26,7 @@ ALERT_ENTITY_FIELDS = ("src", "dest", "user")  # role names a detection names it
 ALERT_LABEL_FIELDS = ("signature", "alert.signature")  # role names a detection labels itself with
 DEVIATION_SOURCE_BUDGET = 100  # effort budget: source-level deviations kept per ordering
 DEVIATION_BEHAVIOUR_BUDGET = 100  # effort budget: behaviour-level deviations considered
+DEVIATION_PATTERN_BUDGET = 8  # effort budget: representatives one structural pattern may keep
 DEVIATION_BURST_ALLOWANCE = 2  # LOFO-selected: behaviour bursts admitted above the source baseline
 MIN_SERIES_PERIODS = 3  # a deviation needs at least this many observed buckets
 SERIES_ROWS = 40_000  # effort budget: per-period source-count rows (below the 50k result cap)
@@ -86,6 +88,16 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_WHOLE_TERM = re.compile(r"^[A-Za-z0-9_:@%$#%=./\\-]+$")
+
+
+def _search_term(value: str) -> str:
+    """TERM() for one whole index token, a quoted phrase for anything else."""
+    if value and _WHOLE_TERM.fullmatch(value):
+        return f"TERM({_quote(value)})"
+    return _quote(value)
+
+
 def _content_key(
     generator: str, what: str, entities: Sequence[tuple[str, str]], source_id: str
 ) -> str:
@@ -139,13 +151,9 @@ def _first_present(fields: Mapping[str, str], names: Sequence[str]) -> str:
     return ""
 
 
-def _term(value: str) -> str:
-    return " ".join(_quote(segment) for segment in _literal_term_segments(value))
-
-
 def _alert_query(facts: SourceFacts, action: str, entity: str) -> str:
     route, _ = route_filter(facts, BEHAVIOUR_SOURCES)
-    term_groups = [_term(value) for value in (action, entity) if value]
+    term_groups = [_search_term(value) for value in (action, entity) if value]
     terms = " ".join(term for term in term_groups if term)
     tail = f" {terms}"
     return f"search index={_quote(facts.index)} {route}{tail} | head 5"
@@ -197,13 +205,40 @@ def _add_alert(
     return True
 
 
+def _row_time(row: Mapping[str, Any]) -> float:
+    try:
+        return float(row.get("_time") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _detection_event(
+    card: SourceCard, row: Mapping[str, Any], fields: Mapping[str, str]
+) -> dict[str, Any]:
+    """One parsed detection the alerts generator already read, ready for the spine."""
+    return {
+        "source_id": card.source_id,
+        "part": str(card.part_value or ""),
+        "host": str(row.get("host") or ""),
+        "ts": _row_time(row),
+        "raw": str(row.get("_raw") or ""),
+        "fields": dict(fields),
+    }
+
+
 def _alert_rows(
     executor: HuntExecutor, cards: Sequence[SourceCard], facts_by_source: Mapping[str, SourceFacts]
-) -> tuple[dict[tuple[str, str, str], dict[str, Any]], list[dict[str, Any]], list[str]]:
+) -> tuple[
+    dict[tuple[str, str, str], dict[str, Any]],
+    list[dict[str, Any]],
+    list[str],
+    list[dict[str, Any]],
+]:
     """Distinct (alert, entity) in each alert stream, over a declared slice."""
     grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
     receipts: list[dict[str, Any]] = []
     notes: list[str] = []
+    detections: list[dict[str, Any]] = []
     sources: dict[str, list[SourceCard]] = {}
     for card in cards:
         if "alerts" in card_consumers(card) or card.kind_facts.get("alert_lines"):
@@ -245,6 +280,7 @@ def _alert_rows(
                 if not card.in_part(fields):
                     continue
                 seen += 1
+                detections.append(_detection_event(card, row, fields))
                 if not _add_alert(grouped, card, row, fields):
                     missing += 1
             receipts.append(
@@ -265,7 +301,7 @@ def _alert_rows(
                 }
             )
         notes.extend(read.notes)
-    return grouped, receipts, notes
+    return grouped, receipts, notes, detections
 
 
 def _alert_fields(card: SourceCard, raw: str) -> Mapping[str, str]:
@@ -275,7 +311,7 @@ def _alert_fields(card: SourceCard, raw: str) -> Mapping[str, str]:
 def alerts(
     executor: HuntExecutor, cards: Sequence[SourceCard], facts_by_source: Mapping[str, SourceFacts]
 ) -> tuple[list[Notable], dict[str, Any]]:
-    grouped, receipts, notes = _alert_rows(executor, cards, facts_by_source)
+    grouped, receipts, notes, detections = _alert_rows(executor, cards, facts_by_source)
     ordered = sorted(grouped.items(), key=lambda item: (-item[1]["count"], item[0]))
     notables: list[Notable] = []
     for (_card_id, action, entity), slot in ordered[:NOTABLE_BUDGET]:
@@ -317,6 +353,8 @@ def alerts(
         "kept": len(notables),
         "sources": receipts,
         "notes": notes,
+        # popped by run.notables_stage before any receipt is written; never a receipt payload
+        "detection_events": detections,
     }
 
 
@@ -423,16 +461,12 @@ def peer_rare(
 
 
 def _index_terms(notable: Notable) -> list[str]:
-    """Whole Splunk terms eligible for exact identity counts."""
-    terms: list[str] = []
-    for role, value in notable.entities:
-        if role not in ("actor", "object"):
-            continue
-        text = value.strip()
-        if not text or any(char.isspace() for char in text):
-            continue
-        terms.extend(_literal_term_segments(text))
-    return terms[:EXACT_TERMS]
+    """Values eligible for exact identity counts; the query renders TERM() or phrase per value."""
+    return [
+        value.strip()
+        for role, value in notable.entities
+        if role in ("actor", "object") and value.strip()
+    ][:EXACT_TERMS]
 
 
 def _exact_count(
@@ -443,7 +477,7 @@ def _exact_count(
     if not terms:
         return None, "no_index_terms"
     query = f"| tstats count where index={_quote(index)} " + " ".join(
-        _quote(value) for value in terms
+        _search_term(value) for value in terms
     )
     try:
         read = executor.read(query, start, end, kind="exact_count", row_cap=1)
@@ -732,6 +766,35 @@ def _behaviour_first_notable(behaviour: Behaviour, index_start: float) -> Notabl
     )
 
 
+def _value_shape(value: str) -> str:
+    """A derived value shape, one class per character: digit and letter runs collapse."""
+    return "".join(
+        "#" if char.isdigit() else "a" if char.isalpha() else char for char in value.casefold()
+    )[:80]
+
+
+def _deviation_pattern(behaviour: Behaviour) -> tuple[str, ...]:
+    """Structurally isomorphic behaviours: same fields and shapes, whatever the dynamic IDs are."""
+    return (
+        behaviour.source_id,
+        behaviour.actor_field,
+        _value_shape(behaviour.actor),
+        behaviour.action_field,
+        behaviour.action,
+        behaviour.object_field,
+        _value_shape(behaviour.object),
+    )
+
+
+def _pattern_representatives(items: Sequence[Behaviour]) -> list[Behaviour]:
+    """Newest reps per structural pattern, interleaved so randomized IDs cannot crowd others out."""
+    patterns: dict[tuple[str, ...], list[Behaviour]] = defaultdict(list)
+    for item in items:
+        patterns[_deviation_pattern(item)].append(item)
+    groups = [group[:DEVIATION_PATTERN_BUDGET] for group in patterns.values()]
+    return _interleave(groups, DEVIATION_BEHAVIOUR_BUDGET)
+
+
 def _behaviour_deviations(
     behaviours: Sequence[Behaviour], index_start: float
 ) -> tuple[list[Notable], dict[str, Any]]:
@@ -739,17 +802,21 @@ def _behaviour_deviations(
     for behaviour in behaviours:
         by_source.setdefault(behaviour.source_id, []).append(behaviour)
     groups: list[list[Notable]] = []
+    representatives_total = 0
     for items in by_source.values():
         items.sort(key=lambda item: (-item.first_seen, item.actor, item.action, item.object))
-        groups.append(
-            [
-                _behaviour_first_notable(item, index_start)
-                for item in items[:DEVIATION_BEHAVIOUR_BUDGET]
-            ]
-        )
+        representatives = _pattern_representatives(items)
+        representatives_total += len(representatives)
+        groups.append([_behaviour_first_notable(item, index_start) for item in representatives])
     groups.sort(key=lambda group: (-group[0].measure_value, group[0].source_id))
     found = _interleave(groups, DEVIATION_BEHAVIOUR_BUDGET)
-    return found, {"existed": len(behaviours), "kept": len(found)}
+    patterns = len({_deviation_pattern(item) for item in behaviours})
+    return found, {
+        "existed": len(behaviours),
+        "kept": len(found),
+        "patterns": patterns,
+        "pattern_capped": len(behaviours) - representatives_total,
+    }
 
 
 def _behaviour_bursts(
@@ -833,8 +900,8 @@ def _unified_bursts(
     }
 
 
-def _interleave(groups: Sequence[Sequence[Notable]], limit: int) -> list[Notable]:
-    kept: list[Notable] = []
+def _interleave[T](groups: Sequence[Sequence[T]], limit: int) -> list[T]:
+    kept: list[T] = []
     index = 0
     while len(kept) < limit and any(index < len(group) for group in groups):
         for group in groups:

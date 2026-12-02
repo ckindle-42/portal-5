@@ -28,6 +28,7 @@ from .receipt import read_json, utc_now, write_json
 SPINE_FILE = "entities.duckdb"
 SPINE_RECEIPT = "spine.json"
 STORE_FILE = "behaviours.duckdb"
+DETECTION_EVENTS_FILE = "alert_events.jsonl"
 PROGRESS_FILE = "progress.json"
 EPISODE_MIN_GAP_SECONDS = 5 * 60.0  # a sub-five-minute gap never splits an episode
 EPISODE_GAP_MULTIPLIER = 4.0  # an entity's own cadence: split beyond four median gaps
@@ -843,6 +844,90 @@ def events_from_store(out: Path, store: Path | None = None) -> list[SpineEvent]:
     return events
 
 
+def write_detection_events(path: Path, events: Sequence[Any]) -> int:
+    """Persist the alerts generator's parsed read slice, so a spine rebuild carries detections."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with path.open("w", encoding="utf-8") as stream:
+        for item in events:
+            if not isinstance(item, Mapping) or not str(item.get("source_id") or ""):
+                continue
+            stream.write(
+                json.dumps(
+                    {
+                        "source_id": str(item["source_id"]),
+                        "part": str(item.get("part") or ""),
+                        "host": str(item.get("host") or ""),
+                        "ts": float(item.get("ts") or 0.0),
+                        "raw": str(item.get("raw") or ""),
+                        "fields": {
+                            str(name): str(value)
+                            for name, value in (item.get("fields") or {}).items()
+                        },
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            written += 1
+    return written
+
+
+def read_detection_events(out: Path) -> list[SpineEvent]:
+    """The stored detection slice, rehashed into spine events; [] when the run has none."""
+    path = out / DETECTION_EVENTS_FILE
+    if not path.is_file():
+        return []
+    events: list[SpineEvent] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            stored = json.loads(line)
+            if not isinstance(stored, Mapping):
+                continue
+            source_id = str(stored.get("source_id") or "")
+            host = str(stored.get("host") or "")
+            ts = float(stored.get("ts") or 0.0)
+            raw = str(stored.get("raw") or "")
+            fields = {
+                str(name): str(value)
+                for name, value in (stored.get("fields") or {}).items()
+                if isinstance(stored.get("fields"), Mapping)
+            }
+        except (TypeError, ValueError):
+            continue  # a corrupt line is coverage loss, never a crash
+        events.append(
+            SpineEvent(
+                event_id(source_id, host, ts, raw),
+                source_id,
+                str(stored.get("part") or ""),
+                host,
+                ts,
+                raw,
+                fields,
+            )
+        )
+    return events
+
+
+def _with_detections(
+    events: list[SpineEvent], out: Path
+) -> tuple[list[SpineEvent], list[SpineEvent], int]:
+    """Merge the stored detection slice; a detection the store already holds is a duplicate."""
+    stored_ids = {item.event_id for item in events}
+    detections: list[SpineEvent] = []
+    seen: set[str] = set()
+    duplicates = 0
+    for item in read_detection_events(out):
+        if item.event_id in stored_ids or item.event_id in seen:
+            duplicates += 1
+            continue
+        seen.add(item.event_id)
+        detections.append(item)
+    return [*events, *detections], detections, duplicates
+
+
 def spine_from_store(
     out: Path,
     store: Path | None = None,
@@ -852,8 +937,16 @@ def spine_from_store(
     from .run import load_cards
 
     events = events_from_store(out, store)
+    events, detections, duplicates = _with_detections(events, out)
     roles = _roles_of(load_cards(out))
     receipt = build_spine(events, out / SPINE_FILE, roles)
+    if detections:
+        receipt["detections"] = {
+            "file": DETECTION_EVENTS_FILE,
+            "events": len(detections),
+            "duplicates": duplicates,
+            "sources": len({item.source_id for item in detections}),
+        }
     stored = _behaviour_receipts(out, receipts)
     modes = read_modes(out, stored)
     shares: dict[str, Any] = {}
