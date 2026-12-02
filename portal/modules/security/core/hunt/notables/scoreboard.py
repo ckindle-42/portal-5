@@ -1275,7 +1275,7 @@ def _case_quality(
         "min_evidence": min(pieces) if pieces else 0,
         "evidence_rows": min(evidence) if evidence else 0,
         "two_evidence_violations": sum(1 for count in pieces if count < CASE_MIN_EVIDENCE),
-        "unjudged_cases": sum(1 for case in cases if case.get("unjudged")),
+        "unjudged_cases": sum(1 for case in cases if case.get("p_yes") is None),
         "coverage_complete": case_receipt.get("coverage_complete"),
         "uncapped_fraction": case_receipt.get("uncapped_fraction"),
         "censored": dict(censored) if isinstance(censored, Mapping) else {},

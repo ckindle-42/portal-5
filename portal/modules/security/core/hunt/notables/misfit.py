@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -9,12 +10,17 @@ from .behaviours import MisfitShape, reproduction_query
 from .cards import SourceCard
 from .generators import NOTABLE_BUDGET, Notable, _interleave, _make
 from .sample import SourceFacts
+from .spine import ADDRESS, DOMAIN, FILE, HASH, HOSTNAME, classify
 
 MISFIT_GENERATOR = "misfit"
 MISFIT_MIN_COVERAGE = 0.9  # a source is otherwise well understood from this card coverage up
 MISFIT_MAX_SHARE = 0.01  # a well-understood source still keeps its misfit share below this
 MISFIT_NOTABLE_BUDGET = NOTABLE_BUDGET  # effort budget: misfit notables kept per run
 MISFIT_NOVEL_KEEP = 8  # effort budget: rarest shapes a novel source keeps when its share is high
+MISFIT_CARRIER_KINDS = frozenset({ADDRESS, HOSTNAME, DOMAIN, FILE, HASH})
+MISFIT_CARRIER_CAP = 6  # effort budget: carrier entities kept on one misfit notable
+MISFIT_WHAT_CARRIERS = 3  # effort budget: carrier values named in the statement
+_LINE_TOKEN = re.compile(r"""[^\s,;()\[\]{}"']+""")
 
 
 def source_coverage(cards: Sequence[SourceCard]) -> dict[str, float]:
@@ -111,6 +117,18 @@ def generate_misfit(
     return notables, receipt
 
 
+def _carriers(examples: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
+    """Universal structural carriers inside the examples, deduplicated in first-seen order."""
+    found: dict[tuple[str, str], str] = {}
+    for example in examples:
+        for match in _LINE_TOKEN.finditer(str(example.get("raw") or "")):
+            hit = classify("", match.group())
+            if hit is None or hit.kind not in MISFIT_CARRIER_KINDS:
+                continue
+            found.setdefault((hit.kind, hit.value.casefold()), hit.value)
+    return [(kind, value) for (kind, _folded), value in found.items()][:MISFIT_CARRIER_CAP]
+
+
 def _misfit_notable(
     item: tuple[float, MisfitShape, float, int],
     source_id: str,
@@ -120,6 +138,11 @@ def _misfit_notable(
     share, shape, card_coverage, lines_read = item
     facts = facts_by_source.get(source_id)
     source_stat = stats.get(source_id) or {}
+    carriers = _carriers(shape.examples)
+    named = [value for _kind, value in carriers[:MISFIT_WHAT_CARRIERS]]
+    what = "a line shape that fits none of this source's card structures"
+    if named:
+        what += f" mentioning {', '.join(named)}"
     evidence = tuple(
         {
             "line": str(example.get("raw") or ""),
@@ -132,8 +155,8 @@ def _misfit_notable(
     return _make(
         generator=MISFIT_GENERATOR,
         basis="out_of_structure",
-        what="a line shape that fits none of this source's card structures",
-        entities=(("shape", shape.shape),),
+        what=what,
+        entities=(("shape", shape.shape), *((kind, value) for kind, value in carriers)),
         source_id=source_id,
         first_seen=shape.first_seen,
         last_seen=shape.last_seen,

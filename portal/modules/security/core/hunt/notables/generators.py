@@ -18,12 +18,16 @@ from .behaviours import Behaviour, BehaviourIdentity, behaviour_identity
 from .cards import SourceCard, card_consumers, is_alert_event
 from .parse import parse_row
 from .sample import BEHAVIOUR_SOURCES, SourceFacts, read_windows, route_filter, source_windows
+from .spine import is_sentinel_value
 
 NOTABLE_BUDGET = 300  # effort budget: notables kept per generator
 ALERT_WINDOWS = 8  # effort budget: time slices read per alert stream
 ALERT_EVENTS_PER_WINDOW = 1000  # effort budget: alert events read from one slice
 ALERT_ENTITY_FIELDS = ("src", "dest", "user")  # role names a detection names its entity with
 ALERT_LABEL_FIELDS = ("signature", "alert.signature")  # role names a detection labels itself with
+ALERT_SLOT_ROLES = ("actor", "from", "to", "object", "action", "host")
+ALERT_ROLE_VALUES = 4  # effort budget: distinct values kept per role on one alert group
+ALERT_PEER_ROLES = frozenset({"from", "to", "object"})  # the other endpoint an alert names first
 DEVIATION_SOURCE_BUDGET = 100  # effort budget: source-level deviations kept per ordering
 DEVIATION_BEHAVIOUR_BUDGET = 100  # effort budget: behaviour-level deviations considered
 DEVIATION_PATTERN_BUDGET = 8  # effort budget: representatives one structural pattern may keep
@@ -159,6 +163,26 @@ def _alert_query(facts: SourceFacts, action: str, entity: str) -> str:
     return f"search index={_quote(facts.index)} {route}{tail} | head 5"
 
 
+def _remember_roles(
+    slot: dict[str, Any], card: SourceCard, row: Mapping[str, Any], fields: Mapping[str, str]
+) -> None:
+    """Every non-empty role value this detection carried, so the notable never drops a peer."""
+    held = slot["role_values"]
+    for role in ALERT_SLOT_ROLES:
+        value = (
+            str(row.get("host") or "").strip()
+            if role == "host"
+            else _first_present(fields, card.role_fields(role))
+        )
+        if not value or is_sentinel_value(value):
+            continue
+        kept = held.setdefault(role, [])
+        if len(kept) < ALERT_ROLE_VALUES and value.casefold() not in {
+            item.casefold() for item in kept
+        }:
+            kept.append(value)
+
+
 def _add_alert(
     grouped: dict[tuple[str, str, str], dict[str, Any]],
     card: SourceCard,
@@ -187,6 +211,7 @@ def _add_alert(
             "first": float("inf"),
             "last": 0.0,
             "hosts": set(),
+            "role_values": {},
             "raw": str(row.get("_raw") or "")[:EVIDENCE_CHARS],
             "earliest": None,
             "latest": None,
@@ -202,6 +227,7 @@ def _add_alert(
     slot["hosts"].add(str(row.get("host") or ""))
     hour = ts - ts % 3600.0
     slot["earliest"], slot["latest"] = hour, hour + 3600.0
+    _remember_roles(slot, card, row, fields)
     return True
 
 
@@ -308,46 +334,66 @@ def _alert_fields(card: SourceCard, raw: str) -> Mapping[str, str]:
     return parse_row(raw, card.fmt, card.columns, card.template_model).fields
 
 
+def _alert_entities(
+    slot: Mapping[str, Any], action: str, entity: str
+) -> tuple[tuple[str, str], ...]:
+    """The other role values the grouped rows carried, primary pair excluded, bounded."""
+    taken = {action.casefold(), entity.casefold()}
+    extras: list[tuple[str, str]] = []
+    for role in ALERT_SLOT_ROLES:
+        for value in slot["role_values"].get(role) or ():
+            if value.casefold() in taken:
+                continue
+            taken.add(value.casefold())
+            extras.append((role, value))
+    return tuple(extras[: MAX_ENTITIES - 2])
+
+
+def _alert_notable(
+    slot: Mapping[str, Any], action: str, entity: str, facts_by_source: Mapping[str, SourceFacts]
+) -> Notable:
+    source_id = str(slot["source_id"])
+    card_facts = facts_by_source.get(source_id)
+    query = _alert_query(card_facts, action, entity) if card_facts else ""
+    extras = _alert_entities(slot, action, entity)
+    peer = next((item for item in extras if item[0] in ALERT_PEER_ROLES), None)
+    label = f"alert {action}" if action else "alert"
+    what = f"{label} on {entity}" + (f" ({peer[0]} {peer[1]})" if peer else "")
+    return _make(
+        generator="alerts",
+        basis="alert_on_entity",
+        what=what,
+        entities=(("alert", action), ("entity", entity), *extras),
+        source_id=source_id,
+        first_seen=float(slot["first"]) if slot["first"] != float("inf") else 0.0,
+        last_seen=float(slot["last"]),
+        counts={
+            "occurrences": slot["count"],
+            "hosts": len(slot["hosts"]),
+        },
+        measure_name="occurrences",
+        measure_value=float(slot["count"]),
+        why=f"{slot['count']} occurrences on {len(slot['hosts'])} hosts in the covered slice",
+        evidence=(
+            {
+                "line": slot["raw"],
+                "query": query,
+                "earliest": slot["earliest"],
+                "latest": slot["latest"],
+            },
+        ),
+    )
+
+
 def alerts(
     executor: HuntExecutor, cards: Sequence[SourceCard], facts_by_source: Mapping[str, SourceFacts]
 ) -> tuple[list[Notable], dict[str, Any]]:
     grouped, receipts, notes, detections = _alert_rows(executor, cards, facts_by_source)
     ordered = sorted(grouped.items(), key=lambda item: (-item[1]["count"], item[0]))
-    notables: list[Notable] = []
-    for (_card_id, action, entity), slot in ordered[:NOTABLE_BUDGET]:
-        source_id = str(slot["source_id"])
-        card_facts = facts_by_source.get(source_id)
-        query = _alert_query(card_facts, action, entity) if card_facts else ""
-        label = f"alert {action}" if action else "alert"
-        notables.append(
-            _make(
-                generator="alerts",
-                basis="alert_on_entity",
-                what=f"{label} on {entity}",
-                entities=(
-                    ("alert", action),
-                    ("entity", entity),
-                ),
-                source_id=source_id,
-                first_seen=float(slot["first"]) if slot["first"] != float("inf") else 0.0,
-                last_seen=float(slot["last"]),
-                counts={
-                    "occurrences": slot["count"],
-                    "hosts": len(slot["hosts"]),
-                },
-                measure_name="occurrences",
-                measure_value=float(slot["count"]),
-                why=f"{slot['count']} occurrences on {len(slot['hosts'])} hosts in the covered slice",
-                evidence=(
-                    {
-                        "line": slot["raw"],
-                        "query": query,
-                        "earliest": slot["earliest"],
-                        "latest": slot["latest"],
-                    },
-                ),
-            )
-        )
+    notables = [
+        _alert_notable(slot, action, entity, facts_by_source)
+        for (_card_id, action, entity), slot in ordered[:NOTABLE_BUDGET]
+    ]
     return notables, {
         "existed": len(grouped),
         "kept": len(notables),
