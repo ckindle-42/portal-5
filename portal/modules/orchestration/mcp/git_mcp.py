@@ -62,8 +62,11 @@ def _live_checkout() -> Path:
 
 def _placeholder_hint(repo_path: str, raw: Path, resolved: Path) -> str | None:
     """Nonexistent generic-home paths get a pass-'~'-verbatim hint; never a rewrite."""
-    if resolved.exists():
-        return None
+    try:
+        if resolved.exists():
+            return None
+    except OSError:
+        pass
     if not any(raw.is_relative_to(p) or resolved.is_relative_to(p) for p in _PLACEHOLDER_PREFIXES):
         return None
     return (

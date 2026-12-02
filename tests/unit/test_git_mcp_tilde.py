@@ -65,3 +65,16 @@ def test_git_status_reports_the_hint_for_a_placeholder_path() -> None:
 def test_missing_non_placeholder_path_still_resolves(tmp_path: Path) -> None:
     missing = tmp_path / "elsewhere" / "missing"
     assert git_mcp._resolve_repo(str(missing)) == missing.resolve()
+
+
+def test_unreadable_placeholder_home_still_returns_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux CI has /root mode 0700, so Path.exists() raises PermissionError."""
+
+    def _deny(_self: Path) -> bool:
+        raise PermissionError(13, "Permission denied", str(_self))
+
+    monkeypatch.setattr(Path, "exists", _deny)
+    missing = str(Path("/", "root", "AI_Output", "qat_scratch_repo"))
+    with pytest.raises(ValueError, match="pass it verbatim") as excinfo:
+        git_mcp._resolve_repo(missing)
+    assert "do not substitute" in str(excinfo.value)
