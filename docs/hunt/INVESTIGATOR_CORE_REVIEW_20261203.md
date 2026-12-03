@@ -1,8 +1,9 @@
 # Investigation core — security review (2026-12-03)
 
-Reviewed working tree: `/Users/chris/projects/portal-5-investigator-core` at `a449379ca`
-plus its uncommitted 13-line `_render` diff (the "source stopped" line). Line numbers
-below are the working tree, not `73541198b`. Everything read-only; probes ran on my own
+Reviewed working tree: `/Users/chris/projects/portal-5-investigator-core` at `0e01725b7`
+(the 13-line `_render` "source stopped" change was still uncommitted when the review
+started and was committed mid-review; line numbers are identical either way). Line numbers
+below are that tree, not `73541198b`. Everything read-only; probes ran on my own
 small DuckDB databases and are in `coding_task/scratch/investigator_review/` (ignored).
 
 Verdict at the end: **do not merge until the three named fixes land; then merge.**
