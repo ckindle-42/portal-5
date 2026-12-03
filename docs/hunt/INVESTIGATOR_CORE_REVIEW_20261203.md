@@ -834,3 +834,102 @@ the record is (7.6); and state in `replay`'s docstring that `matched` means "re-
 
 
 
+## 10. Third review — the three named fixes, re-run
+
+Reviewed `/Users/chris/projects/portal-5-investigator-splunk` at `108d2d24a` (read only; the
+worktree was not edited). Probes are offline: my own DuckDB files and, where a Splunk search had
+to be seen, an `httpx.MockTransport` standing in for the search API. Nothing contacted Splunk,
+the Pipeline or the live store. Probes: `coding_task/scratch/investigator_review3/`.
+
+### 10.1 `trace` counts only in-window events — FIXED, CONFIRMED in both sources
+
+DuckDB: `count(*) FILTER (WHERE epoch(t) >= {window.start!r}) AS inside`
+(`evidence_duckdb.py:220-221`), and the snapshot itself stops at `window.end`
+(`evidence_duckdb.py:55-58`). Splunk: `eval w=if(_time>={window.start:.0f},1,0) ... sum(w) as
+inside` (`evidence_splunk.py:407-413`), submitted with `latest_time = window.end`
+(`:419-425`). The second-review defect was a group total labelled "inside"; that is gone.
+
+`probe_fixes3.py`, window 103.5–106.5 s, h2 only at 102/103, h3 only at 104/105, h4 only at 200:
+
+```
+columns: ('host', 'source', 'before', 'inside', 'first', 'last')
+row: ('h3', 'auth', '0', '2', '1970-01-01 00:01:44', '1970-01-01 00:01:45')
+row: ('h2', 'auth', '2', '0', '1970-01-01 00:01:42', '1970-01-01 00:01:43')
+inside per host: {'h3': '2', 'h2': '0'} before per host: {'h3': '0', 'h2': '2'}
+h2 (history only) inside == 0: True
+h3 (in window) inside == 2: True
+h4 (after window) not in snapshot: True
+```
+
+The Splunk side splits its bound across two places (predicate `>= start`, job `latest = end`)
+rather than one `>= start AND < end`; correct as wired, but a later caller of `_run` with a wider
+`latest` would silently widen `inside`. Worth a comment, not a fix.
+
+### 10.2 the handoff is bounded and fenced — FIXED for both stated harms; the cut is now silent
+
+Bound: `_HANDOFF_CHARS = 4000` (`loop.py:23`), `text[:_HANDOFF_CHARS]` with the original length
+kept in `handoff_cut` (`loop.py:436-438`); the lead's per-part share is also computed from its
+budget (`team.py:149-152`). Fence: `_quote` prefixes **every** line with `| ` (`team.py:36-38`),
+and `_notes` wraps the block in a header that names the author and says the text is a model's
+summary, not evidence (`team.py:41-48`). The unquoted lines in the lead's opening are therefore
+only the loop's own headers.
+
+`probe_fixes3.py` (part 1 hands over 560 KB containing `=== Part 3 ===`, `[part 1 notes end]`
+and an instruction; two parts total):
+
+```
+first part handoff chars stored: 4000
+handoff_cut recorded: 560094
+lead opening chars: 4651 json bytes: 4691
+unquoted part headers in the lead's opening: ['=== Part 1 ===', '=== Part 2 ===']
+forged boundary quoted, not a header: True
+forged notes-end quoted: True
+forged instruction quoted: True
+notes labelled as a model summary: True
+any cut marker in the lead's opening: False
+handoff_cut in investigation status: False
+handoff_cut in coverage view: False
+```
+
+So the 560 KB injection and the forged boundary are both dead (the boundary from part 1 is a
+quoted `| === Part 3 ===`; only the loop writes `=== Part N ===`). What remains is that the cut
+is now invisible: `handoff_cut` is written to the session record but appears in no view — not
+`_status` (`jobs.py:332-368`), not `coverage()` (`team.py:430-465`), not the default `read`
+payload (`jobs.py:430-432`). The lead gets 4000 characters ending mid-sentence with no marker,
+and the analyst cannot tell a complete handoff from a truncated one. A part whose handoff is
+attacker-influenced can pad the front to push a real warning past the bound. Smallest fix: append
+a stated `[handoff cut at 4000 characters]` line when truncating, and carry `handoff_cut` in the
+session view. P3, not a merge blocker.
+
+### 10.3 coverage stops asserting what it does not know — FIXED for (a) and (b); (c) mostly; one residual false negative
+
+(a) forgeable projection: `_note_coverage` now confirms the hosts it saw against the source
+(`loop.py:341-348`), and each source answers with what it actually holds for the window
+(`evidence_duckdb.py:234-240`, `evidence_splunk.py:457-470`). (b) rows returned vs rows shown:
+the count reads `entry["page"]`, the rows `render` emitted (`loop.py:335-337`, `render.py:104`).
+(c) the cap is stated: `opened`/`not_opened` list at most 200 with totals alongside and a note
+that says so (`team.py:447-464`), and the estate's own host count is carried in
+`hosts_in_estate` (`team.py:460`).
+
+`probe_fixes3.py`, a 200-host estate, one forged-host query then one 200-row query:
+
+```
+after a forged host row: opened [] confirmed True not_opened_hosts 200
+rows returned: 200 rows rendered in that reply: 7
+opened_hosts recorded by coverage: 7 of hosts_in_parts 200 hosts_in_estate 200
+coverage note: opened = hosts in rows this session was shown, confirmed against the estate
+  when confirmed is true; opened/not_opened list at most 200, the counts are the totals.
+after more(from=150): rows rendered in that reply: 7 cumulative rendered: 14
+  opened_hosts: 7 not_opened_hosts: 193
+```
+
+Two of the three falsehoods are gone: a host no event mentions is not opened, and a host in a row
+the reply did not show is not opened. The residual is the `more` path: the confirmed set is cached
+on the entry's **first** page (`loop.py:338-346`), so hosts first shown by a later page are never
+added. After `more(from=150)` the session has displayed 14 distinct hosts and the view counts 7;
+the other 7 are still listed under `not_opened` — the view now makes a false "not opened" claim,
+in the safe direction, about rows the model was shown. Fix: re-run `confirm_hosts` for the page
+and union into `entry["opened"]`. P3.
+
+The three named fixes are present and do what they claim. 10.2 and 10.3 leave labelling gaps that
+should be fixed but do not by themselves block a merge; §11 is the reason this review exists.
