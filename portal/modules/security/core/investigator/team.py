@@ -242,13 +242,12 @@ def _tired(record: Record, session: Record, save: Callable[[], None]) -> bool:
     """A session that has read or answered without progress for too long is finished here."""
     if session["status"] != "running":
         return False
-    if loop.free_reads(session) <= loop._MAX_FREE_TURNS and (
-        session["repairs"] < loop._MAX_REPAIRS
-    ):
+    if not loop.tired(session):
         return False
     session["status"] = "done"
     if session["terminal"] == "handoff":
-        session["handoff"] = session.get("handoff") or "(this part was not finished)"
+        session["handoff"] = session.get("handoff") or loop.trail(record, session)
+        session["no_notes"] = True
     elif session["role"] == "challenge":
         session["ruling"] = None  # a challenger that never ruled abstains; the run goes on
     else:
@@ -712,6 +711,7 @@ def coverage(record: Record) -> Record:
                 "not_opened": missing[:200],
                 "not_opened_hosts": len(missing),
                 "confirmed": bool(session.get("coverage_confirmed", True)),
+                "no_notes": bool(session.get("no_notes")),
             }
         )
     return {

@@ -180,6 +180,7 @@ def _where(hostile: int, ordinary: int, roster: int) -> str:
 
 def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     """One case's place, from the rulings that cite query rows their own session was shown."""
+    names = loop.distinctive(record, case)
     counted = [
         ruling
         for session in roster
@@ -188,6 +189,7 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
         and ruling["session"] == session["slot"]
         and ruling["finding"] != "cannot_tell"
         and loop.grounded(record, session["slot"], ruling["evidence"])
+        and loop.bears(record, case, ruling["evidence"], ruling["finding"], names)
     ]
     hostile = sum(1 for ruling in counted if ruling["finding"] == "hostile")
     ordinary = sum(1 for ruling in counted if ruling["finding"] == "ordinary")
@@ -207,6 +209,7 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
         "says": case["says"],
         "results": case.get("results") or [],
         "unsupported": case.get("unsupported") or [],
+        "unshown": case.get("unshown") or [],
         "where": where,
         "why": why,
         "hostile": hostile,

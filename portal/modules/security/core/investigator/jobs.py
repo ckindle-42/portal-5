@@ -11,6 +11,7 @@ import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
@@ -439,6 +440,15 @@ def _cost(record: Record) -> Record:
     }
 
 
+def _period(window: Record) -> str:
+    """The period in words, so a wrong date shows at once in a chat."""
+    start, end = (
+        datetime.fromtimestamp(window[edge], UTC).strftime("%Y-%m-%d %H:%M")
+        for edge in ("start", "end")
+    )
+    return f"{start} to {end} UTC, {(window['end'] - window['start']) / 86_400:,.1f} days"
+
+
 def _status(record: Record) -> Record:
     checks = record.get("checks") or {}
     sessions = record.get("sessions") or []
@@ -451,6 +461,7 @@ def _status(record: Record) -> Record:
         "indexes": source.get("indexes")
         or ("all readable" if source.get("kind") == "splunk" else None),
         "window": record["window"],
+        "period": _period(record["window"]),
         "hold": bool(record.get("hold")),
         "queries": record.get(
             "queries", sum(1 for r in record["results"] if r.get("kind", "query") == "query")
@@ -492,11 +503,11 @@ def _status(record: Record) -> Record:
 def start(
     start: float | str,
     end: float | str,
-    budget: int = 45,
+    budget: int = 25,
     model: str | None = None,
     parts: int = 6,
-    parallel: int = 3,
-    lead_budget: int | None = None,
+    parallel: int = 4,
+    lead_budget: int | None = 40,
     indexes: tuple[str, ...] | list[str] | None = None,
     estate: str | Path | None = None,
 ) -> Record:
