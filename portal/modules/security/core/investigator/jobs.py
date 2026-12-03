@@ -337,7 +337,8 @@ def _status(record: Record) -> Record:
         "id": record["id"],
         "status": record["status"],
         "source": source.get("kind", "duckdb"),
-        "indexes": source.get("indexes"),
+        "indexes": source.get("indexes")
+        or ("all readable" if source.get("kind") == "splunk" else None),
         "window": record["window"],
         "hold": bool(record.get("hold")),
         "queries": record.get(
