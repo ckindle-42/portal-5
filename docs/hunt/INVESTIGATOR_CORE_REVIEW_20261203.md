@@ -950,10 +950,11 @@ modifiers and re-applies them as the job's `earliest_time`/`latest_time` (`:343-
 
 ### 11.1 The bracket is a hole in both the guard and the scope — P1, CONFIRMED (structure); LIKELY (Splunk semantics)
 
-A subsearch is a search of its own: `[ ... ]` begins a new search string, and its first command
-needs no leading pipe. The guard only sees pipes, so that first word is unchecked; `_scope` only
-rewrites `index=*` and prefixes the top level, so a subsearch that names no index is never given
-the scope clause. Both refusals the guard exists to make — and the index confinement the guide
+A subsearch is a search of its own: `[ ... ]` begins a new search string, and Splunk's grammar
+lets a generating command open one without a leading pipe (that grammar is the half I could not
+check offline; the structure below is confirmed). The guard only sees pipes, so that first word is
+unchecked; `_scope` only rewrites `index=*` and prefixes the top level, so a subsearch that names
+no index is never given the scope clause. Both refusals the guard exists to make — and the index confinement the guide
 promises — stop at the bracket.
 
 Every command the guard refuses after a pipe, written as a subsearch's first word, passes:
