@@ -32,21 +32,19 @@ because module-level mutation let runners see half-updated state. A finding
 counts only when it lands on the vulnerable twin and vanishes on the
 hardened one. The council votes one shared evidence pool while multichain
 runs independent chains, so disagreement is about conclusions, not
-evidence. Evidence stays deterministic: no model touches it, attribution
-refuses fabrication, and proof capsules carry integrity hashes so replay
-verifies.
+evidence. Evidence stays deterministic: no model touches it, and attribution
+refuses fabrication.
 
 ## Interfaces
 
-`BenchConfig` and `_sweep_driver` sequence the model and prompt grid; the
-chain runs the `intake` and `refusal` splits; `oracles` judge scenario
-objectives while `objective_oracles` verify end-states; `validation` and
-`validate_captures` gate and grade runs; `recall_attribution` separates
-retrieval failure from model failure; `telemetry` fixes one backend
-contract; `episode`, `capsules`, `field_journal`, and `self_index` persist
-records; `capability_graph` and `growth_loop` close the loop; `cli` and
-`loop_cli` expose the operator surface; `ctf_bench`, `oast_bench`,
-`re_firmware`, `llm_redteam`, and `council_review_bench` form the fleet;
+`BenchConfig` holds the run configuration; the chain runs the `intake` and
+`refusal` splits; `oracles` judge scenario objectives while
+`objective_oracles` verify end-states; `validation` gates runs;
+`recall_attribution` separates retrieval failure from model failure;
+`telemetry` fixes one backend contract; `episode`, `field_journal`, and
+`self_index` persist records; `capability_graph` and `growth_loop` close the
+loop; `cli` and `loop_cli` expose the operator surface; `ctf_bench`,
+`llm_redteam`, and `council_review_bench` form the fleet;
 `compliance_report` maps findings to frameworks.
 
 ## Gotchas

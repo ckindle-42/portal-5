@@ -21,9 +21,8 @@ tags:
 The security module's MCP tool surface names its three standalone server
 processes — `detections_mcp`, `mitre_mcp`, and `security_mcp` — each launched
 as its own MCP server (see the launch scripts and docker-compose). The
-detection-knowledge content they serve lives in
-`portal.modules.security.knowledge`; this package is the marker for the tool
-servers, not the content.
+detection-knowledge content they serve lives in `core.siem` and the module's
+`wiki_seed`; this package is the marker for the tool servers, not the content.
 
 ## Why
 
