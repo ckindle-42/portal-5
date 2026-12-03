@@ -401,6 +401,13 @@ outside the run directory, or a hash chain also stored elsewhere, would earn the
 This is a labelling fix, not a code defect, unless the analyst view is changed to promise
 tamper evidence.
 
+One gap in the write order: the report is saved by `apply` with `status="complete"`
+(`loop.py:309-311`, save at `:354`) and the digest is only added at the end of
+`investigate` (`team.py:246-247`). A crash between those two saves leaves a complete record
+with no digest; `replay` refuses it (`replay.py:77-78`) and `resume` will not repair it,
+because `_work` returns for any non-active status (`jobs.py:164-165`). Narrow, but the
+record can be complete and permanently unverifiable.
+
 ### 6.4 4.1 one row exceeding every budget — FIXED, CONFIRMED
 
 `_bounded` now has a total answer budget (`_MAX_ANSWER = 262_144`, `evidence_duckdb.py:33`,
@@ -513,7 +520,8 @@ problems are in what crosses between sessions.
 `_lead_session` builds the lead's opening as
 
 ```
-f"=== Part {session['part']} ===\n{part['text'][:1500]}\n\nNotes:\n{session.get('handoff')...}"
+f"=== Part {session['part']} ===\n{part['text'][:1500]}\n\nNotes:\n"
+f"{session.get('handoff') or '(nothing was handed over)'}"
 ```
 
 (`team.py:111-116`) and passes it as `messages[1]`, the user turn. A part session spends its
@@ -729,8 +737,8 @@ Smallest fix: `count(*) FILTER (WHERE epoch(t) >= window.start) AS inside` (the 
 already ends at `window.end`), and add a test with a history-only host.
 
 Also note `trace`'s `text.strip()` means a value with surrounding spaces is searched without
-them, and the 3-character minimum rejects legitimate short values; both are documented
-behaviour, not defects.
+them, and the 3-character minimum (stated in the error at `evidence_duckdb.py:238`, not in the
+tool description) rejects legitimate short values; both are behaviour, not defects.
 
 ### 7.6 Coverage in the crash, resume, cancel and error paths — CONSISTENT, with one misleading status
 
@@ -749,7 +757,7 @@ which is honest; an exception in `_work` lands the record as `failed` with the c
 (`jobs.py:181-183`).
 
 The misleading path is cancel. `apply` sets `record["status"] = "cancelled"` and leaves the
-session `"running"` (`loop.py:303-305`; the test at `tests/unit/test_investigator.py:651`
+session `"running"` (`loop.py:303-305`; the test at `tests/unit/test_investigator.py:651-664`
 asserts exactly that). Probe `probe_j_paths.py` on a cancelled run:
 
 ```
