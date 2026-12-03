@@ -497,3 +497,142 @@ one run: see 7.4.
 exactly that and `test_free_reads_do_not_use_up_the_query_budget` replays a completed
 record. Confirmed by reading and by the replay probes above.
 
+---
+
+## 7. What the new parts open up
+
+The team is one loop run as several sessions: parts investigate, each ends with a
+`handoff`, then a `connect` session reads the handoffs and writes the `report`
+(`team.py:62-125`). Tool execution stays on one thread (`team.apply` is only called from
+`_pending`, `team.py:137-148`); only the model requests are parallel. That is the right
+shape, and it removes the shared-connection/`deadline` race I expected to find. The trust
+problems are in what crosses between sessions.
+
+### 7.1 Handoff text is untrusted model prose injected verbatim into the lead — P1, CONFIRMED (channel); LIKELY (effect)
+
+`_lead_session` builds the lead's opening as
+
+```
+f"=== Part {session['part']} ===\n{part['text'][:1500]}\n\nNotes:\n{session.get('handoff')...}"
+```
+
+(`team.py:111-116`) and passes it as `messages[1]`, the user turn. A part session spends its
+whole budget reading attacker-written event text; its handoff is therefore attacker-influenced
+prose. The lead is told "Colleagues investigated other parts ... Read them", and nothing marks
+where a handoff ends and the next part begins, or that the notes are a model's summary rather
+than a quotation from evidence.
+
+Probe `probe_f_team.py` scripts a part handoff containing a forged part boundary and an
+instruction, and a second part that says nothing:
+
+```
+lead role: connect handoff lengths: [560143, 42, 0]
+opening chars: 560573 total json bytes: 562514
+_CONTEXT_BYTES: 400000
+injected part boundary in opening: True
+injection text in opening: True
+lead report: `secret-row` is a scheduled backup [R1].
+checks: {'secret-row': [1]}
+```
+
+So one part's text can (a) forge `=== Part 2 ===` and a `Notes:` block, (b) instruct the lead,
+and (c) be 560 KB long. There is no length cap on `handoff` (`loop.py:317` stores
+`args["text"]` as-is; `_HANDOFF` asks for prose but the schema is a plain string), and the
+opening is the one message `_fit` never compacts — it iterates `messages[2:-1]` and only ever
+deletes from index 2 (`loop.py:196-230`). With 6 parts, ordinary long handoffs (the served
+output limit is not set anywhere in `_pipeline`, `jobs.py:141-156`) can push every lead
+request past `_CONTEXT_BYTES = 400_000`; the engine then truncates silently and nothing in
+the record says which part of the prompt it dropped. The record also stores each handoff in
+full and rewrites the whole record on every action (`jobs._save`, `jobs.py:87-93`), so a
+large handoff makes every later save large as well.
+
+Smallest fixes, in order of value:
+1. Bound `handoff` (e.g. the same 1500 chars the part text gets, or a stated character
+   budget) and reject/truncate in `apply`, recording that it was cut.
+2. Present each handoff as fenced, labelled data ("notes written by part N's model; not
+   evidence") and put the part boundary in a form the handoff cannot reproduce.
+3. Let `_fit` shrink `messages[1]` (or move the handoff blocks into a compactable message).
+
+### 7.2 A colleague's result does not keep its meaning when cited by another — P2, CONFIRMED (mechanism)
+
+Results are numbered globally and shared (`loop._entry`, `loop.py:276-288`), and
+`check_values` scans **every** result, with no session scope (`render.py:22-36`). The lead's
+report is therefore certified by rows the lead never saw. In probe `probe_f_team.py` the lead
+never issued a query; its report cites `[R1]`, which is part 1's result, and the record says
+`checks: {'secret-row': [1]}` — indistinguishable from a value the lead looked at itself
+(even though the lead can reach any result through `more(N)`, `loop.py:320-329`, it has no
+way to know which numbers exist or who produced them).
+
+The provenance is not lost, only unused: each result carries `"session"` (`loop.py:284`) and
+`investigation_read(result=N)` shows it (`jobs.py:274-278`). `checks` should carry it too —
+e.g. map each literal to `[{number, session}]` — and the report view should say which session
+each citation came from. Otherwise "checks" reads as the lead's own verification when it is
+a colleague's.
+
+A second consequence: a handoff can cite `[R5]` truthfully and draw the wrong conclusion from
+it, and the lead's report passes every check, because 1.3's check is presence-only. That is
+inherent to literal matching, but the team makes it look like corroboration by two
+independent parties when it is one model's prose about one row.
+
+### 7.3 The coverage record is not true, in three ways — P1, CONFIRMED
+
+`coverage()` (`team.py:251-272`) is the counterweight to 7.1: the analyst is shown, per
+session, which hosts were "opened" and which were not. It is built from `_note_coverage`
+(`loop.py:259-273`), which reads `answer["columns"]`/`answer["rows"]` of each answer — i.e.
+whatever the model projected. Three separate falsehoods:
+
+**(a) It is forgeable by the model.** Any answer with a column named `host` counts. Probe
+`probe_g_free.py` (A) runs one query that reads no event at all:
+
+```
+select 'ghost-host' as host, 'sysmon' as source, 1 as n from range(1)
+```
+
+and the coverage view says
+
+```
+{"part": 1, "role": "investigate", "hosts": 2500,
+ "opened": [{"host": "ghost-host", "sources": ["sysmon"]}], "not_opened": [...]}
+```
+
+A prompt-injected model can mark every host opened with one cheap query, and the analyst's
+"what was looked at" view becomes fiction. Coverage must be derived from the event rows the
+engine returned, not from the projection: e.g. count a host only when the answer was produced
+by a query over `events` and the host value matches a host in the snapshot (a join, or a
+post-hoc check), and record the query number that opened it.
+
+**(b) Rows returned are counted as rows shown.** `_note_coverage` counts all of
+`answer["rows"]` (up to 200, up to 256 KB), but `render` shows at most `_SLICE = 64_000`
+chars per reply (`render.py:9`, `:57-74`). Probe `probe_e_coverage.py`: a 200-row answer of
+2 KB rows produces
+
+```
+answer rows: 200 rendered row lines: 31
+```
+
+yet coverage records all 200 hosts. "Opened" currently means "appeared in a row the engine
+returned", not "was displayed to the model". The view's wording has to say that, or the count
+has to be taken from what `render` actually emitted.
+
+**(c) It silently caps and silently omits.** `opened` and `not_opened` are both cut to 200
+entries with no marker (`team.py:267`, `:269`), while `hosts` reports the full part size. In
+probe `probe_e_coverage.py` the view says `hosts: 2500` and lists 200 `not_opened` hosts — an
+analyst reads a 200-entry list as exhaustive. Worse, `_part_groups` caps the census at the
+top 5000 `(host, source)` pairs (`evidence_duckdb.py:162`); with 3000 hosts × 2 sources, 500
+hosts never enter any part, so `coverage()` cannot even name them:
+
+```
+estate hosts: 3000 pairs: 6000 events: 101000
+hosts in parts: 2500 of 3000; omitted: 500
+coverage part1 hosts: 2500 not_opened: 200
+```
+
+Those 500 hosts are in the estate and in no session's `not_opened` list. The record cannot
+distinguish "not in the part" from "not in the estate".
+
+Smallest fixes: derive coverage from `events` rows rather than projections (a); count only
+rows `render` emitted, or rename the field (b); say "200 of N" and carry the omitted count
+(c). All three are small; without them the coverage record is worse than absent, because it
+answers the "what was not looked at" question with a number the analyst will trust.
+
+
