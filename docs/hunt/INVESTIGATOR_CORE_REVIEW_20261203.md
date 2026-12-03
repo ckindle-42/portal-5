@@ -574,6 +574,16 @@ it, and the lead's report passes every check, because 1.3's check is presence-on
 inherent to literal matching, but the team makes it look like corroboration by two
 independent parties when it is one model's prose about one row.
 
+Forging a *number* is harder than forging a reading: `unknown_references` catches a citation
+to a result that was never issued (`loop.py:312-315`), so a handoff cannot invent `[R99]` and
+have it survive the lead's report. Hiding is easier: a part that says nothing leaves only
+`(nothing was handed over)` (`team.py:112-114`), and a part that omits a host is supposed to
+show up as `not_opened` — which 7.3 says cannot be relied on. The lead can still reach any
+result directly (`more(N)`, and the "no such result; results are 1 to N" reply at
+`loop.py:325-327` even reveals how many exist), and the analyst can read them with
+`investigation_read`, so hiding is a limit on the *narrative*, not on the record.
+
+
 ### 7.3 The coverage record is not true, in three ways — P1, CONFIRMED
 
 `coverage()` (`team.py:251-272`) is the counterweight to 7.1: the analyst is shown, per
@@ -634,5 +644,185 @@ Smallest fixes: derive coverage from `events` rows rather than projections (a); 
 rows `render` emitted, or rename the field (b); say "200 of N" and carry the omitted count
 (c). All three are small; without them the coverage record is worse than absent, because it
 answers the "what was not looked at" question with a number the analyst will trust.
+
+### 7.4 "Free" is not free, and the team multiplies the cost — P2, CONFIRMED (structure); time LIKELY for a large estate
+
+`trace` and `more` are advertised as costing no query, and the budget check only counts
+queries (`loop.py:335-341`). A turn may carry 32 calls (`loop.py:94`) and a session may have
+40 free turns (`loop.py:20`, `:254-257`), and each `trace` is itself a full scan of the
+snapshot with its own 90-second timer (`evidence_duckdb.py:227-253`). Probe `probe_g_free.py`
+(B):
+
+```
+B) 32 traces in one turn: status=complete queries=0 results=32 free_turns=1 elapsed=0.3s
+   trace seconds recorded: [0.006, 0.003, 0.003, 0.003, 0.003]
+```
+
+32 stored results, zero queries spent, on a 101k-row estate. At 3-6 ms per trace there, the
+same turn on an estate 1000× larger reaches the 90-second timer; the structural ceiling is
+40 turns × 32 calls × 90 s = 32 h of CPU per session, before the model is involved.
+
+The team then multiplies that by the number of sessions, and `investigation_start` exposes
+the multipliers to the OWUI-visible workspace: `budget` 1-200, `parts` 1-20, `parallel` 1-16,
+`lead_budget` 1-200 (`jobs.py:46-57`, `review_mcp.py:207-223`). A 20-part run at budget 200 is
+4200 queries at up to 90 s each — about 105 hours — and all tool execution is serialised:
+`apply` is called only from `_pending` (`team.py:137-148`) and runs are serialised on one
+worker thread (`_WORKERS = ThreadPoolExecutor(max_workers=1)`, `jobs.py:25`). Every later
+`investigation_start`/`follow`/`cancel` submits to that pool and waits, and a cancel is only
+observed at an action boundary, so a queued run cannot be cancelled either. One chat-model
+call can therefore occupy the investigator for days. This is a bigger version of 1.4/2.4,
+and 2.4's retention fix does not bound it.
+
+Two smaller consequences of the same design:
+- `_status` reports `"queries": record["queries"]` against `"budget": record["budget"]`
+  (`jobs.py:205-208`), i.e. the sum across sessions against one session's budget — a 6-part
+  run shows "270 queries / budget 45". The free reads are not counted at all, so the number
+  that looks like cost control measures neither cost nor coverage.
+- every free result is stored (`loop.py:276-288`) and the whole record is re-serialised on
+  every action (`jobs.py:87-93`); 1280 trace answers of up to 200 rows each make the record
+  tens of megabytes and every later save quadratic.
+
+Smallest fixes: cap free calls per turn (or charge `trace` a fraction of a query), set
+`max_tokens` in `_pipeline` so one reply cannot be arbitrarily large, and report `queries`
+per session in `_status` (it already has the per-session list).
+
+### 7.5 `trace` treats its value as literal text — CONFIRMED safe; but `inside` counts history — P1, CONFIRMED
+
+The literal question first: `trace` quotes the value by doubling `'` and uses `strpos`
+(`evidence_duckdb.py:239-247`), so it has no LIKE wildcards and no injection. Probe
+`probe_d_trace.py` on an estate containing `o'brien`, `100%`, `under_score`, `back\slash`,
+`$tag$`:
+
+```
+"o'brien"                    error=None rows=(('h1', 'sysmon', '0', '1', ...),)
+'100%'                       error=None rows=(('h1', 'sysmon', '0', '1', ...),)
+'under_score'                error=None rows=(('h2', 'auth', '0', '1', ...),)
+"x' OR 1=1 --"               error=None rows=()
+"'; drop table events; --"   error=None rows=()
+events intact: (('6',),)
+```
+
+Good: a literal, not a pattern, not SQL.
+
+The count is wrong. The SQL is
+
+```
+count(*) FILTER (WHERE epoch(t) < window.start) AS before, count(*) AS inside
+```
+
+(`evidence_duckdb.py:242-243`): `inside` is the group's **total**, so it includes history. The
+tool description and `instructions` both promise "how often before the window and in it"
+(`loop.py:44-48`, `:84-85`). Probe `probe_h_bounds.py`, window starting at 103.5 s, events on
+`h2` at 102/103 and on `h3` at 104/105:
+
+```
+trace rows: (('h2', 'auth', '2', '2', '...:42', '...:43'), ('h3', 'auth', '0', '2', '...:44', '...:45'))
+ground truth in-window per host: (('h3', '2'),)
+```
+
+`h2` is reported as `inside = 2` when it has **zero** in-window events. That is the one number
+an investigator uses to decide whether a value belongs to the incident window; a value that
+only ever appeared in history is presented as active during the incident. This is a factual
+error in evidence, in a tool introduced by this change, and it is silent.
+
+Smallest fix: `count(*) FILTER (WHERE epoch(t) >= window.start) AS inside` (the snapshot
+already ends at `window.end`), and add a test with a history-only host.
+
+Also note `trace`'s `text.strip()` means a value with surrounding spaces is searched without
+them, and the 3-character minimum rejects legitimate short values; both are documented
+behaviour, not defects.
+
+### 7.6 Coverage in the crash, resume, cancel and error paths — CONSISTENT, with one misleading status
+
+Probe `probe_j_paths.py` crashes a three-part team after all three queries were applied,
+resumes from the last saved record, and compares the coverage view:
+
+```
+at crash: results [1, 2, 3] coverage [{"g1a": ["alpha"]}, {"g2a": ["beta"]}, {"g3a": ["gamma"]}]
+after resume: complete results [1, 2, 3]
+coverage view: [{"part": 1, ..., "opened": [{"host": "g1a", ...}], "not_opened": ["g1b"]}, ...]
+```
+
+Coverage survives the crash, is not lost or double-counted on resume, and `replay` rebuilds it
+identically (sessions are recreated from scratch in `replay.py:82-92`). Errors record nothing,
+which is honest; an exception in `_work` lands the record as `failed` with the coverage so far
+(`jobs.py:181-183`).
+
+The misleading path is cancel. `apply` sets `record["status"] = "cancelled"` and leaves the
+session `"running"` (`loop.py:303-305`; the test at `tests/unit/test_investigator.py:651`
+asserts exactly that). Probe `probe_j_paths.py` on a cancelled run:
+
+```
+cancelled: cancelled | session statuses: ['running', 'running', 'running']
+```
+
+`_status` then shows a cancelled record whose sessions are all still "running", and `follow`
+cannot resume it (`_work` returns for any non-active status, `jobs.py:164-165`). It is a
+one-line fix in `apply` (mark the session `cancelled`/`done` with the record) and it removes a
+"still working?" reading the analyst should not have to make.
+
+---
+
+## 8. What makes an analyst trust a wrong conclusion more than before
+
+The team does not add independent evidence. All sessions are the same model, the same
+instructions family, the same snapshot; the parts differ only in which hosts they are told to
+look at, and the lead sees only handoffs, never the parts' events. So the design makes
+*correlated* errors look *corroborated*: one model's misreading, copied through a handoff,
+arrives at the analyst as a lead's conclusion drawn from "several investigators". Specifically:
+
+- **The report reads as a synthesis; it is a summary of summaries.** The lead cannot see
+  anything a part did not write down (unless it guesses result numbers), and the parts'
+  prose is attacker-influenced (7.1).
+- **`checks` looks like the lead verified its own evidence; it can be a colleague's row
+  (7.2), and it is presence-only (first review 1.3).** The two together are the strongest
+  over-trust signal in the record.
+- **The coverage view looks like an audit; it is model-written, capped and incomplete (7.3).**
+  This is the only field that could have offset 7.1, and it is the weakest.
+- **`trace` says a value was active in the window when it was only historical (7.5).** That is
+  the exact question the tool was added to answer.
+- **The budget display no longer describes the work** (7.4): `queries` sums sessions against
+  one session's budget, and free traces are invisible.
+- **`replay: matched` will be read as tamper evidence (6.3).** It is consistency, not
+  authenticity.
+- **`sessions` in `_status` shows N investigators with turn counts**, which reads as breadth
+  of review; the number says how many models were asked, not how much of the estate was seen.
+  `parts` is capped at 20 (or the census's 5000 `(host, source)` pairs, 7.3c), so breadth is
+  bounded by a number the analyst is not shown.
+
+None of this argues against the team design — parallel parts with a lead is the right way to
+cover an estate this size. It argues that the record must label the seams: handoff (untrusted
+prose), check (presence only, and whose row), coverage (rows returned vs rows shown, N of M),
+and replay (consistent, not authentic).
+
+---
+
+## 9. Second verdict
+
+**Merge after three named fixes; the three first-review fixes asked for are done.**
+
+Fixed and verified: 1.1 (both the counter path and the `query()` table-function front door),
+3.1, 4.1, 3.3, 3.4, 2.3, 2.4. 1.2 is fixed for cells but not for column aliases (6.6).
+3.2 is fixed as specified and is a real improvement, but it is consistency, not tamper
+evidence (6.3). 2.2 is unchanged (6.7).
+
+Do not merge until:
+
+1. **`trace`'s `inside` is window-bounded** (`evidence_duckdb.py:243`) — it currently reports
+   history as in-window activity (7.5, probe `probe_h_bounds.py`). One line, plus a test.
+2. **A handoff is bounded and labelled** before it reaches the lead (`loop.py:317`,
+   `team.py:111-116`) — it is attacker-influenced model prose injected verbatim, and it is the
+   one message `_fit` cannot shrink (7.1, probe `probe_f_team.py`).
+3. **The coverage record stops asserting things it does not know** (`loop.py:259-273`,
+   `team.py:251-272`) — derive it from event rows, not projections; count only what was shown;
+   say "200 of N" and carry the omitted hosts (7.3, probes `probe_e_coverage.py`,
+   `probe_g_free.py`).
+
+Cheap follow-ups in the same PR, if wanted: prefix the column header line and strip newlines
+from column names (6.6); cap free calls per turn and set `max_tokens` in `_pipeline` (7.4);
+have `checks` carry the session that produced each match (7.2); mark sessions cancelled when
+the record is (7.6); and state in `replay`'s docstring that `matched` means "re-derived", not
+"authentic" (6.3).
+
 
 
