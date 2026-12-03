@@ -214,14 +214,25 @@ def investigation_start(
     parts: int = 6,
     parallel: int = 3,
     lead_budget: int | None = None,
-    indexes: list[str] | None = None,
+    indexes: list[str] | str | None = None,
     estate: str | None = None,
 ) -> dict[str, Any]:
-    """Start a read-only investigation of Splunk (normal) or a recorded DuckDB estate; keeps 20 runs."""
+    """Start a read-only investigation of Splunk by a team of local investigators.
+
+    start, end: the period, as dates ("2026-12-02") or epoch seconds; end is exclusive, so one day
+    is start="2026-12-02", end="2026-12-03".
+    indexes: the Splunk index or indexes to look in, for example ["web", "database"]. Always pass
+    the ones the user names. Leave out only when the user wants everything.
+    parts: how many investigators share the estate; parallel: how many work at once.
+    budget: queries for each investigator; lead_budget: queries for the lead who connects them.
+    estate: a recorded DuckDB file instead of Splunk. The newest 20 runs are kept.
+    """
+    names = [n.strip() for n in indexes.split(",")] if isinstance(indexes, str) else indexes
+    names = [n for n in names if n] if names else None
     return _guard(
         "investigation_start",
         lambda: investigations.start(
-            start, end, budget, model, parts, parallel, lead_budget, indexes, estate
+            start, end, budget, model, parts, parallel, lead_budget, names, estate
         ),
     )
 
