@@ -933,3 +933,156 @@ and union into `entry["opened"]`. P3.
 
 The three named fixes are present and do what they claim. 10.2 and 10.3 leave labelling gaps that
 should be fixed but do not by themselves block a merge; §11 is the reason this review exists.
+
+## 11. The SPL guard, attacked
+
+The guard (`spl_guard.py:107-118`) decides read-only-ness from the *visible* structure only: it
+blanks double-quoted text (and refuses anything that is not the same both ways for single
+quotes), refuses backticks, then walks every `|` and requires the word after it to be a known
+read-only command (`:88-104`). It never parses brackets, and it never inspects a command that is
+not preceded by a `|`. The source then adds two more layers: `_scope` confines the search to the
+source's indexes (`evidence_splunk.py:511-539`) and `spl_time.split` removes inline time
+modifiers and re-applies them as the job's `earliest_time`/`latest_time` (`:343-368`,
+`spl_time.py:266-286`).
+
+`probe_guard3.py` calls `check()` directly, then drives the real `SplunkEvidence` against an
+`httpx.MockTransport` that records the submitted form. No Splunk was contacted.
+
+### 11.1 The bracket is a hole in both the guard and the scope — P1, CONFIRMED (structure); LIKELY (Splunk semantics)
+
+A subsearch is a search of its own: `[ ... ]` begins a new search string, and its first command
+needs no leading pipe. The guard only sees pipes, so that first word is unchecked; `_scope` only
+rewrites `index=*` and prefixes the top level, so a subsearch that names no index is never given
+the scope clause. Both refusals the guard exists to make — and the index confinement the guide
+promises — stop at the bracket.
+
+Every command the guard refuses after a pipe, written as a subsearch's first word, passes:
+
+```
+== the same commands as a subsearch's first word (no pipe) ==
+  None          index=top [ inputlookup /opt/splunk/etc/passwd | head 1 ] | stats count
+  None          index=top [ inputcsv /opt/splunk/etc/passwd | head 1 ] | stats count
+  None          index=top [ rest /services/authorization/roles | head 1 ] | stats count
+  None          index=top [ savedsearch nightly_backup | head 1 ] | stats count
+  None          index=top [ loadjob sid=1500000000.1 | head 1 ] | stats count
+  None          index=top [ from savedsearch=nightly_backup | head 1 ] | stats count
+  None          index=top [ history | head 1 ] | stats count
+  None          index=top [ collect index=summary | head 1 ] | stats count
+  None          index=top [ outputlookup out.csv | head 1 ] | stats count
+  None          index=top [ script x.py | head 1 ] | stats count
+  None          index=top [ sendemail to=a@b.c | head 1 ] | stats count
+  None          index=top [ delete | head 1 ] | stats count
+  None          index=top [ map search="search index=top | collect index=x" | head 1 ] | stats count
+```
+
+and the same commands **piped** are all refused (the controls, `probe_guard3.py`):
+
+```
+  "'collect' w  index=top | collect index=summary
+  "'rest' runs  index=top | rest /services/server/info
+  "'savedsearc  index=top | savedsearch nightly
+  "'inputlooku  index=top | inputlookup /opt/splunk/etc/passwd
+  "'from' runs  index=top | from datamodel=Authentication
+  ...
+```
+
+Only a **generating** command can open a pipeline without a pipe, so `collect`/`script`/
+`sendemail`/`delete`/`map` above are probably read as literal search terms (harmless). The
+generating commands are the ones that matter, and they are exactly the guard's own list of things
+that reach outside: `inputlookup`/`inputcsv` read the search head's lookup CSVs, `rest` reads any
+REST endpoint as the search user, `savedsearch`/`from`/`loadjob`/`history` run or read another
+search whose content the guard never sees. Splunk's grammar makes the leading pipe optional for a
+generating command (`evidence_splunk.py:176` says as much in `_search_text`'s own docstring), so
+this is the guard's own assumption turned against it — but I did not contact Splunk, so the
+execution half is LIKELY, not CONFIRMED. The orchestrator's live check is in `ORCHESTRATOR RUNS`.
+
+The scope half does not depend on that: `| append` is read-only-allowed, a subsearch is an
+independent search, and `_scope` does not enter brackets. The submitted search keeps the
+subsearch unscoped:
+
+```
+  model text: index=top | append [ | tstats count by index ]
+  refused   : None
+  submitted : search index=top | append [ | tstats count by index ]
+  earliest  : 913600  latest: 1003600  enable_lookups: false  max_time: 5
+
+  model text: index=top | append [ search sourcetype=secret | table host _raw ]
+  refused   : None
+  submitted : search index=top | append [ search sourcetype=secret | table host _raw ]
+
+  model text: index=top [ search index IN (secret) | head 1 ] | stats count
+  refused   : None
+  submitted : search index=top [ search index IN (secret) | head 1 ] | stats count
+```
+
+`| append` returns the subsearch's rows in the answer, so those rows are read by the model and
+written into the record. What the scope *does* catch is a **named** outside index, anywhere
+(including inside brackets, because `_TERM` scans the whole text), and `index=*` anywhere:
+
+```
+model: index=top [ search index=secret | head 1 ] | stats count
+  refused: Not run: this source reads only these indexes: top (not secret).
+model: index=top [ | tstats count where index=* by index | head 5 ]
+  submitted: search index=top [ | tstats count where (index="top") by index | head 5 ]
+model: index IN (top, secret) | stats count          # top level: neutralised
+  submitted: search (index="top") index IN (top, secret) | stats count
+```
+
+So the escape needs the index to be *unnamed*: `| tstats count by index` (all indexes),
+`index!=top`, or `index IN (top, secret)` inside a bracket. `| tstats` sees index-time fields, so
+per-index counts and the index list itself leak; a plain `search` inside `| append` leaks raw
+rows. The analyst's `indexes=` argument is therefore a hint, not a boundary, and the guide's
+"Every search is confined to the indexes this source may read ... and any other index is
+refused" (`evidence_splunk.py:71`) is false for the model's own SPL. The live checks only test
+the named and `index=*` forms (`scripts/investigator_splunk_check.py:125-140`), so they pass
+while this is open.
+
+### 11.2 `eval` reaches the same lookup capability the guard refuses — P2, CONFIRMED (guard); LIKELY mitigated
+
+`eval` is allowed with no argument inspection (`spl_guard.py:9`), and Splunk's `eval` language has
+a `lookup()` function. The guard refuses `| lookup` and `| inputlookup` precisely because a
+lookup can read a table or run a script (`spl_guard.py:35-37`); `eval` reaches the same
+capability with no pipe:
+
+```
+  None          index=top | eval x=lookup("threat_intel", "ip", "1.2.3.4")
+  None          index=top | eval x=lookup("../../etc/passwd", "a", "b")
+  None          index=top | foreach * [ eval x=lookup("assets", "owner", <<FIELD>>) ]
+  None          index=top | where lookup("assets", "owner", host)="admin"
+```
+
+The source sets `enable_lookups=false` on every job (`evidence_splunk.py:582`), which is likely
+what keeps this from being live today (Splunk documents the flag as disabling lookups for the
+search). I could not verify whether it also covers the `eval` function form; if that form field is
+ever dropped, the guard is the only barrier and it does not see this. P2.
+
+### 11.3 What the guard does well
+
+Worth saying, because the negatives are the rest of this section: braces/quoting are handled
+conservatively (an escaped quote reveals the rest rather than hiding it, `spl_guard.py:68-76`),
+single-quote ambiguity is refused unless both readings are clean (`:111-117`), a literal unquoted
+pipe is refused rather than guessed (`:97-100`), `|collect`, `| CoLlEcT`, tab/newline/extra-space
+forms and empty commands are all refused (probe output above and `tests/unit/test_spl_guard.py`),
+and no read-only command is both allowed and known dangerous (`test_spl_guard.py:116-118`). Time
+confinement holds: `earliest=-30y latest=+30y` is stripped and clamped to the window
+(`spl_time.py:227-231`), and it is stripped inside brackets and in `tstats` too
+(`spl_time.py:89-112`; probe output `stripped : 'index=top ... | stats count'`, `range -> (913600.0,
+1003600.0)`). The job always carries `max_time`, `enable_lookups: false` and a time bound
+(`evidence_splunk.py:575-584`).
+
+### 11.4 Smaller observations
+
+- **TLS is not verified** for the Splunk connection: `httpx.Client(verify=False, ...)`
+  (`evidence_splunk.py:546-551`). Every search and the lab password cross that link unverified;
+  a MITM on the lab network can read the password and forge evidence. Justified only if the lab
+  cert cannot be trusted out of band. P3, but it is a control the source deliberately turns off.
+- **`_blank_quoted` and the guard disagree in the conservative direction only** (`:252-269`):
+  `_blank_quoted` treats backslash as escaping any next character, while the guard treats only an
+  odd run before a quote as escaping it. The scope rewriter is therefore slightly more willing to
+  believe text is quoted than the guard is; for `index=*` that means the rewriter can leave one
+  in place that the guard saw as visible. I could not construct a case where Splunk also sees it
+  as live (parity makes the two agree on quotes), so this is a note, not a finding.
+- **`_job_messages` hides any message containing "lookup"** (`evidence_splunk.py:115-131`),
+  including a WARN that a lookup failed for a reason that matters. It is the right call for
+  automatic lookups, but it also hides the model's own `eval lookup()` failure — which is the
+  only visible sign of 11.2.
