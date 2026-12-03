@@ -1,0 +1,1153 @@
+"""Read-only, bounded Splunk evidence: one search job per query; a cut answer is returned, never hidden."""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import json
+import os
+import re
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from ..siem.spl_backend import SplunkBackend, splunk_verify
+from . import spl_estate, spl_guard, spl_time
+from .evidence import EvidenceSource, QueryResult, Window
+from .spl_estate import count
+from .spl_guard import READ_ONLY, check
+
+DAY = 86_400.0
+MAX_HISTORY_SECONDS = 30 * DAY
+POLL_SECONDS = 0.25
+CALL_SECONDS = 10.0
+PAGE_ROWS = 10_000
+CANCEL_SECONDS = 5.0
+#: A raw-event answer shows these and nothing else, so Splunk's own bookkeeping fields stay out.
+RAW_COLUMNS = ("_time", "index", "sourcetype", "host", "_raw")
+#: How long a job gets to make its rows final once the limit is reached.
+FINALIZE_SECONDS = 5.0
+JOB_TTL_SECONDS = 300
+RETRY_ATTEMPTS = 3
+FIELD_CACHE_PER_SOURCE = 400
+FIELD_HINT_LIMIT = 60
+#: Job states that no longer change (Splunk "View search job properties").
+_SETTLED_STATES = frozenset(
+    {"DONE", "FAILED", "INTERNAL_CANCEL", "USER_CANCEL", "BAD_INPUT_CANCEL", "QUIT"}
+)
+#: Splunk message words meaning work was cut (review/window.py's markers, read at every level).
+_CUT_MARKERS = (
+    "truncat",
+    "maxout",
+    "maxtime",
+    "partial result",
+    "finaliz",
+    "auto-cancel",
+    "subsearch produced",
+    "limit of",
+)
+_NARROW = (
+    "narrow the time range (`_time`), name one index, sourcetype or host, "
+    "or aggregate (`| stats count by <field>`)"
+)
+_INCOMPLETE = (
+    "The rows returned are real but incomplete: a count or sum is a lower bound, "
+    "and a missing value proves nothing."
+)
+_TERM = {
+    "index": re.compile(r"(?<![\w.])index\s*=\s*(?:\"([^\"]+)\"|([^\s()\[\]|\"']+))"),
+    "sourcetype": re.compile(r"(?<![\w.])sourcetype\s*=\s*(?:\"([^\"]+)\"|([^\s()\[\]|\"']+))"),
+}
+#: One index constraint as the model wrote it: `=`, `!=`, `::` or an `IN` list.
+_INDEX_IS = re.compile(r"(?<![\w.])index\s*=\s*(\"[^\"]*\"|[^\s()\[\]|\"']*)", re.IGNORECASE)
+_INDEX_NOT = re.compile(r"(?<![\w.])index\s*!=\s*(\"[^\"]*\"|[^\s()\[\]|\"']*)", re.IGNORECASE)
+_INDEX_NAMESPACE = re.compile(r"(?<![\w.])index\s*::\s*(\"[^\"]*\"|[\w.*$,]+)", re.IGNORECASE)
+_INDEX_IN = re.compile(r"(?<![\w.])index\s+IN\s*(\([^()]*\))", re.IGNORECASE)
+_WHERE = re.compile(r"(?<![\w.=])where(?![\w.=])", re.IGNORECASE)
+_BY = re.compile(r"(?<![\w.=])by(?![\w.=])", re.IGNORECASE)
+_GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, hosts and volumes, and states the time range in force.
+- The time range is set for you: the window plus the history before it, and every search is held inside it. An inline `earliest=`/`latest=` is accepted (one range per search; relative, `now`, epoch, or a written date, with no zone read as UTC) and held inside that range; within it, narrower is `| where _time>=...`. The answer says when a request was narrowed.
+- A search without a leading command reads raw events and extracts their fields; results come newest first and `_raw` is the whole event. Learn a source's field names by reading a few events: `index=X sourcetype=Y | head 5`. The columns are the field names.
+- `| tstats` is far faster than `| stats` because it reads the index only, so it sees only index-time fields (index, host, source, sourcetype, _time unless the estate indexed more). A field it cannot see gives 0 rows and no error. Use tstats to find where and when, then a search to read.
+- A sourcetype can answer to one name on `tstats` and another on `search`; the census lists both where they differ. Names starting with an underscore are the search server's own.
+- The census shows the largest sources only. List every host or sourcetype of one index with `| tstats count where index=X by host`.
+- Every search is confined to the indexes this source may read, at every depth: a subsearch or a `tstats` counts, not just the search's first words. The source adds its own index clause and puts your filter beside it, so both must match: `index=*`, a wildcard, `index!=`, `NOT` and `OR` are all safe, and a search that names an index this source does not have returns nothing from it and the answer says which indexes it read.
+- Each search runs at most {seconds} s and returns at most {rows} rows and {chars} characters. A cut answer says so and why. To get a whole answer: narrow the time range, name one index, sourcetype or host, keep fewer columns (`| table`), or aggregate (`| stats count by <field>`, `| timechart span=1h count`).
+- Subsearches `[ ... ]` are allowed, but a subsearch is a search of its own: its commands are checked and it is confined to the same indexes. Splunk cuts them at its own limits (60 seconds and a row cap by default) and the answer then says it was cut. Prefer `| stats ... by <field>` over `| join`.
+- Read-only commands only: {commands}. Anything else is refused: commands that write, send mail or alerts, run a program or another search, read server files or lookups, the `lookup()` function, and macros or backtick comments.
+- Put values with spaces, pipes or brackets in double quotes; write a quote inside them as \" and a backslash as \\."""
+
+
+class _DownError(Exception):
+    """The search server could not be reached or did not accept the job."""
+
+
+class _TimeoutError(_DownError):
+    """The query's own time limit passed."""
+
+    def __init__(self) -> None:
+        super().__init__("its time limit passed before all the rows were read")
+
+
+class _OutOfScopeError(Exception):
+    """The search asks for an index this source may not read."""
+
+
+@dataclass
+class _Answer:
+    """What one job gave back: rows read, its final properties, and why (if) it is not the whole answer."""
+
+    rows: list[Mapping[str, Any]]
+    content: Mapping[str, Any] = field(default_factory=dict)
+    problem: str | None = None
+    cut: bool = False
+    warnings: tuple[str, ...] = ()
+
+
+def _epoch(value: float) -> str:
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def _flag(value: Any) -> bool:
+    """Splunk JSON booleans arrive as bools or as 0/1 strings."""
+    if isinstance(value, bool | int | float):
+        return value == 1
+    return value is not None and str(value).strip().lower() in {"1", "true", "yes"}
+
+
+def _job_messages(content: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """(level, text) of a job's messages: this search's own, without DEBUG noise or app lookups.
+
+    The source refuses `lookup` and `inputlookup`, so a message about a lookup can only come from
+    an app's automatic lookup and says nothing about the search that was run.
+    """
+    messages = content.get("messages")
+    if not isinstance(messages, list):
+        return []
+    pairs = (
+        (str(message.get("type", "")).upper(), str(message.get("text", "")))
+        for message in messages
+        if isinstance(message, Mapping)
+    )
+    return [
+        (level, text) for level, text in pairs if level != "DEBUG" and "lookup" not in text.lower()
+    ]
+
+
+def _messages(content: Mapping[str, Any], kinds: tuple[str, ...]) -> list[str]:
+    return [text for level, text in _job_messages(content) if level in kinds]
+
+
+def _cut_messages(content: Mapping[str, Any]) -> list[str]:
+    """Messages saying work was cut: subsearch limits are reported at INFO, not WARN."""
+    return [
+        text
+        for level, text in _job_messages(content)
+        if any(marker in text.lower() for marker in _CUT_MARKERS)
+        or (level in {"WARN", "ERROR"} and "subsearch" in text.lower())
+    ]
+
+
+def _retryable(response: httpx.Response) -> bool:
+    """Splunk asking to come back later: back-pressure on the search quota."""
+    if response.status_code in {429, 503}:
+        return True
+    return any(
+        marker in response.text.lower()
+        for marker in ("quota", "concurrent search limit", "search limit exceeded")
+    )
+
+
+def _http_problem(response: httpx.Response) -> str:
+    try:
+        texts = [text for _level, text in _job_messages(response.json())]
+    except ValueError:
+        texts = []
+    return f"the search server answered HTTP {response.status_code}: {'; '.join(texts) or response.text[:300]}"
+
+
+def _job_content(payload: Any) -> dict[str, Any]:
+    entries = payload.get("entry") if isinstance(payload, Mapping) else None
+    if isinstance(entries, list) and entries and isinstance(entries[0], Mapping):
+        content = entries[0].get("content")
+        if isinstance(content, dict):
+            return content
+    return {}
+
+
+def _search_text(text: str) -> str:
+    """Splunk needs the `search` keyword unless the pipeline opens with a generating command."""
+    stripped = text.strip()
+    if not stripped:  # a search that was only a time range
+        return "search *"
+    first = stripped.split(None, 1)[0].lower()
+    if stripped.startswith("|") or first in spl_guard.GENERATING:
+        return stripped
+    return f"search {stripped}"
+
+
+def _history(window: Window) -> float:
+    """How far before the window the model may read: the window's own length, one day to thirty."""
+    return min(max(window.end - window.start, DAY), MAX_HISTORY_SECONDS)
+
+
+def _check_window(window: Window) -> None:
+    if not window.end > window.start:
+        raise ValueError("window end must be after its start")
+
+
+def _trim(value: Any, limit: int) -> tuple[str, bool]:
+    """One cell as text; a multivalue arrives as a list and is kept whole, as JSON."""
+    if value is None:
+        return "", False
+    text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) else str(value)
+    if len(text) <= limit:
+        return text, False
+    return f"{text[:limit]}…[+{len(text) - limit} chars cut]", True
+
+
+def _total(content: Mapping[str, Any], shown: int) -> str:
+    """How many rows the search produced, as text; Splunk keeps PAGE_ROWS of them by default."""
+    total = count(content.get("resultCount"))
+    if total is None:
+        return f"at least {shown + 1:,}"
+    return f"at least {total:,}" if total >= PAGE_ROWS else f"{total:,}"
+
+
+def _result(
+    columns: tuple[str, ...], rows: tuple[tuple[str, ...], ...], began: float, error: str | None
+) -> QueryResult:
+    return QueryResult(columns, rows, False, round(time.monotonic() - began, 3), error)
+
+
+def _with_note(result: QueryResult, note: str | None) -> QueryResult:
+    """The answer with one more note in front of whatever it already says."""
+    if not note:
+        return result
+    text = f"{note} {result.error}" if result.error else note
+    return QueryResult(result.columns, result.rows, result.truncated, result.seconds, text)
+
+
+def _server_cut(content: Mapping[str, Any], state: str) -> str | None:
+    cuts = _cut_messages(content)
+    if not (_flag(content.get("isFinalized")) or cuts or state != "DONE"):
+        return None
+    reason = f" ({'; '.join(cuts)})" if cuts else ""
+    return f"Splunk stopped the search before it finished{reason}. {_INCOMPLETE}"
+
+
+def _events_read(content: Mapping[str, Any]) -> str:
+    """How much the job had read when it stopped, when the server says."""
+    scanned = count(content.get("scanCount"))
+    return f" after reading {scanned:,} events" if scanned is not None else ""
+
+
+def _terms(text: str, name: str) -> list[str]:
+    return list(dict.fromkeys(a or b for a, b in _TERM[name].findall(text)))
+
+
+def _quote_index(name: str) -> str:
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _scope_clause(indexes: tuple[str, ...]) -> str:
+    return "(" + " OR ".join(f"index={_quote_index(name)}" for name in indexes) + ")"
+
+
+@dataclass(frozen=True)
+class _Form:
+    """One index constraint in a search: how it is written, where, and its name or list."""
+
+    kind: str
+    start: int
+    end: int
+    value: str
+
+
+def _names(value: str) -> list[str]:
+    """The index names in one `=` value or `IN (...)` list, quoted names unquoted."""
+    text = value.strip().strip("()")
+    return [entry.strip().strip("\"'") for entry in text.split(",") if entry.strip()]
+
+
+def _index_forms(body: str) -> list[_Form]:
+    """Every index constraint in one command's own text, in text order."""
+    found: list[_Form] = []
+    for kind, pattern in (
+        ("!=", _INDEX_NOT),
+        ("IN", _INDEX_IN),
+        ("::", _INDEX_NAMESPACE),
+        ("=", _INDEX_IS),
+    ):
+        found += [
+            _Form(kind, match.start(), match.end(), match.group(1))
+            for match in pattern.finditer(body)
+        ]
+    return sorted(found, key=lambda form: form.start)
+
+
+def _outside(universe: tuple[str, ...], names: list[str]) -> str:
+    return (
+        f"this source reads only these indexes: {', '.join(universe)} "
+        f"(not {', '.join(sorted(set(names)))}); write `index={universe[0]}` or `index IN (...)` "
+        "with the indexes you may read"
+    )
+
+
+def _negative(universe: tuple[str, ...], form: _Form) -> str:
+    return (
+        f"`index{form.kind}{form.value}` reads every other index; this source reads only "
+        f"{', '.join(universe)}. Write `index={universe[0]}` or `index IN (...)` with the "
+        "indexes you want"
+    )
+
+
+def _wildcard(universe: tuple[str, ...], name: str) -> str:
+    return (
+        f"`index={name}` cannot be confined with certainty; name the index exactly "
+        f"(`index={universe[0]}`, or `index IN (...)`)"
+    )
+
+
+def _beside(universe: tuple[str, ...]) -> str:
+    return (
+        "an `OR` or `NOT` beside an index can read an index this source may not; write the "
+        f"indexes you want as `index={universe[0]}` or `index IN (...)`"
+    )
+
+
+def _unnamed(name: str, universe: tuple[str, ...]) -> str:
+    return (
+        f"`{name}` reads events and names no index this source can use; write "
+        f"`index={universe[0]}` in it ({', '.join(universe)})"
+    )
+
+
+def _form_problem(form: _Form, universe: tuple[str, ...]) -> str | None:
+    """Why one constraint may not be used on this source, or None when it may."""
+    if form.kind == "!=":
+        return _negative(universe, form)
+    names = _names(form.value)
+    if "*" in names:
+        return None  # the whole form is replaced by the scope clause
+    wild = [name for name in names if "*" in name]
+    if wild:
+        return _wildcard(universe, wild[0])
+    outside = [name for name in names if name not in universe]
+    return _outside(universe, outside) if outside else None
+
+
+def _binding_problem(body: str, forms: list[_Form], universe: tuple[str, ...]) -> str | None:
+    """Why nothing in this pipeline confines it, or why a binding constraint may not be used."""
+    binding = [form for form in forms if not spl_guard.unbound(body, form.start)]
+    if not binding:
+        if not forms:
+            return None
+        negative = next(
+            (form for form in forms if form.kind == "!=" or spl_guard.negated(body, form.start)),
+            None,
+        )
+        return _negative(universe, negative) if negative else _beside(universe)
+    for form in binding:
+        problem = _form_problem(form, universe)
+        if problem:
+            return problem
+    return None
+
+
+def _star_edit(
+    form: _Form, search_like: bool, universe: tuple[str, ...], clause: str
+) -> tuple[int, int, str] | None:
+    """Replace a `*` constraint: a predicate where a predicate fits, else the one index's name."""
+    if "*" not in _names(form.value):
+        return None
+    return (form.start, form.end, clause if search_like else f"index={universe[0]}")
+
+
+#: Commands that read events through an `index=` argument rather than a filter expression.
+_INDEX_ARGUMENT = frozenset({"metadata", "eventcount", "dbinspect", "walklex"})
+
+
+def _span(text: str, base: int) -> tuple[int, int]:
+    """The absolute span of the non-space text in ``text``, which starts at ``base``."""
+    return base + len(text) - len(text.lstrip()), base + len(text.rstrip())
+
+
+_UNBALANCED = (
+    "the parentheses in the search are not balanced, so it cannot be confined to this source; "
+    "balance them and try again"
+)
+
+
+def _balanced(text: str) -> bool:
+    """Whether parentheses nest and close, so wrapping the filter cannot be broken out of."""
+    depth = 0
+    for char in text:
+        depth += 1 if char == "(" else -1 if char == ")" else 0
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _beside_edit(
+    raw: str, masked: str, first: spl_guard.Command, clause: str, edits: list[tuple[int, int, str]]
+) -> str | None:
+    """Put the clause beside one filter, wrapped so a top-level `OR` cannot escape the intersection."""
+    lo, hi = _span(raw[first.body : first.end], first.body)
+    lead = "" if lo == 0 or raw[lo - 1].isspace() else " "
+    terms = masked[lo:hi]
+    if hi > lo and terms != "*" and not _balanced(terms):
+        return _UNBALANCED
+    if hi <= lo or terms == "*":
+        edits.append((lo, lo, f"{lead}{clause} "))
+    else:
+        edits.append((lo, lo, f"{lead}{clause} ("))
+        edits.append((hi, hi, ")"))
+    return None
+
+
+def _where_edit(
+    raw: str,
+    masked: str,
+    own: str,
+    first: spl_guard.Command,
+    clause: str,
+    edits: list[tuple[int, int, str]],
+) -> str | None:
+    """Put the clause at the front of a `tstats`/`mstats` `where`, wrapping what is already there."""
+    body = own[first.body : first.end]
+    where = _WHERE.search(body)
+    by = _BY.search(body)
+    if where is None:
+        at = first.body + (by.start() if by else len(body))
+        lead = "where " if by else " where "
+        edits.append((at, at, f"{lead}{clause} "))
+        return None
+    stop = by.start() if by and by.start() > where.end() else len(body)
+    lo, hi = _span(raw[first.body + where.end() : first.body + stop], first.body + where.end())
+    terms = masked[lo:hi]
+    if hi > lo and terms != "*" and not _balanced(terms):
+        return _UNBALANCED
+    if hi <= lo or terms == "*":
+        edits.append((lo, lo, f"{clause} "))
+    else:
+        edits.append((lo, lo, f"{clause} ("))
+        edits.append((hi, hi, ")"))
+    return None
+
+
+def _named_indexes(text: str) -> list[str]:
+    """Every index an event-reading pipeline names to read, with a quoted value kept."""
+    masked = spl_guard.visible(text)
+    pipelines = spl_guard.structure(masked)
+    names: list[str] = []
+    for pipeline in pipelines:
+        if not pipeline.subsearch or not pipeline.commands:
+            continue
+        first = pipeline.commands[0]
+        if first.name not in spl_guard.READS_EVENTS:
+            continue
+        seen = _own(masked, pipeline, pipelines)[first.body : first.end]
+        raw = _own(text, pipeline, pipelines)[first.body : first.end]
+        for pattern in (_INDEX_IN, _INDEX_NAMESPACE, _INDEX_IS):
+            for match in pattern.finditer(raw):
+                if not seen[match.start()].isspace():  # not an `index=` inside a quoted term
+                    names += _names(match.group(1))
+    return names
+
+
+def _outside_note(text: str, universe: tuple[str, ...]) -> str | None:
+    """Say which indexes are read when the search names one this source does not have."""
+    if not universe:
+        return None
+    missing: list[str] = []
+    for name in _named_indexes(text):
+        if not name or name == "*":
+            continue
+        matches = any(fnmatch.fnmatchcase(index, name) for index in universe)
+        if not matches:
+            missing.append(name)
+    if not missing:
+        return None
+    return (
+        f"This source reads only {', '.join(universe)}; {', '.join(sorted(set(missing)))} is "
+        "not one of them, so the search returns nothing from it."
+    )
+
+
+def _own(
+    text: str, pipeline: spl_guard.Pipeline, all_pipelines: Sequence[spl_guard.Pipeline]
+) -> str:
+    """One pipeline's visible text, with any bracket inside it blanked (a child is its own search)."""
+    inside = [
+        other
+        for other in all_pipelines
+        if other.depth > pipeline.depth
+        and pipeline.start <= other.start
+        and other.end <= pipeline.end
+    ]
+    if not inside:
+        return text
+    out = list(text)
+    for child in inside:
+        for at in range(child.start, min(child.end + 1, len(out))):
+            out[at] = " "
+    return "".join(out)
+
+
+def _source_keys(text: str, seen: Mapping[tuple[str, str], list[str]]) -> list[tuple[str, str]]:
+    """Cache keys for one plainly named `index=` and optional `sourcetype=` in the search."""
+    indexes, types = _terms(text, "index"), _terms(text, "sourcetype")
+    if len(indexes) != 1 or len(types) > 1 or any("*" in term for term in indexes + types):
+        return []
+    if types:
+        return [(indexes[0], types[0])] if (indexes[0], types[0]) in seen else []
+    return [key for key in seen if key[0] == indexes[0]]
+
+
+class SplunkEvidence(EvidenceSource):
+    """Evidence over the Splunk search-job API: read-only commands only, bounded in time and size."""
+
+    language = "spl"
+
+    def __init__(
+        self,
+        *,
+        url: str | None = None,
+        user: str | None = None,
+        password: str | None = None,
+        indexes: tuple[str, ...] | None = None,
+        max_seconds: float = 60.0,
+        max_rows: int = 100,
+        max_chars: int = 80_000,
+        max_cell_chars: int | None = None,
+        transport: httpx.BaseTransport | None = None,
+        verify: bool | None = None,
+    ) -> None:
+        if url is None or user is None or password is None:
+            backend = SplunkBackend()  # the environment, then the repo's .env, then the lab default
+            url, user = url or backend.url, user if user is not None else backend.user
+            password = (
+                password
+                if password is not None
+                else os.environ.get("LAB_SPLUNK_PASSWORD", backend.pw)
+            )
+        if (
+            max_cell_chars is None
+        ):  # a cell is cut only when it is the whole budget, so rows stay whole
+            max_cell_chars = max_chars
+        if min(max_seconds, max_rows, max_chars, max_cell_chars) <= 0:
+            raise ValueError("the limits must be positive")
+        if indexes is not None:
+            indexes = tuple(dict.fromkeys(name.strip() for name in indexes if name.strip()))
+            if not indexes:
+                raise ValueError("indexes must name at least one index, or be None")
+        self.url, self.user, self.password = url.rstrip("/"), user, password
+        self.indexes = indexes
+        self._readable: tuple[str, ...] | None = None
+        self.max_seconds, self.max_rows, self.max_chars = max_seconds, max_rows, max_chars
+        self.max_cell_chars, self.transport = max_cell_chars, transport
+        self.verify = splunk_verify() if verify is None else bool(verify)
+        self.guide = _GUIDE.format(
+            seconds=f"{max_seconds:g}",
+            rows=max_rows,
+            chars=f"{max_chars:,}",
+            commands=" ".join(sorted(READ_ONLY)),
+        )
+        self._seen: dict[tuple[str, str], list[str]] = {}
+        self._part_hosts: set[str] | None = None
+        self._part_hosts_complete = False
+
+    def query(self, text: str, window: Window) -> QueryResult:
+        _check_window(window)
+        began = time.monotonic()
+        refused = check(text)
+        if refused:
+            return _result((), (), began, f"Not run: {refused}.")
+        search, asked = spl_time.split(text, time.time())
+        if asked.problem:
+            return _result((), (), began, f"Not run: {asked.problem}.")
+        try:
+            scoped = self._scope(search)
+        except _OutOfScopeError as exc:
+            return _result((), (), began, f"Not run: {exc}.")
+        floor, ceiling = window.start - _history(window), window.end
+        start, end = asked.clamped(floor, ceiling)
+        if start >= end:  # nothing the search asked for is here: answer over what is
+            start, end = floor, ceiling
+        try:
+            answer = self._run(_search_text(scoped), start, end, self.max_rows + 1, None)
+        except Exception as exc:  # the source answers; it never raises for a query
+            return _result(
+                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+            )
+        shaped = self._shape(search, answer, began)
+        notes = [
+            note
+            for note in (asked.narrowing(floor, ceiling), _outside_note(text, self._universe()))
+            if note
+        ]
+        return _with_note(shaped, " ".join(notes) or None)
+
+    def census(self, window: Window) -> str:
+        _check_window(window)
+        start, now = window.start, time.time()
+        where = self._where()
+        plan: list[tuple[str, str, float, float]] = [
+            ("types_before", f"| tstats count where {where} by index sourcetype", 0.0, start),
+            (
+                "types_inside",
+                f"| tstats count where {where} by index sourcetype",
+                start,
+                window.end,
+            ),
+            ("types_all", f"| tstats count where {where} by index sourcetype", 0.0, now),
+            ("hosts_before", f"| tstats count where {where} by index host", 0.0, start),
+            ("hosts_inside", f"| tstats count where {where} by index host", start, window.end),
+        ]
+        meta = self._metadata_search(now)
+        if meta is not None:
+            plan.append(meta)
+        answers: dict[str, _Answer] = {}
+        for name, search, earliest, latest in plan:
+            try:
+                answers[name] = self._run(
+                    search, earliest, latest, spl_estate.CENSUS_ROWS, spl_estate.CENSUS_ROWS
+                )
+            except Exception as exc:  # the source answers; it never raises for a census
+                return f"Census unavailable: {exc}."
+        restricted = self.indexes is not None and len(self.indexes) > 1
+        return spl_estate.census_text(window, start - _history(window), answers, restricted)
+
+    def trace(self, value: str, window: Window) -> QueryResult:
+        _check_window(window)
+        began = time.monotonic()
+        exact = str(value or "").strip().strip('"')
+        if len(exact) < 3:
+            return _result((), (), began, "Not run: give a value of at least three characters.")
+        escaped = exact.replace("\\", "\\\\").replace('"', '\\"')
+        search = (
+            f'{self._where()} "{escaped}" '
+            f"| eval w=if(_time>={window.start:.0f},1,0) "
+            "| stats count as all sum(w) as inside min(_time) as first max(_time) as last "
+            "by host index sourcetype "
+            "| eval before=all-inside "
+            '| eval first=strftime(first,"%F %T"), last=strftime(last,"%F %T") '
+            "| table host index sourcetype before inside first last | sort - inside"
+        )
+        refused = check(search)
+        if refused:
+            return _result((), (), began, f"Not run: {refused}.")
+        try:
+            answer = self._run(
+                _search_text(search),
+                window.start - _history(window),
+                window.end,
+                self.max_rows + 1,
+                None,
+            )
+        except Exception as exc:  # the source answers; it never raises for a trace
+            return _result((), (), began, f"The trace did not run: {exc}. Try again.")
+        result = self._shape(search, answer, began)
+        if not result.rows and not answer.problem:
+            return QueryResult(
+                result.columns,
+                (),
+                result.truncated,
+                result.seconds,
+                f'"{exact}" appears in no event before the window or in it.',
+            )
+        return result
+
+    def parts(self, window: Window, most: int) -> tuple[str, ...]:
+        _check_window(window)
+        if most <= 0:
+            raise ValueError("most must be positive")
+        try:
+            answer = self._run(
+                f"| tstats count where {self._where()} by host sourcetype",
+                window.start,
+                window.end,
+                spl_estate.CENSUS_ROWS,
+                spl_estate.CENSUS_ROWS,
+            )
+        except Exception as exc:  # the source answers; it never raises for parts
+            return (f"Parts unavailable: {exc}.",)
+        self._part_hosts = {str(row.get("host", "")) for row in answer.rows if row.get("host")}
+        self._part_hosts_complete = len(answer.rows) < spl_estate.CENSUS_ROWS and not answer.problem
+        return spl_estate.parts(answer, most)
+
+    def confirm_hosts(self, hosts: Sequence[str], window: Window) -> set[str] | None:
+        """Which of ``hosts`` the estate itself lists for the window; None when it cannot say."""
+        if self._part_hosts is None:
+            return None
+        named = {str(host) for host in hosts}
+        if named <= self._part_hosts:
+            return named
+        if not self._part_hosts_complete:
+            return None
+        return named & self._part_hosts
+
+    def estate_hosts(self, window: Window) -> int | None:
+        """How many hosts the estate lists for the window, or None when its listing was capped."""
+        return len(self._part_hosts) if self._part_hosts_complete and self._part_hosts else None
+
+    def _metadata_search(self, now: float) -> tuple[str, str, float, float] | None:
+        """The search-path sourcetype names, where Splunk can list them for this source's indexes."""
+        if self.indexes is None:
+            index = "*"
+        elif len(self.indexes) == 1:
+            index = _quote_index(self.indexes[0])
+        else:
+            return None
+        return ("search_names", f"| metadata type=sourcetypes index={index}", 0.0, now)
+
+    def _universe(self) -> tuple[str, ...]:
+        """The indexes this source may read: the ones given, or the ones the estate reports."""
+        if self.indexes is not None:
+            return self.indexes
+        if self._readable is None:
+            self._readable = self._discover()
+        return self._readable
+
+    def _discover(self) -> tuple[str, ...]:
+        try:
+            answer = self._run(
+                "| tstats count where index=* by index",
+                0.0,
+                time.time(),
+                spl_estate.CENSUS_ROWS,
+                spl_estate.CENSUS_ROWS,
+            )
+        except Exception:  # a source that cannot list its indexes stays unscoped, never broken
+            return ()
+        return tuple(sorted({str(row.get("index", "")) for row in answer.rows if row.get("index")}))
+
+    def available_indexes(self) -> tuple[str, ...]:
+        """Every index with events the estate reports, whether or not this source is restricted."""
+        return self._discover()
+
+    def _where(self) -> str:
+        universe = self._universe()
+        return _scope_clause(universe) if universe else "index=*"
+
+    def _scope(self, text: str) -> str:
+        """Confine every search in ``text`` to this source's indexes, and refuse one it cannot confine."""
+        universe = self._universe()
+        if not universe:
+            return text
+        clause = _scope_clause(universe)
+        masked = spl_guard.visible(text)
+        pipelines = spl_guard.structure(masked)
+        edits: list[tuple[int, int, str]] = []
+        for pipeline in pipelines:
+            if not pipeline.subsearch or not pipeline.commands:
+                continue  # a `foreach` template or a character class is not a search of its own
+            first = pipeline.commands[0]
+            if (
+                first.piped
+                and first.name not in spl_guard.GENERATING
+                and not masked[pipeline.start : first.pipe_at].strip()
+            ):  # a time-only base search, blanked by `spl_time.split`, still needs a scope
+                edits.append((pipeline.start, pipeline.start, f"{clause} "))
+                continue
+            problem = self._confine(
+                text,
+                masked,
+                _own(masked, pipeline, pipelines),
+                first,
+                universe,
+                clause,
+                edits,
+            )
+            if problem:
+                raise _OutOfScopeError(problem)
+        out = text
+        for start, end, replacement in sorted(edits, key=lambda edit: edit[:2], reverse=True):
+            out = out[:start] + replacement + out[end:]
+        return out
+
+    def _confine(
+        self,
+        raw: str,
+        masked: str,
+        own: str,
+        first: spl_guard.Command,
+        universe: tuple[str, ...],
+        clause: str,
+        edits: list[tuple[int, int, str]],
+    ) -> str | None:
+        """Why one pipeline cannot be confined to this source, or None once what it needs is added."""
+        if first.name not in spl_guard.READS_EVENTS:
+            return None
+        if first.name in ("search", "metasearch"):
+            return _beside_edit(raw, masked, first, clause, edits)
+        if first.name in ("tstats", "mstats"):
+            return _where_edit(raw, masked, own, first, clause, edits)
+        return self._confine_argument(raw, own, first, universe, clause, edits)
+
+    def _confine_argument(
+        self,
+        raw: str,
+        own: str,
+        first: spl_guard.Command,
+        universe: tuple[str, ...],
+        clause: str,
+        edits: list[tuple[int, int, str]],
+    ) -> str | None:
+        """Confine an argument-style reader: there is no predicate position, only an `index=` option."""
+        body = own[first.body : first.end]
+        forms = _index_forms(raw[first.body : first.end])
+        if self.indexes is not None:
+            problem = _binding_problem(body, forms, universe)
+            if problem:
+                return problem
+        starred = [form for form in forms if "*" in _names(form.value)]
+        if starred and len(universe) > 1:
+            if self.indexes is not None:
+                return _unnamed(first.name, universe)  # one name fits its argument, not a list
+            return None  # this source may read every index, so `index=*` may stand as written
+        for form in forms:
+            edit = _star_edit(form, False, universe, clause)
+            if edit:
+                edits.append((first.body + edit[0], first.body + edit[1], edit[2]))
+        if not forms:
+            if first.name in _INDEX_ARGUMENT and len(universe) == 1:
+                edits.append((first.end, first.end, f" index={_quote_index(universe[0])} "))
+                return None
+            return _unnamed(first.name, universe)
+        return None
+
+    def _run(
+        self, search: str, earliest: float, latest: float, cap: int, store: int | None
+    ) -> _Answer:
+        """One job: submit, wait to the time limit, finalize what did not finish, read, then remove it."""
+        deadline = time.monotonic() + self.max_seconds
+        with httpx.Client(
+            verify=self.verify,
+            auth=(self.user, self.password),
+            transport=self.transport,
+            timeout=httpx.Timeout(self.max_seconds, connect=min(CALL_SECONDS, self.max_seconds)),
+        ) as client:
+            sid = self._submit(client, search, earliest, latest, store, deadline)
+            try:
+                answer = self._collect(client, sid, cap, deadline)
+            except httpx.HTTPStatusError as exc:
+                self._cancel(client, sid)
+                raise _DownError(_http_problem(exc.response)) from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                self._cancel(client, sid)
+                raise _DownError(
+                    f"the connection to the search server failed ({type(exc).__name__})"
+                ) from exc
+            finally:
+                self._remove(client, sid)  # a job left behind holds a search slot until its TTL
+            return answer
+
+    def _submit(
+        self,
+        client: httpx.Client,
+        search: str,
+        earliest: float,
+        latest: float,
+        store: int | None,
+        deadline: float,
+    ) -> str:
+        form = {
+            "search": search,
+            "earliest_time": _epoch(earliest),
+            "latest_time": _epoch(latest),
+            "output_mode": "json",
+            "max_time": max(1, int(self.max_seconds)),
+            "adhoc_search_level": "smart",
+            "enable_lookups": "false",
+            "timeout": JOB_TTL_SECONDS,
+            "ttl": JOB_TTL_SECONDS,
+        }
+        if store is not None:
+            form["max_count"] = store
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                response = client.post(
+                    f"{self.url}/services/search/jobs",
+                    data=form,
+                    timeout=max(0.1, min(CALL_SECONDS, deadline - time.monotonic())),
+                )
+                response.raise_for_status()
+                sid = str(response.json().get("sid") or "")
+            except httpx.HTTPStatusError as exc:
+                if not (_retryable(exc.response) and attempt < RETRY_ATTEMPTS):
+                    raise _DownError(_http_problem(exc.response)) from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise _DownError(
+                    f"the search server could not be reached ({type(exc).__name__})"
+                ) from exc
+            else:
+                if sid:
+                    return sid
+                raise _DownError("the search server returned no search id")
+            time.sleep(0.2 * attempt)
+
+    def _collect(self, client: httpx.Client, sid: str, cap: int, deadline: float) -> _Answer:
+        content, stopped = self._settled(client, sid, deadline)
+        state = str(content.get("dispatchState", "")).upper()
+        if _flag(content.get("isFailed")) or state == "FAILED":
+            reason = "; ".join(_messages(content, ("ERROR",)) or _messages(content, ("WARN",)))
+            problem = f"Splunk rejected the search: {reason or 'no reason given'}. Fix the search and try again."
+            return _Answer([], content, problem)
+        until = (
+            deadline
+            if deadline > time.monotonic() and not stopped
+            else time.monotonic() + CALL_SECONDS
+        )
+        try:
+            rows = self._results(client, sid, cap, until)
+        except _DownError:
+            if not stopped:
+                raise
+            rows = []
+        cut_note = stopped or _server_cut(content, state)
+        return _Answer(
+            rows, content, cut_note, cut_note is not None, tuple(_messages(content, ("WARN",)))
+        )
+
+    def _settled(
+        self, client: httpx.Client, sid: str, deadline: float
+    ) -> tuple[dict[str, Any], str]:
+        """The job's properties once they stop changing; at the limit it is finalized, not cancelled."""
+        try:
+            return self._wait(client, sid, deadline), ""
+        except _TimeoutError:
+            return self._stop(client, sid)
+
+    def _stop(self, client: httpx.Client, sid: str) -> tuple[dict[str, Any], str]:
+        """At its limit: finalize the job and keep what it made final; cancel only when that fails."""
+        failure = self._control(client, sid, "finalize")
+        content = self._final(client, sid) if failure is None else self._peek(client, sid)
+        state = str(content.get("dispatchState", "")).upper()
+        finished = state in _SETTLED_STATES or _flag(content.get("isDone"))
+        if content and not _flag(content.get("isFailed")) and (failure is None or finished):
+            note = (
+                ""
+                if failure  # it finished while finalize was being refused: a whole answer
+                else f"Stopped at the {self.max_seconds:g}s limit and the job was finalized"
+                f"{_events_read(content)}. {_INCOMPLETE}"
+            )
+            return content, note
+        unconfirmed = self._control(client, sid, "cancel")
+        content = self._peek(client, sid)
+        why = "; ".join(note for note in (failure, unconfirmed) if note) or "no reason given"
+        return content, (
+            f"Stopped at the {self.max_seconds:g}s limit{_events_read(content)} and the job could not "
+            f"be finalized ({why}); it was cancelled. {_INCOMPLETE}"
+        )
+
+    def _final(self, client: httpx.Client, sid: str) -> dict[str, Any]:
+        """The job after finalize: its properties once settled, or what it has when the grace runs out."""
+        until = time.monotonic() + FINALIZE_SECONDS
+        content: dict[str, Any] = {}
+        while True:
+            left = max(0.1, min(CALL_SECONDS, until - time.monotonic()))
+            try:
+                content = self._properties(client, sid, left)
+            except (httpx.HTTPError, ValueError):
+                return {}
+            state = str(content.get("dispatchState", "")).upper()
+            if (
+                state in _SETTLED_STATES
+                or _flag(content.get("isDone"))
+                or _flag(content.get("isFailed"))
+            ):
+                return content
+            if time.monotonic() >= until:
+                return content
+            time.sleep(POLL_SECONDS)
+
+    def _wait(self, client: httpx.Client, sid: str, deadline: float) -> dict[str, Any]:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise _TimeoutError
+            content = self._properties(client, sid, max(0.1, min(CALL_SECONDS, left)))
+            state = str(content.get("dispatchState", "")).upper()
+            if (
+                state in _SETTLED_STATES
+                or _flag(content.get("isDone"))
+                or _flag(content.get("isFailed"))
+            ):
+                return content
+            time.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+
+    def _peek(self, client: httpx.Client, sid: str) -> dict[str, Any]:
+        try:
+            return self._properties(client, sid, CALL_SECONDS)
+        except (httpx.HTTPError, ValueError):
+            return {}
+
+    def _properties(self, client: httpx.Client, sid: str, timeout: float) -> dict[str, Any]:
+        response = client.get(
+            f"{self.url}/services/search/jobs/{sid}",
+            params={"output_mode": "json"},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        return _job_content(response.json())
+
+    def _results(
+        self, client: httpx.Client, sid: str, cap: int, until: float
+    ) -> list[Mapping[str, Any]]:
+        rows: list[Mapping[str, Any]] = []
+        while len(rows) < cap:
+            left = until - time.monotonic()
+            if left <= 0:
+                raise _TimeoutError
+            size = min(PAGE_ROWS, cap - len(rows))
+            response = client.get(
+                f"{self.url}/services/search/jobs/{sid}/results",
+                params={"output_mode": "json", "count": size, "offset": len(rows)},
+                timeout=max(0.1, min(CALL_SECONDS, left)),
+            )
+            response.raise_for_status()
+            page = response.json().get("results")
+            if not isinstance(page, list):
+                raise _DownError("the search server returned no results list")
+            rows.extend(row for row in page if isinstance(row, Mapping))
+            if len(page) < size:
+                break
+        return rows
+
+    def _control(self, client: httpx.Client, sid: str, action: str) -> str | None:
+        """Ask the server to finalize or cancel one job; a note when it did not confirm."""
+        try:
+            response = client.post(
+                f"{self.url}/services/search/jobs/{sid}/control",
+                data={"action": action},
+                timeout=CANCEL_SECONDS,
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            return f"{action} failed (HTTP {exc.response.status_code})"
+        except (httpx.HTTPError, ValueError) as exc:
+            return f"{action} failed ({type(exc).__name__})"
+        return None
+
+    def _cancel(self, client: httpx.Client, sid: str) -> str | None:
+        """Cancel a job that will not be read; a note when the server did not confirm it."""
+        failure = self._control(client, sid, "cancel")
+        if failure is None:
+            return None
+        limit = max(1, int(self.max_seconds))
+        return f"the job could not be cancelled ({failure}); the server stops it at its own {limit}s limit"
+
+    def _remove(self, client: httpx.Client, sid: str) -> None:
+        """Delete a job once its rows are read: a job left behind holds a search slot until its TTL."""
+        with contextlib.suppress(httpx.HTTPError):
+            client.delete(f"{self.url}/services/search/jobs/{sid}", timeout=CANCEL_SECONDS)
+
+    def _fit(self, rows: list[Mapping[str, Any]]) -> tuple[list[dict[str, str]], int, int, bool]:
+        """Rows kept whole within the limits: (kept, rows not read, cells cut, more rows on the server)."""
+        kept: list[dict[str, str]] = []
+        used = trimmed = 0
+        for row in rows[: self.max_rows]:
+            cells = {str(key): _trim(value, self.max_cell_chars) for key, value in row.items()}
+            size = sum(len(cell) for cell, _cut in cells.values())
+            if kept and used + size > self.max_chars:
+                break
+            trimmed += sum(cut for _cell, cut in cells.values())
+            kept.append({key: cell for key, (cell, _cut) in cells.items()})
+            used += size
+        return kept, min(len(rows), self.max_rows) - len(kept), trimmed, len(rows) > self.max_rows
+
+    def _shape(self, text: str, answer: _Answer, began: float) -> QueryResult:
+        kept, unread, trimmed, more = self._fit(answer.rows)
+        columns = list(dict.fromkeys(key for cells in kept for key in cells))
+        if "_raw" in columns:
+            columns = [column for column in RAW_COLUMNS if column in columns]
+        table = tuple(tuple(cells.get(column, "") for column in columns) for cells in kept)
+        blank = [column for column in columns if all(cells.get(column) == "" for cells in kept)]
+        if kept:
+            self._remember(kept)
+        notes = self._notes(text, answer, kept, blank, more, unread, trimmed)
+        partial = answer.cut or more or unread > 0 or trimmed > 0
+        seconds = round(time.monotonic() - began, 3)
+        return QueryResult(tuple(columns), table, partial, seconds, " ".join(notes) or None)
+
+    def _notes(
+        self,
+        text: str,
+        answer: _Answer,
+        kept: list[dict[str, str]],
+        blank: list[str],
+        more: bool,
+        unread: int,
+        trimmed: int,
+    ) -> list[str]:
+        """Text the model can act on; empty when the answer is whole."""
+        notes: list[str] = []
+        if answer.problem:
+            notes.append(
+                f"{answer.problem} To finish, {_NARROW}." if answer.cut else answer.problem
+            )
+        if more:
+            notes.append(
+                f"Showing the first {len(kept)} of {_total(answer.content, len(kept))} rows. To see other rows, "
+                "sort deliberately (`| sort`, `| head`), filter, or aggregate."
+            )
+        if unread:
+            notes.append(
+                f"Stopped after {len(kept)} rows because the result exceeded {self.max_chars:,} characters; "
+                f"{unread} more row(s) were not read. To see them, keep fewer columns (`| table a b`), "
+                "aggregate, or narrow the time range."
+            )
+        if trimmed:
+            notes.append(
+                f"{trimmed} value(s) longer than {self.max_cell_chars:,} characters were cut (marked in the cell). "
+                "Ask for that field alone, or extract the part you need (`| spath`, `| rex`)."
+            )
+        if blank:
+            notes.append(
+                f"Empty in every row: {', '.join(blank)}: the field may not exist or may not be extracted "
+                "for these events."
+            )
+        if not kept and not answer.problem:
+            notes.append(f"No rows matched. {self._fields_hint(text)}")
+        if kept and answer.warnings:
+            notes.append(f"Splunk warnings: {'; '.join(answer.warnings)}")
+        return notes
+
+    def _remember(self, kept: list[dict[str, str]]) -> None:
+        """Field names seen per (index, sourcetype), for the hint when a later search finds nothing."""
+        for cells in kept:
+            source = (cells.get("index", ""), cells.get("sourcetype", ""))
+            if all(source):
+                names = self._seen.setdefault(source, [])
+                names.extend(key for key, value in cells.items() if value and key not in names)
+                del names[FIELD_CACHE_PER_SOURCE:]
+
+    def _fields_hint(self, text: str) -> str:
+        keys = _source_keys(text, self._seen)
+        names = sorted({name for key in keys for name in self._seen[key] if name != "_raw"})[
+            :FIELD_HINT_LIMIT
+        ]
+        if not names:
+            return (
+                "If that is unexpected, the field or the name may not exist on this data: `tstats` sees only "
+                "index-time fields, and a sourcetype can answer to another name on `search` than on `tstats` "
+                "(the census lists both). Learn a source's field names by reading a few events (`| head 5`)."
+            )
+        known = sum(len(self._seen[key]) for key in keys)
+        more = f" and {known - len(names)} more" if known > len(names) else ""
+        return (
+            "If that is unexpected, the field may not exist or may not be extracted on this data. "
+            f"Fields seen so far on it: {', '.join(names)}{more}."
+        )
+
+
+def splunk_source(indexes: tuple[str, ...] | None = None) -> EvidenceSource:
+    """The lab Splunk, built from ``LAB_SPLUNK_URL``, ``LAB_SPLUNK_USER`` and ``LAB_SPLUNK_PASSWORD``."""
+    return SplunkEvidence(indexes=indexes)

@@ -330,3 +330,41 @@ async def test_non_streaming_reports_inband_error_instead_of_truncated_body(
     assert result is None  # no 200 completion with no choices
     assert recorded == [(ws, "backend_in_band_error")]
     assert ERROR_MSG in next(iter(tried.values()))
+
+
+@pytest.mark.anyio
+async def test_non_streaming_names_an_inband_memory_abort_as_a_capacity_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """oMLX's memory guard writes its abort into a 200 body; the caller must see a refusal, not 502."""
+    ws = "inband-ns-mem"
+    abort = (
+        "oMLX memory guard aborted this request mid-prefill: process memory limit exceeded "
+        "(usage 23.4 GB, abort threshold (hard watermark) 21.5 GB)"
+    )
+    monkeypatch.setitem(ns.WORKSPACES, ws, {"model_hint": "m"})
+    monkeypatch.setattr(ns, "registry", SimpleNamespace(request_timeout=5.0))
+    monkeypatch.setattr(ns, "_model_supports_tools", lambda _m: False)
+    monkeypatch.setattr(ns, "_record_error", lambda w, kind: None)
+
+    class _Client:
+        async def post(self, url: str, json: dict[str, typing.Any], timeout: typing.Any):
+            return httpx.Response(
+                200,
+                json={"error": {"message": abort, "type": "api_error"}},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(ns, "_http_client", _Client())
+    backend = SimpleNamespace(
+        id="b0", type="omlx", chat_url="http://omlx/v1/chat/completions",
+        models=["m"], resolve_model=lambda h: h,
+    )  # fmt: skip
+    tried: dict[tuple[str, str], str] = {}
+
+    with pytest.raises(ns.BackendRequestError) as raised:
+        await ns._try_non_streaming(backend, {"messages": []}, ws, 0.0, persona="", tried=tried)
+
+    assert raised.value.status_code == 400
+    assert "memory guard" in raised.value.detail
+    assert ns.is_omlx_capacity_refusal(raised.value.status_code, raised.value.detail)

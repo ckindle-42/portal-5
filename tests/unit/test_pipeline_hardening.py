@@ -1720,6 +1720,49 @@ class _SeenClient(_NSClient):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "model, inline",
+    [("Inkling-2-Mini-oQ4e-mtp", False), ("Raon-1-mini-mlx", False), ("flint", True)],
+)
+async def test_client_owned_reasoning_reaches_omlx(monkeypatch, ns_tools, model, inline):
+    workspace = "security-investigator"
+    monkeypatch.setitem(ns.WORKSPACES, workspace, {**ns.WORKSPACES[workspace], "model_hint": model})
+    backend = _backend("test-omlx", models=[model])
+    backend.type = "omlx"
+    client = _SeenClient([_tool_reply(name="sql")])
+    monkeypatch.setattr(ns, "_http_client", client)
+    message = {
+        "role": "assistant",
+        "content": "visible",
+        "reasoning_content": "past",
+        "tool_calls": [
+            {"id": "c", "type": "function", "function": {"name": "sql", "arguments": "{}"}}
+        ],
+    }
+    request = {
+        "portal_client_tools_only": True,
+        "tools": [{"type": "function", "function": {"name": "sql"}}],
+        "messages": [message, {"role": "tool", "tool_call_id": "c", "content": "observation"}],
+    }
+    reply = await ns._try_non_streaming(backend, request, workspace, 0.0)
+    assert (
+        json.loads(reply.body)["choices"][0]["message"]["tool_calls"][0]["function"]["name"]
+        == "sql"
+    )
+    assert len(client.bodies) == 1
+    body = client.bodies[0]
+    sent = body["messages"][0]
+    if inline:
+        assert sent["content"] == "<think>past</think>visible" and "reasoning_content" not in sent
+    else:
+        assert sent == message
+    assert sent["tool_calls"] == message["tool_calls"] and message["content"] == "visible"
+    assert (
+        body["max_tokens"] == 32768 and body["chat_template_kwargs"]["reasoning_effort"] == "high"
+    )
+
+
+@pytest.mark.anyio
 async def test_failover_synthesis_never_delivers_tool_call_markup(monkeypatch, ns_tools) -> None:
     # Markup-only synthesis has no visible answer, so the one final-answer retry runs.
     client = _SeenClient(
