@@ -334,6 +334,7 @@ models:
       notes: "Shadow seat (non-gating comparison) on the orchestration arm's read/check bites since 2026-10-23; screened at a 64K tag."
 
   flint:
+    omlx_reasoning_history: inline_think
     status: verified-card
     verified: true
     source: "https://huggingface.co/RecursiveSI/flint generation_config.json + README (2026-10-21); https://unsloth.ai/docs/models/flint"

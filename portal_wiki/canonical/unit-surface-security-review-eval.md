@@ -18,12 +18,11 @@ tags:
 ---
 
 `portal/modules/security/core/review_eval/` contains scorer-plane truth,
-capture certification, folds, pre-registered arms, attribution, and validated
+capture certification, pre-registered arms, attribution, and validated
 report contracts. `truth` derives BOTS intervals from declared entities and
 sourcetypes, computes event IDs with product intake identity, and records drops
 with receipts. `captures` self-tests its temporal validator before certifying
-the recorded corpus. `folds` builds leave-one-family-out anchors through product
-intake and checks event-ID isolation. `attribution` records the last stage where
+the recorded corpus. `attribution` records the last stage where
 independently sourced truth survived and identifies the greatest loss, breaking
 ties toward the earliest stage. `decisions` checks that experiments target the
 binding stage and are pre-registered before their resolving report. The package

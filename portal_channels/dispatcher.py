@@ -39,6 +39,7 @@ VALID_WORKSPACES = frozenset(
         "auto-spl",
         "auto-security",
         "security-reviewer",
+        "security-investigator",
         # Hunt reasoning seat: called by the hunt, never by a channel user, but
         # the set must match the pipeline's workspace set exactly.
         "hunt-reasoning",

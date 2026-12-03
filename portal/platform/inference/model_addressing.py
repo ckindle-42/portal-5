@@ -34,6 +34,7 @@ __all__ = [
     "workspace_context_limit",
     "workspace_id_for_model",
     "workspace_model_hint",
+    "workspace_routing_groups",
     "workspaces",
 ]
 
@@ -45,6 +46,7 @@ _LOCK = threading.Lock()
 _BY_HINT: dict[str, str] = {}
 _BY_WORKSPACE: dict[str, dict[str, Any]] = {}
 _BY_ALIAS: dict[str, set[str]] = {}
+_BY_GROUPS: dict[str, tuple[str, ...]] = {}
 
 
 def _index_aliases(aliases: dict[str, Any]) -> None:
@@ -108,15 +110,22 @@ def _load() -> None:
                     _BY_HINT.setdefault(str(variant_hint), synthetic_id)
                 _BY_WORKSPACE[synthetic_id] = {**(ws_cfg or {}), **(variant_cfg or {})}
         _index_aliases(data.get("aliases") or {})
-        try:
-            import yaml  # noqa: PLC0415
+        _load_backends()
 
-            be = yaml.safe_load(_BACKENDS_YAML.read_text()) or {}
-        except Exception:  # noqa: BLE001 - an unreadable alias map guards nothing
-            be = {}
-        for backend in be.get("backends") or []:
-            for hint, target in ((backend or {}).get("aliases") or {}).items():
-                _BY_ALIAS.setdefault(str(hint), set()).add(str(target))
+
+def _load_backends() -> None:
+    """The alias map and workspace routing from ``config/backends.yaml``; unreadable adds nothing."""
+    try:
+        import yaml  # noqa: PLC0415
+
+        be = yaml.safe_load(_BACKENDS_YAML.read_text()) or {}
+    except Exception:  # noqa: BLE001 - an unreadable alias map guards nothing
+        be = {}
+    for backend in be.get("backends") or []:
+        for hint, target in ((backend or {}).get("aliases") or {}).items():
+            _BY_ALIAS.setdefault(str(hint), set()).add(str(target))
+    for ws_id, groups in (be.get("workspace_routing") or {}).items():
+        _BY_GROUPS[str(ws_id)] = tuple(str(group) for group in groups or ())
 
 
 def workspaces() -> dict[str, dict[str, Any]]:
@@ -142,6 +151,12 @@ def workspace_model_hint(workspace_id: str) -> str | None:
     cfg = _BY_WORKSPACE.get(workspace_id) or {}
     hint = cfg.get("model_hint")
     return str(hint) if hint else None
+
+
+def workspace_routing_groups(workspace_id: str) -> tuple[str, ...]:
+    """The backend groups ``workspace_id`` routes to (``config/backends.yaml``)."""
+    _load()
+    return _BY_GROUPS.get(workspace_id, ())
 
 
 def workspace_context_limit(workspace_id: str) -> int:

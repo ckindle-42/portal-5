@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse, Response
 
 from portal.modules.security.core.hunt import jobs as hunt_jobs
 from portal.modules.security.core.hunt import product_jobs as r2_hunt_jobs
+from portal.modules.security.core.investigator import jobs as investigations
 from portal.modules.security.core.review.contracts import Verdict, to_plain
 from portal.modules.security.core.review.service import (
     ReviewRequest,
@@ -202,6 +203,59 @@ def review_explain(concern_id: str) -> dict[str, Any]:
 def review_doctor(fix: bool = False) -> dict[str, Any]:
     """Check Splunk, reasoning models, databases, and embedder-bound calibrations."""
     return _guard("review_doctor", lambda: _get_runtime().doctor(fix=fix))
+
+
+@mcp.tool()
+def investigation_start(
+    start: float | str,
+    end: float | str,
+    budget: int = 45,
+    model: str | None = None,
+    parts: int = 6,
+    parallel: int = 3,
+    lead_budget: int | None = None,
+    indexes: list[str] | None = None,
+    estate: str | None = None,
+) -> dict[str, Any]:
+    """Start a read-only investigation of Splunk (normal) or a recorded DuckDB estate; keeps 20 runs."""
+    return _guard(
+        "investigation_start",
+        lambda: investigations.start(
+            start, end, budget, model, parts, parallel, lead_budget, indexes, estate
+        ),
+    )
+
+
+@mcp.tool()
+def investigation_follow(run_id: str) -> dict[str, Any]:
+    """Return progress and resume an interrupted investigation from its last recorded answer."""
+    return _guard("investigation_follow", lambda: investigations.follow(run_id))
+
+
+@mcp.tool()
+def investigation_read(
+    run_id: str,
+    result: int | None = None,
+    turn: int | None = None,
+    session: int | None = None,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Read the report with coverage, a numbered result, or a model exchange. Page with next_offset."""
+    return _guard(
+        "investigation_read", lambda: investigations.read(run_id, result, turn, session, offset)
+    )
+
+
+@mcp.tool()
+def investigation_cancel(run_id: str) -> dict[str, Any]:
+    """Stop at the next checkpoint and preserve the investigation so far."""
+    return _guard("investigation_cancel", lambda: investigations.cancel(run_id))
+
+
+@mcp.tool()
+def investigation_hold(run_id: str, holding: bool = True) -> dict[str, Any]:
+    """Keep a run past the store's twenty most recent while it is still the evidence."""
+    return _guard("investigation_hold", lambda: investigations.hold(run_id, holding))
 
 
 def _hunt_search() -> Any:

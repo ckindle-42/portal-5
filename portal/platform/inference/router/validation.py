@@ -583,6 +583,26 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
     return body
 
 
+def _omlx_history(body: dict[str, Any]) -> None:
+    """Render canonical assistant reasoning for templates that read inline history."""
+    entry = card_entry(str(body.get("model") or ""))
+    if not entry or entry[1].get("omlx_reasoning_history") != "inline_think":
+        return
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    history = []
+    for message in messages:
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            reasoning = message.get("reasoning_content")
+            content = message.get("content") or ""
+            if isinstance(reasoning, str) and reasoning and isinstance(content, str):
+                message = {**message, "content": f"<think>{reasoning}</think>{content}"}
+                del message["reasoning_content"]
+        history.append(message)
+    body["messages"] = history
+
+
 def _inject_omlx_options(body: dict[str, Any], workspace_id: str = "") -> dict[str, Any]:
     """Per-request injection for ``type == "omlx"`` backends. Verified live
     (2026-08-15): oMLX wires top_k/min_p/presence_penalty/seed, but names
@@ -596,6 +616,7 @@ def _inject_omlx_options(body: dict[str, Any], workspace_id: str = "") -> dict[s
     ws_cfg_local = WORKSPACES.get(workspace_id, {}) if workspace_id else {}
     _inject_stop_sequences(body, ws_cfg_local)
 
+    _omlx_history(body)
     _apply_omlx_thinking_budget(body, ws_cfg_local)
 
     # Read before _apply_reasoning_effort pops it: an explicit caller effort

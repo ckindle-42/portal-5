@@ -43,6 +43,10 @@ uv run python3 scripts/proofs/owui_hunt_chat.py [--index <idx>] [--job-id hunt-r
 python3 scripts/hunt_bed/score_leads.py --leads <job.json> --keys ... --manifest ...   # lead recall / false leads
 python3 scripts/hunt_bed/score_cases.py --cases <job.json> --keys ...          # stage coverage per case
 python3 scripts/hunt_bed/score_bots.py --index botsv1 --key ... --leads ... --cases ... # BOTS scenario recall
+python3 scripts/hunt_sealed/score.py <code> <report.md>
+                                    # score one sealed 20261203 window; does not print the key
+python3 scripts/hunt_sealed/score.py --check-index
+                                    # sha256 plus the hunt_v2 load statement against INDEX_20261203.md
 ```
 
 ## Lab and corpus operations
@@ -57,6 +61,7 @@ python3 scripts/security_corpus_report.py          # combined red-corpus readine
 python3 scripts/security_replay_verify.py          # verify live captures replay into Splunk
 python3 scripts/corpus_truth_key.py                # labelled_corpus answer key from attack_data labels
 python3 scripts/detection_harness_mixed.py         # held-out mixed-corpus review score (read-only)
+uv run python scripts/investigator_splunk_check.py [--days N] [--insecure]   # live read-only checks for the investigator's Splunk source (one PASS/FAIL line each; TLS follows LAB_SPLUNK_VERIFY, --insecure overrides)
 uv run python -m scripts.lab.splunk_setup preflight # lab Splunk tuning: read-only stage-0 inventory
 uv run python -m scripts.lab.splunk_setup plan --index santos   # stage-2 reindex routing table (dry run)
 uv run python -m scripts.lab.splunk_setup apply    # stage 1+3: app, TAs, _v2 indexes, acceleration (docs/hunt/SPLUNK_SETUP_RUNBOOK.md)

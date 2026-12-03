@@ -761,12 +761,9 @@ def _fetch_blue_telemetry(
     }
 
 
-# Technique -> known Windows Event ID markers, hoisted to module level
-# (additive) so other modules can reuse this domain knowledge instead of
-# re-deriving it — e.g. ablation_attribution._trace_mentions_any uses this
-# to detect "the Hunter's evidence actually covers this GT technique" without
-# requiring the literal MITRE ID string to appear in raw telemetry (which it
-# never does — event logs carry event codes, not ATT&CK IDs).
+# Technique -> known Windows Event ID markers let callers detect evidence
+# coverage without requiring the literal MITRE ID string in raw telemetry
+# (which never carries it — event logs carry event codes, not ATT&CK IDs).
 TECHNIQUE_EVENT_ID_MARKERS: dict[str, list[str]] = {
     "T1558.003": ["4769"],  # Kerberoasting
     "T1558.004": ["4768"],  # AS-REP Roasting

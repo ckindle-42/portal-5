@@ -6,8 +6,6 @@ title: "PORTAL5_BENCH_SEC_EXECUTE_V3 \u2014 Dry-run the full expanded plan first
 sources:
 - type: code
   path: portal/modules/security/core/cli.py
-- type: code
-  path: portal/modules/security/core/bench_integration.py
 claims:
 - probe: repo.path.exists
   path: portal/modules/security/core/cli.py
@@ -30,8 +28,7 @@ wraps its module import in a try/except and prints "module absent — skipped"
 when the module cannot be imported, so a partial install degrades gracefully.
 `--dry-run` stops every step before live inference: workspace rows print
 "DRY-RUN", the CTF and LLM-redteam steps short-circuit, and the journal write is
-skipped. Note that `bench_integration.run_full_expanded_bench` is a separate
-loader exercised by tests, not the code path `cli.py`'s flag invokes.
+skipped.
 
 ## Why
 

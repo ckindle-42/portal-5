@@ -77,6 +77,7 @@ _SPLUNK_DEFAULTS = {
     "LAB_SPLUNK_USER": "admin",
     "LAB_SPLUNK_PASSWORD": "",
     "LAB_SPLUNK_INDEX": "portal5_lab",
+    "LAB_SPLUNK_VERIFY": "true",
 }
 
 
@@ -113,6 +114,12 @@ def _splunk_setting(key: str, dotenv: dict[str, str]) -> str:
     if value is None or not value.strip():
         value = dotenv.get(key) or _SPLUNK_DEFAULTS[key]
     return value
+
+
+def splunk_verify() -> bool:
+    """Whether the Splunk connection checks the server's certificate: on unless the lab says off."""
+    value = _splunk_setting("LAB_SPLUNK_VERIFY", _dotenv_splunk_values())
+    return value.strip().lower() not in {"0", "false", "no", "off"}
 
 
 class SplunkBackend:

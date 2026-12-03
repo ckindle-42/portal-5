@@ -1,8 +1,8 @@
 """Public surface for Portal's config loader (storage/config-loader — M0 of
 BUILD_PROGRAM_MODULARIZATION_ALL_V1).
 
-Same facade pattern as portal.modules.security.knowledge: the config loader
-lives with the inference pipeline that consumes it most directly
+This is a stable facade over the config loader, which lives with the
+inference pipeline that consumes it most directly
 (portal.platform.inference.config) — this is a stable re-export boundary
 for other code that needs config access without depending on the whole
 inference package.

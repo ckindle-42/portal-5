@@ -571,7 +571,7 @@ def _recover_or_withhold_markup(
         if msg.get("tool_calls"):
             continue
         text, salvaged = salvage_text_tool_calls(msg.get("content") or "", tools)
-        if salvaged:
+        if salvaged and choice.get("finish_reason") != "length":
             logger.info(
                 "NON-STREAM: recovered %d tool call(s) written as text (model=%s)",
                 len(salvaged),
@@ -1786,6 +1786,11 @@ async def _try_non_streaming(
                 status_code=status,
                 error=detail[:200],
             )
+            if status is None and _is_capacity_error(detail):
+                # An engine's memory refusal written inside an HTTP 200 body is a
+                # capacity refusal, not a malformed request: the caller may cascade,
+                # and an API client is told what it was, not "all backends failed".
+                raise BackendRequestError(400, detail) from None
             return None
 
     try:

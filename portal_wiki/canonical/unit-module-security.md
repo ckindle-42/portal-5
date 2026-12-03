@@ -49,8 +49,8 @@ Two orchestration variants extend the fold and live in the same
 (blue-orchestration discovery pipeline) and `blueteam-council`
 (multi-model council-of-agreement loop).
 
-This is the largest structural module — the only one with core/, adapters/,
-cli/, config/, eval/, knowledge/, tests/, tools/ all populated (see
+This is the largest structural module — the only one with core/, cli/, eval/, tests/, and
+tools/ all populated (see
 CLAUDE.md Project Layout). Its workspace set is RBP-internal
 (auto-*sec*/pentest/redteam/blueteam/purpleteam naming); tagging its
 `module:` field on each workspace happens in

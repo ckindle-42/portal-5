@@ -1206,6 +1206,8 @@ workspace_routing:
   - general
   security-reviewer:
   - general
+  security-investigator:
+  - general
   hunt-reasoning:
   - general
   auto-compliance:
