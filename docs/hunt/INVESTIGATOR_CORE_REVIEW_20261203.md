@@ -1029,9 +1029,9 @@ model: index IN (top, secret) | stats count          # top level: neutralised
 ```
 
 So the escape needs the index to be *unnamed*: `| tstats count by index` (all indexes),
-`index!=top`, or `index IN (top, secret)` inside a bracket. `| tstats` sees index-time fields, so
-per-index counts and the index list itself leak; a plain `search` inside `| append` leaks raw
-rows. The analyst's `indexes=` argument is therefore a hint, not a boundary, and the guide's
+`index!=top`, or `index IN (top, secret)` inside a bracket. `| tstats` sees index-time fields (and
+`| mstats` is its metrics-index twin), so per-index counts and the index list itself leak; a plain
+`search` inside `| append` leaks raw rows. The analyst's `indexes=` argument is therefore a hint, not a boundary, and the guide's
 "Every search is confined to the indexes this source may read ... and any other index is
 refused" (`evidence_splunk.py:71`) is false for the model's own SPL. The live checks only test
 the named and `index=*` forms (`scripts/investigator_splunk_check.py:125-140`), so they pass
