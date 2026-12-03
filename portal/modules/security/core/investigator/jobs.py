@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import IO, Any
@@ -18,17 +19,39 @@ import yaml
 
 from portal.modules.security.core.review.model_client import _default_base_url, _setting
 
-from . import spl_time
+from . import challenge, loop, spl_time
 from .evidence import EvidenceSource, Window
 from .evidence_duckdb import DuckDBEvidence
 from .evidence_splunk import SplunkEvidence
 from .loop import Complete, Record
-from .team import coverage, investigate
+from .render import front_page
+from .team import coverage, investigate, resume_paused
 
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigator")
-_ACTIVE = {"queued", "running"}
+_ACTIVE = {"queued", "running", "challenging"}
 _PAGE = 4000
 _KEEP_RUNS = 20
+#: How cases are challenged when the workspace does not say.
+_CHALLENGE = {
+    "enabled": True,
+    "challengers": 3,
+    "budget": 12,
+    "parallel": 3,
+    "seats": [],
+    "max_cases": 12,
+    "search_parallel": 3,
+}
+
+
+def _challenge() -> Record:
+    """The security-reviewer workspace's `investigation_challenge`, over these defaults."""
+    config = Path(__file__).resolve().parents[5] / "config" / "portal.yaml"
+    workspace = yaml.safe_load(config.read_text())["workspaces"]["security-reviewer"]
+    declared = workspace.get("investigation_challenge") or {}
+    return {
+        **_CHALLENGE,
+        **{key: value for key, value in declared.items() if key in _CHALLENGE},
+    }
 
 
 def _workspace() -> str:
@@ -99,6 +122,8 @@ def new_record(
     parallel: int = 3,
     lead_budget: int | None = None,
     indexes: tuple[str, ...] | None = None,
+    *,
+    challenge: Record | None = None,
 ) -> Record:
     if not (
         math.isfinite(window.start) and math.isfinite(window.end) and window.start < window.end
@@ -117,6 +142,7 @@ def new_record(
             "indexes name Splunk indexes; a recorded DuckDB estate is already one source"
         )
     workspace = _workspace()
+    settings = dict(_challenge() if challenge is None else challenge)
     if model and model not in (workspace, "default"):
         raise ValueError(f"The configured investigation workspace is {workspace!r}")
     source: Record = (
@@ -133,8 +159,11 @@ def new_record(
         "max_parts": parts,
         "parallel": parallel,
         "workspace": workspace,
+        "challenge": settings,
+        "search_parallel": int(settings.get("search_parallel") or 1),
         "status": "queued",
         "results": [],
+        "cases": [],
         "queries": 0,
         "turns": [],
         "repairs": 0,
@@ -194,9 +223,13 @@ def create(
     parallel: int = 3,
     lead_budget: int | None = None,
     indexes: tuple[str, ...] | list[str] | None = None,
+    *,
+    challenge: Record | None = None,
 ) -> str:
     checked = _indexes(indexes) if estate is None else None
-    record = new_record(estate, window, budget, model, parts, parallel, lead_budget, checked)
+    record = new_record(
+        estate, window, budget, model, parts, parallel, lead_budget, checked, challenge=challenge
+    )
     run_id = str(record["id"])
     path = directory(run_id)
     path.mkdir(mode=0o700, parents=True)
@@ -234,6 +267,27 @@ def _pipeline(workspace: str) -> Complete:
         response.raise_for_status()
         answer: Record = response.json()
         return answer
+
+    return complete
+
+
+def _seat_of(record: Record, slot: int) -> str:
+    """The workspace one session asks, so challengers may sit on other models than the lead."""
+    session: Record = next(
+        (item for item in record.get("sessions") or [] if item.get("slot") == slot), {}
+    )
+    return str(session.get("seat") or record["workspace"])
+
+
+def _seats(record: Record) -> Complete:
+    """One request per session, on that session's own seat; a seat's caller is built once."""
+    made: dict[str, Complete] = {}
+
+    def complete(messages: list[Record], tools: list[Record], slot: int = 0) -> Record:
+        workspace = _seat_of(record, slot)
+        if workspace not in made:
+            made[workspace] = _pipeline(workspace)
+        return made[workspace](messages, tools, slot)
 
     return complete
 
@@ -280,10 +334,41 @@ def _source(record: Record, path: Path) -> EvidenceSource:
     )
 
 
+def _challenge_wanted(record: Record) -> bool:
+    """Cases handed in that no fresh session has tested yet, while the stage is switched on."""
+    return (
+        bool((record.get("challenge") or {}).get("enabled"))
+        and record["status"] in {"complete", "challenging"}
+        and bool(record.get("cases"))
+        and "verdicts" not in record
+    )
+
+
+def _advance(
+    record: Record,
+    source: EvidenceSource,
+    complete: Complete,
+    save: Callable[[], None],
+    stop: Callable[[], bool],
+) -> None:
+    """Take the run from where it stopped to the end of its stage; the stage is in the record."""
+    if record.get("stage") == "challenge":
+        challenge.run(record, source, complete, save, stop)
+    else:
+
+        def checkpoint() -> None:
+            if record["status"] != "complete":
+                save()
+
+        investigate(record, source, complete, checkpoint, stop)
+        if record["status"] == "complete":
+            challenge.run(record, source, complete, save, stop)
+
+
 def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
     with lock:
         record, path = load(run_id), directory(run_id)
-        if record["status"] not in _ACTIVE:
+        if record["status"] not in _ACTIVE and not _challenge_wanted(record):
             return
         stop = (path / "cancel").exists
         source: EvidenceSource | None = None
@@ -292,10 +377,10 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
                 record["status"] = "cancelled"
             else:
                 source = _source(record, path)
-                investigate(
+                _advance(
                     record,
                     source,
-                    complete or _pipeline(record["workspace"]),
+                    complete or _seats(record),
                     lambda: _save(path, record),
                     stop,
                 )
@@ -309,30 +394,56 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
 
 
 def resume(run_id: str, *, background: bool = False, complete: Complete | None = None) -> None:
-    record = load(run_id)
-    if record["status"] == "paused":
-        record.update(status="running")
-        record.pop("error", None)
-        for session in record.get("sessions") or []:
-            if session.get("status") == "paused":
-                session["status"] = "running"
-        _save(directory(run_id), record)
     lock = (directory(run_id) / "worker.lock").open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
         return
-    if background:
-        _WORKERS.submit(_work, run_id, lock, complete)
-    else:
-        _work(run_id, lock, complete)
+    try:
+        record = load(run_id)
+        if record["status"] == "paused":
+            resume_paused(record)
+            _save(directory(run_id), record)
+        if background:
+            _WORKERS.submit(_work, run_id, lock, complete)
+        else:
+            _work(run_id, lock, complete)
+    except BaseException:
+        lock.close()
+        raise
+
+
+def _cost(record: Record) -> Record:
+    """What the challenge stage may spend and what it has spent: bounded, and visible in status."""
+    config = record.get("challenge") or {}
+    sessions = [
+        session for session in record.get("sessions") or [] if session["role"] == "challenge"
+    ]
+    planned_cases = len(challenge.challenged(record)) if config.get("enabled") else 0
+    challengers = max(1, min(int(config.get("challengers") or 1), challenge._MAX_CHALLENGERS))
+    budget = max(1, min(int(config.get("budget") or 1), 60))
+    return {
+        "enabled": bool(config.get("enabled")),
+        "case_limit": int(config.get("max_cases") or 0),
+        "cases": len(record.get("cases") or []),
+        "challenged": len({session.get("case") for session in sessions}),
+        "challengers": challengers,
+        "budget_per_challenger": budget,
+        "planned_queries": planned_cases * challengers * budget,
+        "spent_queries": sum(int(session["queries"]) for session in sessions),
+        "planned_traces": planned_cases * challengers * loop._MAX_TRACES,
+        "spent_traces": sum(int(session.get("traces", 0)) for session in sessions),
+        "sessions": len(sessions),
+        "rulings": len(record.get("rulings") or []),
+    }
 
 
 def _status(record: Record) -> Record:
     checks = record.get("checks") or {}
     sessions = record.get("sessions") or []
     source = record.get("source") or {}
+    verdicts = record.get("verdicts") or []
     return {
         "id": record["id"],
         "status": record["status"],
@@ -348,9 +459,16 @@ def _status(record: Record) -> Record:
         "lead_budget": record.get("lead_budget", record["budget"]),
         "parts": len(record.get("parts") or []),
         "turns": sum(len(session["turns"]) for session in sessions),
+        "traces": sum(int(session.get("traces", 0)) for session in sessions),
         "capacity_hits": record.get("capacity_hits", 0),
         "model_changes": record.get("model_changes", 0),
         "estate_hosts": record.get("estate_hosts"),
+        "stage": record.get("stage", "hunt"),
+        "challenge": _cost(record),
+        "verdicts": {
+            where: sum(1 for verdict in verdicts if verdict["where"] == where)
+            for where in ("act", "decide", "ordinary", "unchallenged")
+        },
         "sessions": [
             {
                 "role": session["role"],
@@ -398,7 +516,7 @@ def start(
 
 def follow(run_id: str) -> Record:
     record = load(run_id)
-    if record["status"] in _ACTIVE or record["status"] == "paused":
+    if record["status"] in _ACTIVE or record["status"] == "paused" or _challenge_wanted(record):
         resume(run_id, background=True)
         record = load(run_id)
     return _status(record)
@@ -431,8 +549,10 @@ def read(
     if offset < 0 or (result is not None and turn is not None):
         raise ValueError("choose one view and a nonnegative offset")
     if result is None and turn is None:
-        data: Any = {k: record.get(k) for k in ("report", "checks", "unknown_references")}
+        data: Any = {k: record.get(k) for k in ("report", "checks", "unknown_references", "cases")}
+        data["verdicts"] = record.get("verdicts") or []
         data["coverage"] = coverage(record)
+        data["page"] = front_page(record, data["coverage"])
     elif result is not None:
         rows = record["results"]
         if not 1 <= result <= len(rows):
@@ -450,6 +570,7 @@ def read(
     text = json.dumps(data, ensure_ascii=False)
     return {
         **_status(record),
+        "page": data.get("page") if isinstance(data, dict) else None,
         "offset": offset,
         "text": text[offset : offset + _PAGE],
         "next_offset": offset + _PAGE if offset + _PAGE < len(text) else None,

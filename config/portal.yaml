@@ -2838,6 +2838,20 @@ workspaces:
     name: Portal Security Review Analyst
     tool_model_defaults:
       investigation_start: security-investigator
+    # Every case the lead hands in is tested by fresh sessions before an analyst sees it: one
+    # session per case and challenger, each told a side and ruling only on rows it read itself.
+    # `seats` empty = the investigator's own seat; a list spreads the sessions over several
+    # models' workspaces. `enabled: false` records the cases and tests none. `budget` is each
+    # challenger's queries, `max_cases` how many are tested (the record keeps at most 12), and
+    # `search_parallel` how many searches may run at once.
+    investigation_challenge:
+      enabled: true
+      challengers: 3
+      budget: 12
+      parallel: 3
+      seats: []
+      max_cases: 12
+      search_parallel: 3
     description: Read-only, evidence-grounded reviews of indexed security telemetry. The analyst owns every verdict.
     model_hint: Inkling-2-Mini-oQ4e-mtp
     context_limit: 262144

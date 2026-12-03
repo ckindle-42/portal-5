@@ -251,7 +251,8 @@ def investigation_read(
     session: int | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Read the report with coverage, a numbered result, or a model exchange. Page with next_offset."""
+    """Read the page an analyst reads first, the report with coverage, a numbered result, or a
+    model exchange. Page with next_offset."""
     return _guard(
         "investigation_read", lambda: investigations.read(run_id, result, turn, session, offset)
     )

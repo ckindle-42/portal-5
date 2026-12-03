@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from pathlib import Path
-from threading import Timer
-from typing import Any
+from threading import Event, RLock, Timer
+from typing import Any, cast
 
 import duckdb
 
@@ -17,6 +18,22 @@ from .evidence import QueryResult, Window
 from .grouping import group_hosts
 
 Record = dict[str, Any]
+
+
+def _serial[F: Callable[..., Any]](method: F) -> F:
+    """One snapshot answers one question at a time: its connection, deadline and timer are shared."""
+
+    @functools.wraps(method)
+    def one_at_a_time(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                if self._closing.is_set():
+                    self.db.close()
+
+    return cast(F, one_at_a_time)
+
 
 _LIMITS: dict[str, str | int | float | bool | list[str]] = {
     "memory_limit": "512MB",
@@ -120,12 +137,24 @@ class DuckDBEvidence(ExitStack):
         if not snapshot.exists():
             _snapshot(estate, window, snapshot)
         self.db = duckdb.connect(str(snapshot), read_only=True, config=_QUERY_LIMITS)
-        self.callback(self.db.close)
+        self._closing = Event()
+        self.callback(self._close_snapshot)
         self.deadline = 0.0
+        self._lock = RLock()
         self.has_index = "index" in {r[0] for r in self.db.execute("describe events").fetchall()}
         if self.has_index:
             self.guide += ' The "index" column names the originating index.'
 
+    def _close_snapshot(self) -> None:
+        """A cancelled read may still own the connection; let it close on its way out."""
+        self._closing.set()
+        if self._lock.acquire(blocking=False):
+            try:
+                self.db.close()
+            finally:
+                self._lock.release()
+
+    @_serial
     def census(self, window: Window) -> str:
         index = '"index", ' if self.has_index else ""
         period_counts = (
@@ -153,6 +182,7 @@ class DuckDBEvidence(ExitStack):
         statements = self.db.extract_statements(text)
         return len(statements) == 1 and statements[0].type == duckdb.StatementType.SELECT
 
+    @_serial
     def _part_groups(self, window: Window, most: int) -> tuple[list[list[str]], Record]:
         """Hosts that log alike, grouped by which sources they send and how much, never by meaning."""
         key = (window.start, window.end, most)
@@ -202,6 +232,7 @@ class DuckDBEvidence(ExitStack):
             texts.append("\n".join(lines))
         return tuple(texts)
 
+    @_serial
     def trace(self, value: str, window: Window) -> QueryResult:
         """Everywhere one exact value appears: host, source, events before and inside the window, first and last time."""
         started = time.monotonic()
@@ -219,7 +250,9 @@ class DuckDBEvidence(ExitStack):
                 "SELECT host, source, "
                 f"count(*) FILTER (WHERE epoch(t) < {window.start!r}) AS before, "
                 f"count(*) FILTER (WHERE epoch(t) >= {window.start!r}) AS inside, "
-                "min(t) AS first, max(t) AS last FROM events "
+                "min(t) AS first, max(t) AS last, "
+                f"count(distinct floor(epoch(t)/86400)) FILTER (WHERE epoch(t) < {window.start!r}) "
+                "AS before_days FROM events "
                 f"WHERE strpos(raw, '{literal}') > 0 OR strpos(host, '{literal}') > 0 "
                 f"OR strpos(source, '{literal}') > 0 "
                 "GROUP BY ALL ORDER BY inside DESC, host, source"
@@ -231,6 +264,7 @@ class DuckDBEvidence(ExitStack):
             timer.cancel()
             timer.join()
 
+    @_serial
     def confirm_hosts(self, hosts: Sequence[str], window: Window) -> set[str] | None:
         """Which of ``hosts`` the snapshot itself holds a window event for; None when it cannot say."""
         if not hosts:
@@ -239,6 +273,7 @@ class DuckDBEvidence(ExitStack):
         sql = f"SELECT DISTINCT host FROM events WHERE epoch(t) >= {window.start!r} AND host IN ({names})"
         return self._distinct(sql, "host")
 
+    @_serial
     def estate_hosts(self, window: Window) -> int | None:
         """How many hosts the snapshot holds a window event for, or None when counting fails."""
         found = self._distinct(
@@ -246,6 +281,7 @@ class DuckDBEvidence(ExitStack):
         )
         return int(next(iter(found))) if found else None
 
+    @_serial
     def _distinct(self, sql: str, column: str) -> set[str] | None:
         timer = Timer(_SECONDS, self.db.interrupt)
         timer.start()
@@ -257,6 +293,7 @@ class DuckDBEvidence(ExitStack):
             timer.cancel()
             timer.join()
 
+    @_serial
     def query(self, text: str, window: Window) -> QueryResult:
         started = time.monotonic()
         self.deadline = started + _SECONDS
@@ -272,6 +309,7 @@ class DuckDBEvidence(ExitStack):
             timer.cancel()
             timer.join()
 
+    @_serial
     def count_without_limit(self, text: str, window: Window) -> int | None:
         """Count the matches a trailing LIMIT hides, best effort, inside the query's own deadline."""
         match = _TRAILING_LIMIT.search(text)

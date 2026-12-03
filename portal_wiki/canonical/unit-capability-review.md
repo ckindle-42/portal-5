@@ -111,7 +111,9 @@ continues the answer for free. A raw-event answer shows `_time`, `index`,
 fields. A model `LIMIT` reports how many rows match without it, and `more` reads
 the next rows of a numbered answer for free. `trace(value)` is free and numbered
 like any answer, at most twenty values per session: every host and source where
-one literal value appears, counted before and inside the window. The record keeps
+one literal value appears, counted before and inside the window. The `before_days`
+column counts distinct prior UTC days with matches. Splunk traces search up to
+30 prior days. Snapshot traces use the history present in the snapshot. The record keeps
 every returned row; the value check uses only the rows the model was shown, and each match says which session
 produced that row. Coverage counts only the hosts in rows a reply actually
 showed, and only when the estate itself holds that host; the view says per part
@@ -146,6 +148,16 @@ re-reads a colleague's answer. The report view lists, per part, the hosts and
 sources whose rows were actually shown and the hosts that were not opened, so
 "nothing found" can be told apart from "not looked at" — a page read with
 `more` counts the hosts it showed.
+
+The lead records each case and each dismissal worth checking with its observed
+facts and result numbers. The workspace's `investigation_challenge` setting
+selects the seats, sides' roster size and query limits. Fresh challengers
+receive the claim and their assigned side. Each must open and cite its own
+rows to support a hostile or ordinary ruling. Conflicting readings or too few
+cited rulings go to the analyst. A supported hostile reading reopens a
+dismissal. The first page includes decisions, the evidence each rests on,
+missing observations the challengers named, and coverage. The full report
+and numbered rows remain available through `investigation_read`.
 
 The CLI uses the review workspace's configured `investigation_start` seat.
 Running it prints the record path and ID before contacting the Pipeline.

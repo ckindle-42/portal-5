@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 import httpx
 
+from . import challenge
 from .evidence import QueryResult, Window
 from .loop import Record, record_digest, request_digest
 from .team import investigate
@@ -46,6 +47,9 @@ class _Recording:
     def result_number(self) -> int | None:
         number = getattr(self._local, "number", None)
         return number if isinstance(number, int) else None
+
+    def resumed(self, slot: int, count: int) -> bool:
+        return bool(self.record["sessions"][slot]["turns"][count - 1].get("resumed"))
 
     def census(self, window: Window) -> str:
         return str(self.record["census"])
@@ -98,7 +102,7 @@ class _Recording:
         )
         if entry is None or not entry.get("confirmed"):
             return None
-        return set(entry.get("opened") or ())
+        return set(hosts).intersection(entry.get("opened") or ())
 
     def complete(self, messages: list[Record], tools: list[Record], slot: int = 0) -> Record:
         if slot >= len(self.turns):
@@ -124,10 +128,22 @@ class _Recording:
 
 
 def _ordered(value: object) -> object:
-    """Results compared by their number, since concurrent sessions record them in completion order."""
+    """Compared by their own order, since sessions running side by side record as they finish."""
+    if isinstance(value, dict):  # the value checks: each report value and the results that show it
+        return {key: _ordered(item) for key, item in value.items()}
     if not isinstance(value, list):
         return value
+    if value and isinstance(value[0], dict) and "case" in value[0]:
+        return sorted(value, key=lambda item: (item.get("case", 0), item.get("session", 0)))
     return sorted(value, key=lambda entry: entry.get("number", 0))
+
+
+def _settled(record: Record) -> Record:
+    """The whole record, with only what parallel sessions append put in its own order."""
+    return {
+        key: _ordered(value) if key in ("results", "rulings", "checks") else value
+        for key, value in record.items()
+    }
 
 
 def replay(record: Record) -> Record:
@@ -142,22 +158,38 @@ def replay(record: Record) -> Record:
     restored = {
         **record,
         "status": "queued",
+        "stage": "hunt",
         "turns": [],
         "results": [],
+        "cases": [],
         "repairs": 0,
         "queries": 0,
     }
     for key in ("model", "report", "checks", "unknown_references", "digest", "sessions"):
         restored.pop(key, None)
-    for key in ("capacity_hits", "model_changes"):
+    for key in ("capacity_hits", "model_changes", "rulings", "verdicts"):
         restored.pop(key, None)
     investigate(restored, source, source.complete, lambda: None, lambda: False, lambda _: None)
-    for key in ("status", "results", "report", "checks", "unknown_references", "sessions"):
-        if json.dumps(_ordered(record[key]), sort_keys=True) != json.dumps(
+    if restored["status"] == "complete" and "verdicts" in record:
+        challenge.run(
+            restored, source, source.complete, lambda: None, lambda: False, lambda _: None
+        )
+    for key in (
+        "status",
+        "results",
+        "cases",
+        "rulings",
+        "verdicts",
+        "report",
+        "checks",
+        "unknown_references",
+        "sessions",
+    ):
+        if json.dumps(_ordered(record.get(key)), sort_keys=True) != json.dumps(
             _ordered(restored.get(key)), sort_keys=True
         ):
             raise RuntimeError(f"replay differs in {key}")
-    if record_digest(restored) != record["digest"]:
+    if record_digest(_settled(restored)) != record_digest(_settled(record)):
         raise RuntimeError("replay differs from the completion digest")
     return {
         "id": record["id"],

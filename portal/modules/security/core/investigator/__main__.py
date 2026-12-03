@@ -7,15 +7,26 @@ import json
 from pathlib import Path
 
 from . import jobs
+from .render import front_page
 from .replay import replay
+from .team import coverage
 
 
 def _report(record: dict[str, object]) -> int:
+    shown = {**record, "page": front_page(record, coverage(record))}
     print(
         json.dumps(
             {
-                k: record.get(k)
-                for k in ("status", "report", "checks", "unknown_references", "hold", "error")
+                k: shown.get(k)
+                for k in (
+                    "status",
+                    "page",
+                    "report",
+                    "checks",
+                    "unknown_references",
+                    "hold",
+                    "error",
+                )
             },
             ensure_ascii=False,
             indent=2,
