@@ -43,6 +43,10 @@ uv run python3 scripts/proofs/owui_hunt_chat.py [--index <idx>] [--job-id hunt-r
 python3 scripts/hunt_bed/score_leads.py --leads <job.json> --keys ... --manifest ...   # lead recall / false leads
 python3 scripts/hunt_bed/score_cases.py --cases <job.json> --keys ...          # stage coverage per case
 python3 scripts/hunt_bed/score_bots.py --index botsv1 --key ... --leads ... --cases ... # BOTS scenario recall
+python3 scripts/hunt_sealed/score.py <code> <report.md>
+                                    # score one sealed 20261203 window; does not print the key
+python3 scripts/hunt_sealed/score.py --check-index
+                                    # sha256 plus the hunt_v2 load statement against INDEX_20261203.md
 ```
 
 ## Lab and corpus operations
