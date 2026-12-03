@@ -427,8 +427,8 @@ Splunk. Line numbers are `40182f8a5`.
 
 ### 1. The page is fenced — closed
 
-Probe 4 (claim with `\r\n`, a lone `\r` and a `\u2028`, plus `#` lines in `where`/`who`/`when`, in
-`unsupported`, and in a challenger's `because`):
+`probe_second_look.py`'s page test (claim with `\r\n`, a lone `\r` and a `\u2028`, plus `#` lines in
+`where`/`who`/`when`, in `unsupported`, and in a challenger's `because`):
 
 ```
 # Cases to act on (1)
