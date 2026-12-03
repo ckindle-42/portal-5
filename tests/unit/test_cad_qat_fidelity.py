@@ -254,8 +254,8 @@ def test_inline_link_check_catches_unknown_id_with_wrong_host() -> None:
 def test_inline_link_check_ignores_the_tool_result_carry_block() -> None:
     turn = _captured_turn("Answer.\n")
     text = (
-        "Answer.\n\n<details><summary>Tool results</summary>\n<ul>\n"
-        f"<li><code>cad_build</code> — {{'stl_url': '{CAPTURED_STL_MALFORMED}'}}</li>\n"
-        "</ul>\n</details>"
+        "Answer.\n\n<details>\n<summary>Tool results</summary>\n\n"
+        f"- `cad_build` — `{{'stl_url': '{CAPTURED_STL_MALFORMED}'}}`\n"
+        "</details>"
     )
     assert _cad_inline_link_error([turn], text) is None
