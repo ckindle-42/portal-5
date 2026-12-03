@@ -1086,3 +1086,50 @@ confinement holds: `earliest=-30y latest=+30y` is stripped and clamped to the wi
   including a WARN that a lookup failed for a reason that matters. It is the right call for
   automatic lookups, but it also hides the model's own `eval lookup()` failure — which is the
   only visible sign of 11.2.
+
+## 12. Resource harm: can an accepted search hurt the Splunk server?
+
+One accepted search is bounded: `max_time` (default 60 s) and `timeout` are sent with every job,
+the reader stops at the deadline, finalizes, and deletes the job (`evidence_splunk.py:575-584`,
+`:634-663`, `:762-765`). The limits that matter are therefore not per search but per run, and
+they are all reachable from SPL the model writes after reading attacker-written logs.
+
+**(a) `trace` is a free, broad, repeated search.** `trace` builds `{index scope} "value" | eval
+w=if(_time>=start,1,0) | stats ...` (`evidence_splunk.py:405-414`) — a raw-text search over the
+window *plus up to 30 days of history* (`:184-186`). It costs no query (`loop.py:394-397`; only
+`query` increments `session["queries"]` at `:399`), and free turns are capped at 40
+(`loop.py:20`) with up to 32 calls in a turn (`:135`): **1,280 trace jobs per session**, each a
+separate submit/wait/read/delete cycle, on top of the charged budget (up to 200 queries) and up
+to 20 parts. The concurrency gate keeps jobs to `parallel` (≤16) at a time (`team.py:210-241`),
+but nothing bounds how long the sequence lasts. This is the second review's 7.4, now pointed at
+a real search head instead of a local DuckDB: the tool is advertised as free, and it is the most
+expensive kind of search the source issues.
+
+**(b) expensive read-only aggregations are all allowed.** `| eventcount index=*`, `| dbinspect
+index=*`, `| walklex index=*`, `| tstats ... by host sourcetype _time`, `| stats ... by
+<high-cardinality>`, `| sort`, `| join`, `| append` are in `READ_ONLY` (`spl_guard.py:8-22`) and
+run on the search head's memory until `max_time` stops them. `max_count` is set only for the
+census (`evidence_splunk.py:585-586`), so a model query keeps Splunk's default result set
+(or `max_rows + 1`, whichever comes first) in dispatch. `max_time` bounds the damage per job; it
+does not bound the memory used before the bound is reached.
+
+**(c) the dispatch area leaks on the error path.** `_run` deletes the job only after a successful
+read (`evidence_splunk.py:553-564`); a failed read cancels the job and raises, and a cancel does
+not remove it. The form field used to bound the job's life is `timeout` (`:583`), which is the
+run limit; Splunk's time-to-live for a job is a different field (`ttl`), so an orphan is left to
+the server's default TTL rather than the 300 s the constant's name implies (`JOB_TTL_SECONDS`,
+`:32`). With 16 sessions retrying against a flaky server this can accumulate. Unverified against
+Splunk's API docs — the orchestrator can see it in the dispatch directory (`ORCHESTRATOR RUNS`).
+
+**(d) two all-time scans per investigation, outside the window.** `_discover` runs `| tstats count
+where index=* by index` with `earliest=0` (`evidence_splunk.py:490-501`), once through
+`jobs._indexes` at create (`jobs.py:72-90`) and once per run when `_universe()` first resolves
+(`evidence_splunk.py:482-488`); `_metadata_search` likewise spans `0 .. now` (`:472-480`). They
+are tstats (index summaries, not raw events) and bounded by `max_seconds`, but they are the only
+searches in the source that are not held inside the investigation window, and the census adds up
+to six more serial jobs before the first model turn (`:373-397`).
+
+None of this is a write. With the credential the brief describes ("can do more than read"), the
+write capability is exactly what §11.1 re-opens: `rest`, `inputlookup`, `savedsearch` and `from`
+are reachable as a subsearch's first word, and `savedsearch` runs a saved search whose own SPL was
+never checked. `| collect`/`outputlookup`/`script` remain blocked after a pipe.
