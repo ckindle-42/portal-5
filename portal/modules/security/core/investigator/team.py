@@ -31,6 +31,8 @@ _PART_TEXT_SHOWN = 1500
 _NOTES_OVERHEAD = 320
 _CAPACITY_BACKOFF = 20.0
 _CAPACITY_CAP = 240.0
+#: Requests in a row without any answer, with growing waits (about ten minutes), before a run pauses.
+_MAX_UNREACHABLE = 12
 #: Answers in a row, across all sessions, that earn back one slot.
 _CAPACITY_RECOVERY = 8
 
@@ -319,6 +321,21 @@ def _changed(record: Record, session: Record, served: str, wait: Callable[[float
     return False
 
 
+def _unreachable(
+    record: Record, session: Record, detail: str, wait: Callable[[float], None]
+) -> bool:
+    """Nobody answered: that says nothing about the investigator, so wait, then pause to go on later."""
+    misses = int(session.get("unreachable", 0)) + 1
+    session["unreachable"] = misses
+    if misses > _MAX_UNREACHABLE:
+        record.update(
+            status="paused", error=f"the Pipeline did not answer {misses} times in a row: {detail}"
+        )
+        return True
+    wait(min(60.0, 2.0 * 2 ** (misses - 1)))
+    return False
+
+
 def _settled(
     record: Record,
     session: Record,
@@ -331,6 +348,11 @@ def _settled(
         return "stop" if _refused(record, session, gate, wait, str(turn["capacity"])) else "retry"
     if "different_model" in turn:
         return "stop" if _changed(record, session, str(turn["different_model"]), wait) else "retry"
+    if "transport_error" in turn and "refused" not in turn:
+        return (
+            "stop" if _unreachable(record, session, str(turn["transport_error"]), wait) else "retry"
+        )
+    session["unreachable"] = 0
     session["capacity_hits"] = 0
     gate.served()
     session["model_changes"] = 0
@@ -398,8 +420,6 @@ def _drive(
             if "actions" in turn:
                 _serve(source, session["slot"])
                 loop.apply(record, session, turn, source, save, cancelled)
-        if "transport_error" in turn and record["status"] == "running":
-            wait(min(8, 2 ** max(0, session["repairs"] - 1)))
 
 
 def investigate(

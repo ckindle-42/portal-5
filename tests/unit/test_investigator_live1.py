@@ -635,3 +635,15 @@ def test_a_pipeline_going_down_is_retried_and_a_refusal_can_resume(status: int, 
     record: dict[str, object] = {"status": "running"}
     team._settled(record, {"slot": 1, "repairs": 0}, turn, team.Gate(1), lambda _: None)
     assert record["status"] == ("paused" if ends else "running")
+
+
+def test_an_unreachable_pipeline_pauses_and_costs_no_repairs() -> None:
+    record: dict[str, object] = {"status": "running"}
+    session: dict[str, object] = {"slot": 1, "repairs": 0}
+    waits: list[float] = []
+    turn = {"transport_error": "[Errno 61] Connection refused"}
+    for _ in range(team._MAX_UNREACHABLE + 1):
+        team._settled(record, session, turn, team.Gate(1), waits.append)
+    assert record["status"] == "paused"
+    assert session["repairs"] == 0
+    assert sum(waits) > 300
