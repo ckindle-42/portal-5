@@ -206,7 +206,7 @@ def page_entry(number: int, slot: int, kind: str = "query", rows: int = 1) -> di
         "question": "q",
         "answer": {
             "columns": ["host", "raw"],
-            "rows": [(f"h{number}", "row")] * rows,
+            "rows": [(f"h{number}", "laptop")] * rows,
             "error": None,
             "seconds": 0.1,
             "truncated": False,
@@ -331,7 +331,7 @@ def test_a_case_that_holds_up_is_acted_on(estate, runs):
     assert (verdict["hostile"], verdict["ordinary"], verdict["cited_nothing"]) == (2, 0, 1)
     assert all(session["queries"] == 1 for session in record["sessions"][1:])
     page = jobs.read(run_id)["page"]
-    assert "Not in the rows shown so far: `C:/Temp/x.exe`." in page
+    assert "Not found in the rows shown so far: `C:/Temp/x.exe`." in page
     assert replay(record)["replay"] == "re-derived consistently"
 
 
@@ -414,14 +414,14 @@ def test_repeated_refused_rulings_exhaust_the_session(estate, runs, monkeypatch)
 
     def refuse(messages):
         attempts.append(1)
-        assert len(attempts) <= 3, "refused terminal calls never consumed a turn"
+        assert len(attempts) <= 5, "refused terminal calls never consumed a turn"
         return response([ruling_call("hostile", [1])])
 
     model._challenge = refuse
     run_id = take(estate, model, challenge=settings(challengers=1))
     record = jobs.load(run_id)
     assert record["status"] == "complete", record.get("error")
-    assert record["verdicts"][0]["hostile"] == 0 and len(attempts) == 3
+    assert record["verdicts"][0]["hostile"] == 0 and len(attempts) == 5
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -814,7 +814,7 @@ def test_ordinary_challenger_traces_recurrence_after_spending_its_last_query(est
         replies = [m["content"] for m in messages if m["role"] == "tool"]
         if not replies:
             assert "this activity is ordinary" in messages[0]["content"]
-            return response([call("sql", "select host from events limit 1")])
+            return response([call("sql", "select host from events where host = 'node' limit 1")])
         if len(replies) == 1:
             names = {t["function"]["name"] for t in tools}
             assert {"trace", "sql"} <= names  # the tools never change; a spent query is refused
@@ -1055,7 +1055,7 @@ def test_a_fact_past_the_first_page_is_said_to_be_outside_the_rows_shown():
     record["verdicts"] = challenge.decide(record)
     page = front_page(record)
     assert "# Cases to act on (1)" in page
-    assert "Not in the rows shown so far: `C:/Temp/x.exe`." in page
+    assert "Not found in the rows shown so far: `C:/Temp/x.exe`." in page
     assert "Not in the rows it cites" not in page
 
 
@@ -1200,3 +1200,379 @@ def test_the_page_says_the_only_challenger_where_there_is_one():
     page = front_page(record)
     assert "The only challenger answered as gemma-under-test" in page
     assert "All 1 challenger" not in page
+
+
+def off_topic_then_ruling(messages, tools, slot):
+    """A challenger that reads rows about another host and calls them evidence about the case."""
+    replies = [message for message in messages if message["role"] == "tool"]
+    if not replies:
+        return response([call("sql", "select host, raw from events where host = 'admin-ws'")])
+    return response([ruling_call("ordinary", numbers_in(messages))])
+
+
+def test_a_ruling_on_rows_about_another_host_does_not_count(estate, runs):
+    lead = iter(hunt_turns([("hostile", CASE_HOSTILE, [1])]))
+
+    def model(messages, tools, slot):
+        if slot == 0:
+            return next(lead)
+        return off_topic_then_ruling(messages, tools, slot)
+
+    run_id = take(estate, model, challenge=settings(budget=2))
+    record = jobs.load(run_id)
+    assert record["status"] == "complete", record.get("error")
+    verdict = record["verdicts"][0]
+    assert (verdict["where"], verdict["ordinary"], verdict["hostile"]) == ("decide", 0, 0)
+    assert not [ruling for ruling in record["rulings"] if ruling["finding"] != "cannot_tell"]
+    refusals = [
+        reply
+        for session in record["sessions"][1:]
+        for turn in session["turns"]
+        for reply in turn.get("replies", [])
+        if "none of the query rows you cite show anything this case names" in reply
+    ]
+    assert len(refusals) == 3
+    assert "citing rows about something else" in jobs.read(run_id)["page"]
+    assert replay(record)["replay"] == "re-derived consistently"
+
+
+def test_a_refused_challenger_can_search_again_and_then_its_ruling_counts(estate, runs):
+    lead = iter(hunt_turns([("hostile", CASE_HOSTILE, [1])]))
+
+    def model(messages, tools, slot):
+        replies = [message for message in messages if message["role"] == "tool"]
+        if slot == 0:
+            return next(lead)
+        if not replies:
+            return response([call("sql", "select host, raw from events where host = 'admin-ws'")])
+        refused = any("ruling refused" in message["content"] for message in replies)
+        if not refused:
+            return response([ruling_call("ordinary", numbers_in(messages))])
+        if len([message for message in replies if "ruling refused" not in message["content"]]) == 1:
+            return response([call("sql", "select host, raw from events where host = 'laptop'")])
+        return response([ruling_call("ordinary", numbers_in(messages))])
+
+    run_id = take(estate, model, challenge=settings(budget=3))
+    record = jobs.load(run_id)
+    assert record["status"] == "complete", record.get("error")
+    verdict = record["verdicts"][0]
+    assert (verdict["where"], verdict["ordinary"]) == ("ordinary", 3)
+    refused = [
+        reply
+        for session in record["sessions"][1:]
+        for turn in session["turns"]
+        for reply in turn.get("replies", [])
+        if "ruling refused" in reply
+    ]
+    assert len(refused) == 3
+    assert len([ruling for ruling in record["rulings"] if ruling["finding"] == "ordinary"]) == 3
+    assert replay(record)["replay"] == "re-derived consistently"
+
+
+def test_a_search_narrowed_to_a_case_name_bears_even_when_its_rows_are_totals(estate, runs):
+    lead = iter(hunt_turns([("hostile", CASE_HOSTILE, [1])]))
+
+    def model(messages, tools, slot):
+        replies = [message for message in messages if message["role"] == "tool"]
+        if slot == 0:
+            return next(lead)
+        if not replies:
+            return response([call("sql", "select count(*) from events where host = 'laptop'")])
+        return response([ruling_call("hostile", numbers_in(messages))])
+
+    run_id = take(estate, model, challenge=settings(budget=2))
+    record = jobs.load(run_id)
+    assert record["status"] == "complete", record.get("error")
+    assert record["verdicts"][0]["hostile"] == 3
+    query = next(
+        result
+        for result in record["results"]
+        if result["session"] == 1 and result["kind"] == "query"
+    )
+    assert "laptop" in query["question"]
+    assert query["answer"]["columns"] == ["count_star()"]
+    assert replay(record)["replay"] == "re-derived consistently"
+
+
+def frame_entry(number: int, slot: int, host: str = "other-host") -> dict:
+    """A query result about another host whose only words are the estate's own frame."""
+    return {
+        "number": number,
+        "kind": "query",
+        "question": "q",
+        "answer": {
+            "columns": ["host", "index", "sourcetype", "_raw"],
+            "rows": [(host, "botsv2", "linux_secure", "an ordinary login")],
+            "error": None,
+            "seconds": 0.1,
+            "truncated": False,
+        },
+        "total": None,
+        "shown": 1,
+        "session": slot,
+        "page": [0, 1],
+    }
+
+
+def test_the_index_the_day_and_a_common_sourcetype_cannot_make_a_row_bear():
+    case = {
+        **PAGE_CASE,
+        "claim": "`linux_secure` on `2017-08-21` shows `laptop` spraying 179.132.142.232.",
+        "where": "linux_secure",
+        "who": "2017-08-21",
+        "when": "botsv2",
+        "results": [1],
+    }
+    # Common means common: several hunters were shown the frame, and one was shown the laptop.
+    results = [frame_entry(number, 10 + number % 3) for number in range(4, 26)]
+    results += [frame_entry(26, 10, host="laptop"), frame_entry(1, 1), frame_entry(2, 2)]
+    record = page_record(
+        [case],
+        [
+            page_session(1, 1, "ordinary", [1]),
+            page_session(2, 2, "ordinary", [2]),
+            page_session(3, 1, "cannot_tell", []),
+        ],
+        results,
+    )
+    verdict = challenge.decide(record)[0]
+    assert (verdict["where"], verdict["ordinary"]) == ("decide", 0)
+    assert loop.bears(record, case, [1], "hostile") is False
+
+
+def test_a_row_that_literally_carries_the_case_name_still_bears():
+    """What remains possible: the attacker writes the case's own name into the event it wants counted."""
+    case = {**PAGE_CASE, "claim": "`laptop` ran an encoded command.", "results": [2]}
+    entry = frame_entry(2, 1)
+    entry["answer"]["rows"] = [("other-host", "botsv2", "linux_secure", "laptop")]
+    record = page_record([case], [], [frame_entry(1, 0), entry])
+    assert loop.bears(record, case, [2], "hostile") is True
+
+
+def named_entry(number: int, rows: list[tuple], *, slot: int = 1, question: str = "q", shown=None):
+    """A query result with the given rows, as _entry and _shown leave it."""
+    return {
+        "number": number,
+        "kind": "query",
+        "question": question,
+        "answer": {
+            "columns": ["host", "raw"],
+            "rows": rows,
+            "error": None,
+            "seconds": 0.1,
+            "truncated": False,
+        },
+        "total": None,
+        "shown": len(rows) if shown is None else shown,
+        "session": slot,
+        "page": [0, len(rows)],
+    }
+
+
+def test_rows_that_share_only_a_common_account_name_do_not_bear():
+    """A name the record itself fills with results proves little, so those rows cannot carry a vote."""
+    case = {
+        **PAGE_CASE,
+        "claim": "`root` logged in on `rare-box`.",
+        "where": "rare-box",
+        "who": "root",
+        "results": [22],
+    }
+    results = [
+        named_entry(number, [("other-host", "root login")], slot=10 + number % 3)
+        for number in range(4, 22)
+    ]
+    results += [named_entry(n, [("other-host", "root login")], slot=n) for n in (1, 2, 3)]
+    results.append(named_entry(22, [("rare-box", "login")], slot=10))
+    record = page_record(
+        [case],
+        [
+            page_session(1, 1, "ordinary", [1]),
+            page_session(2, 1, "ordinary", [2]),
+            page_session(3, 1, "ordinary", [3]),
+        ],
+        results,
+    )
+    assert "root" not in loop.distinctive(record, case)
+    assert loop.bears(record, case, [1], "hostile") is False
+    assert loop.bears(record, case, [22], "hostile") is True
+    verdict = challenge.decide(record)[0]
+    assert (verdict["where"], verdict["ordinary"], verdict["cited_nothing"]) == ("decide", 0, 3)
+
+
+def test_searching_a_case_hard_does_not_make_its_own_names_common():
+    """Challengers fill the record with the case's name; only what the hunt showed is counted."""
+    case = {**PAGE_CASE, "claim": "`root` logged in on `rare-box`.", "results": [4]}
+    hunt = [named_entry(n, [("other-host", "root login")], slot=10 + n % 3) for n in range(5, 12)]
+    hunt.append(named_entry(4, [("rare-box", "login")], slot=10))
+    sessions = [page_session(slot, 1, "ordinary", [100 + slot]) for slot in (1, 2, 3)]
+    before = loop.distinctive(page_record([case], sessions, hunt), case)
+    own = [named_entry(100 + n, [("rare-box", "login")], slot=1 + n % 3) for n in range(60)]
+    record = page_record([case], sessions, hunt + own)
+    assert loop.distinctive(record, case) == before
+    assert "rare-box" in before and "root" not in before
+
+
+def test_a_single_rare_name_settles_a_case_that_names_only_it():
+    """One name most results never carry is enough, and a case need name nothing else."""
+    case = {
+        **PAGE_CASE,
+        "claim": "`rare-box` answered a connection.",
+        "where": "rare-box",
+        "who": "rare-box",
+        "when": "2017-08-21",
+        "results": [40],
+    }
+    results = [
+        named_entry(number, [("other-host", "root login")], slot=1) for number in range(1, 40)
+    ]
+    results.append(named_entry(40, [("rare-box", "login")], slot=1))
+    results.append(named_entry(41, [("rare-box", "login")], slot=2))
+    record = page_record(
+        [case],
+        [
+            page_session(1, 1, "hostile", [40]),
+            page_session(2, 1, "hostile", [41]),
+            page_session(3, 1, "cannot_tell", []),
+        ],
+        results,
+    )
+    assert loop.distinctive(record, case) == ["rare-box"]
+    verdict = challenge.decide(record)[0]
+    assert (verdict["where"], verdict["hostile"]) == ("act", 2)
+
+
+def test_a_search_that_excludes_or_only_names_a_value_does_not_bear():
+    case = {**PAGE_CASE, "claim": "`rare-box` was reached.", "results": [1]}
+    results = [
+        named_entry(
+            1, [("count", "4")], question="select count(*) from events where host != 'rare-box'"
+        ),
+        named_entry(2, [("count", "4")], question='index=x | where NOT match(_raw, "rare-box")'),
+        named_entry(3, [("count", "4")], question='index=x | eval note="rare-box"'),
+        named_entry(
+            4, [("count", "4")], question="select count(*) from events where host = 'rare-box'"
+        ),
+    ]
+    record = page_record([case], [], results)
+    assert loop.bears(record, case, [1], "hostile") is False
+    assert loop.bears(record, case, [2], "hostile") is False
+    assert loop.bears(record, case, [3], "hostile") is False
+    assert loop.bears(record, case, [4], "hostile") is True
+
+
+def test_the_bearing_check_reads_only_the_rows_the_model_was_shown():
+    case = {**PAGE_CASE, "claim": "`rare-box` was reached.", "results": [1]}
+    entry = named_entry(1, [("other-host", "ordinary"), ("rare-box", "hit")], shown=1)
+    record = page_record([case], [], [entry])
+    assert loop.bears(record, case, [1], "hostile") is False
+    entry["shown"] = 2
+    assert loop.bears(record, case, [1], "hostile") is True
+
+
+def test_a_plain_descriptor_in_a_fact_is_not_a_name():
+    case = {
+        **PAGE_CASE,
+        "claim": "`rare-box` saw connections.",
+        "where": "rare-box",
+        "who": "multiple external IPs",
+        "results": [1],
+    }
+    record = page_record([case], [], [named_entry(1, [("rare-box", "hit")])])
+    assert "multiple" not in loop.named(record, case)
+    assert "rare-box" in loop.named(record, case)
+
+
+def test_a_cases_own_rows_say_which_of_its_names_they_do_not_show(estate, runs):
+    run_id = take(
+        estate,
+        Scripted(hunt_turns([("ordinary", CASE_ORDINARY, [1])]), {}),
+        challenge=settings(enabled=False),
+    )
+    record = jobs.load(run_id)
+    assert record["status"] == "complete", record.get("error")
+    case = record["cases"][0]
+    assert "payroll-2018.mdb" in case["unshown"]
+    assert "admin-ws" not in case["unshown"]
+    page = jobs.read(run_id)["page"]
+    assert "its own rows do not show" in page and "payroll-2018.mdb" in page
+    assert replay(record)["replay"] == "re-derived consistently"
+
+
+def test_a_value_whose_parts_share_a_row_is_found_and_whose_parts_do_not_is_not():
+    together = {
+        "number": 1,
+        "session": 0,
+        "shown": 1,
+        "answer": {"columns": ["first", "last"], "rows": [("23:49:27", "23:49:32")]},
+    }
+    apart = {
+        "number": 2,
+        "session": 0,
+        "shown": 2,
+        "answer": {"columns": ["first", "last"], "rows": [("23:49:27", "x"), ("y", "23:49:32")]},
+    }
+    assert check_values("`23:49:27-23:49:32`", [together])["23:49:27-23:49:32"]
+    assert check_values("`23:49:27-23:49:32`", [apart])["23:49:27-23:49:32"] == []
+
+
+def test_trivial_pieces_do_not_make_a_value_found():
+    results = [
+        {
+            "number": 1,
+            "session": 0,
+            "shown": 1,
+            "answer": {"columns": ["a", "b"], "rows": [("216", "503")]},
+        }
+    ]
+    assert check_values("`216/503`", results)["216/503"] == []
+
+
+def test_a_grouped_number_and_a_field_value_are_found_only_with_their_value():
+    results = [
+        {
+            "number": 1,
+            "session": 0,
+            "shown": 1,
+            "answer": {
+                "columns": ["count", "raw"],
+                "rows": [("2765", "ses=79 res=success")],
+            },
+        }
+    ]
+    assert check_values("`2,765`", results)["2,765"]
+    assert check_values("`ses=79`", results)["ses=79"]
+    wrong = [{**results[0], "number": 2, "answer": {"columns": ["raw"], "rows": [("ses=80",)]}}]
+    assert check_values("`ses=79`", wrong)["ses=79"] == []
+
+
+def test_a_date_is_found_in_a_timestamp():
+    results = [
+        {
+            "number": 1,
+            "session": 0,
+            "shown": 1,
+            "answer": {"columns": ["_time"], "rows": [("2017-08-21T18:04:13.000+00:00",)]},
+        }
+    ]
+    assert check_values("`2017-08-21`", results)["2017-08-21"]
+
+
+def test_the_status_says_the_period_in_words():
+    assert jobs._period({"start": 1534723200.0, "end": 1787184000.0}) == (
+        "2018-08-20 00:00 to 2026-08-20 00:00 UTC, 2,922.0 days"
+    )
+
+
+def test_a_total_can_keep_a_case_open_but_cannot_close_it():
+    """`stats count` narrowed to the address says it happened, not that it was ordinary."""
+    case = {**PAGE_CASE, "claim": "`rare-box` was reached.", "results": [9]}
+    results = [
+        named_entry(9, [("rare-box", "login")], slot=10),
+        named_entry(1, [("count", "176")], question="index=x rare-box | stats count"),
+        named_entry(2, [("rare-box", "page load")], question="index=x rare-box | head 5"),
+    ]
+    record = page_record([case], [], results)
+    assert loop.bears(record, case, [1], "hostile") is True
+    assert loop.bears(record, case, [1], "ordinary") is False
+    assert loop.bears(record, case, [2], "ordinary") is True

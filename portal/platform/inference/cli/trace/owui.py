@@ -16,7 +16,7 @@ from .workspaces import StreamedTurn, TurnStats
 
 WORKSPACE = "auto-coding"
 VALUE = "488895"
-MARKER = "<details><summary>Tool results</summary>"
+MARKER = "<details>\n<summary>Tool results</summary>"
 PROMPT = (
     "Use the execute_python tool exactly once with this code:\n"
     "print(sum(len(str(i)) for i in range(1, 100001)))\n"

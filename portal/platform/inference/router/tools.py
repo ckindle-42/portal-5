@@ -102,6 +102,14 @@ def _carry_identifiers(value: Any) -> str:
     return _carry_excerpt("; ".join(identifiers), 400)
 
 
+def _carry_code(text: str) -> str:
+    """A markdown code span whose fence outlives any backtick run in text."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def format_tool_result_carry(
     tool_calls: list[dict[str, Any]],
     results: list[dict[str, Any]],
@@ -112,8 +120,8 @@ def format_tool_result_carry(
     if (not force and not _TOOL_RESULT_CARRY_ENABLED) or not tool_calls:
         return None
 
-    opening = "<details><summary>Tool results</summary>\n<ul>\n"
-    closing = "\n</ul>\n</details>"
+    opening = "<details>\n<summary>Tool results</summary>\n\n"
+    closing = "\n</details>"
     items: list[str] = []
     used_chars = len(opening) + len(closing)
     for call, result in zip(tool_calls, results, strict=False):
@@ -145,16 +153,16 @@ def format_tool_result_carry(
         result_ids = _carry_identifiers(result_content)
         if not force and not key_args and not result_ids:
             continue
-        item = f"<li><code>{html.escape(name)}</code>"
+        item = f"- {_carry_code(html.escape(name))}"
         if key_args:
-            item += f" <code>{html.escape(args_text)}</code>"
+            item += f" {_carry_code(html.escape(args_text))}"
         if result_ids:
-            item += f" <code>{html.escape(result_ids)}</code>"
+            item += f" {_carry_code(html.escape(result_ids))}"
         if not compliance_receipt:
-            item += f" — {html.escape(_carry_excerpt(result_content, 220))}"
-        item += "</li>\n"
+            item += f" — {_carry_code(html.escape(_carry_excerpt(result_content, 220)))}"
+        item += "\n"
         if used_chars + len(item) > _TOOL_RESULT_CARRY_MAX_CHARS:
-            omitted = "<li>Additional tool results omitted.</li>\n"
+            omitted = "- Additional tool results omitted.\n"
             if used_chars + len(omitted) <= _TOOL_RESULT_CARRY_MAX_CHARS:
                 items.append(omitted)
             break

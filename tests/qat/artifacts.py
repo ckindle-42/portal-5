@@ -215,7 +215,7 @@ def validate_artifact(kind: str, data: bytes) -> str | None:
 # The Pipeline appends its own <details>Tool results</details> receipt (router/tools.py
 # format_tool_result_carry, on by default); that block is product design, not model output.
 _TOOL_RESULT_CARRY_RE = re.compile(
-    r"<details><summary>Tool results</summary>.*?(?:</details>|\Z)", flags=re.DOTALL
+    r"<details>\s*<summary>Tool results</summary>.*?(?:</details>|\Z)", flags=re.DOTALL
 )
 
 

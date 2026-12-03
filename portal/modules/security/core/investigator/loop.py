@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -13,16 +14,30 @@ from typing import Any
 import httpx
 
 from .evidence import EvidenceSource, Window
-from .render import _NUMBER, _REF, check_values, continue_answer, render
+from .render import (
+    _NUMBER,
+    _REF,
+    _pattern,
+    _plain_cell,
+    _shown_in,
+    check_values,
+    continue_answer,
+    holds,
+    render,
+    values_in,
+)
 
 Record = dict[str, Any]
 Complete = Callable[[list[Record], list[Record], int], Record]
 _MAX_REPAIRS = 8
 _MAX_FREE_TURNS = 40
+_MAX_LATE_TURNS = 6  # reads asked for after reading closed, before the session is given up
+_READS_WARNING = 10
 _MAX_TRACES = 20
 _MAX_CAPACITY = 8
 _MAX_MODEL_CHANGES = 4
-_HANDOFF_CHARS = 4_000
+_HANDOFF_ASK = 5_000
+_HANDOFF_CHARS = 8_000  # a model runs over what it is asked for; cutting it loses its last lines
 _MAX_COVERAGE_HOSTS = 20_000
 _CASE_SAYS = ("hostile", "ordinary")
 _CASE_CHARS = 1_500
@@ -482,7 +497,7 @@ def tools_for(record: Record, session: Record) -> list[Record]:
     terminal = session["terminal"]
     description = {
         "handoff": (
-            f"Hand this part of the estate to the lead in at most {_HANDOFF_CHARS} characters; note "
+            f"Hand this part of the estate to the lead in at most {_HANDOFF_ASK} characters; note "
             "what happened, both readings, what you could not settle, what was ordinary, and what "
             "you did not open."
         ),
@@ -502,6 +517,39 @@ def tools_for(record: Record, session: Record) -> list[Record]:
 def free_reads(session: Record) -> int:
     """Turns that only read an earlier answer; they cost no query and cannot use up the budget."""
     return sum(1 for turn in session["turns"] if turn.get("free"))
+
+
+def reading_closed(session: Record) -> bool:
+    """Free reading is used up: the session may still search, hand things in and finish."""
+    return free_reads(session) >= _MAX_FREE_TURNS
+
+
+def tired(session: Record) -> bool:
+    """A session that was told to hand in and still only reads, or that answers without progress."""
+    late = sum(1 for turn in session["turns"] if turn.get("late"))
+    return (
+        late > _MAX_LATE_TURNS
+        or free_reads(session) > 2 * _MAX_FREE_TURNS
+        or session["repairs"] >= _MAX_REPAIRS
+    )
+
+
+def trail(record: Record, session: Record) -> str:
+    """What a session asked, for a lead whose colleague never wrote its notes."""
+    lines = [
+        "(This part's model never wrote its notes, so nothing here is settled. Its questions, "
+        "newest first; more(N) reads any answer for free.)"
+    ]
+    used = len(lines[0])
+    for entry in reversed(record["results"]):
+        if entry["session"] != session["slot"]:
+            continue
+        line = f"[R{entry['number']}] " + " ".join(str(entry["question"]).split())[:200]
+        used += len(line) + 1
+        if used > _HANDOFF_CHARS:
+            break
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _note_coverage(
@@ -595,6 +643,152 @@ def grounded(record: Record, slot: int, numbers: list[int]) -> list[int]:
     ]
 
 
+_DATE_LIKE = re.compile(
+    r"\d{4}-\d{2}(-\d{2})?([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?Z?)?"
+    r"|\d{1,2}:\d{2}(:\d{2})?"
+    r"|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}"
+    r"|\d{1,2}-\d{1,2}"
+)
+_NEGATED = re.compile(r"!=\s*['\"]?$|\bnot\s+(?:\w+\s*=\s*)?['\"]?$|\bnot\s+\w*\([^)]*$", re.I)
+_FILTER_COMMANDS = ("where", "search")
+
+
+def _shown_rows(entry: Record) -> list[Any]:
+    """The rows of one result the model was actually shown."""
+    rows = entry["answer"].get("rows") or []
+    return rows[: entry.get("shown", len(rows))]
+
+
+def _row_shows(entry: Record, name: str) -> bool:
+    """Whether one of a result's shown rows carries this name."""
+    return any(holds(name, [str(cell) for cell in row]) for row in _shown_rows(entry))
+
+
+def _keeps(question: str, name: str) -> bool:
+    """Whether a search keeps the name in as a filter term, rather than excluding or only naming it."""
+    low = question.lower()
+    for match in _pattern(name.lower()).finditer(low):
+        prefix = low[: match.start()]
+        pipe = prefix.rfind("|")
+        if pipe == -1 or prefix[pipe + 1 :].lstrip().split(" ", 1)[0] in _FILTER_COMMANDS:
+            cut = max(pipe, prefix.rfind(" and "), prefix.rfind(" or "))
+            if not _NEGATED.search(prefix[cut + 1 :]):
+                return True
+    return False
+
+
+def _shows(entry: Record, name: str) -> bool:
+    """Whether a result's shown rows, or a question that keeps the name in, show it."""
+    return _row_shows(entry, name) or _keeps(str(entry.get("question") or ""), name)
+
+
+def _spread(record: Record, names: list[str]) -> dict[str, tuple[int, int]]:
+    """How many of the hunt's shown results carry each name, and how many outside its busiest session.
+
+    Only what the hunt and its lead gathered counts. It is complete before a challenger starts, so
+    the answer is the same for every challenger and on replay, and searching a case hard does not
+    make its own names look common.
+    """
+    plains = {name: _plain_cell(name) for name in names}
+    found: dict[str, dict[int, int]] = {name: {} for name in names}
+    challengers = {s["slot"] for s in record.get("sessions") or [] if s.get("role") == "challenge"}
+    for entry in record.get("results") or []:
+        slot = entry.get("session")
+        if entry.get("kind") != "query" or slot in challengers:
+            continue
+        rows = [[_plain_cell(cell) for cell in row] for row in _shown_rows(entry)]
+        for name, plain in plains.items():
+            if any(_shown_in(plain, row) for row in rows):
+                found[name][slot] = found[name].get(slot, 0) + 1
+    return {
+        name: (sum(by.values()), sum(by.values()) - max(by.values(), default=0))
+        for name, by in found.items()
+    }
+
+
+def _candidates(case: Record) -> tuple[list[str], list[str]]:
+    """A case's literal values, and the heads of its facts, kept apart because a head must also appear."""
+    text = " ".join(
+        [str(case.get("claim") or "")]
+        + [str(case[key]) for key in ("where", "who", "when") if case.get(key)]
+    )
+    literals: list[str] = []
+
+    def add(token: str) -> None:
+        token = token.strip(".:-_/")
+        if (
+            len(token) > 1
+            and not token.isdigit()
+            and "," not in token
+            and not _DATE_LIKE.fullmatch(token)
+            and token not in literals
+        ):
+            literals.append(token)
+
+    for value in values_in(text):
+        if "/" in value:
+            for part in value.split("/"):
+                if any(char.isalpha() for char in part):
+                    add(part)
+        else:
+            add(value)
+    heads = []
+    for key in ("where", "who", "when"):
+        value = str(case.get(key) or "").strip()
+        head = re.split(r"[\s,;()]+", value)[0] if value else ""
+        if any(char.isalpha() for char in head) and head not in heads:
+            heads.append(head)
+    return literals, heads
+
+
+def named(record: Record, case: Record) -> list[str]:
+    """The literals a case names, and the head of each fact when the hunt's own results show it."""
+    literals, heads = _candidates(case)
+    spread = _spread(record, [head for head in heads if head not in literals])
+    return literals + [head for head, (shown, _) in spread.items() if shown]
+
+
+def distinctive(record: Record, case: Record) -> list[str]:
+    """The rarer half of a case's names: what the rest of the hunt showed as readily proves little."""
+    spread = _spread(record, named(record, case))
+    seen = {name: outside for name, (shown, outside) in spread.items() if shown}
+    if not seen:
+        return list(spread)
+    middle = sorted(seen.values())[max(len(seen) // 2 - 1, 0)]
+    return [name for name in spread if name not in seen or seen[name] <= middle]
+
+
+def bears(
+    record: Record,
+    case: Record,
+    numbers: list[int],
+    finding: str,
+    names: list[str] | None = None,
+) -> bool:
+    """Whether a cited query result shows one of the case's distinctive names.
+
+    Calling a case ordinary closes it, so a row must show the name; a total from a search narrowed
+    to it is enough only to keep the case open.
+    """
+    shows = _row_shows if finding == "ordinary" else _shows
+    if names is None:
+        names = distinctive(record, case)
+    entries = [
+        entry
+        for number in numbers
+        if (entry := _by_number(record, number)) is not None and entry.get("kind") == "query"
+    ]
+    return any(shows(entry, name) for entry in entries for name in names)
+
+
+def unshown(record: Record, case: Record, numbers: list[int]) -> list[str]:
+    """The things a case names that none of the results it cites shows."""
+    entries = [entry for number in numbers if (entry := _by_number(record, number)) is not None]
+    return [
+        name for name in named(record, case) if not any(_shows(entry, name) for entry in entries)
+    ]
+
+
 def _completed(record: Record, text: str) -> None:
     """Record the report and the values its rows can and cannot support."""
     record.update(status="complete", report=text, checks=check_values(text, record["results"]))
@@ -629,7 +823,9 @@ def _record_case(record: Record, session: Record, args: Record) -> str:
         )
     cited = [entry for entry in record["results"] if entry["number"] in numbers]
     facts = {key: args[key] for key in ("where", "who", "when") if key in args}
+    shape = {"claim": args["claim"], **facts}
     checks = check_values(" ".join([args["claim"], *facts.values()]), cited)
+    missed = unshown(record, shape, numbers)
     case = {
         "number": len(cases) + 1,
         "says": args["says"],
@@ -639,14 +835,17 @@ def _record_case(record: Record, session: Record, args: Record) -> str:
         "session": session["slot"],
         "checks": checks,
         "unsupported": sorted(value for value, found in checks.items() if not found),
+        "unshown": missed,
     }
     cases.append(case)
-    missed = case["unsupported"]
     note = (
-        f"; not in the rows shown: {', '.join(f'`{value}`' for value in missed[:5])}"
-        if missed
+        f"; not shown together in one row so far: "
+        f"{', '.join(f'`{value}`' for value in case['unsupported'][:5])}"
+        if case["unsupported"]
         else ""
     )
+    if missed:
+        note += f"; its own rows do not show: {', '.join(f'`{value}`' for value in missed[:5])}"
     rested = ", ".join(f"R{number}" for number in numbers)
     return f"[case {case['number']} recorded: {case['says']}, rests on {rested}]{note}"
 
@@ -683,6 +882,24 @@ def _record_ruling(record: Record, session: Record, args: Record) -> str:
             "hostile or ordinary needs at least one query's rows this session read. Query the "
             "events and cite that result, or rule cannot_tell."
         )
+    case = next(
+        (item for item in record.get("cases") or [] if item.get("number") == session.get("case")),
+        None,
+    )
+    if (
+        case is not None
+        and args["finding"] != "cannot_tell"
+        and not bears(record, case, cited, args["finding"])
+    ):
+        missed = unshown(record, case, cited)
+        if not session.get("bearing_refused"):
+            session["bearing_refused"] = True
+            what = f" ({', '.join(f'`{name}`' for name in missed[:3])})" if missed else ""
+            return (
+                "[ruling refused] none of the query rows you cite show anything this case names"
+                f"{what}; query one of its names and cite that result, or rule cannot_tell."
+            )
+        args = {**args, "finding": "cannot_tell"}
     ruling = {
         "case": int(session.get("case") or 0),
         "session": session["slot"],
@@ -743,6 +960,14 @@ def _more(
     replies.append(text)
 
 
+def _closing(session: Record) -> str:
+    terminal = session["terminal"]
+    return (
+        f"Reading is over; this was not read. Call {terminal} now, on its own, with what you "
+        "already know. Only what you hand in is kept."
+    )
+
+
 def _one(
     record: Record,
     session: Record,
@@ -756,6 +981,13 @@ def _one(
     lock: Any,
 ) -> tuple[bool, bool]:
     """Carry out one call: (this ends the session, this spent a query)."""
+    reads = name in ("more", "trace") or session["queries"] >= session["budget"]
+    if reads and name in ("more", "trace", record["query_tool"]) and reading_closed(session):
+        with _guard(lock):
+            session["turns"][-1]["late"] = True
+            replies.append(_closing(session))
+            save()
+        return False, False
     if name in ("report", "handoff"):
         with _guard(lock):
             _hand_back(session, name, args["text"])
@@ -868,6 +1100,12 @@ def apply(
     with _guard(lock):
         turn["finished"] = True
         turn["free"] = not applied and session["status"] == "running"
+        left = _MAX_FREE_TURNS - free_reads(session)
+        if turn["free"] and turn["replies"] and 0 <= left <= _READS_WARNING:
+            turn["replies"][-1] += (
+                f"\n[{left} free reads left. Hand in with {session['terminal']} before they run out; "
+                "only what you hand in is kept.]"
+            )
         save()
 
 

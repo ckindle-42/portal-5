@@ -16,7 +16,11 @@ from portal.modules.security.core.investigator import jobs, spl_estate
 from portal.modules.security.core.investigator.evidence import QueryResult, Window
 from portal.modules.security.core.investigator.evidence_duckdb import DuckDBEvidence
 from portal.modules.security.core.investigator.grouping import group_hosts
-from portal.modules.security.core.investigator.loop import _MAX_FREE_TURNS, free_reads
+from portal.modules.security.core.investigator.loop import (
+    _MAX_FREE_TURNS,
+    _MAX_LATE_TURNS,
+    free_reads,
+)
 from portal.modules.security.core.investigator.render import check_values, render
 from portal.modules.security.core.investigator.replay import replay
 from portal.modules.security.core.investigator.team import investigate
@@ -527,7 +531,42 @@ def test_a_model_that_only_reads_is_stopped(estate, tmp_path):
             lambda: False,
         )
     assert record["status"] == "exhausted" and "reading" in record["error"]
-    assert free_reads(record["sessions"][0]) == _MAX_FREE_TURNS + 1
+    assert free_reads(record["sessions"][0]) == _MAX_FREE_TURNS + _MAX_LATE_TURNS + 1
+
+
+def test_a_session_out_of_reads_is_told_to_hand_in_and_keeps_what_it_found(estate, tmp_path):
+    record = jobs.new_record(estate, Window(2, 3), 2)
+    steps = [response([call("sql", "select host from events order by t")])]
+    steps += [response([call("more", 1, "q")])] * (_MAX_FREE_TURNS + 1)
+    steps += [response([call("report", "node-17 [R1]", "text")])]
+    stream = iter(steps)
+    with DuckDBEvidence(estate, Window(2, 3), tmp_path / "slice.duckdb") as source:
+        investigate(
+            record,
+            source,
+            lambda messages, tools, slot=0: next(stream),
+            lambda: None,
+            lambda: False,
+        )
+    assert record["status"] == "complete" and record["report"] == "node-17 [R1]"
+    replies = [turn["replies"][-1] for turn in record["sessions"][0]["turns"] if turn["replies"]]
+    assert "[0 free reads left. Hand in with report" in replies[-2]
+    assert replies[-1].startswith("Reading is over")
+    assert replay(record)["replay"] == "re-derived consistently"
+
+
+def test_a_hunter_that_never_hands_in_leaves_its_questions_and_is_named():
+    from portal.modules.security.core.investigator import loop, render, team
+
+    session = {"slot": 0, "part": 1, "role": "investigate", "terminal": "handoff"}
+    session |= {"status": "running", "repairs": 0}
+    session["turns"] = [{"free": True, "late": True}] * (_MAX_LATE_TURNS + 1)
+    record = {"results": [{"number": 7, "session": 0, "question": "search  something odd"}]}
+    record |= {"sessions": [session], "parts": [{"hosts": ["a"]}], "estate_hosts": 1}
+    assert team._tired(record, session, lambda: None)
+    assert "[R7] search something odd" in session["handoff"]
+    assert len(loop.trail(record, session)) < loop._HANDOFF_CHARS
+    assert "part 1 ended without notes" in render.front_page(record, team.coverage(record))
 
 
 def test_trace_is_free_numbered_and_settles_a_claim(estate, tmp_path):
@@ -825,7 +864,8 @@ def test_a_model_that_keeps_calling_a_spent_query_tool_is_stopped(estate, tmp_pa
             lambda: False,
         )
     assert record["status"] == "exhausted" and "reading" in record["error"]
-    assert record["queries"] == 1 and free_reads(record["sessions"][0]) == _MAX_FREE_TURNS + 1
+    assert record["queries"] == 1
+    assert free_reads(record["sessions"][0]) == _MAX_FREE_TURNS + _MAX_LATE_TURNS + 1
 
 
 def test_recorded_inkling_exchange():

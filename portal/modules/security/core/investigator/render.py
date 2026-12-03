@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 Record = dict[str, Any]
@@ -11,8 +12,48 @@ _ROW_LIMIT = 16_000
 _REF = re.compile(r"\[R(\d+)\]")
 _NUMBER = re.compile(r"\[R(\d+)")
 _VALUE = re.compile(
-    r"`([^`\n]+)`|(?<!\w)(\d+(?:(?:[.:/-])\d+)*|[\w-]+(?:[.\\/][\w-]+)+|[a-zA-Z]+-\w*\d\w*)(?!\w)"
+    r"`([^`\n]+)`|(?<!\w)(\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+    r"|\d+(?:(?:[.:/-])\d+)*|[\w-]+(?:[.\\/][\w-]+)+|[a-zA-Z]+-\w*\d\w*)(?!\w)"
 )
+_GROUP_COMMA = re.compile(r"(?<=\d),(?=\d)")
+_DATE_T = re.compile(r"(?<=\d)T(?=\d)")
+_PIECE = re.compile(r"[^A-Za-z0-9_.:]+")
+_COLON = re.compile(r"[^A-Za-z0-9_.]+")
+
+
+def _plain_cell(text: object) -> str:
+    """One cell as compared: lowercase, thousands commas gone, an ISO date's T a space."""
+    return _GROUP_COMMA.sub("", _DATE_T.sub(" ", str(text))).lower()
+
+
+def _pieces(value: str, pattern: re.Pattern[str] = _PIECE) -> list[str]:
+    """The value's parts a row could show in different cells; empty when a part proves nothing."""
+    parts = list(dict.fromkeys(part.strip("._-:") for part in pattern.split(value)))
+    parts = [part for part in parts if len(part) > 1]
+    if len(parts) < 2 or not any(not part.isdigit() for part in parts):
+        return []
+    return parts
+
+
+@lru_cache(maxsize=4096)
+def _pattern(token: str) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)" + re.escape(token) + r"(?!\w)")
+
+
+def _shown_in(whole: str, cells: list[str]) -> bool:
+    """Whether a plain value is one plain cell or every part of it is across that row's cells."""
+    if any(_pattern(whole).search(cell) for cell in cells):
+        return True
+    for pattern in (_PIECE, _COLON):
+        parts = _pieces(whole, pattern)
+        if parts and all(any(_pattern(part).search(cell) for cell in cells) for part in parts):
+            return True
+    return False
+
+
+def holds(value: str, texts: list[str]) -> bool:
+    """Whether one row (its cells) or one query shows this literal: whole, or every part together."""
+    return _shown_in(_plain_cell(value), [_plain_cell(text) for text in texts])
 
 
 def values_in(report: str) -> list[str]:
@@ -22,17 +63,27 @@ def values_in(report: str) -> list[str]:
 
 def check_values(report: str, results: list[Record]) -> dict[str, list[Record]]:
     """Map report literals to the numbered rows the model was shown, and whose rows they are."""
+    rows: list[tuple[Record, list[list[str]], str]] = []
+    for r in results:
+        shown = r["answer"]["rows"][: r.get("shown", len(r["answer"]["rows"]))]
+        cells = [[_plain_cell(cell) for cell in row] for row in shown]
+        rows.append((r, cells, "\x00".join(cell for row in cells for cell in row)))
+
+    def shows(whole: str, shown: list[list[str]], text: str) -> bool:
+        if _pattern(whole).search(text):
+            return True
+        parts = [part for pattern in (_PIECE, _COLON) for part in _pieces(whole, pattern)]
+        if not parts or not all(_pattern(part).search(text) for part in parts):
+            return False
+        return any(_shown_in(whole, row) for row in shown)
+
     checks: dict[str, list[Record]] = {}
     for value in values_in(report):
-        pattern = re.compile(r"(?<!\w)" + re.escape(value) + r"(?!\w)", re.I)
+        whole = _plain_cell(value)
         checks[value] = [
             {"number": r["number"], "session": r.get("session")}
-            for r in results
-            if any(
-                pattern.search(str(cell))
-                for row in r["answer"]["rows"][: r.get("shown", len(r["answer"]["rows"]))]
-                for cell in row
-            )
+            for r, shown, text in rows
+            if shows(whole, shown, text)
         ]
     return checks
 
@@ -198,7 +249,8 @@ def _case_head(verdict: Record) -> str:
     else:
         counted = (
             f"too little proof: {verdict['hostile']} hostile, {verdict['ordinary']} ordinary, "
-            f"{verdict['cited_nothing']} undecided or citing no rows; {verdict['required']} would decide"
+            f"{verdict['cited_nothing']} undecided, citing no rows, or citing rows about "
+            f"something else; {verdict['required']} would decide"
         )
     head = ("the lead called this ordinary; " if verdict.get("promoted") else "") + counted
     if verdict.get("unfinished"):
@@ -220,7 +272,10 @@ def _wanted(verdict: Record) -> list[str]:
         lines.append(". ".join(named))
     if verdict.get("unsupported"):
         missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unsupported"][:5])
-        lines.append(f"Not in the rows shown so far: {missed}.")
+        lines.append(f"Not found in the rows shown so far: {missed}.")
+    if verdict.get("unshown"):
+        missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unshown"][:5])
+        lines.append(f"Its own rows do not show: {missed}.")
     if verdict["where"] == "decide":
         needed = dict.fromkeys(r["needed"] for r in verdict["rulings"] if r.get("needed"))
         lines.append(
@@ -235,9 +290,15 @@ def _wanted(verdict: Record) -> list[str]:
 
 
 def _one_line(verdict: Record) -> str:
+    missed = verdict.get("unshown") or []
+    note = (
+        "; its own rows do not show " + ", ".join(f"`{_plain(value)}`" for value in missed[:5])
+        if missed
+        else ""
+    )
     return (
         f"- {_fenced(verdict['claim'], '  ')} — {_case_head(verdict)}; "
-        f"the lead's rows are {_rows(verdict['results'])}."
+        f"the lead's rows are {_rows(verdict['results'])}{note}."
     )
 
 
@@ -252,6 +313,11 @@ def _not_looked_at(view: Record) -> list[str]:
             f"- {part}: {session['opened_hosts']} of {session['hosts'] or session['opened_hosts']} "
             f"hosts opened, {session['not_opened_hosts']} not opened{unconfirmed}."
         )
+        if session.get("no_notes"):
+            lines.append(
+                f"  {part} ended without notes: the lead had only the list of its questions, so "
+                "what it saw may be missing above."
+            )
         missing = session.get("not_opened") or []
         if missing:
             lines.append(

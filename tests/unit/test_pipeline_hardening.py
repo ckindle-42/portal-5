@@ -471,6 +471,48 @@ def test_compliance_carry_renders_citation_ids_without_raw_result_json(
     assert "private body" not in receipt and "&quot;" not in receipt
 
 
+def test_tool_result_carry_is_one_details_disclosure_with_markdown_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Open WebUI only tokenises <details> when a newline follows the tag; raw <ul> renders as text."""
+    monkeypatch.setattr(tool_dispatch, "_TOOL_RESULT_CARRY_ENABLED", True)
+    calls = [
+        {
+            "function": {
+                "name": "investigation_start",
+                "arguments": json.dumps({"indexes": ["isection-7421"]}),
+            }
+        }
+    ]
+    results = [{"content": json.dumps({"run_id": "run-7f3a91", "indexes": ["isection-7421"]})}]
+
+    receipt = tool_dispatch.format_tool_result_carry(calls, results)
+
+    assert receipt is not None
+    assert receipt.startswith("<details>\n<summary>Tool results</summary>\n\n- `")
+    assert receipt.count("<details") == 1 and receipt.count("</details>") == 1
+    assert receipt.endswith("</details>")
+    assert "run-7f3a91" in receipt and "<ul>" not in receipt and "<li>" not in receipt
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    ["</details><script>alert(1)</script>", "<details>nested</details>", "`` `tail`"],
+)
+def test_tool_result_carry_cannot_be_closed_by_tool_controlled_text(
+    monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    monkeypatch.setattr(tool_dispatch, "_TOOL_RESULT_CARRY_ENABLED", True)
+    calls = [{"function": {"name": f"log_read{hostile}", "arguments": '{"path":"/workspace/x"}'}}]
+    results = [{"content": hostile}]
+
+    receipt = tool_dispatch.format_tool_result_carry(calls, results)
+
+    assert receipt is not None
+    assert receipt.count("<details") == 1 and receipt.count("</details>") == 1
+    assert receipt.endswith("</details>") and "<script>" not in receipt
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("reasoning_field", ["reasoning", "reasoning_content", "thinking"])
 async def test_streamed_tool_loop_carries_reasoning_and_visible_prose(
@@ -1874,7 +1916,7 @@ async def test_tool_result_carry_is_appended_to_nonstream_tool_turn(monkeypatch,
 
     content = json.loads(result.body)["choices"][0]["message"]["content"]
     record = content[content.index("<details>") :]
-    assert content.startswith("Answer.\n\n<details><summary>Tool results</summary>")
+    assert content.startswith("Answer.\n\n<details>\n<summary>Tool results</summary>")
     assert "lookup" in record and "/workspace/a.txt" in record and "doc-7" in record
     assert "omit" not in record and len(record) <= tool_dispatch._TOOL_RESULT_CARRY_MAX_CHARS
     assert "x" * 500 not in record and record.endswith("</details>")
