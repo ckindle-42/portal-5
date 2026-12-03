@@ -632,3 +632,186 @@ is new work for this lane: the SIGKILL read, which `follow` recovers and which n
 by it. 1.2 is also the one thing that can still put a true hostile case in *Examined and ordinary* for the price
 of one query per challenger — if the operator is not willing to carry that until 1.2 is fixed, that is the one
 reason to hold; otherwise merge.
+
+---
+
+## Third look — `ece0ebae8`, `9586cf033`, `234d03b78`
+
+2026-12-03, same day. `lane/investigator-challenge` now sits at `234d03b78`; its own suite is **36 passed**
+(13.2 s) in that worktree with
+`.venv/bin/python -B -m pytest tests/unit/test_investigator_challenge.py -q -p no:cacheprovider` (read only).
+The probes are `coding_task/scratch/investigator_challenge_review3/probe_third_look.py`: **16 PASS, 0 FAIL**.
+It drives the real `team.drive`/`loop.observe`/`loop.apply` with a stub engine, and the real `replay.replay`
+over the live quiet-day record
+`/Volumes/data01/portal5_hunt/investigations/21b14aaafa904e8e9677e94807d2fb2d/record.json` (read only; 546
+queries, 37 sessions, 735 turns, 30 rulings, 10 cases; one replay is 1.5 s). Still offline: no estate, no
+model, no Splunk. Line numbers are `234d03b78`.
+
+### 1. The query budget cannot be exceeded (`CONFIRMED`)
+
+`tools_for` now returns the same list every turn (`loop.py:479-499`; the query tool is always first,
+`loop.py:492`), and the charge lives only where it can be spent: `_read_call` refuses while
+`session["queries"] >= session["budget"]` (`loop.py:807-813`). Probe 1a drives a budget-2 report session
+through the real `team.drive` with an engine that asks for a third query:
+
+```
+session.queries = 2 | record.queries = 2 | query results recorded = 2
+third call's reply: ['Query budget used. Read earlier answers with more, or finish now.']
+tools on call 1: ['sql', 'trace', 'more', 'case', 'report']
+tools on call 3 (past budget): ['sql', 'trace', 'more', 'case', 'report']
+```
+
+The refusal is a reply, not a result: no `R3`, no question `select 3`, and both counters stay at 2. Removing
+`offered` therefore cannot leak budget — the count was never in the schema. The refusal is a free turn
+(`loop.py:870`), so a model that keeps asking is stopped by `_MAX_FREE_TURNS` and `_tired`, which for a
+report session ends it `exhausted` (`loop.py:21`, `team.py:245-255`): an honest end, not a completed one.
+
+### 2. A false report is possible, and only the model can cause it (`CONFIRMED`, not blocking)
+
+`_spoken_ending` (`loop.py:340-359`) takes prose as the terminal call once the budget is spent, for `handoff`
+and `report` alike, unless a report session still owes its cases (`loop.py:349-352`). Probe 1b, one report
+session, budget spent:
+
+```
+no case yet -> actions: None | repair: Malformed reply: Call one of: case, more, report, sql, trace...
+hand one case in, same prose -> [('report', {'text': 'I still have to read the who rows and the netstat
+  rows; this is not finished.'})]
+applied -> status: complete | report: I still have to read the who rows ... not finished.
+page: ['# Cases handed in, not tested', '# Not looked at']
+```
+
+Probe 1c, challenge off: `actions: [('report', {'text': 'Half done; I would read the proxy rows next.'})]`
+— the prose is the report with no case at all.
+
+So yes, a work-in-progress sentence can be sealed as the final report. Why it does not block: the only author
+is the model (no attacker-controlled input reaches this decision), `_completed` still computes `checks` and
+`unknown_references` from whatever text it is given (`loop.py:598-602`), and the first page reads `verdicts`,
+never `report` (`jobs.py:549-553`, `render.py:272-304`). What this costs against `40182f8a5` is the repair
+that used to tell the model to call `report`; before, a prose reply at budget was repaired, and a model that
+never complied ended `exhausted` after `_MAX_REPAIRS`. If the operator wants that back, the change is a
+minimum length or the terminal tool only — not something this lane may write.
+
+Residual worth one source line: `owes_cases` is `record.get("cases")` (`loop.py:349`) — any case in the run,
+not this session's. It is safe today only because a run has at most one report session: `bootstrap` returns
+after the single-part session (`team.py:165-178`) and `_lead_pending` refuses a second lead
+(`team.py:232-238`). With two report sessions, either one's prose would be accepted as its report once any of
+them had handed a case in.
+
+### 3. A record can change order, sign itself again, and pass replay — and it changes nothing
+
+`_settled` normalises `results`, `rulings` and `checks` on both sides of the final check
+(`replay.py:130-146`, `replay.py:192-193`); `_ordered` now recurses into dicts so the lists inside `checks`
+compare by number.
+
+**First, the commit fixes a real false negative.** Reconstructing `replay.replay`'s body and applying the old
+final check (`record_digest(restored) != record["digest"]`, and `_ordered` without the dict branch as at
+`9586cf033`), the live record fails the per-key comparison on `checks` alone: 37 of its 176 check lists come
+out of a replay in production order (`_completed`, `loop.py:598-602`) rather than the record's, and the raw
+digests differ. At `234d03b78` the same record replays: `re-derived consistently, 546 queries, 37 sessions,
+735 turns`. So this record could not be replayed at all before the last commit.
+
+**Then the attack.** Every edit below re-signs (`record_digest` over the edited body) — which is all replay
+has ever required, since the digest is unkeyed and sits beside the code that computes it (`replay.py:1-7`):
+
+| edit | replay at `234d03b78` | what a reader sees |
+| --- | --- | --- |
+| swap R1 (s3) and R2 (s2), neighbouring results from different sessions | passes | page, `decide` and both results by number identical |
+| reverse all 30 rulings | passes | page and `decide` identical |
+| swap R13 and R14, both session 1 | fails: `query differs at R14` | — |
+| reverse `cases`, or reverse `verdicts` | fails: `replay differs from the completion digest` | — |
+
+So the relaxation is real but confined to the cross-session interleaving of `results`, the order of `rulings`,
+and the order of the lists inside `checks`. None of the three has a positional reader: a result is looked up
+by `number` (`jobs.py:559`), the page reads `verdicts` in their own stored order (`render.py:274-304`, still
+sealed), and `decide` sorts rulings by slot (`challenge.py:220-233`). `_finish` already seals a complete
+record in canonical order (`team.py:643-648`), so a genuine artefact's order is number/slot order anyway. The
+one order that is load-bearing — the order a session produced its own rows — is preserved by the replayer's
+per-slot queues (`replay.py:31-36`), which is why the within-session swap still fails.
+
+Residuals, not blocking: replay used to certify the byte order of those three audit lists and now does not
+(nothing reads it today; a one-line assertion that the lists are canonical before hashing would close it); and
+`_ordered` sorts any list by `.get("number")`, so a hand-crafted record can make replay raise `AttributeError`
+instead of `RuntimeError` (`replay.py:138`) — only someone replaying a crafted record sees that.
+
+### 4. Cases 2, 5, 7 and 9 against the rows they cite
+
+All four are on the page under *Examined and ordinary*, `verdicts[]` in the live record. Each ruling is named
+by the session that gave it (the record's `rulings[]` entries carry `session`, not a number).
+
+**Case 2 — lead said hostile, 3 of 3 challengers ordinary. Sound.** The rows are a single page load:
+R291 is the trace (`before=0`, `inside=176`, 23:49:27–23:49:32), R305 `176`, R299 `status=200, total=132,
+paths=130`, R339 `124+7+1` GET/200 in the minute, and R295 is the asset list — 130 distinct
+`/magento2/pub/static/...` paths plus two `customer/section/load` cart reads, referrer from the store itself,
+MSIE 9 UA, no POST and no auth attempt. A public store front fetching one page from an unseen AWS address is
+ordinary; nothing was submitted. The three rulings (sessions 10, 11, 12) each rest on a different slice and
+agree, and session 12 was the challenger told to argue hostile. One loose end none of the three names: R310
+shows `44` events with no `status`, so the lead's "all HTTP 200 GETs" is overreach on 44 of 176 — it does not
+change the reading, but the page should not repeat "all 200". Not for a person.
+
+**Case 5 — lead said ordinary; 2 ordinary, 1 cannot_tell. Sound, and it disproves the claim.** R414's `who`
+rows show the login time moving `20:48 → 21:48`, R468 shows it advancing by the hour across the window, and
+R417 lists 44 distinct login strings; 94 `who` events inside (R448). There is no single session started at
+21:48 — the claim's central fact is false. The address is not a stranger: R205/R413 trace 20 prior days on
+jabbah (32,283 before / 1,613 inside), gacrux, eridanus and cassiopeia. Session 21's `cannot_tell` is the
+honest abstention ("mechanics but not framing"); the two ordinary rulings carry the verdict on facts. Note the
+case cited only R205, whose trace rows cannot show `pts/0`, `21:48` or the 496 count — all three are in the
+case's own `unsupported` list, and the challengers had to find R414/R448 themselves. That is 1.2, not the
+verdict. Not for a person.
+
+**Case 7 — lead said hostile, 3 of 3 ordinary. Sound; the strongest of the four.** 10.0.1.200 talks to one
+destination, 52.40.10.231:443, apps `splunk` (4,354) and `ssl` (2,066), all `allow`, zone `Outside` (R514,
+R523); R532 shows that is its only destination at all. The address is not an unknown: R499/R502 trace it at
+169,627 events before / 6,463 inside, receiving `stream:mysql` from gacrux (228,898 before), named in netstat
+on every host, 20 prior days — the estate's own AWS-side Splunk/DB endpoint. The `:8088` clients are
+10.0.2.105/109 (R536, R539), not this host. Minor: the claim's 6,463 differs from R523's 6,420 and from
+R518/R522's 12,840 (`pan:traffic` logs start and end as separate events); no verdict depends on it. Not for a
+person.
+
+**Case 9 — lead said ordinary; 2 ordinary, 1 cannot_tell. Sound in conclusion, weakest in reasoning.** The
+facts that settle it are in the rows: `vncserverui.exe` on three workstations with 20 prior days (R607),
+`KeePass.exe` on three with `Script:InstalledApps` entries (R608), `FAHConsole.exe` 20 days (R609), the
+installed path `C:\Program Files\RealVNC\VNC Server\vncserverui.exe` run as a service with `StartTime
+20170815` (R581, R610), and the same hourly logging for six days. The rulings from sessions 31 and 33,
+however, lean on "legitimate, known applications" — the name argument the challengers' own instructions say
+decides nothing (`challenge.py:58-60`). The conclusion survives on the fleet/install facts, but if the page
+quotes those `because` lines as the reason, they read as reputation, not evidence. The twenty listening-port
+rows R613 shows name 5357, 445, 8089 and 49153, not 5900. Not for a person.
+
+**Which I would put in front of a person: none of the four.** The nearest miss is case 2, for the 44
+status-less events — the only unexplained bucket in any of them — and even that does not change the reading.
+
+### 5. The known open item: a universal floor for "the citation bears on the claim"
+
+1.2 is unchanged and not this lane's to fix, but the record shows a check that needs no signatures and no
+scenario rules. `check_values` already extracts the claim's literals and reports the ones no cited row
+contains (`render.py:23-37`, surfaced as `unsupported`, `loop.py:630-651`); nothing refuses the case. Require
+the named ones:
+
+```python
+def _bears(case, cited):  # the claim's named words that no cited row or cited question contains
+    seen = " ".join([str(c) for r in cited for row in r["answer"]["rows"] for c in row]
+                    + [str(r.get("question", "")) for r in cited])
+    text = " ".join([case["claim"], *case.get("facts", {}).values()])
+    return [t for v in values_in(text) for t in re.split(r"[^A-Za-z0-9_.]+", v)
+            if any(ch.isalpha() for ch in t)
+            and not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", seen, re.I)]
+```
+
+and in `_record_case`, before appending: `if missed := _bears({**args, **facts}, cited): return f"[case not
+recorded] no cited row shows {missed[0]}; cite one or drop it."` Bare numbers and times are skipped, so counts
+and clock values do not trigger it. Applied offline to the live record's ten cases it refuses four — case 1
+(`admin`), 4 (`linux_secure`, a claim of absence: cite the rows you searched), 5 (`pts`) and 9
+(`vncserverui.exe`, `FAHConsole.exe`) — each a named thing the lead's own citation cannot show, and passes 2,
+3, 6, 7, 8 and 10. It is a floor, not a proof: one cited row carrying the token satisfies it. But it closes
+exactly the failure seen here, where a trace of one IP was cited for a claim about a tty, an executable or an
+audit trail.
+
+### 6. Decision
+
+**Merge.** The three commits close the two named risks without opening a channel: the budget is charged where
+it is spent, not where the schema says; prose-as-report is a quality trade the page never reads; and the replay
+relaxation covers only lists no consumer reads, while case order, page order and within-session result order
+are still sealed — and without it the live record does not replay at all. Non-blocking, for the operator: the
+lost repair before prose-as-report (a minimum length or the terminal tool would restore it); `owes_cases` being
+run-wide; replay no longer certifying the audit lists' byte order; and 1.2, with the eight-line floor above if
+the operator wants it.
