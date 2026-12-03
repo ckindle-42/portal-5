@@ -25,6 +25,8 @@ REFUSED += [
     ('index=main [ search index=_audit | sendemail to="a@b.c" ]', SUBSEARCH),
     ("index=main | append [ | collect index=summary ]", SUBSEARCH),
     ("| from datamodel=Authentication", CATEGORIES),
+    ("| datamodel Authentication Authentication search", CATEGORIES),
+    ("index=main | append [ datamodel Authentication Authentication search ]", CATEGORIES),
     ("| from lookup=assets", CATEGORIES),
     ("| loadjob sid=1500000000.1", CATEGORIES),
     ("| rest /services/server/info", CATEGORIES),

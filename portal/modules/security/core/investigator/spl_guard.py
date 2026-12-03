@@ -15,7 +15,7 @@ _READ_ONLY_WORDS = (
     "contingency counttable ctable correlate associate arules cofilter anomalies "
     "anomalousvalue anomalydetection analyzefields kmeans cluster outlier predict x11 "
     "trendline timewrap transpose untable xyseries addtotals addcoltotals makecontinuous gauge "
-    "tstats mstats metadata metasearch eventcount dbinspect walklex datamodel makeresults "
+    "tstats mstats metadata metasearch eventcount dbinspect walklex makeresults "
     "gentimes append appendcols appendpipe join selfjoin set union multisearch foreach format "
     "return diff abstract highlight iconify localize localop require tags typer findtypes "
     "typeahead "
@@ -31,7 +31,7 @@ _CAPABILITIES = {
     "sends results off the search server": "sendemail sendalert",
     "runs a program on the search server": "script run runshellscript",
     "runs or reads another search, dataset or endpoint whose content is not checked here": (
-        "map savedsearch pivot from loadjob rest history audit msearch"
+        "map savedsearch pivot from loadjob rest history audit msearch datamodel"
     ),
     "reads files or lookup tables on the search server, and a lookup can run a script": (
         "inputlookup inputcsv lookup geom inputintelligence"
@@ -51,7 +51,6 @@ _GENERATING = frozenset(
         "eventcount",
         "dbinspect",
         "walklex",
-        "datamodel",
         "typeahead",
         "makeresults",
         "gentimes",
