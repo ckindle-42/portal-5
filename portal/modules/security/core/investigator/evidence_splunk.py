@@ -69,6 +69,7 @@ _INDEX_IN = re.compile(r"(?<![\w.])index\s+IN\s*(\([^()]*\))", re.IGNORECASE)
 _WHERE = re.compile(r"(?<![\w.=])where(?![\w.=])", re.IGNORECASE)
 _BY = re.compile(r"(?<![\w.=])by(?![\w.=])", re.IGNORECASE)
 _GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, hosts and volumes, and states the time range in force.
+- A free trace counts matches in the window and in up to 30 days before it. before_days counts distinct earlier UTC days with matches.
 - The time range is set for you: the window plus the history before it, and every search is held inside it. An inline `earliest=`/`latest=` is accepted (one range per search; relative, `now`, epoch, or a written date, with no zone read as UTC) and held inside that range; within it, narrower is `| where _time>=...`. The answer says when a request was narrowed.
 - A search without a leading command reads raw events and extracts their fields; results come newest first and `_raw` is the whole event. Learn a source's field names by reading a few events: `index=X sourcetype=Y | head 5`. The columns are the field names.
 - `| tstats` is far faster than `| stats` because it reads the index only, so it sees only index-time fields (index, host, source, sourcetype, _time unless the estate indexed more). A field it cannot see gives 0 rows and no error. Use tstats to find where and when, then a search to read.
@@ -631,12 +632,13 @@ class SplunkEvidence(EvidenceSource):
         escaped = exact.replace("\\", "\\\\").replace('"', '\\"')
         search = (
             f'{self._where()} "{escaped}" '
-            f"| eval w=if(_time>={window.start:.0f},1,0) "
-            "| stats count as all sum(w) as inside min(_time) as first max(_time) as last "
+            f"| eval w=if(_time>={_epoch(window.start)},1,0) "
+            "| eval history_day=if(w=0,floor(_time/86400),null()) "
+            "| stats count as all sum(w) as inside min(_time) as first max(_time) as last dc(history_day) as before_days "
             "by host index sourcetype "
             "| eval before=all-inside "
             '| eval first=strftime(first,"%F %T"), last=strftime(last,"%F %T") '
-            "| table host index sourcetype before inside first last | sort - inside"
+            "| table host index sourcetype before inside first last before_days | sort - inside"
         )
         refused = check(search)
         if refused:
@@ -644,7 +646,7 @@ class SplunkEvidence(EvidenceSource):
         try:
             answer = self._run(
                 _search_text(search),
-                window.start - _history(window),
+                max(0.0, window.start - MAX_HISTORY_SECONDS),
                 window.end,
                 self.max_rows + 1,
                 None,
@@ -658,7 +660,7 @@ class SplunkEvidence(EvidenceSource):
                 (),
                 result.truncated,
                 result.seconds,
-                f'"{exact}" appears in no event before the window or in it.',
+                f'"{exact}" appears in no event in the trace lookback or the window.',
             )
         return result
 

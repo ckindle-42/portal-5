@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from threading import Lock, RLock
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 from typing import Any
 
 from . import loop
@@ -25,7 +25,9 @@ _CONNECT = (
     "with report: findings ordered strongest first; for each, what happened step by step with "
     "time and host; what ruled out the innocent explanation, or that it was not ruled out; "
     "what could not be seen; and what the analyst should do next. Then what was examined and "
-    "dismissed."
+    "dismissed. Before the report, hand each case in with the case tool, one call each: the "
+    "facts in one or two sentences with its result numbers; and hand in the same way each thing "
+    "you judged ordinary that a careful colleague might question."
 )
 _PART_TEXT_SHOWN = 1500
 _NOTES_OVERHEAD = 320
@@ -35,9 +37,45 @@ _CAPACITY_CAP = 240.0
 _MAX_UNREACHABLE = 12
 #: Answers in a row, across all sessions, that earn back one slot.
 _CAPACITY_RECOVERY = 8
+_SEARCH_SECONDS = 180.0
+_CENSUS_SECONDS = 7 * _SEARCH_SECONDS
+_REQUEST_SECONDS = 1830.0
 
 
-def _quote(text: str) -> str:
+class _StoppedError(Exception):
+    pass
+
+
+def _bounded[T](
+    call: Callable[[], T], seconds: float, stopped: Callable[[], bool], label: str
+) -> T:
+    """Wait for external I/O up to its deadline; a late reply can only complete its private future."""
+    if stopped():
+        raise _StoppedError
+    result: Future[T] = Future()
+
+    def invoke() -> None:
+        try:
+            result.set_result(call())
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    deadline = time.monotonic() + seconds
+    Thread(target=invoke, name=f"investigator-{label}", daemon=True).start()
+    while not result.done():
+        if stopped():
+            raise _StoppedError
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"{label} exceeded {seconds:g}s")
+        try:
+            return result.result(timeout=min(0.1, left))
+        except TimeoutError:
+            pass
+    return result.result()
+
+
+def quote(text: str) -> str:
     """Prefix every line, so no model prose or event value can start a line of its own."""
     return "\n".join("| " + line for line in str(text).splitlines()) or "| "
 
@@ -50,8 +88,8 @@ def _notes(part: int, part_text: str, handoff: str | None, limit: int) -> str:
         cut = f"\n[part {part} notes were cut at {limit} of {len(notes)} characters]"
     return (
         f"[part {part} notes: written by that part's model; its summary, not evidence — begin]\n"
-        f"=== Part {part} ===\n{_quote(part_text[:_PART_TEXT_SHOWN])}\n"
-        f"{_quote(notes[:limit])}{cut}\n[part {part} notes end]"
+        f"=== Part {part} ===\n{quote(part_text[:_PART_TEXT_SHOWN])}\n"
+        f"{quote(notes[:limit])}{cut}\n[part {part} notes end]"
     )
 
 
@@ -67,7 +105,7 @@ def _parts(record: Record, source: EvidenceSource, window: Window) -> list[Recor
     return [{"text": text, "hosts": host} for text, host in zip(texts, hosts, strict=True)]
 
 
-def _session(
+def new_session(
     slot: int,
     role: str,
     part: int | None,
@@ -96,12 +134,14 @@ def _session(
     }
 
 
-def bootstrap(record: Record, source: EvidenceSource) -> None:
+def bootstrap(
+    record: Record, source: EvidenceSource, cancelled: Callable[[], bool] = lambda: False
+) -> None:
     """The census, the parts and the first session(s); a resume finds them already recorded."""
     if "sessions" in record:
         return
     window = Window(**record["window"])
-    record["census"] = source.census(window)
+    record["census"] = _bounded(lambda: source.census(window), _CENSUS_SECONDS, cancelled, "census")
     record["language"] = source.language
     record["guide"] = source.guide
     record["query_tool"] = "sql" if source.language == "DuckDB SQL" else "query"
@@ -109,21 +149,27 @@ def bootstrap(record: Record, source: EvidenceSource) -> None:
     record.setdefault("max_parts", 6)
     record.setdefault("parallel", 3)
     record.setdefault("lead_budget", record["budget"])
-    record["parts"] = _parts(record, source, window)
+    record["parts"] = _bounded(
+        lambda: _parts(record, source, window), _SEARCH_SECONDS, cancelled, "parts"
+    )
     size = getattr(source, "estate_hosts", None)
-    record["estate_hosts"] = size(window) if callable(size) else None
+    record["estate_hosts"] = (
+        _bounded(lambda: size(window), _SEARCH_SECONDS, cancelled, "host-count")
+        if callable(size)
+        else None
+    )
     record["sessions"] = []
-    base = loop.instructions(source, window, record["budget"])
+    base = loop.instructions(source, window, record["budget"], cases=len(record["parts"]) == 1)
     parallel = int(record.get("parallel", 3))
     hunter = loop.prompt_budget(record["workspace"], parallel)
     if len(record["parts"]) == 1:
         record["sessions"].append(
-            _session(
+            new_session(
                 0,
                 "investigate",
                 1,
                 base,
-                "Begin the investigation. Estate census:\n" + _quote(str(record["census"])),
+                "Begin the investigation. Estate census:\n" + quote(str(record["census"])),
                 "report",
                 record["budget"],
                 hunter,
@@ -132,15 +178,15 @@ def bootstrap(record: Record, source: EvidenceSource) -> None:
         return
     for index, part in enumerate(record["parts"], 1):
         record["sessions"].append(
-            _session(
+            new_session(
                 index - 1,
                 "investigate",
                 index,
                 base + "\nYou look after one part of this estate; other investigators look after "
                 "the other parts, so that every part is looked at by someone. You may follow a "
                 "trail outside your part. " + _HANDOFF,
-                f"Begin. Estate census:\n{_quote(str(record['census']))}\n\nYour part ({index} of "
-                f"{len(record['parts'])}):\n{_quote(part['text'])}",
+                f"Begin. Estate census:\n{quote(str(record['census']))}\n\nYour part ({index} of "
+                f"{len(record['parts'])}):\n{quote(part['text'])}",
                 "handoff",
                 record["budget"],
                 hunter,
@@ -150,15 +196,17 @@ def bootstrap(record: Record, source: EvidenceSource) -> None:
 
 def _lead_session(record: Record, source: EvidenceSource) -> Record:
     window = Window(**record["window"])
-    text = loop.instructions(source, window, int(record["lead_budget"])) + "\n" + _CONNECT
-    head = "Begin. Estate census:\n" + _quote(str(record["census"])) + "\n\n"
+    text = (
+        loop.instructions(source, window, int(record["lead_budget"]), cases=True) + "\n" + _CONNECT
+    )
+    head = "Begin. Estate census:\n" + quote(str(record["census"])) + "\n\n"
     budget = loop.prompt_budget(record["workspace"], int(record.get("parallel", 3)), lead=True)
     share = max(200, (budget - len(head)) // max(1, len(record["sessions"])) - _NOTES_OVERHEAD)
     blocks = [
         _notes(int(session["part"]), part["text"], session.get("handoff"), share)
         for part, session in zip(record["parts"], record["sessions"], strict=True)
     ]
-    return _session(
+    return new_session(
         len(record["sessions"]),
         "connect",
         None,
@@ -201,17 +249,12 @@ def _tired(record: Record, session: Record, save: Callable[[], None]) -> bool:
     session["status"] = "done"
     if session["terminal"] == "handoff":
         session["handoff"] = session.get("handoff") or "(this part was not finished)"
+    elif session["role"] == "challenge":
+        session["ruling"] = None  # a challenger that never ruled abstains; the run goes on
     else:
         record.update(status="exhausted", error="reading or reply budget exhausted")
     save()
     return True
-
-
-def _serve(source: EvidenceSource, slot: int) -> None:
-    """Tell a replay source which session is asking, so it serves that session's recorded answers."""
-    serving = getattr(source, "serving", None)
-    if callable(serving):
-        serving(slot)
 
 
 class Gate:
@@ -233,9 +276,12 @@ class Gate:
         self._sleep = sleep
         self._clock = clock
 
-    def enter(self) -> None:
+    def enter(self, stopped: Callable[[], bool]) -> None:
         """Wait out any pause, then take one of the current slots."""
-        while True:
+        deadline = time.monotonic() + _REQUEST_SECONDS
+        while not stopped():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("timed out waiting for a model slot")
             with self._lock:
                 now = self._clock()
                 if now >= self._until and self._in_use < self.slots:
@@ -243,6 +289,8 @@ class Gate:
                     return
                 pause = self._until - now
             self._sleep(min(max(pause, 0.05), 0.25) if pause > 0 else 0.05)
+
+        raise _StoppedError
 
     def leave(self) -> None:
         with self._lock:
@@ -299,7 +347,6 @@ def _refused(
             ),
         )
         return True
-    gate.pause(wait)
     return False
 
 
@@ -365,6 +412,87 @@ def _settled(
     return "go"
 
 
+class Searches:
+    """How many estate searches may run at once; a search server takes several, a snapshot one."""
+
+    def __init__(self, slots: int) -> None:
+        self.slots = max(1, int(slots))
+        self._free = BoundedSemaphore(self.slots)
+
+    def read[T](self, call: Callable[[], T], stopped: Callable[[], bool]) -> T:
+        deadline = time.monotonic() + _SEARCH_SECONDS
+        while not stopped():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("timed out waiting for a search slot")
+            if self._free.acquire(timeout=min(0.1, left)):
+                break
+        else:
+            raise _StoppedError
+
+        def read() -> T:
+            try:
+                return call()
+            finally:
+                self._free.release()
+
+        return _bounded(read, _SEARCH_SECONDS, stopped, "search")
+
+
+def _apply_pending(
+    record: Record,
+    session: Record,
+    source: EvidenceSource,
+    save: Callable[[], None],
+    cancelled: Callable[[], bool],
+    lock: RLock,
+    searches: Any,
+) -> None:
+    """Finish calls a crash left half-applied; their searches run outside the record's lock."""
+    with lock:
+        turns = session["turns"]
+        pending = bool(turns and "actions" in turns[-1] and not turns[-1].get("finished"))
+    if pending:
+        loop.apply(record, session, turns[-1], source, save, cancelled, limit=searches, lock=lock)
+
+
+def _ask(
+    record: Record, session: Record, complete: Complete, gate: Gate, stopped: Callable[[], bool]
+) -> Record:
+    """One model request, taken inside one of the seat's slots."""
+    gate.enter(stopped)
+    try:
+        messages, tools, slot = (
+            loop.messages(record, session),
+            loop.tools_for(record, session),
+            session["slot"],
+        )
+        return _bounded(
+            lambda: loop.call(messages, tools, complete, slot), _REQUEST_SECONDS, stopped, "model"
+        )
+    finally:
+        gate.leave()
+
+
+def _settle_turn(
+    record: Record,
+    session: Record,
+    turn: Record,
+    source: EvidenceSource,
+    gate: Gate,
+    delay: Callable[[float], None],
+) -> str:
+    outcome = _settled(record, session, turn, gate, delay)
+    if record["status"] == "paused":
+        position = [session["slot"], len(session["turns"])]
+        record["paused_at"] = position
+        resumed = getattr(source, "resumed", None)
+        if callable(resumed) and resumed(*position):
+            resume_paused(record)
+            return "retry"
+    return outcome
+
+
 def _drive(
     record: Record,
     session: Record,
@@ -375,51 +503,153 @@ def _drive(
     lock: RLock,
     wait: Callable[[float], None],
     gate: Gate,
+    stage: str = "running",
+    searches: Any = None,
 ) -> None:
     """One session at its own pace: ask, carry out the calls, ask again; it never waits for a peer."""
-    while record["status"] == "running" and session["status"] == "running":
+    while record["status"] == stage and session["status"] == "running":
         if cancelled():
-            with lock:
-                record["status"] = "cancelled"
-                session["status"] = "cancelled"
-                save()
-            return
+            raise _StoppedError
+        _apply_pending(record, session, source, save, cancelled, lock, searches)
         with lock:
-            turns = session["turns"]
-            if turns and "actions" in turns[-1] and not turns[-1].get("finished"):
-                _serve(source, session["slot"])
-                loop.apply(record, session, turns[-1], source, save, cancelled)
-            if record["status"] != "running" or session["status"] != "running":
+            if record["status"] != stage or session["status"] != "running":
                 return
             if _tired(record, session, save):
                 return
-        gate.enter()
-        try:
-            message = loop.call(
-                loop.messages(record, session),
-                loop.offered(record, session),
-                complete,
-                session["slot"],
-            )
-        finally:
-            gate.leave()
+        message = _ask(record, session, complete, gate, cancelled)
         with lock:
-            if record["status"] != "running":
+            if record["status"] != stage:
                 return
             turn = loop.observe(record, message, session)
             session["turns"].append(turn)
             save()
-            if record["status"] != "running":
+            if record["status"] != stage:
                 return
-            verdict = _settled(record, session, turn, gate, wait)
+            delays: list[float] = []
+            verdict = _settle_turn(record, session, turn, source, gate, delays.append)
             save()
-            if verdict != "go":
-                if verdict == "stop":
-                    return
-                continue
-            if "actions" in turn:
-                _serve(source, session["slot"])
-                loop.apply(record, session, turn, source, save, cancelled)
+        if verdict != "go":
+            if verdict == "stop":
+                return
+            if "capacity" in turn:
+                gate.pause(wait)
+            for delay in delays:
+                wait(delay)
+            continue
+        if "actions" in turn:
+            loop.apply(record, session, turn, source, save, cancelled, limit=searches, lock=lock)
+
+
+def search_limit(record: Record, source: EvidenceSource) -> Searches:
+    """A snapshot is searched one at a time; a search server takes the configured number at once."""
+    if source.language == "DuckDB SQL":
+        return Searches(1)
+    return Searches(int(record.get("search_parallel") or 1))
+
+
+def drive(
+    record: Record,
+    source: EvidenceSource,
+    complete: Complete,
+    save: Callable[[], None],
+    cancelled: Callable[[], bool],
+    wait: Callable[[float], None] = time.sleep,
+    *,
+    stage: str = "running",
+    sessions: list[Record] | None = None,
+    searches: Any = None,
+    parallel: int | None = None,
+) -> None:
+    """Run each session still going at its own pace, ``parallel`` of them at once."""
+    lock = RLock()
+    parallel = max(1, min(int(parallel if parallel is not None else record.get("parallel", 3)), 16))
+    searches = searches or search_limit(record, source)
+    gate = Gate(parallel, sleep=wait)
+    running = [
+        session
+        for session in (record["sessions"] if sessions is None else sessions)
+        if session["status"] == "running"
+    ]
+    ended = Event()
+
+    def stopped() -> bool:
+        if ended.is_set() or record["status"] != stage:
+            raise _StoppedError
+        return cancelled()
+
+    def backoff(seconds: float) -> None:
+        if wait is not time.sleep:
+            wait(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while not stopped():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            ended.wait(min(left, 0.2))
+        raise _StoppedError
+
+    def work(session: Record) -> None:
+        try:
+            _drive(
+                record,
+                session,
+                source,
+                complete,
+                save,
+                stopped,
+                lock,
+                backoff,
+                gate,
+                stage,
+                searches,
+            )
+        except (_StoppedError, TimeoutError) as exc:
+            with lock:
+                if record["status"] == stage and not ended.is_set():
+                    if cancelled():
+                        record["status"] = "cancelled"
+                    else:
+                        record.update(status="paused", error=str(exc))
+                    save()
+                ended.set()
+        except BaseException:
+            ended.set()
+            raise
+
+    with ThreadPoolExecutor(max_workers=parallel, thread_name_prefix="investigator-team") as pool:
+        for future in as_completed([pool.submit(work, session) for session in running]):
+            future.result()
+
+
+def resume_paused(record: Record) -> None:
+    """Record a follow after a refusal and restore only sessions paused at that checkpoint."""
+    if position := record.pop("paused_at", None):
+        slot, count = position
+        record["sessions"][slot]["turns"][count - 1]["resumed"] = True
+    record["status"] = "challenging" if record.get("stage") == "challenge" else "running"
+    record.pop("error", None)
+    for session in record.get("sessions", []):
+        if session["status"] == "paused":
+            session["status"] = "running"
+
+
+def _finish(record: Record, save: Callable[[], None]) -> None:
+    """Mark whatever is still going with the run's own state, and seal a completed record."""
+    if record["status"] in {"cancelled", "paused"}:
+        for session in record["sessions"]:
+            if session["status"] == "running":
+                session["status"] = record["status"]
+    if record["status"] == "complete":
+        record["results"].sort(key=lambda entry: entry["number"])
+        if "rulings" in record:  # sessions finish in any order; the record's is the deciding one
+            record["rulings"].sort(
+                key=lambda ruling: (ruling.get("case", 0), ruling.get("session", 0))
+            )
+        record["digest"] = loop.record_digest(record)
+    else:
+        record.pop("digest", None)  # an unfinished record carries no seal
+    save()
 
 
 def investigate(
@@ -429,43 +659,31 @@ def investigate(
     save: Callable[[], None],
     cancelled: Callable[[], bool],
     wait: Callable[[float], None] = time.sleep,
+    searches: Any = None,
 ) -> None:
     if record["status"] not in {"queued", "running"}:
         return
-    bootstrap(record, source)
-    lock = RLock()
-    gate = Gate(int(record.get("parallel", 3)), sleep=wait)
-    with lock:
-        record["status"] = "running"
+    try:
+        bootstrap(record, source, cancelled)
+    except _StoppedError:
+        record["status"] = "cancelled"
         save()
-    workers = max(1, min(int(record.get("parallel", 3)), 16))
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="investigator-team") as pool:
-        running = [s for s in record["sessions"] if s["status"] == "running"]
-        futures = [
-            pool.submit(_drive, record, s, source, complete, save, cancelled, lock, wait, gate)
-            for s in running
-        ]
-        for future in futures:
-            future.result()
-        if record["status"] == "running" and _lead_pending(record):
-            lead = _lead_session(record, source)
-            with lock:
-                record["sessions"].append(lead)
-                save()
-            _drive(record, lead, source, complete, save, cancelled, lock, wait, gate)
-    with lock:
-        if record["status"] == "cancelled":
-            for session in record["sessions"]:
-                if session["status"] == "running":
-                    session["status"] = "cancelled"
-        if record["status"] == "paused":
-            for session in record["sessions"]:
-                if session["status"] == "running":
-                    session["status"] = "paused"
-        if record["status"] == "complete":
-            record["results"].sort(key=lambda entry: entry["number"])
-            record["digest"] = loop.record_digest(record)
+        return
+    except TimeoutError as exc:
+        record.update(status="paused", error=str(exc))
         save()
+        return
+    record["status"] = "running"
+    record["stage"] = "hunt"
+    save()
+    hunters = [session for session in record["sessions"] if session["role"] != "challenge"]
+    drive(record, source, complete, save, cancelled, wait, sessions=hunters, searches=searches)
+    if record["status"] == "running" and _lead_pending(record):
+        lead = _lead_session(record, source)
+        record["sessions"].append(lead)
+        save()
+        drive(record, source, complete, save, cancelled, wait, sessions=[lead], searches=searches)
+    _finish(record, save)
 
 
 def coverage(record: Record) -> Record:
@@ -484,6 +702,7 @@ def coverage(record: Record) -> Record:
             {
                 "part": index,
                 "role": session["role"],
+                "case": session.get("case"),
                 "hosts": len(hosts),
                 "opened": [
                     {"host": host, "sources": sorted(sources), "events": sum(sources.values())}

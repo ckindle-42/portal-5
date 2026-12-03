@@ -647,3 +647,46 @@ def test_an_unreachable_pipeline_pauses_and_costs_no_repairs() -> None:
     assert record["status"] == "paused"
     assert session["repairs"] == 0
     assert sum(waits) > 300
+
+
+def test_prose_is_the_handoff_only_once_the_queries_are_spent() -> None:
+    record = {"query_tool": "spl"}
+    reply = {
+        "model": "seat",
+        "choices": [
+            {"finish_reason": "stop", "message": {"role": "assistant", "content": "Found X [R1]."}}
+        ],
+    }
+
+    def seen(terminal: str, queries: int, finish: str = "stop") -> dict:
+        answer = json.loads(json.dumps(reply))
+        answer["choices"][0]["finish_reason"] = finish
+        session = {"terminal": terminal, "queries": queries, "budget": 25}
+        return loop.observe(record, {"response": answer}, session)
+
+    assert seen("handoff", 25)["actions"] == [("handoff", {"text": "Found X [R1]."})]
+    assert "repair" in seen("handoff", 24)
+    assert seen("report", 25)["actions"] == [("report", {"text": "Found X [R1]."})]
+    record["challenge"] = {"enabled": True}
+    assert "repair" in seen("report", 25)  # its cases are still owed
+    record["cases"] = [{"claim": "X"}]
+    assert "actions" in seen("report", 25)
+    assert "repair" in seen("ruling", 25)
+    assert seen("handoff", 25, "length")["discard"] == "cut off"
+
+
+def test_a_growing_conversation_keeps_its_opening_so_the_engine_can_reuse_it() -> None:
+    """Old messages change a block at a time, not on every turn, and the tools never change."""
+    turns, sent, rewrites = [], [], 0
+    for n in range(60):
+        turns.append({"role": "assistant", "content": f"ask {n}"})
+        turns.append({"role": "tool", "tool_call_id": str(n), "content": f"[R{n}] " + "x" * 1500})
+        opening = [{"role": "system", "content": "s"}, {"role": "user", "content": "census"}]
+        fitted = loop._fit(opening + [dict(turn) for turn in turns], 30_000)
+        assert len(json.dumps(fitted)) <= 31_000
+        rewrites += fitted[: len(sent)] != sent
+        sent = fitted
+    assert 0 < rewrites <= 12  # one a turn, about 40, before
+    record = {"query_tool": "spl", "language": "SPL"}
+    fresh, spent = ({"terminal": "handoff", "queries": q, "budget": 5} for q in (0, 5))
+    assert loop.tools_for(record, fresh) == loop.tools_for(record, spent)

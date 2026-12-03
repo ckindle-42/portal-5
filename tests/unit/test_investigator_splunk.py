@@ -702,14 +702,27 @@ def test_trace_reports_both_sides_of_the_window_and_the_times():
         "sourcetype": "a",
         "before": "3",
         "inside": "5",
+        "before_days": "2",
         "first": "2017-07-13 10:00:00",
         "last": "2017-07-14 02:40:00",
     }
     source, sent = _splunk(DONE, [[row]])
     result = source.trace('10.1.2.3"x', WINDOW)
-    assert result.columns == ("host", "index", "sourcetype", "before", "inside", "first", "last")
-    assert result.rows == (("h1", "main", "a", "3", "5", row["first"], row["last"]),)
+    assert result.columns == (
+        "host",
+        "index",
+        "sourcetype",
+        "before",
+        "inside",
+        "before_days",
+        "first",
+        "last",
+    )
+    assert result.rows == (("h1", "main", "a", "3", "5", "2", row["first"], row["last"]),)
     form = _form(next(r for r in sent if r.url.path == "/services/search/jobs"))
+    assert float(form["earliest_time"]) == WINDOW.start - 30 * 86_400
+    assert float(form["latest_time"]) == WINDOW.end
+    assert "dc(history_day) as before_days" in form["search"]
     assert form["search"].startswith("search ")
     assert '"10.1.2.3\\"x"' in form["search"]
     assert "stats count as all" in form["search"] and "sort - inside" in form["search"]
