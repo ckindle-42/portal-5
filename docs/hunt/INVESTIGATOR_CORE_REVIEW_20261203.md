@@ -1176,3 +1176,233 @@ dispatch cleanup gap on the error path (§12); the two labelling residuals (§10
 subsearch and insert the index scope into every subsearch that names no index; until then the
 guard's refusals for `inputlookup`/`rest`/`savedsearch`/`from`/`history` and the guide's
 index-confinement promise are cosmetic.**
+
+
+# Fourth review (2026-12-03, fourth pass)
+
+Reviewed `/Users/chris/projects/portal-5-investigator-splunk` at `9150ba69e` (read only; the worktree
+was not edited). The fix I blocked on is `1e79ac20f`, an ancestor of that commit. Probes are offline
+again: `check()` is the guard's own verdict and an `httpx.MockTransport` records the exact `search`
+text and job options the source would submit. Nothing contacted Splunk. Probes:
+`coding_task/scratch/investigator_review4/` (`probe_guard4.py`, `probe_mid.py`, `probe_controls.out`).
+
+Two kinds of claim are kept apart below. **Submitted text** is what the code produces and is
+confirmed here. **What Splunk does with it** is reasoned; where the vendor reference or a Splunk
+error message settles the point it is quoted, and where it does not the live check is named.
+
+## 14. The fix, re-attacked
+
+### 14.1 Every bracket escape from the third review is closed — FIXED, CONFIRMED
+
+`_command` now reads a subsearch's first word as a command when that word is a refused name or a
+generating command (`spl_guard.py:170-182`, `_UNPIPED` at `:60`), so the third review's "no pipe,
+therefore never checked" list is refused:
+
+```
+  'inputlookup' ...  index=top [ inputlookup /opt/splunk/etc/passwd | head 1 ] | stats count
+  'inputcsv' ...     index=top [ inputcsv /opt/splunk/etc/passwd | head 1 ] | stats count
+  'rest' ...         index=top [ rest /services/authorization/roles | head 1 ] | stats count
+  'savedsearch' ...  index=top [ savedsearch nightly_backup | head 1 ] | stats count
+  'loadjob' ...      index=top [ loadjob sid=1500000000.1 | head 1 ] | stats count
+  'from' ...         index=top [ from savedsearch=nightly_backup | head 1 ] | stats count
+  'history' ...      index=top [ history | head 1 ] | stats count
+  'collect' ...      index=top [ collect index=summary | head 1 ] | stats count
+  'map' ...          index=top [ map search="search index=top | collect index=x" | head 1 ] | stats count
+```
+
+(`probe_controls.out` carries the full reason strings; the piped controls refuse as before.) This
+closes §11.1's command half at the guard level.
+
+### 14.2 Every bracket depth now carries the scope — CONFIRMED at the submitted text
+
+`_scope` walks the pipelines `structure()` yields — one per bracket depth (`evidence_splunk.py:737-771`,
+`spl_guard.structure` at `:222-253`) — and inserts the intersection clause into each. The third
+review's escapes are now submitted confined, and the outside index is named in the answer, truthfully:
+
+```
+ model : index=top | append [ | tstats count by index ]
+ submit: search (index="top") (index=top) | append [ | tstats count where (index="top") by index ]
+
+ model : index=top [ search sourcetype=secret | table host _raw ] | stats count
+ submit: search (index="top") (index=top [ search (index="top") (sourcetype=secret) | table host _raw ]) | stats count
+
+ model : index=top | union [ search index=secret | head 1 ]
+ submit: search (index="top") (index=top) | union [ search (index="top") (index=secret) | head 1 ]
+
+ model : index=top | join type=left usename [ search index=secret | fields host ]
+ submit: search (index="top") (index=top) | join type=left usename [ search (index="top") (index=secret) | fields host ]
+
+ model : index=top | multisearch [ search index=secret | head 1 ] [ search index=top | head 1 ]
+ submit: search (index="top") (index=top) | multisearch [ search (index="top") (index=secret) | head 1 ] \
+         [ search (index="top") (index=top) | head 1 ]
+```
+
+(`probe_guard4.py`, sections "union / multisearch / join" and "nested brackets in quotes".) With
+`indexes=None` the universe is every index the estate reports, so the same clause confines the
+search to all of them; if discovery fails, `_scope` returns the text unchanged
+(`evidence_splunk.py:708-741`) and the search is bounded only by the Splunk user's RBAC — which is
+what "the indexes this source may read" means when none were named.
+
+### 14.3 The two exceptions this fix added are sound
+
+- **A glued bracket is exempt only when it is a character class** (`_GLUED`, `_CHAR_CLASS` at
+  `spl_guard.py:86-87`). The pattern admits `[\w\\\]:.-]` and nothing else — no space, pipe, bracket
+  or `=`, so a literal pipeline cannot carry a command or an index expression. The exemption only
+  narrows false positives (`stats by qc[3]`, `spath path=files[]`). One false positive survives: a
+  real term with a bracket inside an event filter (`index=top foo[1]`) is still refused by
+  `_in_filter` (`:283-296`); harmless, P3.
+- **Splitting a subsearch pipeline from a `foreach` template** is what §15.3 attacks, not the
+  splice itself.
+
+## 15. What still gets out
+
+### 15.1 `datamodel` reads events, is allowed, and is never confined — P1 (submitted text CONFIRMED; Splunk read LIKELY, vendor-documented)
+
+`datamodel` is in `READ_ONLY` (`spl_guard.py:18`) and in `_GENERATING` (`:54`), but it is **not** in
+`READS_EVENTS` (`:66-78`), and `_confine` returns "nothing to do" for any first command outside that
+set (`evidence_splunk.py:784-785`). The difference between the two sets is exactly three names:
+
+```
+generating minus read-events: ['datamodel', 'gentimes', 'makeresults']
+```
+
+`gentimes` and `makeresults` generate their own rows. `datamodel` does not — it searches a dataset.
+The vendor reference says so in three places (help.splunk.com, `datamodel`, fetched 2026-12-03):
+"The `datamodel` command is a **generating command**", the `search` mode "Returns the search results
+exactly how they are defined", and example 4 is `| datamodel Tutorial Client_errors search | search
+Tutorial.status=404 | stats count`. So it reads events, from whatever indexes the data model covers,
+and it is submitted exactly as written, with no scope clause, in every position:
+
+```
+ model : | datamodel Authentication Authentication search | table index host _raw
+ check : None
+ submit: | datamodel Authentication Authentication search | table index host _raw
+
+ model : index=top | append [ datamodel Authentication Authentication search ]
+ submit: search (index="top") (index=top) | append [ datamodel Authentication Authentication search ]
+
+ model : index=top | datamodel Internal_Audit _Audit search
+ submit: search (index="top") (index=top) | datamodel Internal_Audit _Audit search
+
+ model : | datamodel X Y search          (source indexes ("top", "web"))
+ submit: | datamodel X Y search
+```
+
+`| datamodel` with no arguments is also allowed and unconfined, and returns the JSON of the available
+models — the discovery step, in the vendor's own example 1. The time range still holds (the job
+carries `earliest`/`latest`, `enable_lookups=false`, `max_time`), so the escape is index-unbounded
+but time-bounded. It is the third review's §11.1 chain one command narrower: an injected instruction
+asks the model to run `| datamodel Authentication Authentication search | table index host user _raw
+| head 100`; the guard says read-only, the scope says nothing, Splunk reads authentication events
+from every index the model spans and returns rows the model then cites and the record certifies.
+
+It is latent on an estate with no event data model — a bare Splunk Enterprise ships none, ES and
+`Splunk_SA_CIM` ship the common ones. `| datamodel` on the live lab settles that in one query
+(`ORCHESTRATOR RUNS`).
+
+**Fix (one line):** refuse `datamodel` for the reason the guard already refuses `from`, `pivot` and
+`savedsearch` — "runs or reads another search, dataset or endpoint whose content is not checked
+here" (`spl_guard.py:33-35`). Adding it to `READS_EVENTS` is not the fix: it has no index-predicate
+position, so it would land in `_confine_argument` and only refuse by accident when the source is
+restricted.
+
+### 15.2 The scope stops at each pipeline's first command — P3 today; the third review's escape if that assumption ever fails
+
+`_scope` hands `pipeline.commands[0]` to `_confine` (`evidence_splunk.py:746-752`) and `_confine`
+looks at nothing else, so every later command in the same pipeline is treated as a transformer and a
+reader written after the base search is submitted unconfined:
+
+```
+ model : index=top | tstats count where index=* by index
+ submit: search (index="top") (index=top) | tstats count where index=* by index
+
+ model : index=top | mstats count by index
+ submit: search (index="top") (index=top) | mstats count by index
+
+ model : index=top | metadata type=hosts        (same for eventcount, dbinspect, walklex index=*, typeahead)
+ submit: search (index="top") (index=top) | metadata type=hosts          (no clause anywhere)
+```
+
+All of those are generating commands, and Splunk refuses a generating command anywhere but first —
+"Error in 'tstats' command: This command must be the first command of a search" (Splunk Community,
+2022-12-27; the same error for `makeresults` in Cisco SPLK045451). So the gap is **inert while that
+grammar holds**: Splunk rejects the mid-pipeline form rather than running it unconfined. That is
+also why this is P3 and not a repeat of §11.1 — the only legal home for an unconfined reader is the
+first command of a search, and every search (including each subsearch) now gets `_confine`. Still,
+a confinement check should not rely on the server rejecting the other spelling: refuse a command in
+`_GENERATING` when it is not `commands[0]` rather than skipping it.
+
+Note `| tstats` as the first command of a leading-pipe search is scoped correctly
+(`| tstats count where (index="top") by index`), so the third review's `append [ | tstats ]` and
+this control are both closed.
+
+### 15.3 `foreach` is recognised by a word, not by a command — P3 (scope CONFIRMED; return path HYPOTHESIS)
+
+A bracket is treated as a `foreach` template — not a search, so never scoped — when the *first word
+of the segment* is `foreach` (`spl_guard.py:235-239`). A base search may legally open with the
+*term* `foreach`, and then the bracket is an inline subsearch that is exempted:
+
+```
+ model : foreach [ | tstats count by index ]
+ submit: search (index="top") (foreach [ | tstats count by index ])
+
+ model : index=top | foreach host [ eval x=1 ] [ search index=secret | head 1 ]
+ submit: search (index="top") (index=top) | foreach host [ eval x=1 ] [ search index=secret | head 1 ]
+```
+
+The first runs a legal generating command over every index inside a real inline subsearch; its rows
+are substituted into the base search as terms, so today this is a cost-and-scope escape with no path
+to read the result back (P3). The second is a parse question — how Splunk reads a second bracket
+after `foreach` — and if it is a subsearch, `index=secret` is read unscoped (HYPOTHESIS). The fix is
+to require the bracket to be the `foreach` command's own template (the command is `foreach` and the
+bracket its first argument, one bracket only), not merely a segment that begins with the word; the
+intended template behaviour is asserted at `tests/unit/test_investigator_splunk.py:456`.
+
+### 15.4 Option positions that move the clause — P3
+
+- **A field named `where`** moves the `tstats` insertion into the field list: `| tstats count by
+  where` is submitted as `| tstats count by where(index="top")` (`_where_edit`,
+  `evidence_splunk.py:412-439`; `_WHERE`/`_BY` at `:69-70`). That is a field name, not a predicate —
+  a parse error rather than an escape, but a read-only search the guard accepted then fails.
+- **A word before `=` is a command**: `_WORD` stops at `=` (`spl_guard.py:80,176-178`), so a search
+  for a field named after a refused command is refused (`inputlookup=foo | stats count` → "'inputlookup'
+  reads files ..."), and the reverse (`tstats=foo`, `datamodel=foo`) makes `_confine` take the
+  generating-command branch and append a clause the search did not ask for. Cosmetic, but the two
+  parsers (`_WORD` and `_search_text`) disagree on what a first word is.
+- **`index=secret` in a `by` list** (`| tstats count where index=top by host index=secret`) is not a
+  filter; it is neither violated nor refused, only named in the answer's note. No read.
+
+### 15.5 The brief's list, one line each
+
+| form | text probed | outcome |
+|---|---|---|
+| comments | ``index=top `collect index=summary` ``, ``index=top \| `collect ...` `` | refused (`backticks are not allowed`) |
+| unusual whitespace | NBSP, tab, CRLF, U+2028 after `\|`; zero-width space *inside* the command word | refused — word matched then refused, or `expected a command name` |
+| nested brackets in quotes | `eval x="[ collect index=x ]"`, `search foo="]"`, `"a\" \| collect index=x "` | literal or refused; an escaped quote reveals the rest rather than hiding it |
+| `rex mode=sed` | `rex mode=sed field=_raw "s/\|/X/g"` | allowed; sed runs in the rex engine, no index read |
+| `foreach` | see 15.3 | template exempt from the scope; the command form is intended |
+| `map`-like | `map`, `from`, `pivot`, `savedsearch`, `loadjob`, `history`, `msearch` | refused in every position |
+| `makeresults` | `index=top \| makeresults ...`, `makeresults \| append [ search index=secret ]` | allowed (it generates rows); the append subsearch is scoped |
+| field names that look like commands | `table collect`, `eval collect=1`, `search collect=1` | allowed, harmless; a start-of-search `inputlookup=foo` is a false positive (15.4) |
+| `tstats` options | `summariesonly=`, `prestats=`, `append=t`, `from datamodel=`, uppercase `WHERE ... BY` | clause lands in `where` in every position tried; `by where` corrupts (15.4) |
+| `union`/`multisearch`/`join` options | `union maxtime=5 [...]`, `join type=left usename [...]`, two `multisearch` brackets | every bracket scoped (14.2) |
+| unbalanced parentheses | `index=top ) \| ...`, `[ search ( ]`, `tstats where (index=top by index` | refused when the *first* command's filter is unbalanced; a later command's unbalance passes — inert, it cannot escape the wrapping and Splunk rejects it (15.2) |
+
+## 16. Fourth verdict
+
+The fix does what my third review asked: a subsearch's first command is checked, and the index scope
+now enters every bracket at every depth as an intersection rather than a prefix. Every attack class
+in the brief is refused or confined except the `foreach` word heuristic (§15.3), which submits an
+unscoped bracket with no return path, and the mid-pipeline gap (§15.2), which only reaches commands
+Splunk refuses to run there.
+
+The one that matters is §15.1. The guard's two promises are "read-only commands only" and "confined
+to the indexes this source may read, at every depth"; `datamodel` is the single command in its own
+allow-list that breaks the second — it reads events from a dataset defined outside the guard, which
+is precisely the reason `from`, `pivot` and `savedsearch` are refused. Everything else in this pass
+can travel with the merge: the mid-pipeline gap (inert), the `foreach` word heuristic (no return
+path today), and the two option-position paper cuts.
+
+**Decision: merge after one named fix — refuse `datamodel`, because it reads events from a dataset
+the guard never checks; the intersection scope now confines every other event-reading pipeline at
+every depth, and the remaining gaps are inert or have no return path.**
