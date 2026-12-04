@@ -326,15 +326,76 @@ def followup_tool_choice(choice: Any, calls: list[dict[str, Any]]) -> Any:
     return choice
 
 
+def _called_names(calls: list[dict[str, Any]]) -> set[str]:
+    names: set[str] = set()
+    for call in calls:
+        name = (call.get("function") or {}).get("name")
+        if isinstance(name, str):
+            names.add(name)
+    return names
+
+
+def choice_after_documents(
+    choice: Any, calls: list[dict[str, Any]], pending: tuple[str, ...]
+) -> tuple[Any, tuple[str, ...]]:
+    """Keep tool_choice required until each owed document create has run."""
+    left = tuple(name for name in pending if name not in _called_names(calls))
+    if left:
+        return "required", left
+    return followup_tool_choice(choice, calls), ()
+
+
+def tools_for_owed_document(
+    tools: list[dict[str, Any]] | None, choice: Any, pending: tuple[str, ...]
+) -> list[dict[str, Any]] | None:
+    """Offer only the still-owed document create, or the tools unchanged."""
+    if not tools or not pending or not isinstance(choice, dict):
+        return tools
+    name = (choice.get("function") or {}).get("name")
+    if name not in pending:
+        return tools
+    named = [tool for tool in tools if (tool.get("function") or {}).get("name") == name]
+    return named or tools
+
+
+def pin_owed_document(
+    body: dict[str, Any], tools: list[dict[str, Any]] | None, pending: tuple[str, ...]
+) -> None:
+    """Point one retry at the document create that has not run."""
+    if not pending:
+        return
+    choice = {"type": "function", "function": {"name": pending[0]}}
+    body["tool_choice"] = choice
+    pinned = tools_for_owed_document(tools, choice, pending)
+    if pinned is not None:
+        body["tools"] = pinned
+
+
 def hold_ungrounded_answer(
-    guard: ToolRepeatGuard, require_tool: bool, required_choice: bool, tools_offered: bool
+    guard: ToolRepeatGuard,
+    require_tool: bool,
+    required_choice: bool,
+    tools_offered: bool,
+    pending_documents: tuple[str, ...] = (),
 ) -> bool:
     """True when this hop's answer should be held for one tool-call retry."""
     if not tools_offered or guard.grounding_retried or guard.required_retried:
         return False
     if require_tool and not guard.grounded:
         return True
-    return required_choice and not guard.dispatched
+    if required_choice and not guard.dispatched:
+        return True
+    # Computed, then stopped before the requested file: hold that answer once.
+    return bool(pending_documents) and guard.dispatched
+
+
+def owed_document_retry(
+    guard: ToolRepeatGuard, pending: tuple[str, ...], *, tools_offered: bool
+) -> dict[str, str] | None:
+    """The one ask when other tools have run and the requested create has not."""
+    if not pending or not tools_offered or not guard.dispatched:
+        return None
+    return no_tool_call_retry(guard, False)
 
 
 def no_tool_call_retry(guard: ToolRepeatGuard, require_tool: bool) -> dict[str, str] | None:

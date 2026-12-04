@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from portal.platform.inference.router import safety_guard
@@ -298,6 +299,51 @@ def _media_side_effect_candidates(text: str) -> list[tuple[str, bool]]:
             and _VIDEO_NOUN_RE.search(text) is not None,
         ),
     ]
+
+
+# These three only write the file. Selecting one of them is not the whole job.
+_DOCUMENT_CREATE_TOOLS = frozenset({"create_powerpoint", "create_excel", "create_word_document"})
+_Selector = Callable[[list[dict[str, Any]], set[str]], list[str] | None]
+
+
+def document_producers_only(names: list[str] | None) -> bool:
+    """True when every selected tool is an office-file create."""
+    if not names:
+        return False
+    return all(name in _DOCUMENT_CREATE_TOOLS for name in names)
+
+
+def explicit_required_offer(
+    messages: list[dict[str, Any]],
+    seat_tools: list[str],
+    tool_choice: Any,
+    select: _Selector,
+) -> tuple[list[str], list[str] | None, bool]:
+    """Return (offer names, selected side-effect tools or None, keep client tools)."""
+    if tool_choice not in (None, "auto"):
+        return list(seat_tools), None, True
+    selected = select(messages, set(seat_tools))
+    if not selected:
+        return list(seat_tools), None, True
+    # A file is the deliverable: the seat's other tools stay, and a call is still required.
+    if document_producers_only(selected):
+        return list(seat_tools), selected, True
+    return list(selected), selected, False
+
+
+def pending_document_creates(
+    messages: list[dict[str, Any]],
+    seat_tools: set[str],
+    tool_choice: Any,
+    select: _Selector | None = None,
+) -> tuple[str, ...]:
+    """Document creates a required turn still owes, else an empty tuple."""
+    if tool_choice != "required":
+        return ()
+    selected = (select or _select_explicit_required_tools)(messages, seat_tools)
+    if not document_producers_only(selected):
+        return ()
+    return tuple(selected or ())
 
 
 def _select_explicit_required_tool(
