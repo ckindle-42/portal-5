@@ -80,12 +80,20 @@ def check_values(report: str, results: list[Record]) -> dict[str, list[Record]]:
     checks: dict[str, list[Record]] = {}
     for value in values_in(report):
         whole = _plain_cell(value)
-        checks[value] = [
-            {"number": r["number"], "session": r.get("session")}
-            for r, shown, text in rows
-            if shows(whole, shown, text)
-        ]
+        checks[value] = sorted(
+            (
+                {"number": r["number"], "session": r.get("session")}
+                for r, shown, text in rows
+                if shows(whole, shown, text)
+            ),
+            key=lambda found: (found["number"], found.get("session") or 0),
+        )
     return checks
+
+
+def quote(text: str) -> str:
+    """Prefix every line, so no model prose or event value can start a line of its own."""
+    return "\n".join("| " + line for line in str(text).splitlines()) or "| "
 
 
 def _row_lines(row: tuple[str, ...] | list[str]) -> list[str]:
@@ -178,8 +186,16 @@ def continue_answer(entry: Record, start: int | None) -> str:
     return render(entry, start)
 
 
-_PAGE_CASES = 12
 _PAGE_LINES = 20
+_PAGE_UNCHALLENGED = 60  # a case beyond the limit must stay visible by finding
+_PAGE_ROWS = 24
+
+
+def _rests(numbers: list[int]) -> str:
+    """The rows a case rests on, with the count when a case's union runs long."""
+    if len(numbers) <= _PAGE_ROWS:
+        return _rows(numbers)
+    return f"{_rows(numbers[:_PAGE_ROWS])} and {len(numbers) - _PAGE_ROWS} more"
 
 
 def _plain(text: Any) -> str:
@@ -197,34 +213,47 @@ def _rows(numbers: list[int]) -> str:
     return ", ".join(f"R{number}" for number in numbers) or "no rows"
 
 
-def _who_judged(ruling: Record) -> str:
-    """One ruling's provenance: the seat, the model that answered, and the side it was told to argue."""
-    found = [
-        f"seat {_plain(ruling['seat'])}" if ruling.get("seat") else "",
-        f"model {_plain(ruling['model'])}" if ruling.get("model") else "",
-        f"{_plain(ruling['side'])} side" if ruling.get("side") else "",
-    ]
-    found = [piece for piece in found if piece]
-    return "; " + ", ".join(found) if found else ""
+def _numbers(numbers: list[int]) -> str:
+    return ", ".join(str(number) for number in numbers) or "none"
+
+
+def _story_lines(verdict: Record) -> list[str]:
+    """Each step of a case's story, and what the challengers found of it."""
+    lines: list[str] = []
+    for step in verdict.get("steps") or []:
+        told = " ".join(str(step[key]) for key in ("when", "where") if step.get(key))
+        what = f"{told}: {step['what']}" if told else str(step["what"])
+        lines.append(
+            f"   Step {step['step']}: {_plain(what)} — "
+            f"{step['support']} support, {step['contradict']} contradict, {step['open']} open, "
+            f"{step['untouched']} unchecked; rows {_rows(step.get('results') or [])}."
+        )
+    return lines
 
 
 def _same_model_line(record: Record) -> str:
-    """One plain line when every challenger answered as the investigator's own model."""
+    """One plain line as soon as an answering challenger was the investigator's own model."""
     challengers = [
         session for session in record.get("sessions") or [] if session.get("role") == "challenge"
     ]
     model = record.get("model")
-    if not challengers or not model or {s.get("model") for s in challengers} != {model}:
+    answered = [session for session in challengers if session.get("model")]
+    same = [session for session in answered if session["model"] == model]
+    if not model or not same:
         return ""
-    count = len(challengers)
-    if count == 1:
+    if len(same) == len(challengers):
+        if len(challengers) == 1:
+            return (
+                f"The only challenger answered as {_plain(model)}, the investigator's own model: "
+                "one model's reading, not an independent check."
+            )
         return (
-            f"The only challenger answered as {_plain(model)}, the investigator's own model: "
-            "one model's reading, not an independent check."
+            f"All {len(challengers)} challengers answered as {_plain(model)}, the investigator's "
+            f"own model: one model's reading, checked {len(challengers)} times."
         )
     return (
-        f"All {count} challengers answered as {_plain(model)}, the investigator's own model: "
-        f"one model's reading, checked {count} times."
+        f"{len(same)} of {len(answered)} answering challengers answered as {_plain(model)}, the "
+        "investigator's own model: that part of the check is one model's reading."
     )
 
 
@@ -240,6 +269,18 @@ def _case_head(verdict: Record) -> str:
         )
     elif verdict["where"] == "unchallenged":
         return f"not challenged ({verdict.get('why') or 'the stage is off'})"
+    elif verdict.get("blocked"):
+        listed = verdict["blocked"]
+        which = (
+            f"step {listed[0]} is"
+            if len(listed) == 1
+            else f"steps {', '.join(map(str, listed))} are"
+        )
+        counted = (
+            f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile, "
+            f"but {which} contradicted or left unsupported, which is more than half of the "
+            "story, so a person must decide"
+        )
     elif verdict["challengers"] < 2:
         counted = "one challenger cannot settle a case; a person must"
     elif verdict["hostile"] and verdict["ordinary"]:
@@ -261,44 +302,134 @@ def _case_head(verdict: Record) -> str:
     return head
 
 
-def _wanted(verdict: Record) -> list[str]:
-    """The lines under one act-now case or one decision: what it rests on, and what would settle it."""
-    lines = [f"{_case_head(verdict)}; the lead's rows are {_rows(verdict['results'])}."]
-    facts = verdict.get("facts") or {}
-    named = [
-        f"{key.title()}: {_plain(facts[key])}" for key in ("where", "who", "when") if key in facts
-    ]
-    if named:
-        lines.append(". ".join(named))
-    if verdict.get("unsupported"):
-        missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unsupported"][:5])
-        lines.append(f"Not found in the rows shown so far: {missed}.")
-    if verdict.get("unshown"):
-        missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unshown"][:5])
-        lines.append(f"Its own rows do not show: {missed}.")
-    if verdict["where"] == "decide":
-        needed = dict.fromkeys(r["needed"] for r in verdict["rulings"] if r.get("needed"))
+def _named_lines(verdict: Record, findings: dict[int, Record]) -> list[str]:
+    """One short line for every finding a case names, so naming one cannot hide it."""
+    lines: list[str] = []
+    thin = set(verdict.get("thin") or [])
+    for number in verdict.get("covers") or []:
+        finding = findings.get(number)
+        if finding is None:
+            lines.append(f"Names finding {number}, which is not on the record.")
+            continue
+        flag = "; its own rows do not show its activity" if number in thin else ""
         lines.append(
-            "What would settle it: "
-            + (
-                " ".join(_plain(text) for text in needed)
-                if needed
-                else "no deciding observation was specified."
-            )
+            f"Names finding {number} ({_plain(finding.get('says'))}){flag}: "
+            f"{_plain(finding.get('claim'))}"
         )
     return lines
 
 
-def _one_line(verdict: Record) -> str:
+def _withdrawn_line(verdict: Record) -> str:
+    """What an amendment took back, named on the page."""
+    parts: list[str] = []
+    for item in verdict.get("withdrawn") or []:
+        if "finding" in item:
+            parts.append(f"finding {item['finding']}")
+        elif "result" in item:
+            parts.append(f"R{item['result']}")
+        elif "step" in item:
+            parts.append(f"step {item['step']}")
+    return f"Taken back in an amendment: {', '.join(parts)}." if parts else ""
+
+
+def _case_summary(verdict: Record) -> str:
+    """One short first-page line in the case's own opening words, place and time."""
+    statement = _plain(verdict.get("statement") or verdict.get("claim") or "")
+    opening = statement[:177].rstrip() + ("…" if len(statement) > 177 else "")
+    facts = verdict.get("facts") or {}
+    where = _plain(facts.get("where") or "place not stated")
+    when = _plain(facts.get("when") or "time not stated")
+    return f"- Case {verdict['case']}: {opening} — {where}; {when}."
+
+
+def _claim_lines(verdict: Record) -> list[str]:
+    """Keep a case's opening statement first, followed by every complete correction."""
+    statement = verdict.get("statement") or verdict.get("claim") or ""
+    lines = [f"   Original statement: {_fenced(statement, '     ')}"]
+    lines.extend(
+        f"   Correction: {_fenced(correction, '     ')}"
+        for correction in verdict.get("corrections") or []
+    )
+    if verdict.get("claim_cut"):
+        lines.append("   The original statement was shortened when it was recorded.")
+    if verdict.get("corrections_cut"):
+        lines.append(
+            f"   The {verdict['corrections_cut']} oldest correction(s) were omitted from this view."
+        )
+    return lines
+
+
+def _wanted(verdict: Record, findings: dict[int, Record]) -> list[str]:
+    """The detail below an act or decision line, in the order an analyst needs it."""
+    rests = verdict.get("rests") or verdict["results"]
+    lines = _claim_lines(verdict)
+    lines.append(f"   Review: {_case_head(verdict)}.")
+    lines += _story_lines(verdict)
+    if verdict.get("open"):
+        lines.append(f"   Not settled: {_fenced(verdict['open'], '     ')}")
+    if verdict.get("covers"):
+        lines.append(f"   Covers findings {_numbers(verdict['covers'])}.")
+        lines.extend(f"   {line}" for line in _named_lines(verdict, findings))
+    if line := _withdrawn_line(verdict):
+        lines.append(f"   {line}")
+    if verdict.get("thin"):
+        lines.append(
+            f"   Names findings {_numbers(verdict['thin'])} that its rows share nothing evidenced with."
+        )
+    if verdict.get("buried"):
+        lines.append(f"   Calls hostile findings {_numbers(verdict['buried'])} ordinary.")
+    if verdict.get("unsupported"):
+        missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unsupported"][:5])
+        lines.append(f"   Not found in the rows shown so far: {missed}.")
+    if verdict.get("unshown"):
+        missed = ", ".join(f"`{_plain(value)}`" for value in verdict["unshown"][:5])
+        lines.append(f"   Its own rows do not show: {missed}.")
+    lines.append(f"   Rows: {_rests(rests)}.")
+    return lines
+
+
+def _case_details(title: str, chosen: list[Record], by_number: dict[int, Record]) -> list[str]:
+    """Full case details after the compact action and decision lists."""
+    sections = [f"# {title} ({len(chosen)})"]
+    for verdict in chosen:
+        sections.append(f"## Case {verdict['case']}")
+        sections.extend(_wanted(verdict, by_number))
+    return sections
+
+
+def _step_words(steps: list[Record]) -> str:
+    """One line of per-step counts, for the cases the page does not give a block."""
+    return "; ".join(
+        f"step {step['step']} {step['support']} support, {step['contradict']} contradict, "
+        f"{step['open']} open"
+        for step in steps
+    )
+
+
+def _one_line(verdict: Record, findings: dict[int, Record]) -> str:
     missed = verdict.get("unshown") or []
     note = (
         "; its own rows do not show " + ", ".join(f"`{_plain(value)}`" for value in missed[:5])
         if missed
         else ""
     )
+    if verdict.get("covers"):
+        note += f"; covers findings {_numbers(verdict['covers'])}"
+    if verdict.get("steps"):
+        note += f"; {_step_words(verdict['steps'])}"
+    if verdict.get("thin"):
+        note += (
+            f"; names findings {_numbers(verdict['thin'])} whose activity its own rows do not show"
+        )
+    if verdict.get("buried"):
+        note += f"; calls hostile findings {_numbers(verdict['buried'])} ordinary"
+    rests = verdict.get("rests") or verdict["results"]
+    under = [f"\n   {line}" for line in _named_lines(verdict, findings)]
+    if line := _withdrawn_line(verdict):
+        under.append(f"\n   {line}")
     return (
-        f"- {_fenced(verdict['claim'], '  ')} — {_case_head(verdict)}; "
-        f"the lead's rows are {_rows(verdict['results'])}{note}."
+        f"{_case_summary(verdict)} — {_case_head(verdict)}; "
+        f"the case rests on {_rests(rests)}{note}." + "".join(under)
     )
 
 
@@ -335,49 +466,171 @@ def _not_looked_at(view: Record) -> list[str]:
     return lines
 
 
-def front_page(record: Record, view: Record | None = None) -> str:
-    """What the analyst reads first; the lead's full report and its rows stay behind it."""
-    verdicts = record.get("verdicts") or []
-    sections: list[str] = []
-    if line := _same_model_line(record):
-        sections.extend([line, ""])
-    for where, title in (
-        ("act", "Cases to act on"),
-        ("decide", "Decisions wanted"),
-        ("ordinary", "Examined and ordinary"),
-        ("unchallenged", "Not challenged"),
-    ):
-        chosen = [verdict for verdict in verdicts if verdict["where"] == where]
-        if not chosen:
+def _no_finding_sessions(record: Record) -> list[str]:
+    """Hunters and follow-ups that finished without handing in a finding."""
+    made = {finding.get("session") for finding in record.get("findings") or []}
+    lines: list[str] = []
+    for session in record.get("sessions") or []:
+        if session.get("role") not in ("investigate", "follow"):
             continue
-        sections.append(f"# {title} ({len(chosen)})")
-        if where in ("act", "decide"):
-            for number, verdict in enumerate(chosen[:_PAGE_CASES], 1):
-                sections.append(f"{number}. {_fenced(verdict['claim'], '   ')}")
-                sections.extend(f"   {line}" for line in _wanted(verdict))
-                for ruling in verdict["rulings"]:
-                    rows = _rows(ruling["evidence"]) if ruling["evidence"] else "no rows"
-                    sections.append(
-                        f"   - {ruling['finding']} (session {ruling['session']}, {rows}"
-                        f"{_who_judged(ruling)}): {_fenced(ruling['because'], '     ')}"
-                    )
-            if len(chosen) > _PAGE_CASES:
-                sections.append(f"- and {len(chosen) - _PAGE_CASES} more of this kind.")
+        if session.get("terminal") != "handoff" or session.get("status") != "done":
+            continue
+        if session["slot"] in made:
+            continue
+        if session["role"] == "investigate":
+            label = f"part {session['part']}" if session.get("part") else "the hunter"
         else:
-            sections.extend(_one_line(verdict) for verdict in chosen[:_PAGE_LINES])
-            if len(chosen) > _PAGE_LINES:
-                sections.append(f"- and {len(chosen) - _PAGE_LINES} more of this kind.")
-        sections.append("")
-    if not verdicts:
-        sections.append(
-            "# No cases" if not record.get("cases") else "# Cases handed in, not tested"
+            label = f"follow-up {session['slot']}"
+        what = (
+            "ended without notes and handed in no finding"
+            if session.get("no_notes")
+            else "handed in no finding"
         )
-        sections.append(
+        lines.append(
+            f"- {label} (session {session['slot']}) {what}: only what its notes say could be "
+            "followed up."
+        )
+    return lines
+
+
+def _notes_followed(record: Record) -> list[str]:
+    """Parts followed from their unproven notes rather than from a finding."""
+    return [
+        f"- part {session.get('part')}: follow-up session {session['slot']} was given that "
+        "part's unproven notes."
+        for session in record.get("sessions") or []
+        if session.get("role") == "follow" and session.get("notes_from") is not None
+    ]
+
+
+def _in_words(finding: Record, why: list[str]) -> list[str]:
+    """One finding on the first page: what it says, and why it is listed."""
+    part = f"part {finding['part']}" if finding.get("part") else "the lead"
+    return [
+        f"{finding['number']}. {_fenced(finding['claim'], '   ')}",
+        f"   Handed in as {_plain(finding['says'])} by {part}; rests on "
+        f"{_rows(finding.get('results') or [])}; {'; '.join(why)}.",
+    ]
+
+
+def _findings_page(record: Record) -> list[str]:
+    """Every finding no case covers, and every follow-up a limit skipped: what a person decides."""
+    from . import loop  # noqa: PLC0415 -- loop imports this module
+
+    findings = record.get("findings") or []
+    owed, called_findings = loop.uncovered(record)
+    open_numbers = {finding["number"] for finding in owed}
+    ordinary_open = {finding["number"] for finding in called_findings}
+    ordinary_cases = {
+        number: case.get("number", case.get("case"))
+        for case in [*(record.get("cases") or []), *(record.get("verdicts") or [])]
+        if case.get("says") == "ordinary"
+        for number in case.get("buried") or []
+    }
+    covered = {
+        number for case in record.get("cases") or [] for number in case.get("findings") or []
+    }
+    lines: list[str] = []
+    for finding in findings:
+        if finding.get("number") in ordinary_open:
+            why = ["called ordinary; no case covers it"]
+        elif finding.get("number") in ordinary_cases:
+            why = [
+                f"hostile finding covered by case {ordinary_cases[finding['number']]}, "
+                "which calls it ordinary"
+            ]
+        elif finding.get("number") in open_numbers:
+            why = ["no case covers it"]
+        else:
+            continue
+        if finding.get("not_followed"):
+            why.append(_plain(finding["not_followed"]))
+        lines += _in_words(finding, why)
+    skipped = sum(
+        bool(finding.get("not_followed")) and finding.get("number") in covered
+        for finding in findings
+    )
+    named = _no_finding_sessions(record)
+    followed_notes = _notes_followed(record)
+    if not lines and not named and not followed_notes and not skipped:
+        return []
+    page: list[str] = []
+    if followed_notes:
+        page += [f"# Parts followed from notes ({len(followed_notes)})", *followed_notes, ""]
+    if lines:
+        page += [f"# Findings a person must decide ({len(lines) // 2})", *lines, ""]
+    if skipped:
+        page.append(f"- Follow-up was skipped for {skipped} findings already covered by a case.")
+    if named:
+        page += [f"# Sessions that handed in no finding ({len(named)})", *named, ""]
+    return page
+
+
+def _verdict_section(
+    where: str, title: str, chosen: list[Record], by_number: dict[int, Record]
+) -> list[str]:
+    """One heading's ordinary or unchallenged cases, with every named finding still visible."""
+    sections = [f"# {title} ({len(chosen)})"]
+    kept = chosen[: _PAGE_UNCHALLENGED if where == "unchallenged" else _PAGE_LINES]
+    sections.extend(_one_line(verdict, by_number) for verdict in kept)
+    if len(chosen) > len(kept):
+        sections.append(f"- and {len(chosen) - len(kept)} more of this kind.")
+        for verdict in chosen[len(kept) :]:
+            sections.append(f"- case {verdict['case']} (not shown in full above) names:")
+            sections.extend(f"   {line}" for line in _named_lines(verdict, by_number))
+    return sections
+
+
+def _nothing_section(record: Record, by_number: dict[int, Record]) -> list[str]:
+    """The page when no verdicts and no findings exist: the cases, and what each names."""
+    sections = [
+        "# No cases" if not record.get("cases") else "# Cases handed in, not tested",
+        (
             "The lead handed in no cases of its own."
             if not record.get("cases")
             else "The lead's cases have not been tested yet; nothing here is a finding."
+        ),
+    ]
+    for case in record.get("cases") or []:
+        sections.extend(
+            f"   {line}" for line in _named_lines({"covers": case.get("findings") or []}, by_number)
         )
+    sections.append("")
+    return sections
+
+
+def front_page(record: Record, view: Record | None = None) -> str:
+    """What the analyst reads first; the lead's full report and its rows stay behind it."""
+    verdicts = record.get("verdicts") or []
+    findings = _findings_page(record)
+    by_number = {finding["number"]: finding for finding in record.get("findings") or []}
+    sections: list[str] = []
+    if line := _same_model_line(record):
+        sections.extend([line, ""])
+    action = [verdict for verdict in verdicts if verdict["where"] == "act"]
+    decisions = [verdict for verdict in verdicts if verdict["where"] == "decide"]
+    if action:
+        sections.extend([f"# Cases to act on ({len(action)})", *map(_case_summary, action), ""])
+    if decisions:
+        sections.extend(
+            [f"# Decisions wanted ({len(decisions)})", *map(_case_summary, decisions), ""]
+        )
+    if action:
+        sections.extend(_case_details("Case details: act", action, by_number))
         sections.append("")
+    if decisions:
+        sections.extend(_case_details("Case details: decide", decisions, by_number))
+        sections.append("")
+    if findings:
+        sections.extend(findings)
+        sections.append("")
+    for where, title in (("ordinary", "Examined and ordinary"), ("unchallenged", "Not challenged")):
+        chosen = [verdict for verdict in verdicts if verdict["where"] == where]
+        if chosen:
+            sections.extend(_verdict_section(where, title, chosen, by_number))
+            sections.append("")
+    if not verdicts and not findings:
+        sections.extend(_nothing_section(record, by_number))
     sections.append("# Not looked at")
     sections.extend(_not_looked_at(view or {}))
     if record.get("unknown_references"):

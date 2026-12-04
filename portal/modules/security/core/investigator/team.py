@@ -8,15 +8,17 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from threading import BoundedSemaphore, Event, Lock, RLock, Thread
 from typing import Any
 
-from . import loop
-from .evidence import EvidenceSource, Window
+from . import loop, render
+from .evidence import EvidenceSource, SourceDownError, Window
 from .loop import Complete, Record
+from .render import _plain_cell, _shown_in
 
 _HANDOFF = (
     "End with handoff, at most "
     f"{loop._HANDOFF_CHARS} characters: what happened with exact times, hosts, accounts, addresses "
     "and file names; both readings for anything that matters; what you could not settle; what you "
-    "looked at and found ordinary; and what in your part you did not open."
+    "looked at and found ordinary; and what in your part you did not open. Before it, hand each "
+    "thing that matters in with the finding tool, one call each."
 )
 _CONNECT = (
     "Colleagues investigated other parts of this estate and handed over their notes. Read them. "
@@ -25,10 +27,26 @@ _CONNECT = (
     "with report: findings ordered strongest first; for each, what happened step by step with "
     "time and host; what ruled out the innocent explanation, or that it was not ruled out; "
     "what could not be seen; and what the analyst should do next. Then what was examined and "
-    "dismissed. Before the report, hand each case in with the case tool, one call each: the "
-    "facts in one or two sentences with its result numbers; and hand in the same way each thing "
-    "you judged ordinary that a careful colleague might question."
+    "dismissed. One attack is one case, however many machines and steps it has: hand it in once "
+    "with the case tool, giving its story as ordered steps (time, machine, what, rows), what is "
+    "not settled as a line inside it, and the numbers of the findings it covers. A late "
+    "discovery or a correction goes into the same case: call it again with its number, and you "
+    "can take back a finding, row or step it no longer rests on. Before "
+    "the report, hand in each case and each thing you judged ordinary that a careful colleague "
+    "might question. Every finding the hunt handed in must be named by a case, or named by a "
+    "case that says why it is ordinary."
 )
+_TAKE_FURTHER = (
+    "A colleague looked at this estate and left the note below; it is their summary, not evidence. "
+    "Take it further: establish what led to it, what followed from it, and which other machines, "
+    "accounts and addresses were part of it, opening sources they did not open. It may prove "
+    "ordinary. "
+)
+#: How a run follows up the hunt's findings when the record does not say.
+FOLLOW_DEFAULTS = {"rounds": 2, "sessions": 0, "budget": 20, "parallel": 3}
+_MAX_FOLLOW_SESSIONS = 24
+_MAX_FOLLOW_ROUNDS = 4
+_MAX_FOLLOW_BUDGET = 60
 _PART_TEXT_SHOWN = 1500
 _NOTES_OVERHEAD = 320
 _CAPACITY_BACKOFF = 20.0
@@ -77,19 +95,116 @@ def _bounded[T](
 
 def quote(text: str) -> str:
     """Prefix every line, so no model prose or event value can start a line of its own."""
-    return "\n".join("| " + line for line in str(text).splitlines()) or "| "
+    return render.quote(text)
 
 
-def _notes(part: int, part_text: str, handoff: str | None, limit: int) -> str:
+def _notes(label: str, part_text: str, handoff: str | None, limit: int) -> str:
     """One part's description and a colleague's notes, fenced so the notes cannot forge a boundary."""
     notes = handoff or "(nothing was handed over)"
     cut = ""
     if len(notes) > limit:
-        cut = f"\n[part {part} notes were cut at {limit} of {len(notes)} characters]"
+        cut = f"\n[{label} notes were cut at {limit} of {len(notes)} characters]"
     return (
-        f"[part {part} notes: written by that part's model; its summary, not evidence — begin]\n"
-        f"=== Part {part} ===\n{quote(part_text[:_PART_TEXT_SHOWN])}\n"
-        f"{quote(notes[:limit])}{cut}\n[part {part} notes end]"
+        f"[{label} notes: written by that part's model; its summary, not evidence — begin]\n"
+        f"=== {label.title()} ===\n{quote(part_text[:_PART_TEXT_SHOWN])}\n"
+        f"{quote(notes[:limit])}{cut}\n[{label} notes end]"
+    )
+
+
+def _finding_line(finding: Record) -> str:
+    """One finding on one line: what it says, where it came from, what rows it rests on."""
+    rows = ", ".join(f"R{number}" for number in finding.get("results") or []) or "no rows"
+    facts = " ".join(
+        f"{key} {finding[key]}" for key in ("where", "who", "when") if finding.get(key)
+    )
+    where = f"part {finding['part']}" if finding.get("part") else "the lead"
+    line = (
+        f"finding {finding['number']} ({finding['says']}, from {where}): {finding['claim']} "
+        f"[{rows}]"
+    )
+    if facts:
+        line += f" ({facts})"
+    if finding.get("followed_by") is not None:
+        line += f"; followed in session {finding['followed_by']}"
+    elif finding.get("not_followed"):
+        line += f"; {finding['not_followed']}"
+    return line
+
+
+def _findings_block(record: Record) -> str:
+    """Every finding the hunt handed in, fenced: the lead must account for each one."""
+    findings = record.get("findings") or []
+    if not findings:
+        return ""
+    lines = ["[findings: each one a hunter or follow-up handed in; a case must cover each — begin]"]
+    lines += [_finding_line(finding) for finding in findings]
+    lines.append("[findings end]")
+    return quote("\n".join(lines))
+
+
+def _finding_note(findings: list[Record]) -> str:
+    """The one finding (or the same activity's findings) a follow-up session is given, fenced."""
+    return quote("\n".join(_finding_line(finding) for finding in findings))
+
+
+def _narrators(record: Record) -> list[tuple[Record, str, str]]:
+    """Each session with notes for the lead, in slot order, with the label it is shown under."""
+    parts = record.get("parts") or []
+    narrators: list[tuple[Record, str, str]] = []
+    for session in record["sessions"]:
+        role = session.get("role")
+        if role == "investigate":
+            index = int(session.get("part") or 0)
+            text = parts[index - 1]["text"] if 0 < index <= len(parts) else ""
+            narrators.append((session, f"part {index}", text))
+        elif role == "follow":
+            if session.get("notes_from") is not None:
+                label = f"follow-up {session['slot']} of part {session.get('part')} notes"
+                narrators.append((session, label, ""))
+            elif session.get("link"):
+                pair = session["link"]["parts"]
+                label = (
+                    f"follow-up {session['slot']} of the link between part {pair[0]} "
+                    f"and part {pair[1]}"
+                )
+                narrators.append((session, label, ""))
+            else:
+                made = ", ".join(str(number) for number in session.get("findings") or [])
+                narrators.append((session, f"follow-up {session['slot']} of finding {made}", ""))
+    return narrators
+
+
+def _notes_followed(record: Record) -> str:
+    """The parts followed from their unproven notes, named for the lead; empty when there are none."""
+    lines = [
+        f"part {session.get('part')} (follow-up session {session['slot']})"
+        for session in record.get("sessions") or []
+        if session.get("role") == "follow" and session.get("notes_from") is not None
+    ]
+    if not lines:
+        return ""
+    return quote(
+        "[parts followed from their notes: "
+        + ", ".join(lines)
+        + " — their unproven words were followed; begin]\n[end]"
+    )
+
+
+def _link_note(record: Record) -> str:
+    """The cross-part pair one follow-up session was told both halves of, named for the lead."""
+    lines = [
+        f"part {session['link']['parts'][0]} and part {session['link']['parts'][1]} on "
+        f"`{session['link']['value']}` (session {session['slot']}, finding "
+        f"{session['link']['finding']})"
+        for session in record.get("sessions") or []
+        if session.get("link")
+    ]
+    if not lines:
+        return ""
+    return quote(
+        "[the link between parts, followed in a session of its own — begin]\n"
+        + "\n".join(lines)
+        + "\n[end]"
     )
 
 
@@ -159,6 +274,8 @@ def bootstrap(
         else None
     )
     record["sessions"] = []
+    record.setdefault("findings", [])
+    record.setdefault("follow", dict(FOLLOW_DEFAULTS))
     base = loop.instructions(source, window, record["budget"], cases=len(record["parts"]) == 1)
     parallel = int(record.get("parallel", 3))
     hunter = loop.prompt_budget(record["workspace"], parallel)
@@ -201,41 +318,65 @@ def _lead_session(record: Record, source: EvidenceSource) -> Record:
     )
     head = "Begin. Estate census:\n" + quote(str(record["census"])) + "\n\n"
     budget = loop.prompt_budget(record["workspace"], int(record.get("parallel", 3)), lead=True)
-    share = max(200, (budget - len(head)) // max(1, len(record["sessions"])) - _NOTES_OVERHEAD)
+    first = _notes_followed(record) + _link_note(record) + _findings_block(record)
+    narrators = _narrators(record)
+    share = max(
+        200,
+        (budget - len(first) - len(head)) // max(1, len(narrators)) - _NOTES_OVERHEAD,
+    )
     blocks = [
-        _notes(int(session["part"]), part["text"], session.get("handoff"), share)
-        for part, session in zip(record["parts"], record["sessions"], strict=True)
+        _notes(label, part_text, loop.notes_words(session), share)
+        for session, label, part_text in narrators
     ]
     return new_session(
         len(record["sessions"]),
         "connect",
         None,
         text,
-        _opening(head, blocks, budget),
+        _opening(first, head, blocks, budget),
         "report",
         int(record["lead_budget"]),
         budget,
     )
 
 
-def _opening(head: str, blocks: list[str], budget: int) -> str:
-    """The lead's first message, with the census itself cut rather than a colleague's notes."""
+def _opening(first: str, head: str, blocks: list[str], budget: int) -> str:
+    """The lead's first message: the notes are cut first, then the census; never the findings."""
     body = "\n\n".join(blocks)
-    opening = head + body
+    opening = "\n\n".join(part for part in (first, head, body) if part)
     if len(opening.encode()) <= budget:
         return opening
     marker = "\n[the census above was cut to fit the lead's context]\n\n"
-    room = max(200, budget - len(body.encode()) - len(marker))
-    return head.encode()[:room].decode(errors="ignore") + marker + body
+    room = budget - len(first.encode()) - len(body.encode()) - len(marker) - 4
+    if room >= 400:
+        census = head.encode()[:room].decode(errors="ignore")
+        return "\n\n".join(part for part in (first, census) if part) + marker + body
+    cut = f"\n[{len(blocks)} colleague notes were cut to fit the lead's context]"
+    room = max(200, budget - len(first.encode()) - len(cut) - 4)
+    census = head.encode()[:room].decode(errors="ignore")
+    return "\n\n".join(part for part in (first, census) if part) + cut
 
 
 def _lead_pending(record: Record) -> bool:
+    if len(record.get("parts") or []) == 1:
+        return False  # one part is its own reporter: it hands in the cases itself
     sessions = record["sessions"]
     if all(session["terminal"] == "report" for session in sessions):
         return False
     if any(session["role"] == "connect" for session in sessions):
         return False
     return all(session["status"] == "done" for session in sessions)
+
+
+def _unfinished_notes(record: Record, session: Record) -> str:
+    """A dead session's last attempt and its trail, so repairs do not take its work."""
+    trail = loop.trail(record, session)
+    words = loop.last_words(session)
+    note = "What it last tried to hand in, refused and never recorded (unproven):\n"
+    room = max(0, loop._HANDOFF_CHARS - len(trail) - len(note) - 2)
+    if not words or room <= 0:
+        return trail
+    return note + words[:room] + "\n\n" + trail
 
 
 def _tired(record: Record, session: Record, save: Callable[[], None]) -> bool:
@@ -246,7 +387,7 @@ def _tired(record: Record, session: Record, save: Callable[[], None]) -> bool:
         return False
     session["status"] = "done"
     if session["terminal"] == "handoff":
-        session["handoff"] = session.get("handoff") or loop.trail(record, session)
+        session["handoff"] = session.get("handoff") or _unfinished_notes(record, session)
         session["no_notes"] = True
     elif session["role"] == "challenge":
         session["ruling"] = None  # a challenger that never ruled abstains; the run goes on
@@ -380,6 +521,20 @@ def _unreachable(
         return True
     wait(min(60.0, 2.0 * 2 ** (misses - 1)))
     return False
+
+
+def _lost(record: Record, stage: str, misses: int, detail: str, lock: Any, save: Any) -> bool:
+    """Pause the run when the search server has not answered for the same span as a lost model."""
+    if misses <= _MAX_UNREACHABLE:
+        return False
+    with lock:
+        if record["status"] == stage:
+            record.update(
+                status="paused",
+                error=f"the search server did not answer {misses} times in a row: {detail}",
+            )
+            save()
+    return True
 
 
 def _settled(
@@ -546,6 +701,42 @@ def search_limit(record: Record, source: EvidenceSource) -> Searches:
     return Searches(int(record.get("search_parallel") or 1))
 
 
+def _session_work(
+    record: Record,
+    session: Record,
+    source: EvidenceSource,
+    complete: Complete,
+    save: Callable[[], None],
+    stopped: Callable[[], bool],
+    lock: RLock,
+    backoff: Callable[[float], None],
+    gate: Gate,
+    stage: str,
+    searches: Any,
+) -> None:
+    """One session's whole life, retried across a search outage as a lost model is waited out."""
+    for attempt in range(_MAX_UNREACHABLE + 1):
+        try:
+            _drive(
+                record,
+                session,
+                source,
+                complete,
+                save,
+                stopped,
+                lock,
+                backoff,
+                gate,
+                stage,
+                searches,
+            )
+            return
+        except SourceDownError as exc:
+            if _lost(record, stage, attempt + 1, str(exc), lock, save):
+                return
+            backoff(min(60.0, 2.0 * 2**attempt))
+
+
 def drive(
     record: Record,
     source: EvidenceSource,
@@ -590,7 +781,7 @@ def drive(
 
     def work(session: Record) -> None:
         try:
-            _drive(
+            _session_work(
                 record,
                 session,
                 source,
@@ -635,6 +826,17 @@ def resume_paused(record: Record) -> None:
 
 def _finish(record: Record, save: Callable[[], None]) -> None:
     """Mark whatever is still going with the run's own state, and seal a completed record."""
+    loop.number_findings(record)
+    if record.get("stage") != "challenge":
+        record["stage"] = "hunt"  # a run resumed mid-lead must seal at the same stage as its replay
+    if record["status"] == "complete":
+        for finding in record.get("findings") or []:
+            if (
+                finding.get("says") != "ordinary"
+                and finding.get("followed_by") is None
+                and not finding.get("not_followed")
+            ):
+                finding["not_followed"] = "not followed: this run's follow-up rounds were used"
     if record["status"] in {"cancelled", "paused"}:
         for session in record["sessions"]:
             if session["status"] == "running":
@@ -649,6 +851,303 @@ def _finish(record: Record, save: Callable[[], None]) -> None:
     else:
         record.pop("digest", None)  # an unfinished record carries no seal
     save()
+
+
+def _settings(record: Record) -> Record:
+    return {**FOLLOW_DEFAULTS, **(record.get("follow") or {})}
+
+
+def _fair(items: list[Record]) -> list[Record]:
+    """Round-robin by part, so no one part takes every follow-up before the others get one."""
+    queues: dict[int, list[Record]] = {}
+    for item in items:
+        queues.setdefault(int(item.get("part") or 0), []).append(item)
+    pool = [
+        sorted(queue, key=lambda item: int(item.get("number") or 0))
+        for _, queue in sorted(queues.items())
+    ]
+    order: list[Record] = []
+    while any(pool):
+        for queue in pool:
+            if queue:
+                order.append(queue.pop(0))
+    return order
+
+
+def _follow_session(
+    record: Record,
+    source: EvidenceSource,
+    number: int,
+    findings: list[Record],
+    settings: Record,
+    notes: Record | None = None,
+    extra: str = "",
+) -> Record:
+    """One fresh session for the same activity: the census, that finding or those notes, and the ask."""
+    window = Window(**record["window"])
+    budget = max(1, min(int(settings.get("budget") or 1), _MAX_FOLLOW_BUDGET))
+    parallel = max(1, min(int(settings.get("parallel") or 1), 8))
+    text = loop.instructions(source, window, budget) + "\n" + _TAKE_FURTHER + _HANDOFF
+    if notes is None:
+        part = findings[0].get("part")
+        given = "The note:\n" + _finding_note(findings) + (f"\n\n{extra}" if extra else "")
+    else:
+        part = notes.get("part")
+        given = "The note:\n" + _notes(
+            f"part {part}", notes.get("text", ""), notes.get("words", ""), loop._HANDOFF_CHARS
+        )
+    opening = "Begin. Estate census:\n" + quote(str(record["census"])) + "\n\n" + given
+    session = new_session(
+        len(record["sessions"]),
+        "follow",
+        part,
+        text,
+        opening,
+        "handoff",
+        budget,
+        loop.prompt_budget(record["workspace"], parallel),
+    )
+    session.update(round=number, findings=[finding["number"] for finding in findings])
+    if notes is not None:
+        session["notes_from"] = notes["session"]
+    return session
+
+
+def _note_units(record: Record, number: int) -> list[Record]:
+    """Every part with words and no notes follow-up yet, whether or not it filed a finding."""
+    followed = {
+        int(session.get("part") or 0)
+        for session in record["sessions"]
+        if session.get("role") == "follow" and session.get("notes_from") is not None
+    }
+    units: list[Record] = []
+    for session in record["sessions"]:
+        if session.get("role") != "investigate":
+            continue
+        part = int(session.get("part") or 0)
+        if part in followed:
+            continue
+        words = loop.notes_words(session)
+        if not words:
+            continue
+        units.append(
+            {
+                "part": part,
+                "session": session["slot"],
+                "text": _part_text(record, part),
+                "words": words,
+            }
+        )
+    return units
+
+
+def _part_text(record: Record, part: int) -> str:
+    """One part's description, as its hunter was shown it."""
+    parts = record.get("parts") or []
+    return str(parts[part - 1]["text"]) if 0 < part <= len(parts) else ""
+
+
+def _part_material(record: Record) -> tuple[dict[int, str], dict[int, str]]:
+    """Each part's notes, findings and shown rows, made plain for matching, and its words to tell."""
+    part_of = {
+        session["slot"]: int(session["part"])
+        for session in record["sessions"]
+        if session.get("part") is not None
+    }
+    cells: dict[int, list[str]] = {}
+    said: dict[int, list[str]] = {}
+    findings: dict[int, list[str]] = {}
+    for session in record["sessions"]:
+        part = part_of.get(session["slot"])
+        if part is None or session.get("role") not in ("investigate", "follow"):
+            continue
+        notes = loop.notes_words(session)
+        if notes:
+            cells.setdefault(part, []).append(notes)
+            if session.get("role") == "investigate":
+                said.setdefault(part, []).append(notes)
+    for finding in record.get("findings") or []:
+        part = finding.get("part")
+        if part is None:
+            continue
+        line = " ".join(
+            f"{finding.get(key)}" for key in ("claim", "where", "who", "when") if finding.get(key)
+        )
+        cells.setdefault(int(part), []).append(line)
+        findings.setdefault(int(part), []).append(line)
+    for entry in record.get("results") or []:
+        part = part_of.get(entry.get("session"))
+        if part is None:
+            continue
+        rows = entry["answer"].get("rows") or []
+        cells.setdefault(part, []).extend(
+            " | ".join(str(cell) for cell in row) for row in rows[: entry.get("shown", len(rows))]
+        )
+    plain = {part: _plain_cell("\n".join(found)) for part, found in cells.items()}
+    told = {part: "\n".join(found) for part, found in said.items()}
+    for part, found in findings.items():
+        told.setdefault(part, "\n".join(found))
+    return plain, told
+
+
+def _link(record: Record, values: dict[int, set[str]]) -> Record | None:
+    """The evidenced value the fewest parts show, in another part too, with that part's words."""
+    plain, told = _part_material(record)
+    best: tuple[int, int, str, int] | None = None
+    for finding in record.get("findings") or []:
+        part = finding.get("part")
+        if part is None or finding.get("says") == "ordinary":
+            continue
+        for name in sorted(values.get(finding["number"]) or ()):
+            whole = _plain_cell(name)
+            others = [
+                other
+                for other in sorted(plain)
+                if other != int(part) and _shown_in(whole, [plain[other]])
+            ]
+            if not others:
+                continue
+            key = (1 + len(others), int(finding["number"]), name, others[0])
+            if best is None or key < best:
+                best = key
+    if best is None:
+        return None
+    finding = next(f for f in record["findings"] if f["number"] == best[1])
+    return {"finding": finding, "value": best[2], "part": best[3], "words": told.get(best[3], "")}
+
+
+def _link_session(
+    record: Record, source: EvidenceSource, number: int, link: Record, settings: Record
+) -> None:
+    """One session told both halves of a cross-part pair: the finding, and the other part's words."""
+    finding = link["finding"]
+    other = _notes(
+        f"part {link['part']}",
+        _part_text(record, link["part"]),
+        link["words"],
+        loop._HANDOFF_CHARS,
+    )
+    session = _follow_session(record, source, number, [finding], settings, extra=other)
+    session["link"] = {
+        "value": link["value"],
+        "finding": finding["number"],
+        "parts": [int(finding["part"]), link["part"]],
+    }
+    record["sessions"].append(session)
+    if finding.get("followed_by") is None:
+        finding["followed_by"] = session["slot"]
+
+
+def _follow_total(record: Record, settings: Record) -> int:
+    """The run's follow-up sessions: two per part unless the operator fixed a number, inside the cap."""
+    wanted = int(settings.get("sessions") or 0)
+    if wanted <= 0:
+        wanted = 2 * max(1, len(record.get("parts") or []))
+    return min(wanted, _MAX_FOLLOW_SESSIONS)
+
+
+def _plan(
+    record: Record, source: EvidenceSource, number: int, rounds: int, settings: Record
+) -> None:
+    """Create this round's sessions, leaving one of the run's sessions for each later round."""
+    loop.number_findings(record)  # a plan quotes the finding numbers, so they are settled first
+    eligible = [
+        finding
+        for finding in record.get("findings") or []
+        if int(finding.get("round") or 0) < number
+        and finding.get("says") != "ordinary"
+        and finding.get("followed_by") is None
+    ]
+    made = sum(1 for session in record["sessions"] if session["role"] == "follow")
+    left = max(0, _follow_total(record, settings) - made)
+    allowance = max(0, left - max(0, rounds - number))  # never spend what a later round may need
+    last = number == rounds and allowance > 0  # the last round may re-follow a finding, to join it
+    if last:
+        wanted = [
+            finding for finding in record.get("findings") or [] if finding.get("says") != "ordinary"
+        ]
+    else:
+        wanted = eligible
+    values = {finding["number"]: loop.evidenced(record, finding) for finding in wanted}
+    link = _link(record, values) if last else None
+    if link is not None:
+        allowance -= 1  # the last round's session goes to the link, not to a part's leftovers
+    groups: list[list[Record]] = []
+    unions: list[set[str]] = []
+    for item in _fair([*eligible, *_note_units(record, number)]):
+        if "words" in item:
+            if allowance <= 0:
+                continue
+            session = _follow_session(record, source, number, [], settings, notes=item)
+            record["sessions"].append(session)
+            allowance -= 1
+            continue
+        here = values[item["number"]]
+        same = next((index for index, union in enumerate(unions) if here & union), None)
+        if same is not None:  # the same activity is followed once, whatever the part
+            groups[same].append(item)
+            unions[same] |= here
+            continue
+        if allowance <= 0:
+            continue  # a later round may still have a session for it
+        groups.append([item])
+        unions.append(set(here))
+        allowance -= 1
+    for group in groups:
+        session = _follow_session(record, source, number, group, settings)
+        record["sessions"].append(session)
+        for finding in group:
+            finding["followed_by"] = session["slot"]
+    if link is not None:
+        _link_session(record, source, number, link, settings)
+
+
+def _follow(
+    record: Record,
+    source: EvidenceSource,
+    complete: Complete,
+    save: Callable[[], None],
+    cancelled: Callable[[], bool],
+    wait: Callable[[float], None],
+    searches: Any,
+) -> None:
+    """Give every finding not called ordinary a fresh session, in bounded rounds, before the lead."""
+    settings = _settings(record)
+    rounds = max(0, min(int(settings.get("rounds") or 0), _MAX_FOLLOW_ROUNDS))
+    record["stage"] = "follow"
+    for number in range(1, rounds + 1):
+        if int(record.get("followed_rounds") or 0) < number:  # planned once, even across a crash
+            _plan(record, source, number, rounds, settings)
+            record["followed_rounds"] = number
+            save()
+        mine = [
+            session
+            for session in record["sessions"]
+            if session["role"] == "follow"
+            and session.get("round") == number
+            and session["status"] == "running"
+        ]
+        if mine:
+            drive(
+                record,
+                source,
+                complete,
+                save,
+                cancelled,
+                wait,
+                sessions=mine,
+                searches=searches,
+                parallel=int(settings.get("parallel") or 3),
+            )
+        if record["status"] != "running":
+            return
+    for finding in record.get("findings") or []:
+        if (
+            finding.get("says") != "ordinary"
+            and finding.get("followed_by") is None
+            and not finding.get("not_followed")
+        ):
+            finding["not_followed"] = "not followed: this run's follow-up rounds were used"
 
 
 def investigate(
@@ -668,18 +1167,25 @@ def investigate(
         record["status"] = "cancelled"
         save()
         return
-    except TimeoutError as exc:
+    except (TimeoutError, SourceDownError) as exc:
         record.update(status="paused", error=str(exc))
         save()
         return
     record["status"] = "running"
     record["stage"] = "hunt"
     save()
-    hunters = [session for session in record["sessions"] if session["role"] != "challenge"]
+    hunters = [
+        session for session in record["sessions"] if session["role"] != "challenge"
+    ]  # a run resumed mid-lead or mid-round carries those sessions here
     drive(record, source, complete, save, cancelled, wait, sessions=hunters, searches=searches)
+    loop.number_findings(record)
+    save()
+    if record["status"] == "running":
+        _follow(record, source, complete, save, cancelled, wait, searches)
     if record["status"] == "running" and _lead_pending(record):
         lead = _lead_session(record, source)
         record["sessions"].append(lead)
+        record["stage"] = "lead"
         save()
         drive(record, source, complete, save, cancelled, wait, sessions=[lead], searches=searches)
     _finish(record, save)

@@ -18,6 +18,9 @@ ceilings:
   committed_blob_bytes:
     value: 1873616
     reason: "B4 initial ceiling: census 1784396 + 5% headroom (2026-10-20)"
+  test_lines:
+    value: 114170
+    reason: "operator 2026-12-03: we do it live, test and verify; no new tests"
 reported:
   prose:
     value: 60282

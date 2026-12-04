@@ -51,10 +51,21 @@ def main() -> int:
         "--start", help="window start: epoch seconds or a UTC date, e.g. 2026-08-20"
     )
     parser.add_argument("--end", help="window end (exclusive): epoch seconds or a UTC date")
-    parser.add_argument("--budget", type=int, default=25, help="queries per investigator")
-    parser.add_argument("--lead-budget", type=int, default=40, help="queries for the lead")
-    parser.add_argument("--parts", type=int, default=6, help="at most this many parts")
-    parser.add_argument("--parallel", type=int, default=4, help="investigators at work at once")
+    parser.add_argument(
+        "--budget", type=int, default=jobs.DEFAULT_QUERY_BUDGET, help="queries per investigator"
+    )
+    parser.add_argument(
+        "--lead-budget", type=int, default=jobs.DEFAULT_LEAD_BUDGET, help="queries for the lead"
+    )
+    parser.add_argument(
+        "--parts", type=int, default=jobs.DEFAULT_PARTS, help="at most this many parts"
+    )
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=jobs.DEFAULT_PARALLEL,
+        help="investigators at work at once",
+    )
     args = parser.parse_args()
     try:
         if args.replay:

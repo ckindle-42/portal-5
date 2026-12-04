@@ -9,7 +9,8 @@ Reports four independently-actionable pathologies, each with a hard number:
   INERT   unwired scripts, byte-identical file pairs, committed result blobs
 
 Exit code is 0 in ``--report`` mode always; in ``--gate`` mode it is 1 when a
-gated total exceeds its ceiling in ``config/complexity_budget.yaml``. Ceilings
+gated total (the four pathologies plus ``test_lines``, the tracked test-file lines
+the operator rule freezes) exceeds its ceiling in ``config/complexity_budget.yaml``. Ceilings
 carry explicit headroom and a ``reason:`` per metric; prose and the
 god-function count are reported by every run but never gated. Nothing
 re-stamps the file: raising a ceiling is an operator edit recorded with a new
@@ -82,6 +83,7 @@ class Census:
             "identical_pairs": len(self.identical),
             "unwired_scripts": len(self.unwired),
             "committed_blob_bytes": sum(b for _, b in self.blobs),
+            "test_lines": sum(f.lines for f in self.files if _is_test(f.path)),
         }
 
 
@@ -216,6 +218,11 @@ def find_blobs() -> list[tuple[str, int]]:
     return sorted(out, key=lambda r: -r[1])
 
 
+def _is_test(rel: str) -> bool:
+    """Tracked Python under tests/, or a test file inside the package tree."""
+    return rel.startswith("tests/") or (rel.startswith("portal/") and "/tests/" in rel)
+
+
 def run_census() -> Census:
     c = Census()
     for rel in _tracked("*.py"):
@@ -287,6 +294,7 @@ GATED_KEYS = (
     "unwired_scripts",
     "identical_pairs",
     "committed_blob_bytes",
+    "test_lines",
 )
 # Reported: printed by --gate, never compared (B4, DESIGN_ROOTS_REFINEMENT_20261020).
 REPORTED_KEYS = ("prose", "god_funcs")
@@ -385,7 +393,12 @@ def write_budget(c: Census, reason: str) -> int:
     payload = {
         "ceilings": {
             key: {
-                "value": totals[key] + math.ceil(totals[key] * CEILING_HEADROOM),
+                # test_lines is a floor as well as a ceiling: the operator rule allows none.
+                "value": (
+                    totals[key]
+                    if key == "test_lines"
+                    else totals[key] + math.ceil(totals[key] * CEILING_HEADROOM)
+                ),
                 "reason": reason.strip(),
             }
             for key in GATED_KEYS

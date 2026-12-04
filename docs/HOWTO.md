@@ -177,6 +177,17 @@ The `pentest` variant runs inside the `portal5-attack` Kali image with `$LAB_TAR
 Collapsing the sibling workspaces into one base plus variants removed duplicate model registrations, prompt text, and tool grants that had drifted apart. The variant mechanism is a pure config transform applied at request time, so a tier change (an extra hop, a guardrail flip) is an edit to `config/portal.yaml`, not pipeline code, and the same resolution path serves both `?variant=` query params and persona `variant:` fields.
 <!-- /WIKI:GENERATED -->
 
+### Estate investigations
+
+The `security-reviewer` chat starts and reads investigations through the internal
+`security-investigator` seat. Both use `Qwen4-35B-A3B-oQ4e-mtp` with the card's thinking sampling
+(temperature 1.0, top_p 0.95, top_k 20, min_p 0); chat keeps low reasoning effort and the hunter
+keeps high. They share one model, and an investigation does not accept a different served model
+silently. `investigation_start` defaults to 25 queries per investigator, 40 for the lead, 6 parts,
+and 4 investigators at once; follow-up and challenge settings remain those in the workspace.
+Use `investigation_follow` for progress and `investigation_read` for the first page, evidence rows,
+coverage, or a session turn.
+
 ---
 
 ## 7. Document Generation

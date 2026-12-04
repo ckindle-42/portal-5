@@ -239,7 +239,7 @@ def check_challenge_reality() -> tuple[str, str, list[dict]]:
 
 @register("model_inventory", "BB. model inventory reality (bench hints vs snapshot)", order=52)
 def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
-    """BB. Bench-reachable model_hints resolve against the committed Ollama snapshot.
+    """BB. Bench-reachable model_hints resolve against an engine registry.
 
     P5-SECURITY-ARM-RECONCILE-001: config/model_inventory.snapshot is a
     committed `ollama list` capture (refreshed by
@@ -249,8 +249,8 @@ def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
     against that snapshot — this is the mechanical drift check that would
     have caught the VulnLLM-R-7B ctx8k tag-case mismatch this run fixed
     (config declared `Q4_K_M-ctx8k`, Ollama only ever had `q4_K_M-ctx8k`).
-    Non-bench hints are informational only, matching the reconciliation
-    engine's own scope.
+    Native oMLX models resolve against their declared oMLX backend instead;
+    non-bench hints are informational only, matching reconciliation scope.
     """
     import yaml
 
@@ -262,6 +262,14 @@ def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
             [],
         )
     pulled = {ln.strip() for ln in snap_path.read_text().splitlines() if ln.strip()}
+    backend_cfg = yaml.safe_load((REPO_ROOT / "config" / "backends.yaml").read_text())
+    omlx_models = {
+        model.get("id")
+        for backend in backend_cfg.get("backends", [])
+        if isinstance(backend, dict) and backend.get("type") == "omlx"
+        for model in backend.get("models", [])
+        if isinstance(model, dict) and model.get("id")
+    }
 
     portal_cfg = yaml.safe_load((REPO_ROOT / "config" / "portal.yaml").read_text())
     workspaces = portal_cfg.get("workspaces") or {}
@@ -274,7 +282,7 @@ def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
         hint = c.get("model_hint")
         if not hint:
             continue
-        ok = hint in pulled
+        ok = hint in pulled or hint in omlx_models
         if not ok:
             bad.append(f"{wid} -> {hint}")
         subs.append({"name": wid, "status": "PASS" if ok else "FAIL", "detail": hint})
