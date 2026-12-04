@@ -249,8 +249,9 @@ the live config instead of trusting this snapshot.
 **MTP intake rule** (`HZ. MTP intake rule`, same module): every Lightning MTP
 twin the fleet has run is a 27-30B side-car over the plain oMLX build it
 replaces — `Qwen3.8-27B-oQ4e-mtp` (dense: ~1.45x, 60-65% accept),
-`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` (MoE ~3B active: ~1.33x,
-76-87% accept) and the deleted `Qwen3.6-27B-oQ8-mtp`. The rule generalises that
+the removed `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` (MoE ~3B active:
+~1.33x, 76-87% accept; deregistered 2026-12-04) and the deleted
+`Qwen3.6-27B-oQ8-mtp`. The rule generalises that
 profile: an oMLX seat is *qualifying* when its id parses to 24-32B total params
 and is dense or a <=4B-active MoE, and it must either have an `-mtp` twin
 checkpoint in its family (same `_families` component), or declare

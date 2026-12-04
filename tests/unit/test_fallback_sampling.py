@@ -14,7 +14,7 @@ from portal.platform.inference.router import non_streaming as ns
 from portal.platform.inference.router import validation
 from portal.platform.inference.router.preinject import _resolve_model_override
 
-_SEAT = "qwen3-vl:32b-ctx8k"
+_SEAT = "qwen3-vl:32b-ctx16k"
 _SAME_FAMILY = "qwen3-vl:32b"
 _CROSS_FAMILY = "gemma4:26b-a4b-it-q4_K_M"
 _ALIAS = "qwen3-vl-mlx-alias"

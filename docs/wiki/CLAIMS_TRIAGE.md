@@ -508,7 +508,7 @@ Completed decisions: 733; pending: 0.
 - `unit-model-catalog-mistral-small3-2-24b` | current | models.configured contains `mistral-small3.2:24b` in committed config
 - `unit-model-catalog-model-catalog-portal-5-model-reference` | historical | model ID absent from current configuration; retained as catalog history
 - `unit-model-catalog-muse-glimmer-30b-mlx` | historical | model ID absent from current configuration; retained as catalog history
-- `unit-model-catalog-nvidia-nemotron-3-5-lightning-30b-a3b-oq4e-mtp` | current | models.configured contains `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` in committed config
+- `unit-model-catalog-nvidia-nemotron-3-5-lightning-30b-a3b-oq4e-mtp` | historical | model ID absent from current configuration; retained as catalog history (omlx-general registration removed 2026-12-04, operator)
 - `unit-model-catalog-omnicoder2-9b-q4-k-m-ctx8k` | current | models.configured contains `omnicoder2:9b-q4_k_m-ctx8k` in committed config
 - `unit-model-catalog-omnicoder2-9b-q4-k-m` | current | models.configured contains `omnicoder2:9b-q4_k_m` in committed config
 - `unit-model-catalog-phi-4-reasoning-plus-mlx-4bit` | historical | model ID absent from current configuration; retained as catalog history
@@ -539,7 +539,7 @@ Completed decisions: 733; pending: 0.
 - `unit-model-catalog-qwen3-coder-30b-a3b-q4-k-m` | current | models.configured contains `qwen3-coder:30b-a3b-q4_K_M` in committed config
 - `unit-model-catalog-qwen3-coder-next-latest-ctx64k` | historical | model ID absent from current configuration; retained as catalog history
 - `unit-model-catalog-qwen3-coder-next-latest` | historical | model ID absent from current configuration; retained as catalog history
-- `unit-model-catalog-qwen3-vl-32b-ctx8k` | current | models.configured contains `qwen3-vl:32b-ctx8k` in committed config
+- `unit-model-catalog-qwen3-vl-32b-ctx8k` | historical | model ID absent from current configuration; retained as catalog history (auto-vision moved to ctx16k 2026-11-24; tag deregistered 2026-12-04, operator)
 - `unit-model-catalog-qwen3-vl-32b-instruct-4bit` | historical | model ID absent from current configuration; retained as catalog history
 - `unit-model-catalog-qwen3-vl-32b` | current | models.configured contains `qwen3-vl:32b` in committed config
 - `unit-model-catalog-ravenx-cyberagent-35b-q4-k-m-dropped-evaluated-not-adopted-local-alias-for-ravenx-cyberagent-35b` | historical | model ID absent from current configuration; retained as catalog history
