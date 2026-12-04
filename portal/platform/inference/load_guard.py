@@ -44,11 +44,12 @@ fixed budget; the balanced tier's ceiling follows free memory (P5-OMLX-CEILING-0
 Ollama sizing adds per-layer KV bytes at baked ``num_ctx`` using ``OLLAMA_KV_CACHE_TYPE`` (default q8_0); missing geometry falls back to weights × ``LOAD_GUARD_FACTOR`` and observed residency can raise the estimate. An oMLX cold load is admitted only inside the engine's own
 prefill-safe share of that headroom (``memory.prefill_safe_zone_ratio``, read from
 ``OMLX_PREFILL_SAFE_ZONE_RATIO`` or the engine's settings file): past it oMLX aborts
-mid-prefill, which no fallback can recover. The same reserve binds the other way: an
-Ollama cold load is capped at what leaves the loaded oMLX seat its prefill share of the
-ceiling the load would leave behind (an Ollama resident takes all but the engine's
-``other_app_reclaim_ratio`` of its footprint off that ceiling), and idles are evicted
-before the load is refused.
+mid-prefill, which no fallback can recover. A checkpoint whose SSD offload is on is
+projected at the engine's own resident share, not its whole file size. The same reserve
+binds the other way: an Ollama cold load is capped at what leaves the loaded oMLX seat its
+prefill share of the ceiling the load would leave behind (an Ollama resident takes all but
+the engine's ``other_app_reclaim_ratio`` of its footprint off that ceiling), and idles are
+evicted before the load is refused.
 Cold loads unload idle models when current headroom does not cover the incoming model; an
 oMLX cold load frees idle oMLX residents first (LRU, never itself) and waits out each
 accepted unload's release (200 or 202), then frees Ollama's.
@@ -129,6 +130,8 @@ _CTX_TAG = re.compile(r"(?:^|[-_])ctx(\d+)([km]?)", re.IGNORECASE)
 #: The engine settings file as mounted into portal5-pipeline (docker-compose.yml);
 #: the container-side fallback when the env vars launch.sh exports are absent.
 _CONTAINER_OMLX_SETTINGS = Path("/host_omlx/settings.json")
+#: Bound on the optional admin size read: a slow or absent endpoint must not hold a load.
+_OMLX_ADMIN_SIZE_TIMEOUT_S = 2.0
 
 
 def _omlx_memory(settings: Path | None = None) -> dict[str, Any]:
@@ -679,6 +682,71 @@ def _releasable_ollama_bytes(held: list[tuple[str, int, str]], freed: set[str]) 
     )
 
 
+def _positive_bytes(value: Any) -> float:
+    try:
+        size = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return size if size > 0 else 0.0
+
+
+def _offload_resident_bytes(entry: dict[str, Any]) -> float | None:
+    """An ``/admin/api/models`` entry's resident share when an SSD-offload setting is on
+    now, else None. Follows the engine's own ``<family>_ssd_offload`` /
+    ``<family>_resident_bytes`` / ``<family>_mmap_bytes`` fields; names no model."""
+    settings = entry.get("settings")
+    if not isinstance(settings, dict):
+        return None
+    estimated = _positive_bytes(entry.get("estimated_size"))
+    for key, enabled in settings.items():
+        if not (isinstance(key, str) and key.endswith("_ssd_offload") and enabled is True):
+            continue
+        family = key[: -len("_ssd_offload")]
+        sizes = [
+            size
+            for size in (
+                _positive_bytes(entry.get(f"{family}_resident_bytes")),
+                _positive_bytes(entry.get(f"{family}_mmap_bytes")),
+            )
+            if size > 0
+        ]
+        if not sizes:
+            continue
+        resident = min(sizes)
+        if not estimated or resident <= estimated:
+            return resident
+    return None
+
+
+def _omlx_projected_bytes(entry: dict[str, Any]) -> float:
+    """Bytes an unloaded oMLX model adds: its offloaded resident share when the engine
+    reports the setting on, else the checkpoint's estimated size."""
+    offload = _offload_resident_bytes(entry)
+    return offload if offload is not None else _positive_bytes(entry.get("estimated_size"))
+
+
+def _omlx_resident_bytes(entry: dict[str, Any]) -> float:
+    """Engine-reported resident bytes for a loaded oMLX entry: the offloaded share, the
+    smaller resident estimate, else the actual size (estimated when none is reported)."""
+    offload = _offload_resident_bytes(entry)
+    if offload is not None:
+        return offload
+    estimated = _positive_bytes(entry.get("estimated_size"))
+    resident = _positive_bytes(entry.get("resident_estimated_size"))
+    if entry.get("loaded") and 0 < resident < estimated:
+        return resident
+    return _positive_bytes(entry.get("actual_size")) or estimated
+
+
+def _omlx_admin_bytes(entry: dict[str, Any]) -> float:
+    """Bytes an ``/admin/api/models`` entry releases: its offloaded share when on, else
+    the estimate order this module used before offload sizing existed."""
+    offload = _offload_resident_bytes(entry)
+    if offload is not None:
+        return offload
+    return _positive_bytes(entry.get("estimated_size")) or _positive_bytes(entry.get("actual_size"))
+
+
 class _YieldCarry:
     """One Ollama admission's yield state, kept out of ``_admit_ollama``."""
 
@@ -1121,6 +1189,36 @@ class LoadGuard:
             sync_omlx_loaded(url, loaded)
         return data if isinstance(data, dict) else None
 
+    async def _omlx_offload_sizes(self, client: httpx.AsyncClient) -> dict[str, float]:
+        """``/admin/api/models``: each model's engine-reported resident share when its
+        SSD-offload setting is on now. Empty when the surface is absent, slow, refuses
+        the key or lacks the fields; callers then keep the whole-file projection."""
+        url = (self._omlx_url() or "").rstrip("/")
+        if not url:
+            return {}
+        try:
+            response = await client.get(
+                f"{url}/admin/api/models",
+                auth=OmlxKeyAuth(),
+                timeout=_OMLX_ADMIN_SIZE_TIMEOUT_S,
+            )
+            if response.status_code != 200:
+                return {}
+            payload = response.json()
+        except Exception as e:
+            logger.debug("load_guard: oMLX admin sizes unavailable: %s", type(e).__name__)
+            return {}
+        models = payload.get("models", payload) if isinstance(payload, dict) else payload
+        sizes: dict[str, float] = {}
+        for entry in models or []:
+            if not isinstance(entry, dict):
+                continue
+            size = _offload_resident_bytes(entry)
+            mid = str(entry.get("id") or "")
+            if mid and size is not None:
+                sizes[mid] = size
+        return sizes
+
     async def _headroom(self, client: httpx.AsyncClient) -> tuple[float, float] | None:
         """Current oMLX headroom, without waiting for transition state."""
         st = await self._omlx_status(client)
@@ -1183,7 +1281,7 @@ class LoadGuard:
                 continue
             if self.busy(OMLX, mid) or self._active_elsewhere(OMLX, mid):
                 continue
-            idle += float(m.get("actual_size") or m.get("estimated_size") or 0)
+            idle += _omlx_resident_bytes(m)
         return min(idle, float(status.get("current_model_memory") or 0))
 
     async def host_free_bytes(self, base: str) -> float | None:
@@ -1463,7 +1561,7 @@ class LoadGuard:
                     break
                 r = await client.post(f"{url}/admin/api/models/{quote(m['id'], safe='')}/unload")
                 any_post = True
-                size = float(m.get("estimated_size") or m.get("actual_size") or 0)
+                size = _omlx_admin_bytes(m)
                 reason = (
                     "requested seat copy"
                     if str(m["id"]) in last_models
@@ -1882,7 +1980,7 @@ class LoadGuard:
                 continue
             model_id = str(entry.get("id") or "")
             seat = seat_for_loaded_model(model_id)
-            size = float(entry.get("estimated_size") or 0)
+            size = _omlx_resident_bytes(entry)
             if seat is None or size < shortage:
                 continue
             if not self.busy(OMLX, model_id) and not self._active_elsewhere(OMLX, model_id):
@@ -2449,7 +2547,7 @@ class LoadGuard:
                 or self._active_elsewhere(OMLX, mid)
             ):
                 continue
-            size = float(entry.get("actual_size") or entry.get("estimated_size") or 0)
+            size = _omlx_resident_bytes(entry)
             kept += size
             if not entry.get("loaded"):
                 loading += size  # may not have reached the counter yet
@@ -2933,7 +3031,7 @@ class LoadGuard:
         unexplained: list[tuple[str, int]] = []
         for entry in (status or {}).get("models") or []:
             name = str(entry.get("id") or "")
-            size = int(entry.get("estimated_size") or 0)
+            size = int(_omlx_resident_bytes(entry))
             if name == target or not entry.get("loaded") or size <= 0:
                 continue
             if name in pending:
@@ -3015,12 +3113,15 @@ class LoadGuard:
         attempted_omlx: set[str] = set()
         pending_omlx_used = 0.0
         yield_models: set[str] = set()
+        offload: dict[str, float] | None = None
         while True:
             status = await self._omlx_status(client)
             entry = _omlx_entry(status, model)
             if status is None or entry is None or entry.get("loaded"):
                 return
-            need = float(entry.get("estimated_size") or 0)
+            if offload is None:
+                offload = await self._omlx_offload_sizes(client)
+            need = offload.get(model) or _omlx_projected_bytes(entry)
             capacity = await self._headroom(client)
             if not need or capacity is None:
                 return
@@ -3194,6 +3295,11 @@ class LoadGuard:
         async with self._client() as client:
             resident = await self._resident(client, ollama_base)
             st = await self._omlx_status(client)
+            offload = (
+                await self._omlx_offload_sizes(client)
+                if st is not None and any(engine != OLLAMA for engine, _ in models)
+                else {}
+            )
             headroom = (
                 None
                 if st is None
@@ -3208,7 +3314,7 @@ class LoadGuard:
                 else:
                     entry = _omlx_entry(st, model) or {}
                     loaded = bool(entry.get("loaded"))
-                    footprint = float(entry.get("estimated_size") or 0)
+                    footprint = offload.get(model) or _omlx_projected_bytes(entry)
                 size = 0.0 if loaded else footprint
                 need += size
                 per_model.append(
@@ -3225,9 +3331,7 @@ class LoadGuard:
                 _, idle = await self._omlx_idle_models(client, exclude=names, last_resort=True)
             except Exception:
                 idle = []
-            freeable_omlx = float(
-                sum(float(m.get("estimated_size") or m.get("actual_size") or 0) for m in idle)
-            )
+            freeable_omlx = float(sum(_omlx_admin_bytes(m) for m in idle))
         available = (
             None
             if headroom is None
@@ -3271,15 +3375,16 @@ class LoadGuard:
                 else _budget_bytes(st) - float(st.get("current_model_memory") or 0)
             )
             idle_ollama = self._ollama_reclaimable(resident)
+            offload = (
+                await self._omlx_offload_sizes(client)
+                if st is not None and any(seat.get("omlx_model") for seat in seats)
+                else {}
+            )
             try:
                 _, idle_models = await self._omlx_idle_models(client, last_resort=True)
             except Exception:
                 idle_models = []
-            freeable_omlx = float(
-                sum(
-                    float(m.get("estimated_size") or m.get("actual_size") or 0) for m in idle_models
-                )
-            )
+            freeable_omlx = float(sum(_omlx_admin_bytes(m) for m in idle_models))
             available = (
                 None
                 if headroom is None
@@ -3290,7 +3395,7 @@ class LoadGuard:
             never_budget = _never_fit_budget()
             rows = [
                 await self._seat_row(
-                    client, ollama_base, st, resident, seat, available, never_budget
+                    client, ollama_base, st, resident, seat, available, never_budget, offload
                 )
                 for seat in seats
             ]
@@ -3316,7 +3421,7 @@ class LoadGuard:
                 for name, size in resident.items()
             },
             "omlx_residents": {
-                str(m.get("id")): float(m.get("estimated_size") or 0) / _GIB
+                str(m.get("id")): _omlx_resident_bytes(m) / _GIB
                 for m in (st or {}).get("models") or []
                 if m.get("loaded")
             },
@@ -3334,6 +3439,7 @@ class LoadGuard:
         seat: dict[str, Any],
         available: float | None,
         never_budget: float | None,
+        offload: dict[str, float],
     ) -> dict[str, Any]:
         """One seat's projected bytes per engine, what fits now, and what never fits."""
         model = str(seat.get("model") or "")
@@ -3345,7 +3451,9 @@ class LoadGuard:
             if self._sizes.get(key) or self._observed.get((OLLAMA, model_key(model))):
                 ollama_gib = footprint / _GIB
         entry = _omlx_entry(status, omlx_model) if omlx_model else None
-        omlx_gib = float(entry.get("estimated_size") or 0) / _GIB if entry else None
+        omlx_gib = (
+            (offload.get(omlx_model) or _omlx_projected_bytes(entry)) / _GIB if entry else None
+        )
         resident_now = bool(
             (model and lookup_model(resident, model) is not None) or (entry and entry.get("loaded"))
         )
@@ -3426,7 +3534,7 @@ class LoadGuard:
             {
                 "engine": OMLX,
                 "model": str(model.get("id") or ""),
-                "reported_gib": round(float(model.get("estimated_size") or 0) / _GIB, 1),
+                "reported_gib": round(_omlx_resident_bytes(model) / _GIB, 1),
             }
             for model in (status or {}).get("models") or []
             if model.get("loaded") and model.get("id")
