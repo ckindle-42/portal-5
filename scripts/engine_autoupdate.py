@@ -425,10 +425,14 @@ def omlx_apply_tool_choice_patch(version: str) -> tuple[str, str]:
     site = _omlx_site_packages()
     if site is None:
         return "failed", f"could not locate site-packages for oMLX {version}"
-    dry = _run(["patch", "--dry-run", "-p1", "-d", str(site), "-i", str(patch)], timeout=120)
+    # A staged upgrade copies the old venv, files our last patch added included. Finding one,
+    # `patch` assumes -R and deletes it, then reports success, so clear them first.
+    for added in re.findall(r"^--- /dev/null\n\+\+\+ b/(\S+)", patch.read_text(), re.MULTILINE):
+        (site / added).unlink(missing_ok=True)
+    dry = _run(["patch", "-N", "--dry-run", "-p1", "-d", str(site), "-i", str(patch)], timeout=120)
     if dry.returncode != 0:
         return "failed", f"patch does not apply: {(dry.stdout + dry.stderr).strip()[-400:]}"
-    real = _run(["patch", "-p1", "-d", str(site), "-i", str(patch)], timeout=120)
+    real = _run(["patch", "-N", "-p1", "-d", str(site), "-i", str(patch)], timeout=120)
     if real.returncode != 0:
         return "failed", f"patch failed: {(real.stdout + real.stderr).strip()[-400:]}"
     return "applied", f"applied {patch.name} to {site}"
