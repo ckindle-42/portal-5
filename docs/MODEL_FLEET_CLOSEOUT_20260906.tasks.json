@@ -3126,25 +3126,25 @@
       ],
       "logical_referenced_bytes": 4920748159,
       "historical_ledger_entry": false,
-      "known_nonbench_config_references": [
-        "auto-security.variants.uncensored.model_hint"
-      ],
+      "known_nonbench_config_references": [],
       "known_attempt_artifacts": [],
       "required_action": "Verify the named role, complete dependency graph and role-specific acceptance; close integrated or retained-for-purpose. If retiring the role, replace/retire its references before removal.",
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "routed: variants.uncensored.model_hint",
-      "purpose_or_replacement": "routed: variants.uncensored.model_hint",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "unrouted since 2026-11-24 (auto-security::uncensored moved to portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k); 2026-12-04 operator-approved config removal (backends security+creative entries, catalog unit, snapshot pruned)",
+      "purpose_or_replacement": "replaced by portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k (2026-11-24)",
       "evidence_refs": [
-        "config refs (dep scan)"
+        "config refs (dep scan)",
+        "no model_hint names it (grep 2026-12-04)",
+        "coding_task/FINDING_MODEL_CLEANUP_20261204.md"
       ],
       "closure_record_refs": [
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#huihui_ai_baronllm-abliterated-latest-ctx8k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "config deregistered 2026-12-04; ollama rm + blob delete pending operator execution (weights NOT deleted by the config pass)"
     },
     {
       "item_id": "ollama:huihui_ai/gemma-4-abliterated:E2b-qat",

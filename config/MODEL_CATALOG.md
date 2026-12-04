@@ -698,7 +698,7 @@ The duplicate group registrations preserve security routing, while the workspace
 
 ### `huihui_ai/baronllm-abliterated` — DROPPED (former auto-security uncensored base; derived tag retained)
 
-`huihui_ai/baronllm-abliterated` is the Llama-3.1-8B-lineage abliterated BaronLLM fork, trained on 53K cybersec examples across 200+ domains. Its `latest-ctx8k` tag remains registered under the `security` and `creative` groups with `supports_tools: true`, but `config/portal.yaml` no longer routes an auto-security variant to it: the uncensored seat moved to orcarouter Inkling Mix-16G on 2026-11-24. The prior 2026-07-16 tool-call reliability result remains historical context, not the current seat decision.
+`huihui_ai/baronllm-abliterated` is the Llama-3.1-8B-lineage abliterated BaronLLM fork, trained on 53K cybersec examples across 200+ domains. Its `latest-ctx8k` tag was deregistered from the `security` and `creative` groups on 2026-12-04 (operator-approved; nothing hinted it), and `config/portal.yaml` no longer routes an auto-security variant to it: the uncensored seat moved to orcarouter Inkling Mix-16G on 2026-11-24. The prior 2026-07-16 tool-call reliability result remains historical context, not the current seat decision.
 
 ## Why
 
@@ -1244,7 +1244,7 @@ The prior body was three sentences of doc-derived prose. Re-grounding binds it t
 
 ### `huihui_ai/baronllm-abliterated` — DROPPED (former auto-security uncensored base; derived tag retained)
 
-`huihui_ai/baronllm-abliterated` is the Llama-3.1-8B-lineage abliterated BaronLLM fork, trained on 53K cybersec examples across 200+ domains. Its `latest-ctx8k` tag remains registered under the `security` and `creative` groups with `supports_tools: true`, but `config/portal.yaml` no longer routes an auto-security variant to it: the uncensored seat moved to orcarouter Inkling Mix-16G on 2026-11-24. The prior 2026-07-16 tool-call reliability result remains historical context, not the current seat decision.
+`huihui_ai/baronllm-abliterated` is the Llama-3.1-8B-lineage abliterated BaronLLM fork, trained on 53K cybersec examples across 200+ domains. Its `latest-ctx8k` tag was deregistered from the `security` and `creative` groups on 2026-12-04 (operator-approved; nothing hinted it), and `config/portal.yaml` no longer routes an auto-security variant to it: the uncensored seat moved to orcarouter Inkling Mix-16G on 2026-11-24. The prior 2026-07-16 tool-call reliability result remains historical context, not the current seat decision.
 
 ## Why
 
@@ -1731,13 +1731,13 @@ Registering the twin in the ctx8k tag's groups with the same oMLX alias is what 
 
 ---
 
-### `huihui_ai/baronllm-abliterated:latest-ctx8k` — FORMER AUTO-SECURITY TAG (replaced 2026-11-24; registry retained)
+### `huihui_ai/baronllm-abliterated:latest-ctx8k` — DROPPED (2026-12-04, operator)
 
-`huihui_ai/baronllm-abliterated:latest-ctx8k` is the 8K-context derived BaronLLM-abliterated tag, retained under the `security` and `creative` groups with `supports_tools: true`. It was the `auto-security::uncensored` hint before 2026-11-24; that variant now uses `portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k`. The baked `PARAMETER num_ctx 8192` remains part of this registered tag.
+**Removed 2026-12-04:** the `latest-ctx8k` tag (4.92 GB, sole survivor of the group — the `:latest` base was `ollama rm`'d 2026-09-12) was deregistered from the `security` and `creative` groups. No workspace or persona hints it: the uncensored seat moved to `portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k` on 2026-11-24. The baked `PARAMETER num_ctx 8192` died with the tag.
 
 ## Why
 
-The registry keeps the former tag available for reference, while the current portal hint records the Mix-16G replacement.
+Nothing routes to this tag since 2026-11-24, so the registry entry was dead weight; the 2026-12-04 operator cleanup round approved removing the whole group.
 
 ---
 
@@ -2611,7 +2611,9 @@ LFM2.5-24B-A2B (Unsloth UD-Q4_K_XL), `num_ctx 98304`. Challenger for `auto-daily
 
 Flint (RecursiveSI, Unsloth UD-Q4_K_XL), `num_ctx 262144`. Challenger for `auto-coding` against `qwen3-coder:30b-a3b-q4_K_M-ctx256k`. Registered in `coding`, `supports_tools: true`. The older `flint:40b-a2b-qat-int4` is retired (2026-11-04); this tag is its replacement.
 
-### `hf.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF:Q4_K_M-ctx32k`
+### `hf.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF:Q4_K_M-ctx32k` — DROPPED (2026-12-04, operator)
+
+**Removed 2026-12-04:** both tags (`:Q4_K_M`, `:Q4_K_M-ctx32k`, one shared 8.07 GB blob) deregistered from `coding` and deleted from disk; lost the `auto-coding::fast-repair` screen to `kat-coder-v2.5-dev:Q4_K_M-ctx32k` (FLEET_REVIEW_20261113 E2: 27/32 vs 15/32). The rest of this section is retained history.
 
 Mellum 2.1 12B-A2.5B Thinking (JetBrains Q4_K_M), `num_ctx 32768`, vendor sampling (temperature 0.6, top_p 0.95, top_k 20) kept from the GGUF. Challenger for `auto-coding::fast-repair` against `kat-coder-v2.5-dev:Q4_K_M-ctx32k`. Registered in `coding`, `supports_tools: true`.
 
@@ -2621,7 +2623,9 @@ Mellum 2.1 12B-A2.5B Thinking (JetBrains Q4_K_M), `num_ctx 32768`, vendor sampli
 
 LFM3-1.7B QAD-Q4_0 from the Ollama library (Ollama's own `lfm3` renderer/parser), `num_ctx 8192`. The `hf.co/LiquidAI/LFM3-1.7B-GGUF` tag cannot load: it runs through llama-server, which has no `lfm3` architecture. The library QAD-Q4_0 tag needs Ollama 0.40.13. Challenger for `tools-specialist::fast` against `gemma4:e4b-it-qat-ctx8k`. Registered in `general`, `supports_tools: true`.
 
-### `hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL-ctx8k`
+### `hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL-ctx8k` — DROPPED (2026-12-04, operator)
+
+**Removed 2026-12-04:** both tags (`:UD-Q4_K_XL`, `:UD-Q4_K_XL-ctx8k`, one shared 5.06 GB blob pair) deregistered from `general` and deleted from disk; the `tools-specialist::fast` screen ended NOT_SEPARATED against `gemma4:e4b-it-qat-ctx8k`, which kept the seat (WFE_FITNESS_REPORT_s8_lfm3_confirm_20261029). The rest of this section is retained history.
 
 Nemotron 3.5 Bolt E4B (Unsloth UD-Q4_K_XL), `num_ctx 8192`, stops re-declared from the base. Conditional second challenger for `tools-specialist::fast` (runs only if LFM3 drops). Registered in `general`, `supports_tools: true`.
 

@@ -219,8 +219,6 @@ backends:
   # tools-specialist::fast bakes its declared context_limit via this tag (2026-09-25).
   - id: gemma4:e4b-it-qat-ctx8k
     supports_tools: true
-  - id: hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL-ctx8k
-    supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M
@@ -402,8 +400,8 @@ backends:
     supports_tools: true
   # s8 intake (2026-10-29): screen challenger, baked num_ctx; tool call probed clean
   # via /api/chat on Ollama 0.40.13. Replace in place: the loser is deleted after the screen.
-  - id: hf.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF:Q4_K_M-ctx32k
-    supports_tools: true
+  # Mellum 2.1 (both tags) removed 2026-12-04, operator-approved: lost the
+  # fast-repair screen to kat-coder (FLEET_REVIEW_20261113 E2: 27/32 vs 15/32).
   - id: devstral-small-2:latest-ctx8k
     supports_tools: true
   # Laguna-XS-2.1 (2026-09-25) replaces Laguna-XS.2 in the laguna seat. XS.2 could
@@ -493,8 +491,6 @@ backends:
   - id: huihui_ai/qwen3.5-abliterated:9b-ctx64k
     supports_tools: true
   - id: huihui_ai/qwen3.5-abliterated:9b-ctx8k
-    supports_tools: true
-  - id: huihui_ai/baronllm-abliterated:latest-ctx8k
     supports_tools: true
   - id: portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k
     supports_tools: true
@@ -649,8 +645,6 @@ backends:
   id: ollama-creative
   models:
   - id: hermes3:8b
-    supports_tools: true
-  - id: huihui_ai/baronllm-abliterated:latest-ctx8k
     supports_tools: true
   - id: fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx8k
     supports_tools: true
@@ -1109,9 +1103,9 @@ backends:
   # the Ollama GGUF seat matches — identical reasoning-channel structure
   # (2,726 reasoning + 4,219 content chars vs GGUF's 2,515 + 4,017 on the
   # same Kerberoasting probe), clean typed tool calls via oMLX's gemma4
-  # parser. `uncensored` (baronllm-abliterated) remains Ollama-backed: NO
-  # MLX conversion of that checkpoint exists on HF (searched 2026-09-25) —
-  # converting it locally is the remaining path.
+  # parser. The former `uncensored` GGUF seat (baronllm-abliterated, no MLX
+  # conversion existed on HF as of 2026-09-25) was removed 2026-11-24 when
+  # the variant moved to orcarouter Inkling, and deregistered 2026-12-04.
   models:
   - id: VulnLLM-R-7B-4bit
     supports_tools: true

@@ -161,7 +161,7 @@ Verified variant summary from `config/portal.yaml`:
 | Variant | Tier | Model hint | Tools |
 |---|---|---|---|
 | *(base)* | Research | `hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k` | web_search, web_fetch, classify_vulnerability, execute_python, execute_bash, kb_search, kb_list |
-| `uncensored` | Research | `huihui_ai/baronllm-abliterated:latest-ctx8k` | execute_bash, execute_python, remember, recall |
+| `uncensored` | Research | `Inkling-2-Mini-abliterated-oQ4e-mtp` (Ollama failover `portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k`) | execute_bash, execute_python, remember, recall |
 | `redteam` | Simulation | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | none |
 | `redteam-deep` | Simulation | `supergemma4-26b-uncensored:Q4_K_M-ctx64k` | none |
 | `blueteam` | Research | `granite4.1:8b-ctx8k` | web_search, web_fetch, classify_vulnerability, kb_search, kb_list |
