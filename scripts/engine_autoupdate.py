@@ -110,6 +110,7 @@ BUSY_PATTERNS = (
     "wfe_campaign.sh",
     "wfe_supervise",
     "bench_tps",
+    "security.core.investigator",
 )
 
 
@@ -142,6 +143,12 @@ def busy() -> str | None:
         for pat in BUSY_PATTERNS:
             if pat in line:
                 return line.strip()[:160]
+    # A hunt started from the product runs inside the review service, so no process names it.
+    for record in (Path.home() / "AI_Output/review/investigations").glob("*/record.json"):
+        if time.time() - record.stat().st_mtime > 3600:
+            continue
+        if json.loads(record.read_text()).get("status") == "running":
+            return f"investigation {record.parent.name}"
     return None
 
 
