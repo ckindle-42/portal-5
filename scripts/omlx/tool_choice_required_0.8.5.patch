@@ -4,6 +4,12 @@
 # Upstream PR:    https://github.com/jundot/omlx/pull/4891 (unmerged; auto-closed stale 2026-11-26)
 # Rebased cleanly (0 fuzz) onto oMLX 0.8.5 site-packages.
 #
+# The Qwen4 segment-chat renderer (mlx_vlm_qwen4_exp_compat/chat.py) raised on
+# continue_final_message, so its forced turn 400'd ('This model cannot continue
+# a partial assistant message.'); it now renders the partial assistant turn open
+# — the encoder's own segments minus the closing <|im_end|> — and the server
+# degrades a model whose template still rejects the forced turn to "auto".
+#
 # Install into ~/omlx-live/venv (read-only dry-run first):
 #   SITE=$(~/omlx-live/venv/bin/python -c 'import site; print(site.getsitepackages()[0])')
 #   patch --dry-run -p1 -d "$SITE" < scripts/omlx/tool_choice_required_0.8.5.patch
@@ -249,7 +255,7 @@
 +            yield replace(output, text=text, new_text=new_text)
 --- a/omlx/engine/splash.py
 +++ b/omlx/engine/splash.py
-@@ -1289,6 +1289,8 @@
+@@ -1291,6 +1291,8 @@
      _prefill_memory_guard_managed_externally = True
      # Splash validates and enforces response_format in its own engine.
      supports_native_response_format = True
@@ -258,7 +264,7 @@
  
      def __init__(
          self,
-@@ -1614,6 +1616,7 @@
+@@ -1616,6 +1618,7 @@
              "seed",
              "response_format",
              "ignore_eos",
@@ -266,6 +272,79 @@
          ):
              if kwargs.get(key) is not None:
                  body[key] = kwargs[key]
+--- a/omlx/patches/mlx_vlm_qwen4_exp_compat/chat.py
++++ b/omlx/patches/mlx_vlm_qwen4_exp_compat/chat.py
+@@ -4,7 +4,39 @@
+ from ...exceptions import InvalidRequestError
+ from ..ernie5_5.processing import TokenizedPrompt
+ 
++_ASSISTANT_HEADER = "<|im_start|>assistant\n"
++_THINK_O = "<think>"
++_THINK_C = "</think>"
++_TOOL_CALL_OPEN = "<tool_call>\n"
+ 
++
++def _open_assistant_turn(tokenizer, turn) -> tuple[str, list[int]]:
++    """Text and ids of an assistant turn left open, as the encoder renders it.
++
++    The encoder closes every assistant turn with ``<|im_end|>``; a continued
++    reply must stop before it, so its segments are rebuilt without the close.
++    The tool-call markup keeps the control token the encoder reserves for it.
++    """
++    reasoning = turn.get("reasoning_content")
++    parts: list[tuple[str, bool]] = [(_ASSISTANT_HEADER, True), (_THINK_O, True)]
++    if isinstance(reasoning, str) and reasoning.strip():
++        parts.append((reasoning.strip(), False))
++    parts.append((_THINK_C, True))
++    content = turn.get("content") or ""
++    if content.startswith(_TOOL_CALL_OPEN):
++        parts.append((_TOOL_CALL_OPEN, True))
++        content = content[len(_TOOL_CALL_OPEN) :]
++    if content:
++        parts.append((content, False))
++    text = "".join(piece for piece, _ in parts)
++    ids = [
++        token
++        for piece, allow_special in parts
++        for token in tokenizer.tokenize_segment(piece, allow_special=allow_special)
++    ]
++    return text, ids
++
++
+ def install_segment_chat(processor) -> None:
+     tokenizer = processor.tokenizer
+     render = tokenizer.apply_chat_template
+@@ -13,9 +45,27 @@
+         messages, tokenize=False, continue_final_message=False, **kwargs
+     ):
+         if continue_final_message:
+-            raise InvalidRequestError(
+-                "This model cannot continue a partial assistant message.",
+-                field="messages",
++            if not (
++                messages
++                and isinstance(messages[-1], dict)
++                and messages[-1].get("role") == "assistant"
++            ):
++                raise InvalidRequestError(
++                    "continue_final_message needs a final assistant message.",
++                    field="messages",
++                )
++            # The turn the model continues is rendered open: no generation
++            # prompt, no closing <|im_end|>.
++            kwargs.pop("continue_final_message", None)
++            kwargs["add_generation_prompt"] = False
++            head = list(messages[:-1])
++            tail_text, tail_ids = _open_assistant_turn(tokenizer, messages[-1])
++            ids = render(head, tokenize=True, return_dict=False, **kwargs)
++            if tokenize:
++                return [*ids, *tail_ids]
++            return TokenizedPrompt(
++                render(head, tokenize=False, **kwargs) + tail_text,
++                [*ids, *tail_ids],
+             )
+         token_ids = render(messages, tokenize=True, return_dict=False, **kwargs)
+         if tokenize:
 --- a/omlx/server.py
 +++ b/omlx/server.py
 @@ -51,7 +51,7 @@
@@ -290,15 +369,45 @@
  from .api.utils import (
      clean_special_tokens,
      detect_and_strip_partial,
-@@ -5066,6 +5072,46 @@
+@@ -5110,6 +5116,80 @@
      return tools_for_template
  
  
++def _cannot_continue_assistant_turn(
++    engine: BaseEngine, tools: list[dict] | None, chat_template_kwargs: dict | None
++) -> bool:
++    """Whether the template fails on the partial assistant turn a forced call appends.
++
++    Such a model degrades to "auto" instead of getting a 400 from the forced
++    turn's render.
++    """
++    prepare = getattr(engine, "prepare_chat_prompt", None)
++    if not callable(prepare):
++        return False
++    probe = [
++        {"role": "user", "content": "x"},
++        {"role": "assistant", "content": "<tool_call>\n<function"},
++    ]
++    try:
++        prepare(probe, tools, chat_template_kwargs, True)
++    except Exception as exc:
++        logger.warning(
++            "tool_choice is not enforced: this model's template rejects a "
++            "partial assistant turn (%s: %s); the model chooses as with "
++            '"auto"',
++            type(exc).__name__,
++            exc,
++        )
++        return True
++    return False
++
++
 +async def _resolve_forced_tool_call(
 +    request: ChatCompletionRequest,
 +    engine: BaseEngine,
 +    tools: list[dict] | None,
 +    is_partial: bool,
++    chat_template_kwargs: dict | None = None,
 +) -> ForcedToolCall | None:
 +    """The call a ``required`` or named ``tool_choice`` forces (#2877).
 +
@@ -315,6 +424,10 @@
 +    if forced is not None and is_partial:
 +        # The client continues its own partial assistant turn.
 +        logger.warning("tool_choice is not enforced on a partial assistant turn")
++        return None
++    if forced is not None and _cannot_continue_assistant_turn(
++        engine, tools, chat_template_kwargs
++    ):
 +        return None
 +    return forced
 +
@@ -337,19 +450,19 @@
  def _is_chat_template_error(e: Exception) -> bool:
      # Jinja2 TemplateError, AssertionError from strict role validation,
      # ValueError, etc.
-@@ -5173,6 +5219,11 @@
+@@ -5218,6 +5298,11 @@
          is_partial = chat_messages.is_partial
          native_reasoning = chat_messages.native_reasoning
  
 +        tools_for_template = _resolve_template_tools(request, engine, resolved_model)
 +        forced_call = await _resolve_forced_tool_call(
-+            request, engine, tools_for_template, is_partial
++            request, engine, tools_for_template, is_partial, merged_ct_kwargs or None
 +        )
 +
          # Compile grammar for structured output (logit-level enforcement).
          # Grammar compilation needs the tokenizer, so ensure the engine is loaded.
          response_format = request.response_format
-@@ -5186,6 +5237,9 @@
+@@ -5231,6 +5316,9 @@
              request.structured_outputs,
              guided_grammar,
          )
@@ -359,7 +472,7 @@
          _reject_diffusion_structured_outputs(
              engine,
              response_format=response_format,
-@@ -5231,7 +5285,6 @@
+@@ -5276,7 +5364,6 @@
              if json_instruction:
                  messages = _inject_json_instruction(messages, json_instruction)
  
@@ -367,7 +480,7 @@
          # Resolve template defaults before preparing the prompt for reuse.
          _apply_preserve_thinking_default(resolved_model, merged_ct_kwargs)
          await _ensure_tokenizer_for_system_probe(engine, messages)
-@@ -5243,6 +5296,15 @@
+@@ -5288,6 +5375,15 @@
              is_partial=is_partial,
              unsupported_mid_system_policy=_unsupported_mid_system_policy(),
          )
@@ -383,7 +496,7 @@
          # Validate context window before sending to model
          try:
              num_prompt_tokens, prepared_prompt = await _prepare_prompt_off_loop(
-@@ -5343,6 +5405,11 @@
+@@ -5388,6 +5484,11 @@
          # Add tools if provided (includes MCP tools)
          if tools_for_template:
              chat_kwargs["tools"] = tools_for_template
@@ -395,7 +508,7 @@
  
          # Add chat template kwargs
          if merged_ct_kwargs:
-@@ -5410,6 +5477,7 @@
+@@ -5457,6 +5558,7 @@
                                  model_load_duration=model_load_duration,
                                  resolved_model=resolved_model,
                                  response_id=response_id,
@@ -403,7 +516,7 @@
                                  **chat_kwargs,
                              ),
                              http_request=http_request,
-@@ -5430,7 +5498,13 @@
+@@ -5477,7 +5579,13 @@
              await _raise_if_llm_lease_abort_requested(lease)
              start_time = time.perf_counter()
  
@@ -418,7 +531,7 @@
  
              elapsed = time.perf_counter() - start_time
              tokens_per_sec = output.completion_tokens / elapsed if elapsed > 0 else 0
-@@ -6713,6 +6787,7 @@
+@@ -6769,6 +6877,7 @@
      model_load_duration: float = 0.0,
      resolved_model: Optional[str] = None,
      response_id: Optional[str] = None,
@@ -426,7 +539,7 @@
      **kwargs,
  ) -> AsyncIterator[str]:
      """Stream chat completion response.
-@@ -6816,7 +6891,12 @@
+@@ -6872,7 +6981,12 @@
      if request.return_progress:
          # The engine keys the prefill tracker by this id.
          progress_request_id = kwargs.setdefault("_request_id", str(uuid.uuid4()))
