@@ -12,6 +12,9 @@
 #     fallback rule (a second oMLX checkpoint / GGUF weights tag in its family, or
 #     an oMLX seat with no GGUF fallback); exempts that entry only from
 #     validate_system HY — the rest of its family is still checked.
+#   omlx_settings: {field: value} — host model_settings.json fields the checkpoint
+#     needs (window, offloads, trust_remote_code, sampling); applied to
+#     ~/.omlx/model_settings.json by scripts/omlx_seat_defaults.py.
 #
 backends:
 - group: general
@@ -899,6 +902,28 @@ backends:
   - id: Inkling-2-Mini-abliterated-oQ4e-mtp
     supports_tools: true
     keep_reason: "Matching abliterated GGUF fallback is registered in ollama-general and reached by its alias; this checkpoint must retain its uncensored identity on failover."
+  # Qwen4-35B-A3B-oQ4e-mtp (2026-12-04): mlx-community Qwen4 MoE (35B total /
+  # 3B active, 20B n-gram embedding, 2B MTP head, vision tower). 20.9 GiB
+  # resident with the n-gram table on SSD, 32.8 GiB without; the checkpoint's
+  # Python tokenizer/chat renderer needs trust_remote_code, and oMLX refuses
+  # the load without the xgrammar `grammar` extra. omlx_settings is the
+  # repo-side source of truth scripts/omlx_seat_defaults.py applies to
+  # ~/.omlx/model_settings.json (sampling = card thinking arm).
+  - id: Qwen4-35B-A3B-oQ4e-mtp
+    supports_tools: true
+    keep_reason: "Newest stock Qwen4 MoE checkpoint; oMLX-only until an Ollama Qwen4 tag is pulled (no GGUF fallback exists yet) - see config/MODEL_CATALOG.md."
+    omlx_settings:
+      trust_remote_code: true
+      qwen4_ple_ssd_offload: true
+      mtp_enabled: true
+      max_context_window: 262144
+      max_tokens: 32768
+      temperature: 1.0
+      top_p: 0.95
+      top_k: 20
+      min_p: 0.0
+      chat_template_kwargs:
+        reasoning_effort: high
   # P5-FANOUT-001 lane-alignment audit (2026-09-25): granite4.1:30b-ctx96k is
   # deliberately NOT aliased here — the granite-4.1-30b-4bit conversion
   # returned EMPTY output on an 85k-token needle probe (400 correctly at 132k,
@@ -1031,6 +1056,24 @@ backends:
   # in this fleet for the Ollama seat it replaces.
   - id: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     supports_tools: true
+  # Same checkpoint as omlx-general's Qwen4 entry — the reasoning group's seats
+  # (auto-research::data) reach it here. No alias: the Ollama fallback tag it
+  # will pair with is not pulled yet, so an alias would point at nothing.
+  - id: Qwen4-35B-A3B-oQ4e-mtp
+    supports_tools: true
+    keep_reason: "Newest stock Qwen4 MoE checkpoint; oMLX-only until an Ollama Qwen4 tag is pulled (no GGUF fallback exists yet) - see config/MODEL_CATALOG.md."
+    omlx_settings:
+      trust_remote_code: true
+      qwen4_ple_ssd_offload: true
+      mtp_enabled: true
+      max_context_window: 262144
+      max_tokens: 32768
+      temperature: 1.0
+      top_p: 0.95
+      top_k: 20
+      min_p: 0.0
+      chat_template_kwargs:
+        reasoning_effort: high
   priority: 10
   aliases:
     huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k: Tongyi-DeepResearch-30B-A3B-abliterated-4bit
@@ -1285,4 +1328,6 @@ workspace_routing:
   bench-inkling-2-mini:
   - general
   bench-inkling-2-mini-ollama:
+  - general
+  bench-qwen4-35b-a3b:
   - general
