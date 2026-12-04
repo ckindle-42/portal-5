@@ -21,7 +21,8 @@ workloads:
     discovery: []
     arms:
       # The seat is Qwen3-VL; the question is which gemma build can take the vision persona.
-      incumbent: qwen3-vl:32b-ctx8k
+      # 2026-12-04: incumbent repointed from the removed ctx8k tag to the seated ctx16k.
+      incumbent: qwen3-vl:32b-ctx16k
       challengers:
         - gemma4:26b-a4b-it-q4_K_M-ctx32k
         - gemma4:26b-a4b-it-qat-ctx32k

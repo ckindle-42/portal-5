@@ -42,7 +42,7 @@ def _omlx(models: list, aliases: dict | None = None) -> dict:
     [
         # The proven twins: dense 27B and MoE 30B-A3B.
         ("Qwen3.8-27B-oQ4e-mtp", True),
-        ("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp", True),
+        ("Fam-30B-A3B-oQ4e-mtp", True),
         # Plain builds in the band.
         ("Fam-27B-4bit", True),
         ("Fam-24B-4bit", True),

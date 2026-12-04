@@ -112,7 +112,6 @@ qwen3-coder:30b-a3b-q4_K_M-ctx16k
 qwen3-coder:30b-a3b-q4_K_M-ctx8k
 qwen3-vl:32b
 qwen3-vl:32b-ctx16k
-qwen3-vl:32b-ctx8k
 qwen3.6:27b-mtp-q4_K_M
 qwen3.6:27b-q4_K_M
 qwen3.6:27b-q8_0

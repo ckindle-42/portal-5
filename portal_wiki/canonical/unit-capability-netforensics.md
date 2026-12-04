@@ -28,7 +28,8 @@ tags:
 The Network Forensics MCP (`portal/modules/netforensics/tools/netforensics_mcp.py`,
 port 8941) is a read-only server, pipeline- and IDE-exposed, backing the
 `auto-security` blueteam variant and `auto-spl`. It is host-native and shells
-out to `tshark` (installed via `./launch.sh install-netforensics`); every tool
+out to `tshark` (installed by the operator — `brew install tshark`; there is no
+launcher command for it); every tool
 degrades with a descriptive error when `tshark` is absent.
 
 ## How it's used

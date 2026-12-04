@@ -598,9 +598,14 @@ case "${1:-up}" in
 
 
     # `help` (also -h, --help) prints this list and exits without touching the
-    # stack, so a lane worktree has a safe way to discover the commands.
+    # stack, so a lane worktree has a safe way to discover the commands. An
+    # unknown command prints the same list but exits non-zero (2026-12-04).
     help|-h|--help|*)
-    echo "Usage: ./launch.sh [help|up|down|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
+    if [ "${1:-up}" != "help" ] && [ "${1:-up}" != "-h" ] && [ "${1:-up}" != "--help" ]; then
+        echo "[portal-5] Unknown command: '$1' (command list below; run './launch.sh help' any time)" >&2
+        _portal_unknown_cmd=1
+    fi
+    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
     echo ""
     echo "  help                  Show this command list (touches nothing; safe from a worktree)"
     echo "  up                    Start all services (first run auto-generates secrets)"
@@ -665,5 +670,6 @@ case "${1:-up}" in
     echo "  list-users            List all registered users"
     echo "  backup                Back up all data to ./backups/ (or specified path)"
     echo "  restore               Restore data from a backup directory"
+    exit "${_portal_unknown_cmd:-0}"
     ;;
 esac

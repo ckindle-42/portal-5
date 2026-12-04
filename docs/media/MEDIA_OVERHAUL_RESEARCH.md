@@ -30,7 +30,7 @@ Portal 5's three disabled media modules (`modules.image.enabled: false`, `module
 ## 1. Image Module (`modules.image`, Port `8933`)
 
 ### 1.1 Current State (Verified in Repo)
-- **Config & State:** `modules.image.enabled: false` in `config/portal.yaml:36-37`. `mcp_fleet` entry `id: mflux`, `port: 8933`, `host_native: true`, `default_enabled: false`, `launchd_label: com.portal5.mflux` (`config/portal.yaml:391-399`). Exposed via `auto-audio::image` (`granite4.1:8b-ctx16k`, `config/portal.yaml:3040-3066`) and `auto-vision` (`qwen3-vl:32b-ctx8k`, `config/portal.yaml:2542-2550`).
+- **Config & State:** `modules.image.enabled: false` in `config/portal.yaml:36-37`. `mcp_fleet` entry `id: mflux`, `port: 8933`, `host_native: true`, `default_enabled: false`, `launchd_label: com.portal5.mflux` (`config/portal.yaml:391-399`). Exposed via `auto-audio::image` (`granite4.1:8b-ctx16k`, `config/portal.yaml:3040-3066`) and `auto-vision` (`qwen3-vl:32b-ctx16k`, `config/portal.yaml:2776-2807`).
 - **Engine & Models:** `portal/modules/media/tools/mflux_mcp.py` wraps `mflux` CLI binaries (`mflux-generate`, `mflux-generate-flux2`, `mflux-generate-qwen`, `mflux-generate-qwen-edit`, `mflux-generate-z-image-turbo`).
   - Default model: `schnell` (`FLUX.1-schnell`, 4 steps, ~15 GB admission key `mflux:schnell`).
   - Other wired models: `dev` (`FLUX.1-dev`, 20 steps, 16 GB), `klein` (`flux2-klein-4b`, 28 steps, 18 GB), `z-image` (`z-image-turbo`, 8 steps, 30 GB), `qwen-image` (8 steps, 40 GB), `qwen-image-edit` (20 steps, 42 GB).

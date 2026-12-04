@@ -27,6 +27,8 @@ workloads:
     home: realuse_v1
     discovery: []
     arms:
-      incumbent: qwen3-vl:32b-ctx8k
+      # 2026-12-04: repointed from the removed qwen3-vl:32b-ctx8k to the seated
+      # qwen3-vl:32b-ctx16k (seat move 2026-11-24).
+      incumbent: qwen3-vl:32b-ctx16k
       challengers:
         - gemma4:26b-a4b-it-qat-ctx32k

@@ -4539,9 +4539,7 @@
       ],
       "logical_referenced_bytes": 20910297815,
       "historical_ledger_entry": false,
-      "known_nonbench_config_references": [
-        "auto-vision.model_hint"
-      ],
+      "known_nonbench_config_references": [],
       "known_attempt_artifacts": [
         "tests/benchmarks/results/omlx_v3_vision_followup2_ollama_20260806T010238Z.json",
         "tests/benchmarks/results/omlx_v3_vision_followup2v2_ollama_20260806T010559Z.json",
@@ -4551,17 +4549,19 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "routed: model_hint; persona pins: gemma4e4bvision, chartanalyst, ocrspecialist, diagramreader",
-      "purpose_or_replacement": "routed: model_hint; persona pins: gemma4e4bvision, chartanalyst, ocrspecialist, diagramreader",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "unrouted since 2026-11-24 (auto-vision moved to qwen3-vl:32b-ctx16k, same weights, 0 extra bytes); 2026-12-04 operator-approved config removal (backends vision entry, catalog unit, snapshot pruned, WFE plans + promptfoo + fallback-sampling test repointed to ctx16k)",
+      "purpose_or_replacement": "replaced by qwen3-vl:32b-ctx16k (2026-11-24)",
       "evidence_refs": [
-        "config refs (dep scan)"
+        "config refs (dep scan)",
+        "no model_hint names it (grep 2026-12-04)",
+        "coding_task/FINDING_MODEL_CLEANUP_20261204.md"
       ],
       "closure_record_refs": [
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#qwen3-vl-32b-ctx8k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "config deregistered 2026-12-04; ollama rm + blob delete pending operator execution (weights NOT deleted by the config pass)"
     },
     {
       "item_id": "ollama:qwen3-vl:4b-instruct-q4_K_M",
@@ -4903,18 +4903,20 @@
       "symlink_target": null,
       "logical_bytes": 21809589510,
       "required_action": "Verify checkpoint/draft purpose, serving/alias dependencies and recorded acceptance; close integrated or retained-for-purpose, or retire unneeded copy with shared-cache review.",
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "oMLX pool member registered in config/backends.yaml (MLX backend alias); manual/pool serving",
-      "purpose_or_replacement": "oMLX pool member registered in config/backends.yaml (MLX backend alias); manual/pool serving",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "registered-only since the 2026-11-06 seat switch — no alias and no workspace hint reached it (auto-daily and auto-daily::nemotron hint the Ollama GGUF ctx32k tag directly); 2026-12-04 operator-approved config removal (omlx-general entry, catalog unit)",
+      "purpose_or_replacement": "no replacement needed — the Ollama GGUF ctx32k tag auto-daily uses stays registered",
       "evidence_refs": [
         "config/backends.yaml",
         "config/MODEL_CATALOG.md",
-        "audit section 3"
+        "audit section 3",
+        "no alias/hint names it (grep 2026-12-04)",
+        "coding_task/FINDING_MODEL_CLEANUP_20261204.md"
       ],
       "closure_record_refs": [
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp"
       ],
-      "closed_at": "2026-09-07",
+      "closed_at": "config deregistered 2026-12-04; checkpoint delete pending operator execution (weights NOT deleted by the config pass)",
       "verified_storage_effect_bytes": null,
       "decision_question": null,
       "test_if_needed": null,

@@ -63,9 +63,12 @@ workloads:
     home: vision_production
     discovery: []
     arms:
-      incumbent: qwen3-vl:32b-ctx8k
+      # 2026-12-04: incumbent repointed from the removed qwen3-vl:32b-ctx8k to the seated
+      # qwen3-vl:32b-ctx16k (seat move 2026-11-24); both arms re-point together so the
+      # plan still A/Bs the same tag's sampling variants.
+      incumbent: qwen3-vl:32b-ctx16k
       challengers:
-        - {model: qwen3-vl:32b-ctx8k, label: card}
+        - {model: qwen3-vl:32b-ctx16k, label: card}
   tools-specialist:
     tool_mode: production
     home: tools_specialist_production

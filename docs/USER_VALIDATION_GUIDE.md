@@ -45,7 +45,7 @@ Workspace IDs and model hints come from `config/portal.yaml`; the listed variant
 | `auto-council` | general | `gemma-4-26b-a4b-it-QAT-4bit` | — |
 | `auto-documents` | documents | `gemma4:26b-a4b-it-qat-ctx32k` | `extract-uncensored` |
 | `auto-research` | research | `hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx16k` | `data` |
-| `auto-vision` | general | `qwen3-vl:32b-ctx8k` | `gemma4jangvision`, `gemma_vision` |
+| `auto-vision` | general | `qwen3-vl:32b-ctx16k` | `gemma4jangvision`, `gemma_vision` |
 | `security-reviewer` | security | `granite4.1:8b-ctx8k` | — |
 | `hunt-reasoning` | security | `gemma4:26b-a4b-it-qat-ctx8k-hunt` | — |
 | `auto-compliance` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | `reading` |

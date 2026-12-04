@@ -95,7 +95,7 @@ models:
     verified: wiring-only
     card_source: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 (README 'Recommended Sampling' + generation_config.json) (2026-09-25)"
     recommended_sampling: {temperature: 1.0, top_p: 0.95}
-    prompt_contract: "Lineage: bartowski GGUF and txgsync oQ4e-mtp are quants of nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16."
+    prompt_contract: "Lineage: bartowski GGUF (and the txgsync oQ4e-mtp MLX checkpoint, deregistered 2026-12-04) are quants of nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16."
     max_context: {pending_research: true}
 
   # ---- families owing Phase-0.6 card research (registry coverage debt) ----

@@ -75,7 +75,7 @@ OLLAMA_MODEL_WEIGHTS: dict[str, tuple[str, int]] = {
     "granite-8b": ("granite4.1:8b-ctx16k", 11),
     "vulnllm": ("hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k", 10),
     "deepseek-r1": ("hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k", 9),
-    "qwen-vl": ("qwen3-vl:32b-ctx8k", 8),
+    "qwen-vl": ("qwen3-vl:32b-ctx16k", 8),
     "tongyi-research": ("huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k", 8),
     "granite-30b": ("granite4.1:30b-ctx64k", 7),
     "gemma-daily": ("gemma4:26b-a4b-it-qat-ctx8k", 4),

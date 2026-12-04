@@ -1114,7 +1114,7 @@ verdict without pinning an unbindable score.
 
 ### `qwen3-vl:32b`
 
-`qwen3-vl:32b` is the production vision model, registered in `config/backends.yaml` under `group: vision` (`ollama-vision`) with `supports_tools: true`. The same group carries its `qwen3-vl:32b-ctx8k` derived tag, also marked `supports_tools: true`. `config/portal.yaml` routes the `auto-vision` workspace (module `general`) through the derived tag — `model_hint: qwen3-vl:32b-ctx8k` with `context_limit: 8192` — for image understanding, visual analysis, and multimodal tasks, and attaches the vision tools to that lane. The family's tool-calling flag is what lets the vision lane act on observations rather than merely describe them. The GGUF family is the production primary for this lane; a separate oMLX-held MLX conversion is an evaluation-only candidate.
+`qwen3-vl:32b` is the production vision model, registered in `config/backends.yaml` under `group: vision` (`ollama-vision`) with `supports_tools: true`. The same group carries its `qwen3-vl:32b-ctx16k` derived tag, also marked `supports_tools: true`. `config/portal.yaml` routes the `auto-vision` workspace (module `general`) through the derived tag — `model_hint: qwen3-vl:32b-ctx16k` with `context_limit: 16384` — for image understanding, visual analysis, and multimodal tasks, and attaches the vision tools to that lane. The family's tool-calling flag is what lets the vision lane act on observations rather than merely describe them. The GGUF family is the production primary for this lane; a separate oMLX-held MLX conversion is an evaluation-only candidate. (The former `qwen3-vl:32b-ctx8k` derived tag was removed 2026-12-04 after auto-vision upgraded to the ctx16k twin on 2026-11-24.)
 
 ## Why
 
@@ -1897,7 +1897,9 @@ The ctx8k variant is now the tag the `bench-cad-prior` eval-only reference arm s
 
 ---
 
-### `qwen3-vl:32b-ctx8k`
+### `qwen3-vl:32b-ctx8k` — DROPPED (2026-12-04, operator)
+
+**Removed 2026-12-04:** the tag was deregistered from the `vision` group and its ~21 GB of blobs deleted from disk (they were separate from `qwen3-vl:32b`'s — not a shared-weight derivation). `auto-vision` had already moved to the `qwen3-vl:32b-ctx16k` twin on 2026-11-24: image turns plus the five vision tools overflowed the 8k window. The rest of this section is retained history.
 
 `qwen3-vl:32b-ctx8k` is the context-capped derivation of `qwen3-vl:32b` that bakes `PARAMETER num_ctx 8192` into the tag so the vision lane does not reserve a full native context window per request. `config/backends.yaml` lists it under `group: vision` (`ollama-vision`) with `supports_tools: true`, and `config/portal.yaml` wires it as the `model_hint` of the `auto-vision` workspace whose `context_limit` is `8192`. The tag exists because Ollama's `/v1/chat/completions` drops request-time `options.num_ctx`, so a per-workspace cap has to be a distinct model tag rather than a request option. The production vision workspace therefore always runs the capped tag, never the uncapped base.
 
@@ -2047,7 +2049,9 @@ Grounds the model to the `omlx-general` registration that serves it and the alia
 
 ---
 
-### `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp`
+### `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` — DROPPED (2026-12-04, operator)
+
+**Removed 2026-12-04:** the `omlx-general` registration was deleted; no alias and no workspace hint had reached the checkpoint since the 2026-11-06 seat switch — `auto-daily` and `auto-daily::nemotron` hint the Ollama GGUF `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k` tag directly, which stays registered. 20.3 GiB on disk, deleted in the operator's removal round. The rest of this section is retained history.
 
 `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` (`txgsync/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-oQ4e-mtp` on Hugging Face) is a 4-bit MLX side-car checkpoint for NVIDIA's Nemotron 3.5 Lightning 30B-A3B MoE model (~3B active params/token) that ships real `mtp.*` weight tensors for the `nemotron_h` architecture, quantized via oMLX's oQ4e mixed-precision format. It was added 2026-08-14 as a new model — the base BF16 release and the plain `mlx-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-4bit` conversion ship no MTP head, matching the same checkpoint-level gap found on Qwen3.8-27B (see `unit-model-catalog-qwen3-8-27b-oq4e-mtp`). Requires oMLX 0.6.0.dev1's MTPLX side-car MTP import path. `config/backends.yaml` registers it in the `omlx-general` entry (group `general`, `priority: 10`) with `supports_tools: true`, live-audited via a direct tool-call probe; the `aliases` block maps the Ollama GGUF hint `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx8k` onto this oMLX name. `config/portal.yaml`'s `auto-nemotron` workspace pins the GGUF hint as its `model_hint`, so oMLX serves it via the alias with automatic Ollama fallback. With `mtp_enabled: true` set, the MTP path activates and was measured live at 70.0-70.3 tok/s versus 52.9-53.1 tok/s on the Ollama GGUF baseline (~1.33x), same prompt/hardware/session — a notably higher 76-87% MTP draft-accept rate than Qwen3.8-27B's 60-65%, because the MoE architecture's small active-parameter backbone keeps each verify cycle cheap.
 
