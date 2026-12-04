@@ -14,7 +14,7 @@ def check_complexity_census() -> tuple[str, str, list[dict]]:
 
     `scripts/complexity_report.py --gate` fails when any gated total
     (data_lines, god_lines, unwired_scripts, identical_pairs,
-    committed_blob_bytes) exceeds its ceiling in
+    committed_blob_bytes, test_lines) exceeds its ceiling in
     `config/complexity_budget.yaml`. prose and god_funcs are reported by the
     same run and never compared. Each ceiling carries a `reason:` and is raised
     only by an operator; nothing re-stamps the file automatically.

@@ -14,6 +14,10 @@ class Window:
     end: float
 
 
+class SourceDownError(Exception):
+    """The search server could not be reached: the run pauses and resumes, and no query is spent."""
+
+
 @dataclass(frozen=True)
 class QueryResult:
     """One answer. ``error`` is text the model can act on; a partial answer says so in ``truncated``."""
@@ -23,6 +27,7 @@ class QueryResult:
     truncated: bool
     seconds: float
     error: str | None = None
+    absent: bool = False
 
 
 class EvidenceSource(Protocol):

@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from .evidence import EvidenceSource, Window
+from .evidence import EvidenceSource, SourceDownError, Window
 from .render import (
     _NUMBER,
     _REF,
@@ -23,6 +23,7 @@ from .render import (
     check_values,
     continue_answer,
     holds,
+    quote,
     render,
     values_in,
 )
@@ -40,9 +41,15 @@ _HANDOFF_ASK = 5_000
 _HANDOFF_CHARS = 8_000  # a model runs over what it is asked for; cutting it loses its last lines
 _MAX_COVERAGE_HOSTS = 20_000
 _CASE_SAYS = ("hostile", "ordinary")
+_STEP_SAYS = ("support", "contradict", "open")
 _CASE_CHARS = 1_500
+_MAX_STEPS = 20
+_STEP_CHARS = 240
+_OPEN_CHARS = 600
+_FINDING_SAYS = ("hostile", "ordinary", "unsettled")
+_FINDING_CHARS = _CASE_CHARS  # a finding is bounded like a case, never refused for its length
 _RULING_FINDINGS = ("hostile", "ordinary", "cannot_tell")
-_MAX_CASES = 12
+_MAX_FINDINGS = 20
 _DEFAULT_SEAT_TOKENS = 131_072
 _CHARS_PER_TOKEN = 3
 _MIN_PROMPT_TOKENS = 16_384
@@ -142,16 +149,95 @@ def _case_tool() -> Record:
         "function": {
             "name": "case",
             "description": (
-                "Hand in one case, one call each: what happened, which hosts, accounts, addresses "
-                "and files, and when, in one or two sentences; the result numbers its rows are in; "
-                "and whether you say it is hostile or ordinary. Hand in what you judged ordinary "
-                "that a careful colleague might question the same way. It becomes a claim that "
-                "fresh sessions will test."
+                "Hand in one case, one call each. One attack is one case, however many machines "
+                "and steps it has; what is not settled is a line inside it, not a case of its own. "
+                "Give what happened, which hosts, accounts, addresses and files, and when, in one "
+                "or two sentences; the story as ordered steps (time, machine, what, rows); what "
+                "is not settled; the numbers of the findings it covers; the result numbers its "
+                "rows are in; and whether you say it is hostile or ordinary. Hand in what you "
+                "judged ordinary that a careful colleague might question the same way. To add to, "
+                "correct or take back part of a case you already handed in, call it again with its "
+                "number: a named step replaces that step, and drop takes a finding, row or step "
+                "out while the record keeps that it was there. It becomes a claim that fresh "
+                "sessions will test."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "says": {"type": "string", "enum": list(_CASE_SAYS)},
+                    "claim": {"type": "string", "description": "what happened, facts only"},
+                    **{
+                        key: {"type": "string", "description": "Give the observed value if known."}
+                        for key in ("where", "who", "when")
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "the result numbers its rows are in",
+                    },
+                    "findings": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "the numbers of the findings this case covers",
+                    },
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "when": {"type": "string"},
+                                "where": {"type": "string"},
+                                "what": {"type": "string"},
+                                "results": {"type": "array", "items": {"type": "integer"}},
+                                "number": {
+                                    "type": "integer",
+                                    "description": "a step already in this case to replace",
+                                },
+                            },
+                            "required": ["what"],
+                        },
+                        "description": (
+                            "the story in order: one step each, with its time, machine, what "
+                            "happened and the result numbers its rows are in"
+                        ),
+                    },
+                    "open": {"type": "string", "description": "what is not settled"},
+                    "drop": {
+                        "type": "object",
+                        "description": "what to take back from an earlier case",
+                        "properties": {
+                            "findings": {"type": "array", "items": {"type": "integer"}},
+                            "results": {"type": "array", "items": {"type": "integer"}},
+                            "steps": {"type": "array", "items": {"type": "integer"}},
+                        },
+                    },
+                    "number": {
+                        "type": "integer",
+                        "description": "the case to add to or correct; leave out for a new one",
+                    },
+                },
+                "required": ["says", "claim", "results"],
+            },
+        },
+    }
+
+
+def _finding_tool() -> Record:
+    return {
+        "type": "function",
+        "function": {
+            "name": "finding",
+            "description": (
+                "Hand in one finding, one call each, before your handoff: what happened, which "
+                "hosts, accounts, addresses and files, and when, in one or two sentences; the "
+                "result numbers its rows are in; and whether you say it is hostile, ordinary or "
+                "unsettled. Every finding not called ordinary is followed by a fresh session, and "
+                "the lead must account for each one."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "says": {"type": "string", "enum": list(_FINDING_SAYS)},
                     "claim": {"type": "string", "description": "what happened, facts only"},
                     **{
                         key: {"type": "string", "description": "Give the observed value if known."}
@@ -176,9 +262,13 @@ def _ruling_tool() -> Record:
             "name": "ruling",
             "description": (
                 "End the check: what the rows show about this activity, the result numbers whose "
-                "rows decide it, and why. Cite nothing only when the rows cannot tell. A ruling "
-                "for hostile or ordinary needs one query's rows from this session: a trace's "
-                "counts are a lead, not evidence."
+                "rows decide it, and why. A search of your own that asked for what the case says "
+                "happened and returned no rows may be cited for ordinary, or for a step you "
+                "contradict; say which search it was. For a case given as steps, say of each step "
+                "whether your rows support it, contradict it or leave it open: one true step proves "
+                "nothing about the rest. A ruling for hostile, or ordinary with no such search, "
+                "needs one query's rows from this session: a trace's counts are a lead, not "
+                "evidence."
             ),
             "parameters": {
                 "type": "object",
@@ -190,6 +280,27 @@ def _ruling_tool() -> Record:
                         "description": "result numbers this session was shown",
                     },
                     "because": {"type": "string", "description": "what those rows show, and why"},
+                    "steps": {
+                        "type": "array",
+                        "description": "what your own rows show of each step of the case",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "step": {
+                                    "type": "integer",
+                                    "description": "the step's number in the case",
+                                },
+                                "says": {"type": "string", "enum": list(_STEP_SAYS)},
+                                "evidence": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                    "description": "query result numbers this session was shown",
+                                },
+                                "because": {"type": "string"},
+                            },
+                            "required": ["step", "says"],
+                        },
+                    },
                     "needed": {
                         "type": "string",
                         "description": "Which observation would distinguish the readings, if still uncertain.",
@@ -206,7 +317,9 @@ def instructions(source: EvidenceSource, window: Window, budget: int, cases: boo
     hand_in = (
         " Before the report, hand each case in with the case tool, one call each, and each thing "
         "you judged ordinary that a careful colleague might question: the facts in one or two "
-        "sentences with its result numbers."
+        "sentences with its result numbers. One attack is one case, however many machines and "
+        "steps it has: give its steps in order and what is not settled, name the findings it "
+        "covers, and call it again with its number to add, correct or take back part of it."
         if cases
         else ""
     )
@@ -226,33 +339,125 @@ def instructions(source: EvidenceSource, window: Window, budget: int, cases: boo
 
 
 def _number(value: object) -> int | None:
-    """A result number given as an integer or as digits in a string, else None."""
+    """A result, finding or step number whatever shape a model wrote it in, else None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    text = str(value).strip().lstrip("R")
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    text = str(value).strip().lstrip("RrFf")
+    if text.endswith(".0"):
+        text = text[:-2]
     return int(text) if text.isdigit() else None
+
+
+def _numbers(values: object) -> list[int]:
+    """A list of numbers, or a single one a model handed in by itself."""
+    if not isinstance(values, list):
+        values = [values]
+    return [number for number in map(_number, values) if number is not None]
+
+
+def _step_arguments(steps: list[Any]) -> tuple[list[Record], int]:
+    """A case's ordered story, checked: malformed steps are left out and told, the rest are kept."""
+    made: list[Record] = []
+    dropped = 0
+    for step in steps:
+        what = " ".join(str(step.get("what") or "").split()) if isinstance(step, dict) else ""
+        if len(what) < 3:
+            dropped += 1
+            continue
+        entry: Record = {"what": what[:_STEP_CHARS]}
+        if len(what) > _STEP_CHARS:
+            entry["what_cut"] = len(what)
+        for key in ("when", "where"):
+            value = step.get(key) if isinstance(step, dict) else None
+            if isinstance(value, str) and value.strip():
+                entry[key] = " ".join(value.split())[:200]
+        if isinstance(step, dict) and isinstance(step.get("results"), list):
+            entry["results"] = _numbers(step["results"])
+        if isinstance(step, dict) and (number := _number(step.get("number"))) is not None:
+            entry["number"] = number
+        made.append(entry)
+    return made, dropped
+
+
+def _case_extra(given: Record, args: Record) -> None:
+    """A case's story, what it takes back, and what is not settled, each read once."""
+    if isinstance(steps := args.get("steps"), list) and steps:
+        made, dropped = _step_arguments(steps[:_MAX_STEPS])
+        if made:
+            given["steps"] = made
+        if dropped:
+            given["steps_dropped"] = dropped
+        if len(steps) > _MAX_STEPS:
+            given["steps_cut"] = len(steps)
+    if isinstance(drop := args.get("drop"), dict):
+        taken = {
+            key: _numbers(drop[key]) for key in ("findings", "results", "steps") if drop.get(key)
+        }
+        if taken:
+            given["drop"] = taken
+    if isinstance(open_ := args.get("open"), str) and open_.strip():
+        given["open"] = " ".join(open_.split())[:_OPEN_CHARS]
+        if len(open_) > _OPEN_CHARS:
+            given["open_cut"] = len(open_)
 
 
 def _case_arguments(args: Record) -> Record:
     says, claim, results = args.get("says"), args.get("claim"), args.get("results")
     if says not in _CASE_SAYS:
         raise ValueError("case needs says: hostile or ordinary.")
-    if not isinstance(claim, str) or len(claim.strip()) < 20:
+    if not isinstance(claim, str) or not claim.strip():
         raise ValueError(
             "case needs claim: what happened, where, who and when, in one or two sentences."
         )
-    if len(claim.strip()) > _CASE_CHARS:
-        raise ValueError(f"Keep the claim to {_CASE_CHARS} characters: the facts only.")
-    if not isinstance(results, list):
+    if not isinstance(results, (list, int, float, str)):
         raise ValueError("case needs results: the result numbers its rows are in.")
     facts = {
         key: value.strip()[:200]
         for key in ("where", "who", "when")
         if isinstance(value := args.get(key), str) and value.strip()
     }
-    return {"says": says, "claim": claim.strip(), "results": [_number(n) for n in results], **facts}
+    given: Record = {
+        "says": says,
+        "claim": claim.strip(),
+        "results": _numbers(results),
+        **facts,
+    }
+    if (number := _number(args.get("number"))) is not None:
+        given["number"] = number
+    if (findings := args.get("findings")) is not None:
+        given["findings"] = _numbers(findings)
+    _case_extra(given, args)
+    return given
+
+
+def _finding_arguments(args: Record) -> Record:
+    says, claim, results = args.get("says"), args.get("claim"), args.get("results")
+    if says not in _FINDING_SAYS:
+        raise ValueError("finding needs says: hostile, ordinary or unsettled.")
+    if not isinstance(claim, str) or not claim.strip():
+        raise ValueError(
+            "finding needs claim: what happened, where, who and when, in one or two sentences."
+        )
+    claim = claim.strip()
+    cut = {"cut": len(claim)} if len(claim) > _FINDING_CHARS else {}
+    if not isinstance(results, (list, int, float, str)):
+        raise ValueError("finding needs results: the result numbers its rows are in.")
+    facts = {
+        key: value.strip()[:200]
+        for key in ("where", "who", "when")
+        if isinstance(value := args.get(key), str) and value.strip()
+    }
+    return {
+        "says": says,
+        "claim": claim[:_FINDING_CHARS],
+        "results": _numbers(results),
+        **facts,
+        **cut,
+    }
 
 
 def _ruling_arguments(args: Record) -> Record:
@@ -261,12 +466,33 @@ def _ruling_arguments(args: Record) -> Record:
         raise ValueError("ruling needs finding: hostile, ordinary or cannot_tell.")
     if not isinstance(because, str) or not because.strip():
         raise ValueError("ruling needs because: what the rows show.")
-    if not isinstance(evidence, list):
+    if not isinstance(evidence, (list, int, float, str)):
         raise ValueError("ruling evidence must be a list of result numbers.")
-    ruling = {"finding": finding, "evidence": [_number(n) for n in evidence], "because": because}
+    ruling = {"finding": finding, "evidence": _numbers(evidence), "because": because}
     if isinstance(needed := args.get("needed"), str) and needed.strip():
         ruling["needed"] = needed.strip()[:400]
+    if isinstance(steps := args.get("steps"), list) and steps:
+        ruled = [entry for step in steps if (entry := _step_ruling(step)) is not None]
+        if ruled:
+            ruling["steps"] = ruled
+        if len(ruled) < len(steps):
+            ruling["steps_dropped"] = len(steps) - len(ruled)
     return ruling
+
+
+def _step_ruling(step: object) -> Record | None:
+    """One step a challenger ruled on; None when it is not a step ruling at all."""
+    if not isinstance(step, dict) or step.get("says") not in _STEP_SAYS:
+        return None
+    number = _number(step.get("step"))
+    if number is None or number < 1:
+        return None
+    entry: Record = {"step": number, "says": step["says"]}
+    if isinstance(rows := step.get("evidence"), list):
+        entry["evidence"] = _numbers(rows)
+    if isinstance(because := step.get("because"), str) and because.strip():
+        entry["because"] = because.strip()[:400]
+    return entry
 
 
 def _arguments(name: str, args: Record, terminal: str) -> Record:
@@ -280,6 +506,8 @@ def _arguments(name: str, args: Record, terminal: str) -> Record:
         return {"q": number, "from": start}
     if name == "case":
         return _case_arguments(args)
+    if name == "finding":
+        return _finding_arguments(args)
     if name == "ruling":
         return _ruling_arguments(args)
     key = {"report": "text", "handoff": "text", "trace": "value"}.get(name, "query")
@@ -290,9 +518,17 @@ def _arguments(name: str, args: Record, terminal: str) -> Record:
 
 
 def _parse_calls(
-    message: Record, query_tool: str, terminal: str, cases: bool = False
+    message: Record,
+    query_tool: str,
+    terminal: str,
+    cases: bool = False,
+    findings: bool = False,
 ) -> list[tuple[str, Record]]:
-    allowed = {query_tool, "trace", "more", terminal} | ({"case"} if cases else set())
+    allowed = (
+        {query_tool, "trace", "more", terminal}
+        | ({"case"} if cases else set())
+        | ({"finding"} if findings else set())
+    )
     names = ", ".join(sorted(allowed))
     calls = message.get("tool_calls")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 32:
@@ -398,7 +634,11 @@ def observe(record: Record, turn: Record, session: Record) -> Record:
             raise ValueError("Invalid assistant message.")
         turn["actions"] = _spoken_ending(record, session, message, choice["finish_reason"]) or (
             _parse_calls(
-                message, record["query_tool"], session["terminal"], session["terminal"] == "report"
+                message,
+                record["query_tool"],
+                session["terminal"],
+                session["terminal"] == "report",
+                session.get("role") in ("investigate", "follow"),
             )
         )
     except (KeyError, TypeError, ValueError, IndexError) as exc:
@@ -510,6 +750,8 @@ def tools_for(record: Record, session: Record) -> list[Record]:
     ]
     if terminal == "report":
         tools.append(_case_tool())
+    if session.get("role") in ("investigate", "follow"):
+        tools.append(_finding_tool())
     tools.append(_tool(terminal, "text", description) if terminal != "ruling" else _ruling_tool())
     return tools
 
@@ -550,6 +792,57 @@ def trail(record: Record, session: Record) -> str:
             break
         lines.append(line)
     return "\n".join(lines)
+
+
+def last_words(session: Record) -> str:
+    """The last finding call a session's refused replies carry, else its last refused text."""
+    messages = []
+    for turn in session.get("turns") or []:
+        if not turn.get("repair"):
+            continue
+        choice = ((turn.get("response") or {}).get("choices") or [{}])[0]
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if isinstance(message, dict):
+            messages.append(message)
+    for message in reversed(messages):
+        calls = message.get("tool_calls")
+        for call in calls if isinstance(calls, list) else []:
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict) or function.get("name") != "finding":
+                continue
+            data: object = function.get("arguments")
+            if isinstance(data, str):
+                try:
+                    data = json.loads(data)
+                except ValueError:
+                    continue
+            if not isinstance(data, dict):
+                continue
+            claim = data.get("claim")
+            if isinstance(claim, str) and claim.strip():
+                facts = " ".join(
+                    f"{key} {data[key]}"
+                    for key in ("where", "who", "when")
+                    if isinstance(data.get(key), str) and data[key].strip()
+                )
+                return claim.strip() + (f" ({facts})" if facts else "")
+    for message in reversed(messages):
+        text = message.get("content")
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+    return ""
+
+
+def notes_words(session: Record) -> str:
+    """A session's words for a follow-up and the lead: its notes, else what it last tried to hand in."""
+    handoff = str(session.get("handoff") or "")
+    if not session.get("no_notes"):
+        return handoff or last_words(session)[:_HANDOFF_CHARS]
+    words = last_words(session)
+    if words and words not in handoff:
+        what = "What it last tried to hand in, refused and never recorded (unproven):\n" + words
+        handoff = f"{what}\n\n{handoff}" if handoff else what
+    return handoff[:_HANDOFF_CHARS]
 
 
 def _note_coverage(
@@ -606,7 +899,7 @@ def _entry(
         "number": number,
         "kind": "trace" if name == "trace" else "query",
         "question": args["value"] if name == "trace" else args["query"],
-        "answer": answer,
+        "answer": {key: value for key, value in answer.items() if key != "absent" or value},
         "total": None,
         "shown": 0,
         "session": session["slot"],
@@ -641,6 +934,23 @@ def grounded(record: Record, slot: int, numbers: list[int]) -> list[int]:
         for number in cited_rows(record, slot, numbers)
         if (entry := _by_number(record, number)) is not None and entry["kind"] == "query"
     ]
+
+
+def absence(record: Record, slot: int, numbers: list[int], names: list[str]) -> list[Record]:
+    """The zero-row searches this session ran that asked for these names: the activity is not there."""
+    found: list[Record] = []
+    for number in numbers:
+        entry = _by_number(record, number)
+        if (
+            entry is not None
+            and entry.get("session") == slot
+            and entry.get("kind") == "query"
+            and entry["answer"].get("absent")
+            and not entry["answer"].get("truncated")
+            and any(_keeps(str(entry.get("question") or ""), name) for name in names)
+        ):
+            found.append(entry)
+    return found
 
 
 _DATE_LIKE = re.compile(
@@ -682,12 +992,15 @@ def _shows(entry: Record, name: str) -> bool:
     return _row_shows(entry, name) or _keeps(str(entry.get("question") or ""), name)
 
 
-def _spread(record: Record, names: list[str]) -> dict[str, tuple[int, int]]:
+def _spread(
+    record: Record, names: list[str], slots: set[int] | None = None
+) -> dict[str, tuple[int, int]]:
     """How many of the hunt's shown results carry each name, and how many outside its busiest session.
 
     Only what the hunt and its lead gathered counts. It is complete before a challenger starts, so
     the answer is the same for every challenger and on replay, and searching a case hard does not
-    make its own names look common.
+    make its own names look common. A session deciding mid-run passes its own slot, because another
+    parallel session's rows may or may not have been recorded yet.
     """
     plains = {name: _plain_cell(name) for name in names}
     found: dict[str, dict[int, int]] = {name: {} for name in names}
@@ -695,6 +1008,8 @@ def _spread(record: Record, names: list[str]) -> dict[str, tuple[int, int]]:
     for entry in record.get("results") or []:
         slot = entry.get("session")
         if entry.get("kind") != "query" or slot in challengers:
+            continue
+        if slots is not None and slot not in slots:
             continue
         rows = [[_plain_cell(cell) for cell in row] for row in _shown_rows(entry)]
         for name, plain in plains.items():
@@ -741,16 +1056,16 @@ def _candidates(case: Record) -> tuple[list[str], list[str]]:
     return literals, heads
 
 
-def named(record: Record, case: Record) -> list[str]:
+def named(record: Record, case: Record, slots: set[int] | None = None) -> list[str]:
     """The literals a case names, and the head of each fact when the hunt's own results show it."""
     literals, heads = _candidates(case)
-    spread = _spread(record, [head for head in heads if head not in literals])
+    spread = _spread(record, [head for head in heads if head not in literals], slots)
     return literals + [head for head, (shown, _) in spread.items() if shown]
 
 
-def distinctive(record: Record, case: Record) -> list[str]:
+def distinctive(record: Record, case: Record, slots: set[int] | None = None) -> list[str]:
     """The rarer half of a case's names: what the rest of the hunt showed as readily proves little."""
-    spread = _spread(record, named(record, case))
+    spread = _spread(record, named(record, case, slots), slots)
     seen = {name: outside for name, (shown, outside) in spread.items() if shown}
     if not seen:
         return list(spread)
@@ -758,34 +1073,62 @@ def distinctive(record: Record, case: Record) -> list[str]:
     return [name for name in spread if name not in seen or seen[name] <= middle]
 
 
-def bears(
-    record: Record,
-    case: Record,
-    numbers: list[int],
-    finding: str,
-    names: list[str] | None = None,
-) -> bool:
-    """Whether a cited query result shows one of the case's distinctive names.
+def _shared(case: Record) -> set[str]:
+    """The machine and account the whole case shares: a row showing only those is not activity."""
+    heads: set[str] = set()
+    for key in ("where", "who"):
+        value = str(case.get(key) or "").strip()
+        head = re.split(r"[\s,;()]+", value)[0] if value else ""
+        if any(char.isalpha() for char in head):
+            heads.add(_plain_cell(head))
+    return heads
 
-    Calling a case ordinary closes it, so a row must show the name; a total from a search narrowed
-    to it is enough only to keep the case open.
-    """
-    shows = _row_shows if finding == "ordinary" else _shows
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_.:/-]*")
+
+
+def _words(text: str) -> list[str]:
+    """The words a step or finding wrote, for values the hunt may show in a row."""
+    return [
+        word
+        for word in (token.strip("._:/-") for token in _WORD.findall(text))
+        if len(word) > 1 and not word.isdigit() and not _DATE_LIKE.fullmatch(word)
+    ]
+
+
+def activity(record: Record, case: Record, shape: Record) -> list[str]:
+    """What a row must show to be about this step or finding, not just the machine the case is on."""
+    shared = _shared(case)
+    names = [name for name in distinctive(record, shape) if _plain_cell(name) not in shared]
+    if names:
+        return names
+    words = [
+        word for word in _words(str(shape.get("claim") or "")) if _plain_cell(word) not in shared
+    ]
+    return [word for word, (shown, _) in _spread(record, words).items() if shown]
+
+
+def bears(record: Record, case: Record, numbers: list[int], names: list[str] | None = None) -> bool:
+    """Whether a cited query's own rows show activity this case names; the search text is not a row."""
     if names is None:
-        names = distinctive(record, case)
+        names = activity(record, case, case)
     entries = [
         entry
         for number in numbers
         if (entry := _by_number(record, number)) is not None and entry.get("kind") == "query"
     ]
-    return any(shows(entry, name) for entry in entries for name in names)
+    return any(_row_shows(entry, name) for entry in entries for name in names)
 
 
-def unshown(record: Record, case: Record, numbers: list[int]) -> list[str]:
+def unshown(
+    record: Record, case: Record, numbers: list[int], slots: set[int] | None = None
+) -> list[str]:
     """The things a case names that none of the results it cites shows."""
     entries = [entry for number in numbers if (entry := _by_number(record, number)) is not None]
     return [
-        name for name in named(record, case) if not any(_shows(entry, name) for entry in entries)
+        name
+        for name in named(record, case, slots)
+        if not any(_shows(entry, name) for entry in entries)
     ]
 
 
@@ -810,44 +1153,435 @@ def _shown(
     return text
 
 
+def _named_findings(record: Record, numbers: list[int]) -> tuple[list[Record], list[int]]:
+    """The findings a case names, and the numbers the hunt never handed in."""
+    by_number = {finding["number"]: finding for finding in record.get("findings") or []}
+    wanted = list(dict.fromkeys(numbers))
+    return [by_number[number] for number in wanted if number in by_number], [
+        number for number in wanted if number not in by_number
+    ]
+
+
+def _case_steps(
+    record: Record, session: Record, steps: list[Record], covered: list[Record]
+) -> list[Record]:
+    """A case's story: each step keeps the rows this session or its findings were actually shown."""
+    own = {number for finding in covered for number in finding.get("results") or []}
+    made: list[Record] = []
+    for step in steps:
+        kept = cited_rows(record, session["slot"], step.get("results") or [])
+        made.append(
+            {
+                **step,
+                "results": [
+                    number
+                    for number in step.get("results") or []
+                    if number in own or number in kept
+                ],
+            }
+        )
+    return made
+
+
+def _merge_steps(old: list[Record], new: list[Record]) -> list[Record]:
+    """A case's steps, with an unnumbered step added once however often it is handed in again."""
+    made = list(old)
+    for step in new:
+        plain = {key: value for key, value in step.items() if key != "number"}
+        if plain not in made:
+            made.append(plain)
+    return made
+
+
+def _replace_step(case: Record, step: Record, withdrawn: list[Record]) -> bool:
+    """Put a numbered step where the case's own was; the one taken out stays in the record."""
+    number = step.get("number")
+    steps = case.get("steps") or []
+    if not isinstance(number, int) or not 1 <= number <= len(steps):
+        return False
+    old = steps[number - 1]
+    steps[number - 1] = {key: value for key, value in step.items() if key != "number"}
+    withdrawn.append({"step": number, "was": old.get("what"), "now": steps[number - 1].get("what")})
+    return True
+
+
+def _take_back(case: Record, dropped: Record, withdrawn: list[Record]) -> None:
+    """Take findings, rows or steps out of a case; the record keeps that they were there."""
+    for number in dropped.get("findings") or []:
+        if number in (case.get("findings") or []):
+            case["findings"].remove(number)
+            withdrawn.append({"finding": number})
+    for number in dropped.get("results") or []:
+        if number in (case.get("results") or []):
+            case["results"].remove(number)
+            withdrawn.append({"result": number})
+    steps = case.get("steps") or []
+    for index in sorted(dropped.get("steps") or [], reverse=True):
+        if 1 <= index <= len(steps):
+            withdrawn.append({"step": index, "was": steps[index - 1].get("what")})
+            steps.pop(index - 1)
+
+
+def _recheck_case(record: Record, case: Record) -> None:
+    """A case's value checks and its flags, over every row it rests on."""
+    rows = case_rows(record, case)
+    cited = [entry for entry in record["results"] if entry["number"] in rows]
+    facts = {key: case[key] for key in ("where", "who", "when") if case.get(key)}
+    checks = check_values(" ".join([str(case["claim"]), *facts.values()]), cited)
+    named_here, _ = _named_findings(record, case.get("findings") or [])
+    case["checks"] = checks
+    case["unsupported"] = sorted(value for value, found in checks.items() if not found)
+    case["unshown"] = unshown(record, {"claim": case["claim"], **facts}, rows)
+    case["thin"] = [
+        finding["number"] for finding in named_here if not speaks_to(record, case, finding)
+    ]
+    case["buried"] = [
+        finding["number"]
+        for finding in named_here
+        if finding.get("says") == "hostile" and case.get("says") == "ordinary"
+    ]
+
+
+def _withdrawn_words(withdrawn: list[Record]) -> str:
+    """The findings, rows and steps an amendment took back, named compactly for the reply."""
+    parts = []
+    for item in withdrawn:
+        if "finding" in item:
+            parts.append(f"finding {item['finding']}")
+        elif "result" in item:
+            parts.append(f"R{item['result']}")
+        elif "step" in item:
+            parts.append(f"step {item['step']}")
+    return ", ".join(parts)
+
+
+def _case_quality_note(case: Record) -> str:
+    """What the case's own words and rows say about its evidence, in the reply."""
+    note = ""
+    if case.get("unsupported"):
+        note += "; not shown in one row so far: " + ", ".join(
+            f"`{value}`" for value in case["unsupported"][:5]
+        )
+    if case.get("unshown"):
+        note += f"; its own rows do not show: {', '.join(f'`{v}`' for v in case['unshown'][:5])}"
+    if case.get("findings"):
+        note += "; covers findings " + ", ".join(str(number) for number in case["findings"])
+    if case.get("thin"):
+        note += (
+            "; names findings "
+            + ", ".join(str(number) for number in case["thin"])
+            + " whose activity its own rows do not show: flagged on the first page, not refused"
+        )
+    if case.get("buried"):
+        note += (
+            "; calls hostile findings "
+            + ", ".join(str(number) for number in case["buried"])
+            + " ordinary: flagged on the first page"
+        )
+    return note
+
+
+def _case_format_note(case: Record) -> str:
+    """What a case call cut, dropped or took back, so nothing leaves the record silently."""
+    note = ""
+    if case.get("findings_unknown"):
+        note += (
+            "; no finding "
+            + ", ".join(str(number) for number in case["findings_unknown"])
+            + ": dropped from this case, not from the rest of it"
+        )
+    if case.get("claim_cut"):
+        note += f"; the claim was cut to {_CASE_CHARS} characters"
+    if case.get("open_cut"):
+        note += f"; what is not settled was cut to {_OPEN_CHARS} characters"
+    if case.get("steps_cut"):
+        note += f"; the first {_MAX_STEPS} of {case['steps_cut']} steps were kept"
+    if case.get("steps_dropped"):
+        note += f"; {case['steps_dropped']} step(s) could not be read and were left out"
+    if any(step.get("what_cut") for step in case.get("steps") or []):
+        note += f"; a step was cut to {_STEP_CHARS} characters"
+    if case.get("withdrawn"):
+        note += "; taken back: " + _withdrawn_words(case["withdrawn"])
+    return note
+
+
+def _case_recorded(record: Record, case: Record, amended: bool = False) -> str:
+    """The reply to a case call: what was recorded, and what the code flags about it."""
+    rested = ", ".join(f"R{number}" for number in case["results"]) or "no rows"
+    note = _case_quality_note(case) + _case_format_note(case)
+    limit = int((record.get("challenge") or {}).get("max_cases") or 0)
+    if limit and case["number"] > limit:
+        note += f"; beyond the first {limit}, which are the cases challenged"
+    said = "amended" if amended else "recorded"
+    return f"[case {case['number']} {said}: {case['says']}, rests on {rested}]{note}"
+
+
 def _record_case(record: Record, session: Record, args: Record) -> str:
-    """One case as data: its claim, what the lead says it is, and the rows it rests on."""
+    """One case as data: its claim, what the lead says it is, its story, and what it covers."""
     cases: list[Record] = record.setdefault("cases", [])
-    if len(cases) >= _MAX_CASES:
-        return f"[case not recorded] at most {_MAX_CASES} cases; put the rest in the report."
+    if (number := args.get("number")) is not None:
+        earlier = next((item for item in cases if item.get("number") == number), None)
+        if earlier is None:
+            return (
+                f"[case not amended] there is no case {number}; this run has {len(cases)}, "
+                f"numbered 1 to {len(cases)}."
+            )
+        return _amend_case(record, session, earlier, args)
+    numbers = cited_rows(record, session["slot"], args["results"])
+    covered, missing = _named_findings(record, args.get("findings") or [])
+    if not numbers and not covered and not missing:
+        return (
+            "[case not recorded] name the findings it covers, or cite the result numbers this "
+            "session was shown that returned rows (R1, R2 and so on)."
+        )
+    facts = {key: args[key] for key in ("where", "who", "when") if key in args}
+    case: Record = {
+        "number": len(cases) + 1,
+        "says": args["says"],
+        "claim": args["claim"],
+        "statement": args["claim"],
+        **facts,
+        "results": numbers,
+        "findings": [finding["number"] for finding in covered],
+        "steps": _case_steps(record, session, args.get("steps") or [], covered),
+        "session": session["slot"],
+    }
+    for key in ("open", "open_cut", "claim_cut", "steps_cut", "steps_dropped", "findings_unknown"):
+        if args.get(key):
+            case[key] = args[key]
+    _recheck_case(record, case)
+    cases.append(case)
+    return _case_recorded(record, case)
+
+
+def _amended_claim(old: str, new: str) -> str:
+    """Keep every full correction after the original words, without replacing or cutting either."""
+    return f"{old}\nCorrection: {new}" if old else new
+
+
+def _amend_case(record: Record, session: Record, case: Record, args: Record) -> str:
+    """Add to, correct or take back part of a case already handed in."""
+    if case.get("session") != session["slot"]:
+        return f"[case not amended] case {case['number']} was handed in by another session."
+    covered, missing = _named_findings(record, args.get("findings") or [])
+    numbers = cited_rows(record, session["slot"], args["results"])
+    case.update({key: args[key] for key in ("where", "who", "when") if key in args})
+    case["says"] = args["says"]
+    statement = str(case.setdefault("statement", case.get("claim") or ""))
+    corrections = list(case.get("corrections") or [])
+    corrections.append(args["claim"])
+    case["corrections"] = corrections
+    claim = _amended_claim(str(case.get("claim") or ""), args["claim"])
+    case["claim"] = claim
+    case["statement"] = statement
+    withdrawn: list[Record] = list(case.get("withdrawn") or [])
+    _take_back(case, args.get("drop") or {}, withdrawn)
+    case["results"] = sorted(set(case.get("results") or []) | set(numbers))
+    case["findings"] = sorted(
+        {*(case.get("findings") or []), *(finding["number"] for finding in covered)}
+    )
+    if missing:
+        case["findings_unknown"] = sorted({*(case.get("findings_unknown") or []), *missing})
+    steps = _case_steps(record, session, args.get("steps") or [], covered)
+    appended: list[Record] = []
+    for step in steps:
+        if "number" in step and _replace_step(case, step, withdrawn):
+            continue
+        appended.append({key: value for key, value in step.items() if key != "number"})
+    case["steps"] = _merge_steps(case.get("steps") or [], appended)
+    if withdrawn:
+        case["withdrawn"] = withdrawn
+    for key in ("open", "open_cut", "steps_cut", "steps_dropped"):
+        if args.get(key):
+            case[key] = args[key]
+    _recheck_case(record, case)
+    return _case_recorded(record, case, amended=True)
+
+
+def _finding_values(
+    record: Record, finding: Record, numbers: list[int], slots: set[int] | None = None
+) -> Record:
+    """The value checks and the names a finding's own cited rows do not show."""
+    facts = {key: finding[key] for key in ("where", "who", "when") if key in finding}
+    shape = {"claim": finding["claim"], **facts}
+    cited = [entry for entry in record["results"] if entry["number"] in numbers]
+    checks = check_values(" ".join([finding["claim"], *facts.values()]), cited)
+    return {
+        "checks": checks,
+        "unsupported": sorted(value for value, found in checks.items() if not found),
+        "unshown": unshown(record, shape, numbers, slots),
+    }
+
+
+def _record_finding(record: Record, session: Record, args: Record) -> str:
+    """One finding as data: the hunter's claim, what it says it is, and the rows it rests on."""
+    findings: list[Record] = record.setdefault("findings", [])
     numbers = cited_rows(record, session["slot"], args["results"])
     if not numbers:
         return (
-            "[case not recorded] cite the result numbers this session was shown that returned "
+            "[finding not recorded] cite the result numbers this session was shown that returned "
             "rows, as they appear beside the rows (R1, R2 and so on)."
         )
-    cited = [entry for entry in record["results"] if entry["number"] in numbers]
     facts = {key: args[key] for key in ("where", "who", "when") if key in args}
-    shape = {"claim": args["claim"], **facts}
-    checks = check_values(" ".join([args["claim"], *facts.values()]), cited)
-    missed = unshown(record, shape, numbers)
-    case = {
-        "number": len(cases) + 1,
+    # another parallel session's rows may or may not be recorded yet: decide from this one's own
+    mine = {session["slot"]}
+    same = _same_activity(record, session, {"claim": args["claim"], **facts}, numbers, args["says"])
+    if same is not None:
+        if args["claim"] not in same["claim"]:
+            same["claim"] += "\n" + args["claim"]
+        same["results"] = sorted(set(same["results"]) | set(numbers))
+        same.update(_finding_values(record, same, same["results"], mine))
+        rested = ", ".join(f"R{number}" for number in same["results"])
+        return f"[finding merged into an earlier one from this session: same activity, rests on {rested}]"
+    made = int(session.get("findings_made", 0))
+    k = made + 1
+    session["findings_made"] = k
+    finding = {
+        "number": len(findings) + 1,
+        "k": k,
         "says": args["says"],
         "claim": args["claim"],
         **facts,
         "results": numbers,
         "session": session["slot"],
-        "checks": checks,
-        "unsupported": sorted(value for value, found in checks.items() if not found),
-        "unshown": missed,
+        "part": session.get("part"),
+        "round": int(session.get("round") or 0),
+        "followed_by": None,
+        "not_followed": None,
+        **_finding_values(record, {"claim": args["claim"], **facts}, numbers, mine),
     }
-    cases.append(case)
+    findings.append(finding)
+    rested = ", ".join(f"R{number}" for number in numbers)
     note = (
-        f"; not shown together in one row so far: "
-        f"{', '.join(f'`{value}`' for value in case['unsupported'][:5])}"
-        if case["unsupported"]
+        f"; the claim was cut from {args['cut']} to {_FINDING_CHARS} characters"
+        if args.get("cut")
         else ""
     )
-    if missed:
-        note += f"; its own rows do not show: {', '.join(f'`{value}`' for value in missed[:5])}"
-    rested = ", ".join(f"R{number}" for number in numbers)
-    return f"[case {case['number']} recorded: {case['says']}, rests on {rested}]{note}"
+    if k > _MAX_FINDINGS:
+        note += "; it is on the record; this run's follow-up rounds bound what is followed"
+    if finding["unsupported"]:
+        note += "; not shown in one row so far: " + ", ".join(
+            f"`{value}`" for value in finding["unsupported"][:5]
+        )
+    if finding["unshown"]:
+        note += f"; its own rows do not show: {', '.join(f'`{v}`' for v in finding['unshown'][:5])}"
+    return f"[finding recorded: {finding['says']}, rests on {rested}]{note}"
+
+
+def _same_activity(
+    record: Record, session: Record, shape: Record, numbers: list[int], says: str
+) -> Record | None:
+    """This session's earlier finding that a new one adds no evidenced value to, with room for it."""
+    mine = {session["slot"]}
+    here = evidenced(record, {**shape, "results": numbers}, mine)
+    if not here:
+        return None
+    findings: list[Record] = record.get("findings") or []
+    for finding in findings:
+        if (
+            finding.get("session") == session["slot"]
+            and finding["says"] == says
+            and len(finding["claim"]) + len(shape["claim"]) < _FINDING_CHARS
+            and here <= evidenced(record, finding, mine)
+        ):
+            return finding
+    return None
+
+
+def number_findings(record: Record) -> None:
+    """Number and order findings by session and turn, so a replay derives the same numbers."""
+    findings: list[Record] = record.get("findings") or []
+    findings.sort(
+        key=lambda finding: (int(finding.get("session") or 0), int(finding.get("k") or 0))
+    )
+    for number, finding in enumerate(findings, 1):
+        finding["number"] = number
+
+
+def evidenced(record: Record, finding: Record, slots: set[int] | None = None) -> set[str]:
+    """The distinctive names a finding rests on that its own cited query rows show."""
+    entries = [
+        entry
+        for number in finding.get("results") or []
+        if (entry := _by_number(record, number)) is not None and entry.get("kind") == "query"
+    ]
+    return {
+        name
+        for name in distinctive(record, finding, slots)
+        if any(_row_shows(entry, name) for entry in entries)
+    }
+
+
+def case_rows(record: Record, case: Record) -> list[int]:
+    """Every result a case rests on: its own rows, its steps' rows, and its findings' rows."""
+    numbers = {number for number in case.get("results") or [] if isinstance(number, int)}
+    for step in case.get("steps") or []:
+        numbers.update(number for number in step.get("results") or [] if isinstance(number, int))
+    covered = set(case.get("findings") or [])
+    for finding in record.get("findings") or []:
+        if finding.get("number") in covered:
+            numbers.update(
+                number for number in finding.get("results") or [] if isinstance(number, int)
+            )
+    have = {entry["number"] for entry in record.get("results") or []}
+    return sorted(number for number in numbers if number in have)
+
+
+def _case_own_rows(case: Record) -> list[int]:
+    """The rows a case itself cites, not those of the findings it names."""
+    numbers = {number for number in case.get("results") or [] if isinstance(number, int)}
+    for step in case.get("steps") or []:
+        numbers.update(number for number in step.get("results") or [] if isinstance(number, int))
+    return sorted(numbers)
+
+
+def speaks_to(record: Record, case: Record, finding: Record) -> bool:
+    """Whether the case's own rows show activity the finding names, not just the machine it is on."""
+    names = activity(record, case, finding)
+    entries = [
+        entry
+        for number in _case_own_rows(case)
+        if (entry := _by_number(record, number)) is not None
+    ]
+    return any(_row_shows(entry, name) for entry in entries for name in names)
+
+
+def uncovered(record: Record) -> tuple[list[Record], list[Record]]:
+    """The findings no case names: those a person must decide, and those their hunter called ordinary."""
+    named_here = {
+        number for case in record.get("cases") or [] for number in case.get("findings") or []
+    }
+    owed: list[Record] = []
+    ordinary: list[Record] = []
+    for finding in record.get("findings") or []:
+        if finding.get("number") in named_here:
+            continue
+        (ordinary if finding.get("says") == "ordinary" else owed).append(finding)
+    return owed, ordinary
+
+
+def unaccounted(record: Record, ordinary: bool = False) -> list[Record]:
+    """What the lead still owes the analyst: the findings no case covers, in number order."""
+    owed, called = uncovered(record)
+    return called if ordinary else owed
+
+
+def _still_open(findings: list[Record]) -> str:
+    """What no case covers, in words, told to the lead once before its report is taken."""
+    listed = "\n".join(
+        quote(f"finding {finding['number']}: {' '.join(str(finding['claim']).split())[:160]}")
+        for finding in findings[:8]
+    )
+    more = ""
+    if len(findings) > 8:
+        numbers = ", ".join(str(finding["number"]) for finding in findings[8:])
+        more = f"\n| and finding numbers {numbers}"
+    return (
+        f"Report not taken yet: no case covers {len(findings)} finding(s) the hunt handed in:\n"
+        f"{listed}{more}\n"
+        "Hand each in with the case tool, hostile or ordinary, naming it and citing rows that "
+        "show it; or report again if you cannot, and what stays open goes to the analyst."
+    )
 
 
 def _search(
@@ -868,38 +1602,76 @@ def _search(
     return answer, total, getattr(source, "result_number", None)
 
 
+def _step_shape(case: Record, index: int) -> Record:
+    """One step as a claim, for the values a row must show to be about it."""
+    step = (case.get("steps") or [])[index - 1]
+    return {"claim": step["what"], **{key: step[key] for key in ("where", "when") if step.get(key)}}
+
+
+def bearing_names(record: Record, case: Record, steps: list[Record]) -> list[str]:
+    """What a vote's rows must show: the activity of the steps it supports, not the shared host."""
+    supported = [entry for entry in steps if entry["says"] == "support"]
+    shapes = [_step_shape(case, entry["step"]) for entry in supported] or [case]
+    names = [name for shape in shapes for name in activity(record, case, shape)]
+    return list(dict.fromkeys(names))
+
+
+def _spoke(entry: Record) -> str:
+    """One zero-row search the ruling rests on, with the text it ran, so the record shows it."""
+    return f"`{' '.join(str(entry['question']).split())[:240]}` returned no rows"
+
+
 def _record_ruling(record: Record, session: Record, args: Record) -> str:
-    """One challenger's ruling; a hostile or ordinary one counts only on rows it read itself."""
+    """One challenger's ruling; a hostile or ordinary one counts only on rows or absence it read itself."""
+    case = next(
+        (item for item in record.get("cases") or [] if item.get("number") == session.get("case")),
+        None,
+    )
     cited = cited_rows(record, session["slot"], args["evidence"])
-    if args["finding"] != "cannot_tell" and not cited:
+    steps, stray = _ruling_steps(record, session, case, args.get("steps") or [])
+    absent = (
+        absence(record, session["slot"], args["evidence"], activity(record, case, case))
+        if case is not None
+        else []
+    )
+    if (
+        args["finding"] != "cannot_tell"
+        and not cited
+        and not (args["finding"] == "ordinary" and absent)
+    ):
         return (
             "[ruling refused] a ruling for hostile or ordinary must cite result numbers this "
-            "session was shown whose rows decide it; rule cannot_tell otherwise."
+            "session was shown whose rows decide it, or a search of your own that returned no "
+            "rows; rule cannot_tell otherwise."
         )
-    if args["finding"] != "cannot_tell" and not grounded(record, session["slot"], args["evidence"]):
+    if (
+        args["finding"] != "cannot_tell"
+        and cited
+        and not grounded(record, session["slot"], args["evidence"])
+    ):
         return (
             "[ruling refused] trace gives counts of a value before the window; a ruling for "
             "hostile or ordinary needs at least one query's rows this session read. Query the "
             "events and cite that result, or rule cannot_tell."
         )
-    case = next(
-        (item for item in record.get("cases") or [] if item.get("number") == session.get("case")),
-        None,
-    )
     if (
         case is not None
         and args["finding"] != "cannot_tell"
-        and not bears(record, case, cited, args["finding"])
+        and cited
+        and not (args["finding"] == "ordinary" and absent)
+        and not bears(record, case, cited, bearing_names(record, case, steps))
     ):
         missed = unshown(record, case, cited)
         if not session.get("bearing_refused"):
             session["bearing_refused"] = True
             what = f" ({', '.join(f'`{name}`' for name in missed[:3])})" if missed else ""
             return (
-                "[ruling refused] none of the query rows you cite show anything this case names"
-                f"{what}; query one of its names and cite that result, or rule cannot_tell."
+                "[ruling refused] none of the query rows you cite show activity this case names, "
+                f"not just its machine{what}; query what it says happened and cite that result, "
+                "or rule cannot_tell."
             )
         args = {**args, "finding": "cannot_tell"}
+    rulings: list[Record] = record.setdefault("rulings", [])
     ruling = {
         "case": int(session.get("case") or 0),
         "session": session["slot"],
@@ -907,13 +1679,65 @@ def _record_ruling(record: Record, session: Record, args: Record) -> str:
         "evidence": cited,
         "because": args["because"][:800],
     }
+    if absent:
+        ruling["absent"] = [
+            {"number": entry["number"], "search": _spoke(entry)} for entry in absent
+        ]
     if "needed" in args:
         ruling["needed"] = args["needed"]
-    record.setdefault("rulings", []).append(ruling)
+    if steps:
+        ruling["steps"] = steps
+    rulings.append(ruling)
     session["ruling"] = ruling
     session["status"] = "done"
-    rows = ", ".join(f"R{number}" for number in cited) or "none"
-    return f"[ruling recorded: {args['finding']}, on {rows}]"
+    rows = ", ".join(f"R{number}" for number in cited) or "no rows"
+    note = ""
+    if steps:
+        note = "; steps " + ", ".join(f"{entry['step']} {entry['says']}" for entry in steps)
+    if absent:
+        note += "; absence " + "; ".join(_spoke(entry) for entry in absent)
+    if stray:
+        note += f"; no step {', '.join(str(number) for number in stray)} in this case"
+    if args.get("steps_dropped"):
+        note += f"; {args['steps_dropped']} step ruling(s) could not be read and were left out"
+    return f"[ruling recorded: {args['finding']}, on {rows}]{note}"
+
+
+def _ruling_steps(
+    record: Record, session: Record, case: Record | None, steps: list[Record]
+) -> tuple[list[Record], list[int]]:
+    """What a challenger says of each step: its own rows, or a search that asked and found nothing."""
+    count = len((case or {}).get("steps") or [])
+    made: dict[int, Record] = {}
+    stray: list[int] = []
+    for step in steps:
+        index = int(step["step"])
+        if index > count:
+            stray.append(index)
+            continue
+        if index in made:
+            continue
+        evidence = step.get("evidence") or []
+        cited = grounded(record, session["slot"], evidence)
+        absent = (
+            absence(
+                record, session["slot"], evidence, activity(record, case, _step_shape(case, index))
+            )
+            if case is not None
+            else []
+        )
+        entry: Record = {"step": index, "says": step["says"], "evidence": cited}
+        if absent:
+            entry["absent"] = [
+                {"number": item["number"], "search": _spoke(item)} for item in absent
+            ]
+        if step["says"] != "open" and not cited and not (step["says"] == "contradict" and absent):
+            entry["says"] = "open"
+            entry["why"] = "no query rows of this session's own"
+        elif because := step.get("because"):
+            entry["because"] = because
+        made[index] = entry
+    return [made[index] for index in sorted(made)], stray
 
 
 def _guard(lock: Any) -> Any:
@@ -932,6 +1756,14 @@ def _hand_back(session: Record, name: str, text: str) -> None:
     session["handoff"] = text
 
 
+def _case_by_number(record: Record, number: object) -> Record | None:
+    """The case a challenger was given, by its number."""
+    return next(
+        (case for case in record.get("cases") or [] if case.get("number") == number),
+        None,
+    )
+
+
 def _more(
     record: Record,
     session: Record,
@@ -944,8 +1776,14 @@ def _more(
     """Read on from an answer already recorded; the model cannot ask for one it was not shown."""
     number = args["q"]
     seen = _by_number(record, number)
-    if session["role"] == "challenge" and (seen is None or seen["session"] != session["slot"]):
-        replies.append("You can page only your own results. Query or trace the claim yourself.")
+    mine = seen is not None and seen["session"] == session["slot"]
+    case = _case_by_number(record, session.get("case")) if session["role"] == "challenge" else None
+    allowed = mine or (case is not None and number in case_rows(record, case))
+    if session["role"] == "challenge" and not allowed:
+        replies.append(
+            "You can page your own results and the rows the case you are checking rests on. "
+            "Query the claim yourself."
+        )
         return
     if seen is None:
         replies.append(
@@ -953,10 +1791,12 @@ def _more(
         )
         return
     page = dict(seen)
-    text = continue_answer(page, args.get("from"))
-    if page.get("page"):
-        _note_coverage(record, session, source, page, limit, cancelled)
-    seen.update(page)
+    start = args.get("from") if mine else (args.get("from") or 1)
+    text = continue_answer(page, start)
+    if mine:
+        if page.get("page"):
+            _note_coverage(record, session, source, page, limit, cancelled)
+        seen.update(page)
     replies.append(text)
 
 
@@ -965,6 +1805,13 @@ def _closing(session: Record) -> str:
     return (
         f"Reading is over; this was not read. Call {terminal} now, on its own, with what you "
         "already know. Only what you hand in is kept."
+    )
+
+
+def _handed_in(record: Record, session: Record) -> bool:
+    """Whether this session has recorded at least one finding."""
+    return any(
+        finding.get("session") == session["slot"] for finding in record.get("findings") or []
     )
 
 
@@ -990,6 +1837,28 @@ def _one(
         return False, False
     if name in ("report", "handoff"):
         with _guard(lock):
+            if name == "report" and "lead_told" not in record:
+                open_findings = unaccounted(record)
+                if open_findings:
+                    record["lead_told"] = [finding["number"] for finding in open_findings]
+                    replies.append(_still_open(open_findings))
+                    save()
+                    return False, False
+            if (
+                name == "handoff"
+                and session.get("role") in ("investigate", "follow")
+                and not session.get("findings_told")
+                and not _handed_in(record, session)
+            ):
+                session["findings_told"] = True
+                replies.append(
+                    "[handoff not taken yet] Only findings are followed up, and this session has "
+                    "handed in none. Hand each thing that matters in with the finding tool, then "
+                    "hand off again. Nothing that matters is a valid answer: if that is what you "
+                    "found, hand off again as it is."
+                )
+                save()
+                return False, False
             _hand_back(session, name, args["text"])
             if name == "report":
                 _completed(record, args["text"])
@@ -998,6 +1867,11 @@ def _one(
     if name == "case":
         with _guard(lock):
             replies.append(_record_case(record, session, args))
+            save()
+        return False, False
+    if name == "finding":
+        with _guard(lock):
+            replies.append(_record_finding(record, session, args))
             save()
         return False, False
     if name == "ruling":
@@ -1050,7 +1924,18 @@ def _read_call(
         return _search(source, name, args, Window(**record["window"]), session["slot"])
 
     # An interrupted read was charged before the crash; run it once more rather than charging again.
-    answer, total, recorded = limit.read(read, cancelled) if limit else read()
+    try:
+        answer, total, recorded = limit.read(read, cancelled) if limit else read()
+    except SourceDownError:
+        with _guard(lock):  # the search server was down: the read cost this session nothing
+            session.pop("pending_read", None)
+            if name == "trace":
+                session["traces"] = max(0, int(session.get("traces", 0)) - 1)
+            else:
+                session["queries"] = max(0, int(session["queries"]) - 1)
+                record["queries"] = max(0, int(record["queries"]) - 1)
+            save()
+        raise
     with _guard(lock):
         if cancelled():
             return True, False

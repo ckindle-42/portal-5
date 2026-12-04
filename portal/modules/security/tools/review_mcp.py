@@ -209,11 +209,11 @@ def review_doctor(fix: bool = False) -> dict[str, Any]:
 def investigation_start(
     start: float | str,
     end: float | str,
-    budget: int = 25,
+    budget: int = investigations.DEFAULT_QUERY_BUDGET,
     model: str | None = None,
-    parts: int = 6,
-    parallel: int = 4,
-    lead_budget: int | None = 40,
+    parts: int = investigations.DEFAULT_PARTS,
+    parallel: int = investigations.DEFAULT_PARALLEL,
+    lead_budget: int | None = investigations.DEFAULT_LEAD_BUDGET,
     indexes: list[str] | str | None = None,
     estate: str | None = None,
 ) -> dict[str, Any]:

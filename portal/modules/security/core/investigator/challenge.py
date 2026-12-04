@@ -56,8 +56,10 @@ def instructions(source: EvidenceSource, window: Window, budget: int, view: str)
         "at who started it, what it did next, and whether the same account or program did the same "
         f"before the window.\n{view}\n"
         "A ruling for hostile or ordinary must cite result numbers this session was shown whose "
-        "rows decide it. A name that sounds dangerous or routine decides nothing, and no rows "
-        "returned proves nothing.\n"
+        "rows decide it. A name that sounds dangerous or routine decides nothing. A query that "
+        "returns no rows proves nothing unless it asked for what the case says happened: then it "
+        "may be cited against a step, and the search text is kept. Check first that the source has "
+        "events at that time and that the field is spelled as its rows show it.\n"
         f"You have {budget} queries. End with the ruling tool."
     )
 
@@ -79,24 +81,42 @@ def _specs(record: Record) -> list[Record]:
     ]
 
 
+def _rows(numbers: list[int]) -> str:
+    return ", ".join(f"R{number}" for number in numbers) or "no rows"
+
+
+def _story(case: Record, rows: list[int]) -> list[str]:
+    """What a challenger is given: the claim, its steps in order, what is open and the rows."""
+    lines = [f"The claim: {quote(case['claim'])}"]
+    lines += [
+        f"\n{key.title()}: {quote(case[key])}" for key in ("where", "who", "when") if key in case
+    ]
+    steps = case.get("steps") or []
+    if steps:
+        lines.append("\nIts steps, in order; check each one, not just the first:")
+        for index, step in enumerate(steps, 1):
+            told = " ".join(str(step[key]) for key in ("when", "where") if step.get(key))
+            what = f"{told}: {step['what']}" if told else str(step["what"])
+            lines.append(f"\n{index}. {quote(what)} [{_rows(step.get('results') or [])}]")
+    if case.get("open"):
+        lines.append(f"\nWhat is not settled, per the claimant: {quote(case['open'])}")
+    lines.append(f"\nThe rows it rests on: {_rows(rows)}; more(N) reads any of them whole.")
+    return lines
+
+
 def _append(record: Record, source: EvidenceSource) -> None:
     """Create the challengers in a fixed order, so a replay re-derives the same slots."""
     window = Window(**record["window"])
     parallel = int(config(record).get("parallel") or 3)
     for spec in _specs(record):
         case: Record = spec["case"]
-        facts = "".join(
-            f"\n{key.title()}: {quote(case[key])}"
-            for key in ("where", "who", "when")
-            if key in case
-        )
         slot = len(record["sessions"])
         session = new_session(
             slot,
             "challenge",
             None,
             instructions(source, window, spec["budget"], _VIEWS[spec["view"]]),
-            f"The claim: {quote(case['claim'])}{facts}",
+            "\n".join(_story(case, loop.case_rows(record, case))),
             "ruling",
             spec["budget"],
             loop.prompt_budget(spec["seat"], parallel),
@@ -165,36 +185,94 @@ def _why(record: Record, case: Record, roster: list[Record]) -> str:
     return "not tested: no challenger was created"
 
 
-def _where(hostile: int, ordinary: int, roster: int) -> str:
-    """Counting only; a disagreement, one session, or too little proof goes to a person."""
+def _holds(step: Record) -> bool:
+    return bool(step["support"] > step["contradict"])
+
+
+def _where(hostile: int, ordinary: int, roster: int, steps: list[Record]) -> str:
+    """Counting only; a disagreement, one session, too little proof, or a story most of whose steps
+    no challenger could confirm goes to a person. A few challengers cannot check every step of a long
+    attack, so half is enough, and the page shows how each step fared."""
     if not roster:
         return "unchallenged"
     if roster < 2 or (hostile and ordinary):
         return "decide"
     if hostile > roster // 2:
+        if 2 * sum(map(_holds, steps)) < len(steps):
+            return "decide"
         return "act"
     if ordinary > roster // 2:
         return "ordinary"
     return "decide"
 
 
-def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
-    """One case's place, from the rulings that cite query rows their own session was shown."""
-    names = loop.distinctive(record, case)
-    counted = [
-        ruling
+def _step_tally(case: Record, roster: list[Record]) -> list[Record]:
+    """Per step, how many challengers' rows support it, contradict it, leave it open or say nothing."""
+    told = [
+        (session, entry)
         for session in roster
         if (ruling := session.get("ruling"))
-        and ruling["case"] == case["number"]
-        and ruling["session"] == session["slot"]
-        and ruling["finding"] != "cannot_tell"
-        and loop.grounded(record, session["slot"], ruling["evidence"])
-        and loop.bears(record, case, ruling["evidence"], ruling["finding"], names)
+        for entry in ruling.get("steps") or []
     ]
+    finished = [session for session in roster if session.get("ruling")]
+    tally: list[Record] = []
+    for index, step in enumerate(case.get("steps") or [], 1):
+        mine = [(session, entry) for session, entry in told if entry.get("step") == index]
+        said = {session["slot"] for session, _ in mine}
+        tally.append(
+            {
+                "step": index,
+                "when": step.get("when", ""),
+                "where": step.get("where", ""),
+                "what": step["what"],
+                "results": step.get("results") or [],
+                "support": sum(1 for _, entry in mine if entry.get("says") == "support"),
+                "contradict": sum(1 for _, entry in mine if entry.get("says") == "contradict"),
+                "open": sum(1 for _, entry in mine if entry.get("says") == "open"),
+                "untouched": max(0, len(finished) - len(said)),
+                "because": [entry["because"] for _, entry in mine if entry.get("because")][:3],
+            }
+        )
+        absent = [item for _, entry in mine for item in entry.get("absent") or []][:3]
+        if absent:
+            tally[-1]["absent"] = absent
+    return tally
+
+
+def _counted(record: Record, case: Record, roster: list[Record]) -> list[Record]:
+    """The rulings that decide: their own query rows show the activity. An empty search is shown and
+    can contradict a step, but files nothing as ordinary: a mistyped field returns no rows too."""
+    counted: list[Record] = []
+    for session in roster:
+        ruling = session.get("ruling")
+        if not ruling or ruling["case"] != case["number"]:
+            continue
+        if ruling["session"] != session["slot"] or ruling["finding"] == "cannot_tell":
+            continue
+        grounded = loop.grounded(record, session["slot"], ruling["evidence"])
+        if grounded and loop.bears(
+            record,
+            case,
+            ruling["evidence"],
+            loop.bearing_names(record, case, ruling.get("steps") or []),
+        ):
+            counted.append(ruling)
+    return counted
+
+
+def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
+    """One case's place, from the rulings that cite query rows their own session was shown."""
+    counted = _counted(record, case, roster)
     hostile = sum(1 for ruling in counted if ruling["finding"] == "hostile")
     ordinary = sum(1 for ruling in counted if ruling["finding"] == "ordinary")
     finished = sum(1 for session in roster if session["status"] == "done" or session.get("ruling"))
-    where = _where(hostile, ordinary, len(roster)) if finished else "unchallenged"
+    steps = _step_tally(case, roster)
+    where = _where(hostile, ordinary, len(roster), steps) if finished else "unchallenged"
+    blocked = (
+        [step["step"] for step in steps if not _holds(step)]
+        if where == "decide" and _where(hostile, ordinary, len(roster), []) == "act"
+        else []
+    )
     why = ""
     if where == "unchallenged":
         why = (
@@ -205,9 +283,19 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     return {
         "case": case["number"],
         "claim": case["claim"],
+        "statement": case.get("statement", case["claim"]),
+        "corrections": case.get("corrections") or [],
+        "corrections_cut": case.get("corrections_cut", 0),
+        "open": case.get("open"),
         "facts": {key: case[key] for key in ("where", "who", "when") if key in case},
         "says": case["says"],
         "results": case.get("results") or [],
+        "rests": loop.case_rows(record, case),
+        "covers": case.get("findings") or [],
+        "thin": case.get("thin") or [],
+        "buried": case.get("buried") or [],
+        "steps": steps,
+        "blocked": blocked,
         "unsupported": case.get("unsupported") or [],
         "unshown": case.get("unshown") or [],
         "where": where,
@@ -220,11 +308,20 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
         "cited_nothing": finished - len(counted),
         "required": len(roster) // 2 + 1,
         "promoted": case["says"] == "ordinary" and hostile > 0,
+        **({"withdrawn": case["withdrawn"]} if case.get("withdrawn") else {}),
         "rulings": [
             {
                 **{
                     key: session["ruling"][key]
-                    for key in ("session", "finding", "evidence", "because", "needed")
+                    for key in (
+                        "session",
+                        "finding",
+                        "evidence",
+                        "because",
+                        "needed",
+                        "steps",
+                        "absent",
+                    )
                     if key in session["ruling"]
                 },
                 "seat": session.get("seat"),

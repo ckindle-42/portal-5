@@ -26,12 +26,16 @@ from .evidence_duckdb import DuckDBEvidence
 from .evidence_splunk import SplunkEvidence
 from .loop import Complete, Record
 from .render import front_page
-from .team import coverage, investigate, resume_paused
+from .team import FOLLOW_DEFAULTS, coverage, investigate, resume_paused
 
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigator")
 _ACTIVE = {"queued", "running", "challenging"}
 _PAGE = 4000
 _KEEP_RUNS = 20
+DEFAULT_QUERY_BUDGET = 25
+DEFAULT_LEAD_BUDGET = 40
+DEFAULT_PARTS = 6
+DEFAULT_PARALLEL = 4
 #: How cases are challenged when the workspace does not say.
 _CHALLENGE = {
     "enabled": True,
@@ -117,14 +121,15 @@ def _indexes(indexes: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | N
 def new_record(
     estate: Path | None,
     window: Window,
-    budget: int,
+    budget: int = DEFAULT_QUERY_BUDGET,
     model: str | None = None,
-    parts: int = 6,
-    parallel: int = 3,
-    lead_budget: int | None = None,
+    parts: int = DEFAULT_PARTS,
+    parallel: int = DEFAULT_PARALLEL,
+    lead_budget: int | None = DEFAULT_LEAD_BUDGET,
     indexes: tuple[str, ...] | None = None,
     *,
     challenge: Record | None = None,
+    follow: Record | None = None,
 ) -> Record:
     if not (
         math.isfinite(window.start) and math.isfinite(window.end) and window.start < window.end
@@ -161,10 +166,12 @@ def new_record(
         "parallel": parallel,
         "workspace": workspace,
         "challenge": settings,
+        "follow": dict(FOLLOW_DEFAULTS if follow is None else follow),
         "search_parallel": int(settings.get("search_parallel") or 1),
         "status": "queued",
         "results": [],
         "cases": [],
+        "findings": [],
         "queries": 0,
         "turns": [],
         "repairs": 0,
@@ -218,11 +225,11 @@ def _prune(base: Path, keep: int | None = None) -> None:
 def create(
     estate: Path | None,
     window: Window,
-    budget: int,
+    budget: int = DEFAULT_QUERY_BUDGET,
     model: str | None = None,
-    parts: int = 6,
-    parallel: int = 3,
-    lead_budget: int | None = None,
+    parts: int = DEFAULT_PARTS,
+    parallel: int = DEFAULT_PARALLEL,
+    lead_budget: int | None = DEFAULT_LEAD_BUDGET,
     indexes: tuple[str, ...] | list[str] | None = None,
     *,
     challenge: Record | None = None,
@@ -454,6 +461,8 @@ def _status(record: Record) -> Record:
     sessions = record.get("sessions") or []
     source = record.get("source") or {}
     verdicts = record.get("verdicts") or []
+    findings = record.get("findings") or []
+    owed, called = loop.uncovered(record)
     return {
         "id": record["id"],
         "status": record["status"],
@@ -480,6 +489,16 @@ def _status(record: Record) -> Record:
             where: sum(1 for verdict in verdicts if verdict["where"] == where)
             for where in ("act", "decide", "ordinary", "unchallenged")
         },
+        "findings": {
+            "handed_in": len(findings),
+            "followed": sum(1 for finding in findings if finding.get("followed_by") is not None),
+            "ordinary": sum(1 for finding in findings if finding.get("says") == "ordinary"),
+            "not_followed": [
+                finding["number"] for finding in findings if finding.get("not_followed")
+            ],
+            "open": [finding["number"] for finding in owed],
+            "ordinary_open": [finding["number"] for finding in called],
+        },
         "sessions": [
             {
                 "role": session["role"],
@@ -503,11 +522,11 @@ def _status(record: Record) -> Record:
 def start(
     start: float | str,
     end: float | str,
-    budget: int = 25,
+    budget: int = DEFAULT_QUERY_BUDGET,
     model: str | None = None,
-    parts: int = 6,
-    parallel: int = 4,
-    lead_budget: int | None = 40,
+    parts: int = DEFAULT_PARTS,
+    parallel: int = DEFAULT_PARALLEL,
+    lead_budget: int | None = DEFAULT_LEAD_BUDGET,
     indexes: tuple[str, ...] | list[str] | None = None,
     estate: str | Path | None = None,
 ) -> Record:

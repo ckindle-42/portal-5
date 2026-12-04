@@ -2853,7 +2853,7 @@ workspaces:
       max_cases: 12
       search_parallel: 3
     description: Read-only, evidence-grounded reviews of indexed security telemetry. The analyst owns every verdict.
-    model_hint: Inkling-2-Mini-oQ4e-mtp
+    model_hint: Qwen4-35B-A3B-oQ4e-mtp
     context_limit: 262144
     predict_limit: 32768
     max_tool_hops: 8
@@ -2861,6 +2861,8 @@ workspaces:
     reasoning_effort: low
     temperature: 1.0
     top_p: 0.95
+    top_k: 20
+    min_p: 0.0
     emits_reasoning: true
     tools:
     - review_start
@@ -2895,11 +2897,13 @@ workspaces:
     module: security
     name: Portal Estate Investigator (internal)
     description: Investigates recorded telemetry through a caller-owned read-only query tool.
-    model_hint: Inkling-2-Mini-oQ4e-mtp
+    model_hint: Qwen4-35B-A3B-oQ4e-mtp
     context_limit: 262144
     predict_limit: 32768
     temperature: 1.0
     top_p: 0.95
+    top_k: 20
+    min_p: 0.0
     reasoning_effort: high
     emits_reasoning: true
     tools: []

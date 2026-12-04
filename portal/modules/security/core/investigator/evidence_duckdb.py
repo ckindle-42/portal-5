@@ -115,7 +115,8 @@ def _bounded(relation: duckdb.DuckDBPyRelation, started: float) -> QueryResult:
             truncated = True
         rows.append(tuple(cells))
         size += row_size
-    return QueryResult(columns, tuple(rows), truncated, time.monotonic() - started)
+    absent = not rows and not truncated
+    return QueryResult(columns, tuple(rows), truncated, time.monotonic() - started, None, absent)
 
 
 class DuckDBEvidence(ExitStack):

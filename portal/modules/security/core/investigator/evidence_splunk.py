@@ -16,7 +16,7 @@ import httpx
 
 from ..siem.spl_backend import SplunkBackend, splunk_verify
 from . import spl_estate, spl_guard, spl_time
-from .evidence import EvidenceSource, QueryResult, Window
+from .evidence import EvidenceSource, QueryResult, SourceDownError, Window
 from .spl_estate import count
 from .spl_guard import READ_ONLY, check
 
@@ -82,8 +82,12 @@ _GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, host
 - Put values with spaces, pipes or brackets in double quotes; write a quote inside them as \" and a backslash as \\."""
 
 
-class _DownError(Exception):
-    """The search server could not be reached or did not accept the job."""
+class _DownError(SourceDownError):
+    """The search server could not be reached or says it is unwell."""
+
+
+class _QueryError(Exception):
+    """The server answered about this one query: an ordinary error the model can act on."""
 
 
 class _TimeoutError(_DownError):
@@ -162,9 +166,19 @@ def _retryable(response: httpx.Response) -> bool:
     )
 
 
+def _unwell(response: httpx.Response) -> bool:
+    """The server says it is unwell: back-pressure or its own failure, not an answer about a query."""
+    return response.status_code == 429 or response.status_code >= 500
+
+
+def _json(response: httpx.Response) -> Any:
+    """The body as JSON, reading bytes that are not UTF-8 as replacement characters."""
+    return json.loads(response.text)
+
+
 def _http_problem(response: httpx.Response) -> str:
     try:
-        texts = [text for _level, text in _job_messages(response.json())]
+        texts = [text for _level, text in _job_messages(_json(response))]
     except ValueError:
         texts = []
     return f"the search server answered HTTP {response.status_code}: {'; '.join(texts) or response.text[:300]}"
@@ -229,7 +243,9 @@ def _with_note(result: QueryResult, note: str | None) -> QueryResult:
     if not note:
         return result
     text = f"{note} {result.error}" if result.error else note
-    return QueryResult(result.columns, result.rows, result.truncated, result.seconds, text)
+    return QueryResult(
+        result.columns, result.rows, result.truncated, result.seconds, text, result.absent
+    )
 
 
 def _server_cut(content: Mapping[str, Any], state: str) -> str | None:
@@ -581,6 +597,12 @@ class SplunkEvidence(EvidenceSource):
             start, end = floor, ceiling
         try:
             answer = self._run(_search_text(scoped), start, end, self.max_rows + 1, None)
+        except _TimeoutError as exc:  # the search's own limit, not an outage
+            return _result(
+                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+            )
+        except SourceDownError:
+            raise
         except Exception as exc:  # the source answers; it never raises for a query
             return _result(
                 (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
@@ -618,6 +640,10 @@ class SplunkEvidence(EvidenceSource):
                 answers[name] = self._run(
                     search, earliest, latest, spl_estate.CENSUS_ROWS, spl_estate.CENSUS_ROWS
                 )
+            except _TimeoutError as exc:  # the search's own limit, not an outage
+                return f"Census unavailable: {exc}."
+            except SourceDownError:
+                raise
             except Exception as exc:  # the source answers; it never raises for a census
                 return f"Census unavailable: {exc}."
         restricted = self.indexes is not None and len(self.indexes) > 1
@@ -651,6 +677,10 @@ class SplunkEvidence(EvidenceSource):
                 self.max_rows + 1,
                 None,
             )
+        except _TimeoutError as exc:  # the search's own limit, not an outage
+            return _result((), (), began, f"The trace did not run: {exc}. Try again.")
+        except SourceDownError:
+            raise
         except Exception as exc:  # the source answers; it never raises for a trace
             return _result((), (), began, f"The trace did not run: {exc}. Try again.")
         result = self._shape(search, answer, began)
@@ -676,6 +706,10 @@ class SplunkEvidence(EvidenceSource):
                 spl_estate.CENSUS_ROWS,
                 spl_estate.CENSUS_ROWS,
             )
+        except _TimeoutError as exc:  # the search's own limit, not an outage
+            return (f"Parts unavailable: {exc}.",)
+        except SourceDownError:
+            raise
         except Exception as exc:  # the source answers; it never raises for parts
             return (f"Parts unavailable: {exc}.",)
         self._part_hosts = {str(row.get("host", "")) for row in answer.rows if row.get("host")}
@@ -834,20 +868,37 @@ class SplunkEvidence(EvidenceSource):
             transport=self.transport,
             timeout=httpx.Timeout(self.max_seconds, connect=min(CALL_SECONDS, self.max_seconds)),
         ) as client:
-            sid = self._submit(client, search, earliest, latest, store, deadline)
+            sid = ""
             try:
-                answer = self._collect(client, sid, cap, deadline)
+                sid = self._submit(client, search, earliest, latest, store, deadline)
+                return self._collect(client, sid, cap, deadline)
+            except _QueryError as exc:  # the server answered about this query
+                if sid:
+                    self._cancel(client, sid)
+                return _Answer([], {}, str(exc))
             except httpx.HTTPStatusError as exc:
-                self._cancel(client, sid)
-                raise _DownError(_http_problem(exc.response)) from exc
-            except (httpx.HTTPError, ValueError) as exc:
-                self._cancel(client, sid)
+                if sid:
+                    self._cancel(client, sid)
+                if _unwell(exc.response) or _retryable(exc.response):
+                    raise _DownError(_http_problem(exc.response)) from exc
+                return _Answer([], {}, _http_problem(exc.response))
+            except httpx.TransportError as exc:
+                if sid:
+                    self._cancel(client, sid)
                 raise _DownError(
                     f"the connection to the search server failed ({type(exc).__name__})"
                 ) from exc
+            except ValueError as exc:  # its answer could not be read as text and JSON
+                if sid:
+                    self._cancel(client, sid)
+                return _Answer(
+                    [],
+                    {},
+                    f"the answer from the search server could not be read ({type(exc).__name__})",
+                )
             finally:
-                self._remove(client, sid)  # a job left behind holds a search slot until its TTL
-            return answer
+                if sid:
+                    self._remove(client, sid)  # a job left behind holds a search slot until its TTL
 
     def _submit(
         self,
@@ -881,18 +932,28 @@ class SplunkEvidence(EvidenceSource):
                     timeout=max(0.1, min(CALL_SECONDS, deadline - time.monotonic())),
                 )
                 response.raise_for_status()
-                sid = str(response.json().get("sid") or "")
+                body = _json(response)
+                sid = str(body.get("sid") or "") if isinstance(body, Mapping) else ""
             except httpx.HTTPStatusError as exc:
-                if not (_retryable(exc.response) and attempt < RETRY_ATTEMPTS):
+                retry = _retryable(exc.response)
+                if retry and attempt < RETRY_ATTEMPTS:
+                    pass  # the server asks to come back later: sleep and try again
+                elif retry or _unwell(exc.response):
                     raise _DownError(_http_problem(exc.response)) from exc
-            except (httpx.HTTPError, ValueError) as exc:
+                else:
+                    raise _QueryError(_http_problem(exc.response)) from exc
+            except httpx.TransportError as exc:
                 raise _DownError(
                     f"the search server could not be reached ({type(exc).__name__})"
+                ) from exc
+            except ValueError as exc:  # it answered, but not JSON that can be read
+                raise _QueryError(
+                    f"the answer from the search server could not be read ({type(exc).__name__})"
                 ) from exc
             else:
                 if sid:
                     return sid
-                raise _DownError("the search server returned no search id")
+                raise _QueryError("the search server returned no search id")
             time.sleep(0.2 * attempt)
 
     def _collect(self, client: httpx.Client, sid: str, cap: int, deadline: float) -> _Answer:
@@ -909,7 +970,7 @@ class SplunkEvidence(EvidenceSource):
         )
         try:
             rows = self._results(client, sid, cap, until)
-        except _DownError:
+        except (_DownError, _QueryError):
             if not stopped:
                 raise
             rows = []
@@ -998,7 +1059,7 @@ class SplunkEvidence(EvidenceSource):
             timeout=timeout,
         )
         response.raise_for_status()
-        return _job_content(response.json())
+        return _job_content(_json(response))
 
     def _results(
         self, client: httpx.Client, sid: str, cap: int, until: float
@@ -1015,9 +1076,10 @@ class SplunkEvidence(EvidenceSource):
                 timeout=max(0.1, min(CALL_SECONDS, left)),
             )
             response.raise_for_status()
-            page = response.json().get("results")
+            payload = _json(response)
+            page = payload.get("results") if isinstance(payload, Mapping) else None
             if not isinstance(page, list):
-                raise _DownError("the search server returned no results list")
+                raise _QueryError("the search server returned no results list")
             rows.extend(row for row in page if isinstance(row, Mapping))
             if len(page) < size:
                 break
@@ -1076,8 +1138,9 @@ class SplunkEvidence(EvidenceSource):
             self._remember(kept)
         notes = self._notes(text, answer, kept, blank, more, unread, trimmed)
         partial = answer.cut or more or unread > 0 or trimmed > 0
+        absent = not kept and not answer.problem and not partial
         seconds = round(time.monotonic() - began, 3)
-        return QueryResult(tuple(columns), table, partial, seconds, " ".join(notes) or None)
+        return QueryResult(tuple(columns), table, partial, seconds, " ".join(notes) or None, absent)
 
     def _notes(
         self,

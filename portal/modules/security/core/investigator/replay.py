@@ -135,13 +135,15 @@ def _ordered(value: object) -> object:
         return value
     if value and isinstance(value[0], dict) and "case" in value[0]:
         return sorted(value, key=lambda item: (item.get("case", 0), item.get("session", 0)))
+    if value and isinstance(value[0], dict) and "k" in value[0]:
+        return sorted(value, key=lambda item: (item.get("session", 0), item.get("k", 0)))
     return sorted(value, key=lambda entry: entry.get("number", 0))
 
 
 def _settled(record: Record) -> Record:
     """The whole record, with only what parallel sessions append put in its own order."""
     return {
-        key: _ordered(value) if key in ("results", "rulings", "checks") else value
+        key: _ordered(value) if key in ("results", "rulings", "checks", "findings") else value
         for key, value in record.items()
     }
 
@@ -162,13 +164,15 @@ def replay(record: Record) -> Record:
         "turns": [],
         "results": [],
         "cases": [],
+        "findings": [],
         "repairs": 0,
         "queries": 0,
     }
     for key in ("model", "report", "checks", "unknown_references", "digest", "sessions"):
         restored.pop(key, None)
-    for key in ("capacity_hits", "model_changes", "rulings", "verdicts"):
+    for key in ("capacity_hits", "model_changes", "rulings", "verdicts", "followed_rounds"):
         restored.pop(key, None)
+    restored.pop("lead_told", None)
     investigate(restored, source, source.complete, lambda: None, lambda: False, lambda _: None)
     if restored["status"] == "complete" and "verdicts" in record:
         challenge.run(
@@ -178,6 +182,7 @@ def replay(record: Record) -> Record:
         "status",
         "results",
         "cases",
+        "findings",
         "rulings",
         "verdicts",
         "report",

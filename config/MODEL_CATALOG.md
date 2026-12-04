@@ -2858,7 +2858,11 @@ mapping — the repo-side source of truth `scripts/omlx_seat_defaults.py` applie
 declared**: the Ollama fallback tag is not pulled yet, so an alias would point at a model oMLX
 serves and Ollama does not. `config/bench_workspaces.yaml` binds it as `bench-qwen4-35b-a3b`
 (`module: eval`, `predict_limit: 32768`, card thinking sampling, `emits_reasoning: true`, no
-`context_limit` — the window is oMLX-enforced). No production seat moves to it.
+`context_limit` — the window is oMLX-enforced). Since 2026-12-04 the `security-reviewer` chat
+and its internal `security-investigator` hunt seat share this model, so a person reading a hunt
+does not request a second model. Both use the card's thinking sampling (`1.0 / 0.95 / 20 / 0`);
+chat keeps its existing low reasoning effort and the hunter keeps high. There is no Ollama
+fallback; the investigator checks the served model and will not accept a different model silently.
 
 **Ollama fallback (recommended, not pulled).** The library tag `qwen4:35b-a3b-q4_K_M` is 37 GB in
 one blob, with no separable table to leave on SSD. The Unsloth `unsloth/Qwen4-35B-A3B-GGUF`
