@@ -189,10 +189,7 @@ rules:
       - "p0-lab-ready"
       - "s3-security-reviewer"
       - "s3-hunt-mcp-mitre"
-      - "s5-security-hunt-workflow"
       - "s5-security-toolbelt"
-    extra_commands:
-      - "uv run python3 scripts/proofs/owui_hunt_chat.py"
 
   - id: module-compliance
     description: "Compliance reasoning engine and compliance MCP (IN_SERVICE=False)"
