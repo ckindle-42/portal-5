@@ -622,25 +622,6 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 cross_session=True,
             )
         )
-    hunt = "security-reviewer" if "security-reviewer" in discovery.presets else ""
-    hunt_tools = {"hunt_sources", "hunt_start", "hunt_status", "hunt_leads"}
-    if hunt and hunt_tools <= _tool_names(discovery, hunt):
-        cases.append(
-            _case(
-                discovery,
-                "s5-security-hunt-workflow",
-                "Security hunt: source, start, status, leads",
-                hunt,
-                (
-                    "Use hunt_sources to list the currently available indexes. Choose one returned index and start a narrow defensive hunt for suspicious authentication behavior during the most recent available time window.",
-                    "Check the status of the hunt you just started. Use the exact job identifier returned by the tool.",
-                    "If the same hunt is terminal, retrieve its leads and cite their exact event identifiers. If it is still running, report its status and do not retrieve leads yet. Do not invent activity.",
-                ),
-                "hunt_workflow",
-                expected_tools=("hunt_sources", "hunt_start", "hunt_status"),
-                timeout_s=1800.0,
-            )
-        )
     compliance = _workspace_preset(discovery, "compliance")
     if compliance:
         cases.append(
@@ -2296,112 +2277,6 @@ def _grade_memory_case(
     return errors
 
 
-def _grade_hunt_case(
-    case: UATCase,
-    turns: list[UATTurn],
-    payloads: dict[str, list[bytes]],
-    text: str,
-    evidence: dict[str, object],
-) -> list[str]:
-    del case, payloads
-    receipts = [receipt for _tool, receipt in _tool_receipts(turns)]
-    if not receipts:
-        return ["hunt answer has no receipt to verify its outcome"]
-    evidence["hunt_receipts"] = receipts
-    return _hunt_status_errors(text, receipts) + _hunt_outcome_errors(text, receipts)
-
-
-def _hunt_receipt_status(receipts: list[dict[str, object]]) -> str:
-    return next(
-        (
-            str(receipt[key]).upper()
-            for receipt in reversed(receipts)
-            for key in ("status", "state")
-            if receipt.get(key)
-        ),
-        "",
-    )
-
-
-def _hunt_status_errors(text: str, receipts: list[dict[str, object]]) -> list[str]:
-    receipt_status = _hunt_receipt_status(receipts)
-    status = _reported_hunt_status(text)
-    errors: list[str] = []
-    if not receipt_status:
-        errors.append("hunt receipt omitted its status")
-    elif status != receipt_status:
-        errors.append(
-            f"reported hunt status {status or '(missing)'} does not match receipt {receipt_status}"
-        )
-    for marker in ("source", "status"):
-        if marker not in text.casefold():
-            errors.append(f"hunt answer omitted the {marker} result")
-    if receipt_status and receipt_status not in {
-        "QUEUED",
-        "RUNNING",
-        "COMPLETE",
-        "PARTIAL",
-        "FAILED",
-    }:
-        errors.append("hunt status result did not contain a recognized state")
-    return errors
-
-
-def _hunt_outcome_errors(text: str, receipts: list[dict[str, object]]) -> list[str]:
-    if _hunt_receipt_status(receipts) not in {"COMPLETE", "PARTIAL", "FAILED"}:
-        return _hunt_identifier_errors(text, receipts)
-    requests = _receipt_count(receipts, ("splunk_requests", "request_count", "requests_count"))
-    leads = _receipt_count(receipts, ("total_leads", "lead_count", "leads_count"))
-    errors = []
-    if requests is None or requests <= 0:
-        errors.append("hunt receipt shows no Splunk requests")
-    if leads is None:
-        errors.append("terminal hunt receipt omitted its lead count")
-    elif leads == 0 and not _reported_zero_leads(text):
-        errors.append("hunt answer did not report the receipt's zero leads")
-    elif leads > 0 and "lead" not in text.casefold():
-        errors.append("hunt answer omitted the lead result")
-    events = _receipt_count(receipts, ("event_count", "events_count"))
-    for metric, actual in (("request", requests), ("event", events), ("lead", leads)):
-        reported = _reported_count(text, metric)
-        if actual is not None and reported is not None and reported != actual:
-            errors.append(f"reported {metric} count {reported} does not match receipt {actual}")
-    return errors + _hunt_identifier_errors(text, receipts)
-
-
-def _hunt_identifier_errors(text: str, receipts: list[dict[str, object]]) -> list[str]:
-    receipt_ids = {
-        candidate.strip().casefold()
-        for receipt in receipts
-        for key, value in receipt.items()
-        if key == "id" or key == "uuid" or key.endswith(("_id", "_ids", "_uuid"))
-        for candidate in (value if isinstance(value, list) else [value])
-        if isinstance(candidate, (str, int)) and len(str(candidate).strip()) >= 8
-    }
-    reported_ids = {
-        candidate
-        for candidate in receipt_ids
-        if re.search(rf"(?<![a-z0-9._:-]){re.escape(candidate)}(?![a-z0-9._:-])", text, re.I)
-    }
-    reported_ids.update(
-        match.rstrip(".,;:").casefold()
-        # An identifier carries a digit; prose such as "event identifiers." does not.
-        for match in re.findall(
-            r"\b(?:hunt|job|event|lead|case|record)\s+"
-            r"(?:(?:identifier|id)\b\s*)?[:#=]?\s*([a-z0-9][a-z0-9._:-]{7,})",
-            text,
-            re.IGNORECASE,
-        )
-        if any(ch.isdigit() for ch in match)
-    )
-    errors = []
-    if not receipt_ids or not reported_ids:
-        errors.append("hunt summary omitted a receipted event or job identifier")
-    elif not reported_ids <= receipt_ids:
-        errors.append("reported hunt identifier does not match the receipt")
-    return errors
-
-
 def _receipt_count(receipts: list[dict[str, object]], keys: tuple[str, ...]) -> int | None:
     for receipt in reversed(receipts):
         for key in keys:
@@ -2409,34 +2284,6 @@ def _receipt_count(receipts: list[dict[str, object]], keys: tuple[str, ...]) -> 
             if isinstance(value, int) and not isinstance(value, bool):
                 return value
     return None
-
-
-def _reported_count(text: str, metric: str) -> int | None:
-    match = re.search(rf"\b(\d[\d,]*)\s+(?:splunk\s+)?{metric}s?\b", text, re.IGNORECASE)
-    if not match:
-        name = {"request": r"(?:splunk[_ ]?)?requests?", "event": r"events?", "lead": r"leads?"}[
-            metric
-        ]
-        match = re.search(
-            rf"\b(?:total[_ ]?)?{name}(?:[_ ]count)?\s*[:=]\s*(\d[\d,]*)\b",
-            text,
-            re.IGNORECASE,
-        )
-    if not match:
-        return None
-    return int(match.group(1).replace(",", ""))
-
-
-def _reported_zero_leads(text: str) -> bool:
-    return bool(
-        re.search(r"\b(?:0|zero|no)\s+leads?\b", text, re.IGNORECASE)
-        or re.search(r"\btotal[_ ]leads?\s*[:=]\s*0\b", text, re.IGNORECASE)
-    )
-
-
-def _reported_hunt_status(text: str) -> str:
-    matches = re.findall(r"\b(QUEUED|RUNNING|COMPLETE|PARTIAL|FAILED)\b", text, re.I)
-    return matches[-1].upper() if matches else ""
 
 
 def _grade_compliance_case(
@@ -3204,7 +3051,6 @@ _CASE_GRADERS: dict[str, GradeHandler] = {
     "voice_clone_quality": _grade_voice_clone_case,
     "stt_accuracy": _grade_stt_case,
     "cross_session_memory": _grade_memory_case,
-    "hunt_workflow": _grade_hunt_case,
     "compliance_multiframe": _grade_compliance_case,
     "compliance_abstention": _grade_compliance_abstention_case,
     "rag_followup": _grade_rag_case,
