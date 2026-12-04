@@ -210,6 +210,26 @@ models:
     harness_policy:
       think: "false"
       notes: "Card: evaluated with thinking off, like the opencode adapter."
+  qwen4:
+    status: verified-card
+    verified: true
+    source: "https://huggingface.co/Qwen/Qwen4-35B-A3B (README, 2026-12-04); quant sizes and engram/SSD behaviour https://unsloth.ai/docs/models/qwen4 (2026-12-04)"
+    source_tier: "1 — vendor card; the build provider (Unsloth) documents the engram-on-SSD load path and per-quant sizes"
+    # presence_penalty is omitted from the primary row: 0.0 IS oMLX's default for the
+    # thinking arm, so the served entry leaves it unpinned (the full card row is in the mode below).
+    recommended_sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, repeat_penalty: 1.0}
+    recommended_sampling_modes:
+      thinking: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0, repeat_penalty: 1.0}
+      non_thinking: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5, repeat_penalty: 1.0}
+    # Card native window 1,048,576. The deployment serves 262144 (backends.yaml
+    # omlx_settings max_context_window = ~/.omlx/model_settings.json), which is
+    # what the bench lane and the KV budget are sized for on this 64 GB host.
+    max_context: 262144
+    # Card: 262,144 tokens for reasoning and 131,072 for the final response
+    # within the 1M window; a single-cap seat must cover both, capped at 131,072.
+    recommended_max_output: 131072
+    tools: true
+    prompt_contract: "Hybrid thinking. Reasoning is the template's reasoning_effort (xhigh/high default/low/off; enable_thinking=false == off), and oMLX maps medium->high and none->off. The reference tokenizer and chat renderer are Python shipped in the checkpoint, so trust_remote_code is required; oMLX also needs its xgrammar grammar extra or the load is refused (HTTP 409). Covers the mlx-community oQ4e-mtp build and the unsloth Qwen4-35B-A3B-GGUF / Ollama qwen4 tags."
   gemma4:
     status: verified-card
     verified: true

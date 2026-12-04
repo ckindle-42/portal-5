@@ -142,6 +142,25 @@ def _verify_venv(python: Path, version: str, run=_run) -> None:
         raise RuntimeError(f"oMLX venv verification failed: {result.stdout.strip()!r}")
 
 
+#: The wheel's own `grammar`-extra xgrammar requirement, read from its metadata.
+_GRAMMAR_QUERY = """
+import importlib.metadata as m
+for req in m.distribution("omlx").metadata.get_all("Requires-Dist") or []:
+    name, _, marker = req.partition(";")
+    if 'extra == "grammar"' in marker and name.strip().lower().startswith("xgrammar"):
+        print(name.strip())
+"""
+
+
+def install_grammar_extra(python: Path, run=_run) -> None:
+    """Install xgrammar at the version oMLX's own wheel pins (its `grammar` extra)."""
+    # Only xgrammar: the extra also pins apache-tvm-ffi==0.1.11, below the 0.1.16 a working install runs.
+    result = _checked_run([str(python), "-c", _GRAMMAR_QUERY], run)
+    requirements = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if requirements:
+        _checked_run([str(python), "-m", "pip", "install", *requirements], run)
+
+
 def install_release_wheel(version: str, python: Path, run=_run) -> None:
     tag = _python_tag(python, run)
     name, url = _release_asset(version, tag)
@@ -150,6 +169,7 @@ def install_release_wheel(version: str, python: Path, run=_run) -> None:
         urllib.request.urlretrieve(url, wheel)  # noqa: S310 - URL came from GitHub release API
         _checked_run([str(python), "-m", "pip", "install", "--upgrade", str(wheel)], run)
     _verify_venv(python, version, run)
+    install_grammar_extra(python, run)
 
 
 def stage_fresh_venv(version: str, target: Path, python: Path | None = None, run=_run) -> Path:

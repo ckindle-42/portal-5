@@ -2807,3 +2807,68 @@ The official library build gives the fleet a first-party Ollama path for Inkling
 matched 256K tag preserves the Ollama bench arm while serving as `auto-security`'s GGUF failover.
 Keeping it un-aliased in `omlx-general` leaves `bench-inkling-2-mini-ollama` on Ollama; the
 security-group alias is scoped to the production security route.
+
+---
+
+### `Qwen4-35B-A3B-oQ4e-mtp`
+
+`mlx-community/Qwen4-35B-A3B-oQ4e-mtp` — Qwen's **Qwen4-35B-A3B** (`Qwen/Qwen4-35B-A3B`,
+released 2026-12, Apache 2.0), converted to MLX affine 4-bit with oQ. 35B total / 3B active MoE
+(256 experts, 8 routed + 1 shared, 40 layers) **plus** a 20B n-gram embedding (10M bigram/trigram
+entries at layer 2), a 2B multi-step MTP head and a vision encoder. The card's native context is
+**1,048,576** tokens; Portal's deployment window is **262,144** (see the settings row below).
+The checkpoint is 33 GB on disk (`du -sh`) in 7 safetensors shards: 32.797 GiB of tensor storage
+total — language backbone 19.569 GiB, n-gram table 11.921 GiB, vision 0.832 GiB, MTP 0.475 GiB —
+averaging 4.958 bits/weight (backbone group 64, n-gram group 32). The README's two loading modes
+are **20.9 GiB resident with the n-gram table on SSD** and 32.8 GiB with it in memory; a live
+load on this host measured **23.5 GB resident** including runtime buffers, 77 tok/s short-context
+decode, 47–56 tok/s at 33k–96k, and ~725 tok/s prefill (2026-12-04), with MTP active and native
+tool calls and reasoning fields correct.
+
+**Serving requirements.** The checkpoint ships its tokenizer and chat renderer as Python
+(`tokenization_qwen4.py`, `processing_qwen4.py`, byte-identical to Qwen's own), so oMLX must load
+it with `trust_remote_code: true`; the n-gram table needs `qwen4_ple_ssd_offload: true` (oMLX
+then logs the mmap path and admits ~20.9 GiB instead of 32.8 GiB); `mtp_enabled: true` turns the
+MTP head on. Without the `xgrammar` package from oMLX's own `grammar` extra the load is refused
+with a 409, so `scripts/omlx_venv_install.py` installs `xgrammar` at the version the wheel's
+metadata pins, on fresh installs and upgrades alike.
+
+**Settings.** Card sampling is the thinking arm — `temperature 1.0, top_p 0.95, top_k 20,
+min_p 0.0, presence_penalty 0.0, repetition_penalty 1.0` — with non-thinking
+`0.7 / 0.8 / 20 / presence 1.5`. Reasoning is the template's `reasoning_effort`
+(`xhigh / high (default) / low / off`; `enable_thinking=false` is `off`). oMLX maps `medium` to
+`high` and `none` to `off`; `low` is only a hint (a P40 run still thought for 25k characters at
+low), while `off` is reliable. The deployment pins `max_context_window: 262144` and
+`max_tokens: 32768` (the card allocates up to 262,144 tokens to reasoning and 131,072 to the
+final response, but a single-cap seat serves both from one budget on a 64 GB host).
+
+**Registration.** `config/backends.yaml` registers the checkpoint in `omlx-general` and
+`omlx-reasoning` (the two groups that serve the stock Qwen3.6-35B-A3B MLX build today) with
+`supports_tools: true`, a `keep_reason` for the missing GGUF fallback, and an `omlx_settings:`
+mapping — the repo-side source of truth `scripts/omlx_seat_defaults.py` applies to
+`~/.omlx/model_settings.json`, so re-applying the repo reproduces the live entry. **No alias is
+declared**: the Ollama fallback tag is not pulled yet, so an alias would point at a model oMLX
+serves and Ollama does not. `config/bench_workspaces.yaml` binds it as `bench-qwen4-35b-a3b`
+(`module: eval`, `predict_limit: 32768`, card thinking sampling, `emits_reasoning: true`, no
+`context_limit` — the window is oMLX-enforced). No production seat moves to it.
+
+**Ollama fallback (recommended, not pulled).** The library tag `qwen4:35b-a3b-q4_K_M` is 37 GB in
+one blob, with no separable table to leave on SSD. The Unsloth `unsloth/Qwen4-35B-A3B-GGUF`
+quants ship the 11.5 GB n-gram table as their last file (`UD-Q4_K_XL` 36.2 GB / 24.7 GB weights,
+`UD-Q4_K_M` 35.2 / 23.7, `UD-IQ4_XS` 32.0 / 20.5). Recommend
+**`hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`**: the smallest 4-bit arm, at no measured cost —
+Unsloth scores it 95.2% against 95.0% for UD-Q4_K_XL, 1.000 RULER at 32k/64k/128k — and the
+~4.2 GB it saves is headroom for the KV cache at 128k and the Docker stack beside an oMLX
+20.9 GiB seat on a 64 GB host. Ollama 0.40.21 memory-maps the table by itself: on the P40 host the same `UD-IQ4_XS` pair ran 100%
+on the GPU at 128k with 19.2 GB of weights there and the 11 GB table CPU-mapped (2026-12-04). Not yet
+measured on the Mac, where mapped pages share the 64 GB, so prove the footprint there before seating it.
+When it is pulled, build derived `-ctxNk` tags (Ollama's
+`/v1` drops request-time `num_ctx`) and only then register the tags and add the aliases.
+
+## Why
+
+Portal could not route to the checkpoint the operator had already measured on oMLX, and its
+settings lived only in `~/.omlx/model_settings.json`. Registering it in the groups that serve the
+stock Qwen3.6 build, giving it a named bench lane, moving its settings into the repo, and pinning
+xgrammar at oMLX's own version makes the swap a seat change rather than a host hand-edit — while
+no production seat, router or persona moves until the A/Bs say so.

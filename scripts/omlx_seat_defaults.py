@@ -22,6 +22,11 @@ it — and reported. Keys this script wrote before but no longer
 applies are removed; keys it never wrote are never touched. oMLX is restarted
 only when the file changed.
 
+An ``omlx_settings:`` mapping on a model entry in config/backends.yaml is this
+script's other managed source: the model's non-sampling settings (context
+window, engram/SSD offloads, trust_remote_code, MTP) so the repo, not the host
+file, is their source of truth.
+
 Run by ``./launch.sh sync-config``.
 Usage: uv run python scripts/omlx_seat_defaults.py [--dry-run] [--no-restart]
 """
@@ -67,6 +72,19 @@ def _seats(portal: dict):
                 yield f"{ws_id}::{vname}", merged
 
 
+def _declared_settings(backends: dict) -> dict[str, dict]:
+    """{model id: non-sampling settings} from the oMLX entries' ``omlx_settings``."""
+    declared: dict[str, dict] = {}
+    for b in backends.get("backends", []):
+        if b.get("type") != "omlx":
+            continue
+        for m in b.get("models") or []:
+            settings = m.get("omlx_settings") if isinstance(m, dict) else None
+            if isinstance(settings, dict):
+                declared.setdefault(m["id"], {}).update(settings)
+    return declared
+
+
 def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[str]]:
     """{omlx model id: {field: value}} plus human-readable conflict notes."""
     aliases: dict[str, str] = {}
@@ -100,6 +118,8 @@ def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[s
                 f"{model}: {len(prod)} production seats share it ({', '.join(s for s, _ in prod)}) "
                 "— direct clients get oMLX's global defaults; the pipeline sends each seat's own"
             )
+    for model, values in _declared_settings(backends).items():
+        out[model] = {**out.get(model, {}), **values}
     return out, notes
 
 

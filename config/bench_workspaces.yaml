@@ -755,3 +755,30 @@ workspaces:
     tools: []
     expose_to_owui: false
     enable_web_search: false
+  bench-qwen4-35b-a3b:
+    module: eval
+    name: 🔬 Bench · Qwen4 35B A3B (oMLX oQ4e-mtp)
+    description: |-
+      Benchmark: mlx-community/Qwen4-35B-A3B-oQ4e-mtp (Qwen, Apache 2.0) — 35B
+      total / 3B active MoE plus a 20B n-gram embedding (12.8 GB table kept on
+      SSD by oMLX's qwen4_ple_ssd_offload), a 2B MTP head and a vision tower.
+      20.9 GiB resident with the table offloaded (32.8 GiB without), 262144
+      deployed window. Needs trust_remote_code (Python tokenizer/chat renderer)
+      and oMLX's xgrammar grammar extra. Sampling is the card's thinking arm;
+      non-thinking is 0.7/0.8/20 with presence 1.5. Reasoning is the template's
+      reasoning_effort (xhigh/high default/low/off; oMLX maps medium->high and
+      none->off); low is advisory only. No Ollama fallback is pulled yet.
+      PROMOTE_POLICY=confirm.
+    model_hint: Qwen4-35B-A3B-oQ4e-mtp
+    # ctx: oMLX-enforced window (max_context_window 262144 in the backends.yaml
+    # omlx_settings entry); no workspace context_limit without a baked -ctxNk tag (check BW).
+    predict_limit: 32768
+    max_concurrent: 1
+    temperature: 1.0
+    top_p: 0.95
+    top_k: 20
+    min_p: 0.0
+    emits_reasoning: true
+    tools: []
+    expose_to_owui: false
+    enable_web_search: false
