@@ -73,18 +73,23 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
+    choice_after_documents,
     clip_fresh_calls,
-    followup_tool_choice,
     no_tool_call_retry,
+    owed_document_retry,
+    pin_owed_document,
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
+    tools_for_owed_document,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
     _select_explicit_required_tools,
+    explicit_required_offer,
     format_tool_result_carry,
     partition_tool_calls,
+    pending_document_creates,
 )
 from portal.platform.inference.router.trace import (
     add_model_turn,
@@ -600,6 +605,49 @@ def _collect_tool_calls(data: dict[str, Any]) -> list[dict[str, Any]]:
 def _all_offered(tool_calls: list[dict[str, Any]], offered: Collection[str]) -> bool:
     """True when every call names a tool this request offered (else it is not dispatchable)."""
     return all((tc.get("function") or {}).get("name", "").strip() in offered for tc in tool_calls)
+
+
+async def _ask_for_owed_document(
+    *,
+    messages: list[dict[str, Any]],
+    pending: tuple[str, ...],
+    guard: ToolRepeatGuard,
+    last_hop: bool,
+    req_body: dict[str, Any],
+    choice: Any,
+    url: str,
+    timeout: httpx.Timeout,
+    workspace_id: str,
+    offered: Collection[str],
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], bool, dict[str, Any]] | None:
+    """One more completion when the turn stopped short of its document create."""
+    ask = owed_document_retry(
+        guard, pending, tools_offered=not last_hop and bool(req_body.get("tools"))
+    )
+    if ask is None:
+        return None
+    messages = [*messages, ask]
+    _answer_without_tool_retried.labels(workspace=workspace_id).inc()
+    logger.warning(
+        "Non-stream: workspace=%s stopped before the requested document; asking once",
+        workspace_id,
+    )
+    request = {**req_body, "messages": messages, "tool_choice": choice}
+    pin_owed_document(request, req_body.get("tools"), pending)
+    resp = await _post_fitted(_http_client, url, request, timeout, workspace_id)
+    _raise_for_backend_status(resp)
+    data = _completion_body(resp, workspace_id)
+    _recover_or_withhold_markup(
+        data, request.get("tools"), str(req_body.get("model", "")), workspace_id
+    )
+    calls = _collect_tool_calls(data)
+    return (
+        data,
+        messages,
+        calls,
+        not last_hop and bool(calls) and _all_offered(calls, offered),
+        request,
+    )
 
 
 def _retain_client_tool_calls(data: dict[str, Any], client_calls: list[dict[str, Any]]) -> None:
@@ -1353,17 +1401,13 @@ async def _try_non_streaming(
     if _ns_tools and _supports_tools:
         from portal.platform.inference.tool_registry import tool_registry  # noqa: PLC0415
 
-        _required_tools = None
-        if req_body.get("tool_choice") in (None, "auto"):
-            _required_tools = _select_explicit_required_tools(
-                req_body.get("messages", []), set(_ns_tools)
-            )
-        # _ns_offer_tools narrows the SCHEMA the model sees; _ns_tools stays
-        # the workspace's full whitelist for dispatch authorization below —
-        # see the matching comment in streaming.py's _build_stream_request.
-        # Default offer = the whole-conversation workspace/persona set; the only
-        # trim is the declaration in config/portal.yaml (no per-message heuristic).
-        _ns_offer_tools = _required_tools if _required_tools else _ns_tools
+        # Same offer rule as streaming: a document-only selection stays wide.
+        _ns_offer_tools, _required_tools, _keep_client_tools = explicit_required_offer(
+            req_body.get("messages", []),
+            _ns_tools,
+            req_body.get("tool_choice"),
+            _select_explicit_required_tools,
+        )
         if _required_tools:
             req_body["tool_choice"] = "required"
             logger.info(
@@ -1385,7 +1429,7 @@ async def _try_non_streaming(
         # blue/purple) that inject domain-specific tools via body["tools"]
         # had them silently discarded and replaced with only the workspace's
         # own registered tools (found 2026-07-05).
-        _client_tools = [] if _required_tools else req_body.get("tools", [])
+        _client_tools = req_body.get("tools", []) if _keep_client_tools else []
         if _tools_arr:
             if _client_tools:
                 merge_client_tools(
@@ -1526,6 +1570,12 @@ async def _try_non_streaming(
             _ns_require_tool = bool(
                 WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer")
             )
+            _pending_documents = pending_document_creates(
+                list(req_body.get("messages") or []),
+                set(_ns_tools),
+                req_body.get("tool_choice"),
+                _select_explicit_required_tools,
+            )
             if (
                 (_ns_require_tool or req_body.get("tool_choice") == "required")
                 and req_body.get("tools")
@@ -1628,11 +1678,20 @@ async def _try_non_streaming(
                     and (not _ns_messages or _ns_messages[-1] != FINAL_ANSWER_REQUEST)
                 ):
                     _ns_messages = [*_ns_messages, FINAL_ANSWER_REQUEST]
-                _ns_synth_choice = followup_tool_choice(req_body.get("tool_choice"), _ns_tool_calls)
+                _ns_synth_choice, _pending_documents = choice_after_documents(
+                    req_body.get("tool_choice"), _ns_tool_calls, _pending_documents
+                )
+                _hop_tools = (
+                    tools_for_owed_document(
+                        req_body.get("tools"), _ns_synth_choice, _pending_documents
+                    )
+                    if _pending_documents
+                    else req_body.get("tools")
+                )
                 _synth_body = {
                     **req_body,
                     "messages": _ns_messages,
-                    "tools": None if _ns_last else req_body.get("tools"),
+                    "tools": None if _ns_last else _hop_tools,
                     "tool_choice": None if _ns_last else _ns_synth_choice,
                 }
                 if _spent_batch:
@@ -1675,6 +1734,26 @@ async def _try_non_streaming(
                     and bool(_ns_tool_calls)
                     and _all_offered(_ns_tool_calls, _ns_tools)
                 )
+                _owed = await _ask_for_owed_document(
+                    messages=_ns_messages,
+                    pending=_pending_documents,
+                    guard=_ns_guard,
+                    last_hop=_ns_last,
+                    req_body=req_body,
+                    choice=_ns_synth_choice,
+                    url=backend.chat_url,
+                    timeout=_timeout_obj,
+                    workspace_id=workspace_id,
+                    offered=set(_ns_tools),
+                )
+                if _owed is not None:
+                    (
+                        data,
+                        _ns_messages,
+                        _ns_tool_calls,
+                        _ns_dispatchable,
+                        _last_request_body,
+                    ) = _owed
 
             if _close_for_budget:
                 data, _model_started = await _replace_with_cited_answer(

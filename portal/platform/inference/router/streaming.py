@@ -114,19 +114,24 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
-    followup_tool_choice,
+    choice_after_documents,
     hold_ungrounded_answer,
     next_tool_action,
     no_tool_call_retry,
+    owed_document_retry,
+    pin_owed_document,
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
+    tools_for_owed_document,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
     _select_explicit_required_tools,
+    explicit_required_offer,
     format_tool_result_carry,
     partition_tool_calls,
+    pending_document_creates,
 )
 from portal.platform.inference.router.trace import (
     StreamMeasurement,
@@ -1431,6 +1436,13 @@ async def _tool_loop_frames_impl(
         _successful_creation = True
     _require_tool = bool(WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer"))
     _required_choice = body.get("tool_choice") == "required"
+    _pending_documents = pending_document_creates(
+        list(body.get("messages") or []),
+        set(effective_tools),
+        body.get("tool_choice"),
+        _select_explicit_required_tools,
+    )
+    _offered_tools = current_body.get("tools")
 
     while hop < hop_limit or finalizer_pending:
         hop += 1
@@ -1467,6 +1479,7 @@ async def _tool_loop_frames_impl(
                 _require_tool,
                 _required_choice,
                 bool(current_body.get("tools")),
+                _pending_documents,
             )
             else None
         )
@@ -1952,16 +1965,30 @@ async def _tool_loop_frames_impl(
             if finish_reason != "tool_calls" and not tool_calls_buf and _content_emitted:
                 # Answered with no tool call although one was wanted: drop the held
                 # answer and ask once for a grounded one (tools still offered).
-                _ask = no_tool_call_retry(_repeat_guard, _require_tool)
+                if _pending_documents and _repeat_guard.dispatched:
+                    _ask = owed_document_retry(
+                        _repeat_guard,
+                        _pending_documents,
+                        tools_offered=bool(current_body.get("tools")),
+                    )
+                else:
+                    _ask = no_tool_call_retry(_repeat_guard, _require_tool)
                 if _ask is not None:
                     _answer_without_tool_retried.labels(workspace=workspace_id).inc()
+                    _document_stop = bool(_pending_documents and _repeat_guard.dispatched)
                     logger.warning(
                         "Tool loop hop %d: workspace=%s answered without a tool call; asking once "
                         "for a %s",
                         hop,
                         workspace_id,
-                        "grounded answer" if _require_tool else "tool call first",
+                        "requested document"
+                        if _document_stop
+                        else "grounded answer"
+                        if _require_tool
+                        else "tool call first",
                     )
+                    if _document_stop:
+                        pin_owed_document(current_body, _offered_tools, _pending_documents)
                     current_body["messages"] = [*current_body.get("messages", []), _ask]
                     continue
             for _f in _held_frames:
@@ -2080,8 +2107,15 @@ async def _tool_loop_frames_impl(
             current_body["messages"] = (
                 current_body.get("messages", []) + [assistant_msg] + dispatch_results
             )
-            current_body["tool_choice"] = followup_tool_choice(
-                current_body.get("tool_choice"), action.calls
+            current_body["tool_choice"], _pending_documents = choice_after_documents(
+                current_body.get("tool_choice"), action.calls, _pending_documents
+            )
+            current_body["tools"] = (
+                tools_for_owed_document(
+                    _offered_tools, current_body.get("tool_choice"), _pending_documents
+                )
+                if _pending_documents
+                else _offered_tools
             )
             _tool_result_bytes = apply_tool_byte_budget(
                 _tool_result_bytes,
@@ -3198,20 +3232,14 @@ async def _build_streaming_request(
     elif _has_tools:
         from portal.platform.inference.tool_registry import tool_registry
 
-        _required_tools = None
-        if backend_body.get("tool_choice") in (None, "auto"):
-            _required_tools = _select_explicit_required_tools(
-                backend_body.get("messages", []), set(effective_tools)
-            )
-        # _offer_tools narrows the SCHEMA the model sees; effective_tools
-        # (returned below, used for _dispatch_tool_call authorization) stays
-        # the workspace's full whitelist. A model under tool_choice=required
-        # that names a different tool the workspace actually allows used to
-        # have that call dropped by the whitelist gate — the narrowing was
-        # a hint about what to offer, not a shrink of what's authorized.
-        # Default offer = the whole-conversation workspace/persona set; the only
-        # trim is the declaration in config/portal.yaml (no per-message heuristic).
-        _offer_tools = _required_tools if _required_tools else effective_tools
+        # The offer narrows the schema the model sees. effective_tools (returned
+        # below) stays the workspace whitelist used to authorize dispatch.
+        _offer_tools, _required_tools, _keep_client_tools = explicit_required_offer(
+            backend_body.get("messages", []),
+            effective_tools,
+            backend_body.get("tool_choice"),
+            _select_explicit_required_tools,
+        )
         if _required_tools:
             backend_body["tool_choice"] = "required"
             logger.info(
@@ -3230,7 +3258,7 @@ async def _build_streaming_request(
         # Merge client-injected tools with workspace tools — clients
         # (e.g. bench blue/purple) may inject domain-specific tools
         # that complement the workspace tools, not replace them.
-        client_tools = [] if _required_tools else backend_body.get("tools", [])
+        client_tools = backend_body.get("tools", []) if _keep_client_tools else []
         if not tools_array and _bite_allowlist is not None and client_tools:
             tools_array = list(client_tools)
         if tools_array:
