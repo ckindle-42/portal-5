@@ -27,6 +27,7 @@ _VIEWS = (
 _MAX_CHALLENGERS = 9
 #: What each view argues, named for the page: the side a challenger was told to take.
 _SIDES = ("hostile", "ordinary", "neutral")
+_DUTY_MARK = "Your first duty is "
 
 
 def config(record: Record) -> Record:
@@ -64,40 +65,84 @@ def instructions(source: EvidenceSource, window: Window, budget: int, view: str)
     )
 
 
+def _duties(steps: int, challengers: int) -> list[list[int]]:
+    """Step numbers each challenger is told first, every step owned and the counts kept even."""
+    owned: list[list[int]] = [[] for _ in range(challengers)]
+    if steps < 1 or challengers < 1:
+        return owned
+    for index in range(max(steps, challengers)):
+        owned[index % challengers].append((index % steps) + 1)
+    return owned
+
+
+def _duty_phrase(steps: list[int]) -> str:
+    shown = [str(number) for number in steps]
+    if len(shown) == 1:
+        return f"step {shown[0]}"
+    if len(shown) == 2:
+        return f"steps {shown[0]} and {shown[1]}"
+    return f"steps {', '.join(shown[:-1])} and {shown[-1]}"
+
+
+def duty_recorded(record: Record) -> bool:
+    """Whether this record's challengers were told which step to check first."""
+    needle = "not just the first. " + _DUTY_MARK
+    return any(
+        needle in str(session.get("opening") or "")
+        for session in record.get("sessions") or []
+        if session.get("role") == "challenge"
+    )
+
+
 def _specs(record: Record) -> list[Record]:
     """One fresh session per case and challenger, with the seat and side spread across both."""
     places = seats(record)
     count = max(1, min(int(config(record).get("challengers") or 1), _MAX_CHALLENGERS))
     budget = max(1, min(int(config(record).get("budget") or 1), 60))
-    return [
-        {
-            "case": case,
-            "seat": places[(index * count + seat) % len(places)],
-            "view": (index + seat) % len(_VIEWS),
-            "budget": budget,
-        }
-        for index, case in enumerate(challenged(record))
-        for seat in range(count)
-    ]
+    stated = record.get("_duty", True) is not False
+    specs: list[Record] = []
+    for index, case in enumerate(challenged(record)):
+        duties = _duties(len(case.get("steps") or []), count) if stated else []
+        for seat in range(count):
+            specs.append(
+                {
+                    "case": case,
+                    "seat": places[(index * count + seat) % len(places)],
+                    "view": (index + seat) % len(_VIEWS),
+                    "budget": budget,
+                    "duty": duties[seat] if duties else [],
+                }
+            )
+    return specs
 
 
 def _rows(numbers: list[int]) -> str:
     return ", ".join(f"R{number}" for number in numbers) or "no rows"
 
 
-def _story(case: Record, rows: list[int]) -> list[str]:
+def _step_head(duty: list[int]) -> str:
+    head = "\nIts steps, in order; check each one, not just the first"
+    if not duty:
+        return head + ":"
+    return f"{head}. {_DUTY_MARK}{_duty_phrase(duty)}:"
+
+
+def _story(case: Record, rows: list[int], duty: list[int] | None = None) -> list[str]:
     """What a challenger is given: the claim, its steps in order, what is open and the rows."""
     lines = [f"The claim: {quote(case['claim'])}"]
     lines += [
         f"\n{key.title()}: {quote(case[key])}" for key in ("where", "who", "when") if key in case
     ]
     steps = case.get("steps") or []
+    owed = list(duty or [])
     if steps:
-        lines.append("\nIts steps, in order; check each one, not just the first:")
+        lines.append(_step_head(owed))
+        first = set(owed)
         for index, step in enumerate(steps, 1):
             told = " ".join(str(step[key]) for key in ("when", "where") if step.get(key))
             what = f"{told}: {step['what']}" if told else str(step["what"])
-            lines.append(f"\n{index}. {quote(what)} [{_rows(step.get('results') or [])}]")
+            mark = " Your first duty." if index in first else ""
+            lines.append(f"\n{index}. {quote(what)} [{_rows(step.get('results') or [])}]{mark}")
     if case.get("open"):
         lines.append(f"\nWhat is not settled, per the claimant: {quote(case['open'])}")
     lines.append(f"\nThe rows it rests on: {_rows(rows)}; more(N) reads any of them whole.")
@@ -116,7 +161,7 @@ def _append(record: Record, source: EvidenceSource) -> None:
             "challenge",
             None,
             instructions(source, window, spec["budget"], _VIEWS[spec["view"]]),
-            "\n".join(_story(case, loop.case_rows(record, case))),
+            "\n".join(_story(case, loop.case_rows(record, case), spec.get("duty") or None)),
             "ruling",
             spec["budget"],
             loop.prompt_budget(spec["seat"], parallel),
@@ -136,6 +181,7 @@ def run(
 ) -> None:
     """Test every case, then let code count the rulings; a run that cannot finish resumes here."""
     if not config(record).get("enabled") or not challenged(record):
+        record.pop("_duty", None)
         record["verdicts"] = decide(record)
         _finish(record, save)
         return
@@ -166,6 +212,7 @@ def run(
         cut = True
         raise
     finally:
+        record.pop("_duty", None)  # replay's switch; a saved record keeps the duty in its opening
         if record.get("stage") == "challenge" and "verdicts" not in record:
             record["verdicts"] = decide(record)  # a cut stage keeps its cases and their rulings
         if not cut and record["status"] == "challenging":
@@ -260,6 +307,35 @@ def _counted(record: Record, case: Record, roster: list[Record]) -> list[Record]
     return counted
 
 
+def _ordinary_blocks(case: Record, counted: list[Record]) -> list[int]:
+    """Steps that bar ordinary: no counted ruling supports it, or a counted one contradicts.
+    A step every challenger left open was never shown ordinary."""
+    blocks: list[int] = []
+    for index in range(1, len(case.get("steps") or []) + 1):
+        entries = [
+            entry
+            for ruling in counted
+            for entry in ruling.get("steps") or []
+            if entry.get("step") == index and entry.get("says") in loop._STEP_SAYS
+        ]
+        says = {entry.get("says") for entry in entries}
+        if "support" not in says or "contradict" in says:
+            blocks.append(index)
+    return blocks
+
+
+def _cover(
+    where: str, blocked: list[int], case: Record, counted: list[Record]
+) -> tuple[str, list[int]]:
+    """Ordinary stands only when every step was ruled by a counted challenger and none contradict."""
+    if where != "ordinary":
+        return where, blocked
+    blocks = _ordinary_blocks(case, counted)
+    if blocks:
+        return "decide", blocks
+    return where, blocked
+
+
 def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     """One case's place, from the rulings that cite query rows their own session was shown."""
     counted = _counted(record, case, roster)
@@ -273,6 +349,7 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
         if where == "decide" and _where(hostile, ordinary, len(roster), []) == "act"
         else []
     )
+    where, blocked = _cover(where, blocked, case, counted)
     why = ""
     if where == "unchallenged":
         why = (
