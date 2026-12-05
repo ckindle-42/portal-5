@@ -257,6 +257,24 @@ def _same_model_line(record: Record) -> str:
     )
 
 
+def _blocked_count(verdict: Record) -> str:
+    """Why a majority still goes to a person, naming the steps that blocked it."""
+    listed = [int(step) for step in verdict["blocked"]]
+    names = f"steps {', '.join(map(str, listed))}" if len(listed) > 1 else f"step {listed[0]}"
+    if verdict["ordinary"] > verdict["challengers"] // 2:
+        return (
+            f"{verdict['ordinary']} of {verdict['challengers']} challengers cited rows for ordinary, "
+            f"but {names} blocked it: no counted challenger supported each listed step, or "
+            f"counted rows contradict one, so a person must decide"
+        )
+    which = f"{names} are" if len(listed) > 1 else f"{names} is"
+    return (
+        f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile, "
+        f"but {which} contradicted or left unsupported, which is more than half of the "
+        "story, so a person must decide"
+    )
+
+
 def _case_head(verdict: Record) -> str:
     """How the challengers landed, counted; never a score and never the lead's view."""
     if verdict["where"] == "act":
@@ -270,17 +288,7 @@ def _case_head(verdict: Record) -> str:
     elif verdict["where"] == "unchallenged":
         return f"not challenged ({verdict.get('why') or 'the stage is off'})"
     elif verdict.get("blocked"):
-        listed = verdict["blocked"]
-        which = (
-            f"step {listed[0]} is"
-            if len(listed) == 1
-            else f"steps {', '.join(map(str, listed))} are"
-        )
-        counted = (
-            f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile, "
-            f"but {which} contradicted or left unsupported, which is more than half of the "
-            "story, so a person must decide"
-        )
+        counted = _blocked_count(verdict)
     elif verdict["challengers"] < 2:
         counted = "one challenger cannot settle a case; a person must"
     elif verdict["hostile"] and verdict["ordinary"]:

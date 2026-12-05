@@ -175,6 +175,7 @@ def replay(record: Record) -> Record:
     restored.pop("lead_told", None)
     investigate(restored, source, source.complete, lambda: None, lambda: False, lambda _: None)
     if restored["status"] == "complete" and "verdicts" in record:
+        restored["_duty"] = challenge.duty_recorded(record)
         challenge.run(
             restored, source, source.complete, lambda: None, lambda: False, lambda _: None
         )
