@@ -253,7 +253,7 @@ def _brief_contract_kind(raw: dict[str, Any], kind: str) -> str:
 
 
 def _contract_addendum(repo: Path, kind: str) -> tuple[str, str]:
-    path = repo / "coding_task" / "CONTRACTS" / f"{kind}.md"
+    path = repo / "docs" / "escalation_contracts" / f"{kind}.md"
     content = path.read_text(encoding="utf-8")
     return content.rstrip(), hashlib.sha256(content.encode("utf-8")).hexdigest()
 

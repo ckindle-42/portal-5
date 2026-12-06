@@ -54,6 +54,14 @@ repos:
         files: ^(reports/|tests/benchmarks/results/|tests/wfe/results/)
         pass_filenames: true
 
+      # Guard: coding_task/ local-only — refuse force-adds; pure untrack deletions pass.
+      - id: no-coding-task-tracked
+        name: coding_task/ stays local-only
+        language: system
+        entry: bash scripts/check_no_coding_task.sh
+        files: ^coding_task/
+        pass_filenames: false
+
       # Guard: unit-test suite passes before commit. ~4-5min parallelized
       # (pytest-xdist, -n auto) on a 14-core M-series Mac vs ~8min serial;
       # blocks commits that break the test suite. Opt-in via
