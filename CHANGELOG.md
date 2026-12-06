@@ -52,6 +52,38 @@ All notable changes to Portal 5 will be documented in this file.
   volume on the main drive (`P5-DISK-001`); moving it to data01 is a compose + migration
   change, recorded not applied.
 
+- **Auto-routing gained an embedding-similarity lane (Layer 1.5), ahead of the LLM classifier**
+  (`docs/research/IMPROVEMENT_20261205.md` R1). `_route_with_embeddings` in
+  `portal/platform/inference/router/routing.py` embeds the message and the workspace descriptions
+  in `config/routing_descriptions.json` through the resident platform embedder (:8946, discovered
+  via `config/backends.yaml` `platform_embedder` — no URL or model name in code) and answers only
+  when the nearest description clears `EMBED_ROUTER_MIN_SCORE` and leads the runner-up by
+  `EMBED_ROUTER_MIN_MARGIN`; `auto` and the `posture: harmful` examples of
+  `config/routing_examples.json` are never answers, so generic and posture-sensitive text falls
+  through to Layer 1, which still judges posture. Layer 1 (LLM) and Layer 2 (keywords) stay the
+  fallback path — the lane only preempts them when it is sure — and every failure mode is an
+  abstention: no shared client, embedder unreachable/over its `EMBED_ROUTER_TIMEOUT_MS`, malformed
+  response, or a build already cooling down (`lifespan` caches the prototypes at startup so no
+  request pays the batch). Decisions count in `portal5_router_layer_total{layer="embedding"}` and
+  time in `portal5_router_latency_seconds{outcome="embedding_*"}`; the turn trace records the
+  `embedding_router` scorer. `scripts/routing_regression.py` gains `--layer=embedding` and
+  `--agreement`, which replays the fixed corpus through both lanes and prints coverage, agreement,
+  per-lane accuracy and per-lane latency — the numbers Layer 1's retirement is decided on, not the
+  lane's existence. `EMBED_ROUTER_ENABLED=false` reverts to the pre-lane path. The floors are
+  priors: EmbeddingGemma 2's cosine distribution over these descriptions has not been measured.
+- **Concurrency slots are namespaced per Open WebUI user** (`RequestSlot.acquire_user`,
+  `PORTAL5_DEFAULT_USER_CONCURRENCY` default 5, `USER_CONCURRENCY_<PREFIX>` per user, `0` off),
+  which is the registered limitation `P5-ROAD-031`'s fleet-exhaustion half closed with the
+  machinery that already existed: Open WebUI forwards `X-OpenWebUI-User-Id` on every chat turn, and
+  the per-API-key tier cannot distinguish users because every chat shares the Pipeline key. Acquisition is now
+  global → api-key → user → workspace, so a user holds at most their own allowance of any shared
+  pool and the next user is admitted while the first is queued; rejections are 429 with
+  `Retry-After: 5` and count in `portal5_user_semaphore_busy_total`. Keys are SHA-256 digests
+  (never a raw id in a dict key, env-var name or log line) and the counter carries no user label, so
+  /metrics does not publish who was throttled. Clients Open WebUI did not identify keep the
+  previous two-tier behaviour; the header is a forwarded claim, not authentication, which is the
+  local trust model. Per-minute quotas remain a proxy concern — the register entry says so.
+
 ### Removed
 - **The Serena MCP is out of the fleet.** The IDE-only `serena` `mcp_fleet` entry
   (`config/portal.yaml`) is removed by operator decision (2026-11-19): benched 2026-08-09 with
@@ -145,6 +177,14 @@ All notable changes to Portal 5 will be documented in this file.
 
 ### Added
 - **The security sweep counts only the npx caches the current `config/portal.yaml` pins can launch.** Each cache's root `package.json` dependency set is matched against the pins (exact version, or by name for a floating pin); caches nothing launches — stale pin versions and dev-tool specs (`promptfoo`, `tsx`, `create-playwright`, `@z_ai/coding-helper`, the old `mcp-server-docker` name, `context7@4.0.4`) — are skipped and listed in the report's Inventory block, so the sweep stops counting advisories nothing executes (2026-11-19 CRITICAL leftovers). The two pinned sources that still resolve CRITICAL transitives at npm `latest` (`mcp-docker-server@1.0.1`: proxy-addr GHSA-jqcg-44mw-7w3h, protobufjs GHSA-xq3m-2v4x-88gg; `@upstash/context7-mcp@4.7.3`: proxy-addr) and the excluded promptfoo cache advisories (mongoose, simple-git, argv-parser) are recorded in `KNOWN_LIMITATIONS.md` (P5-NPX-CACHE-001) — the register entry, not a silent filter, carries what stopped being counted.
+
+### Fixed
+- **A 429 from the per-API-key concurrency tier leaked the global request slot.**
+  `chat_completions` acquired the global and per-key semaphores before its `try`, so a rejection
+  there returned without running `slot.release_if_attached()` and the slot was never given back;
+  repeated rejections walked `MAX_CONCURRENT_REQUESTS` down to a permanent 503 "Server busy". All
+  tiers (global, api-key, user, workspace) are now acquired inside the guarded block. Found while
+  adding the per-user tier, which is the tier designed to trip under load.
 
 ## [8.0.0] — 2026-07-29
 

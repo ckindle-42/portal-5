@@ -20,7 +20,16 @@ Corpus sources (per DESIGN_ROUTER_CANONICALIZATION_V1.md §6):
 Usage:
     python3 scripts/routing_regression.py --layer=keywords --mock-llm
     python3 scripts/routing_regression.py --layer=llm --labeled-corpus
+    python3 scripts/routing_regression.py --layer=embedding
+    python3 scripts/routing_regression.py --agreement
     python3 scripts/routing_regression.py --assert-baseline
+
+``--agreement`` is the R1 retirement instrument (docs/research/IMPROVEMENT_20261205.md
+§2.1): it replays the corpus through the embedding lane (Layer 1.5) and the LLM
+classifier (Layer 1) on the same live services, prints the per-prompt pair, the
+lane's coverage, the agreement rate over the rows the lane decided, each lane's
+accuracy against the corpus labels, and each lane's latency. Retiring Layer 1 is
+decided on those numbers, never on the lane existing.
 
 ``--assert-baseline`` is the permanent served-model regression gate
 (BUILD_PROGRAM_ROUTING_INTEGRITY_V1.md Phase R3): it runs the versioned
@@ -40,6 +49,7 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -203,9 +213,12 @@ async def _run_llm(corpus: list[dict]) -> dict:
         correct = 0
         total = 0
         per_prompt: dict[str, list] = {}
+        seconds: list[float] = []
         for item in corpus:
             expected = item.get("expected_workspace")
+            started = time.perf_counter()
             raw = await routing._route_with_llm([{"role": "user", "content": item["message"]}])
+            seconds.append(time.perf_counter() - started)
             base, variant = _resolve(raw)
             per_prompt[item["id"]] = [base, variant]
             if expected:
@@ -213,10 +226,135 @@ async def _run_llm(corpus: list[dict]) -> dict:
                 if base == expected or raw == expected:
                     correct += 1
         accuracy = (correct / total) if total else None
-        return {"per_prompt": per_prompt, "accuracy": accuracy, "labeled_total": total}
+        return {
+            "per_prompt": per_prompt,
+            "accuracy": accuracy,
+            "labeled_total": total,
+            "seconds": seconds,
+        }
     finally:
         if owns_client:
             await routing._http_client.aclose()
+
+
+async def _run_embedding(corpus: list[dict]) -> dict:
+    """Layer 1.5 over the corpus through the live embedder, sharing the client like ``_run_llm``."""
+    import httpx
+
+    import portal.platform.inference.router.routing as routing
+
+    owns_client = routing._http_client is None
+    if owns_client:
+        routing._http_client = httpx.AsyncClient()
+    try:
+        correct = 0
+        total = 0
+        fired = 0
+        per_prompt: dict[str, list] = {}
+        seconds: list[float] = []
+        for item in corpus:
+            expected = item.get("expected_workspace")
+            started = time.perf_counter()
+            raw = await routing._route_with_embeddings(
+                [{"role": "user", "content": item["message"]}]
+            )
+            seconds.append(time.perf_counter() - started)
+            base, variant = _resolve(raw)
+            per_prompt[item["id"]] = [base, variant]
+            if raw:
+                fired += 1
+            if expected:
+                total += 1
+                if base == expected or raw == expected:
+                    correct += 1
+        accuracy = (correct / total) if total else None
+        return {
+            "per_prompt": per_prompt,
+            "accuracy": accuracy,
+            "labeled_total": total,
+            "fired": fired,
+            "seconds": seconds,
+        }
+    finally:
+        if owns_client:
+            await routing._http_client.aclose()
+
+
+def _latency_stats(seconds: list[float]) -> dict[str, float]:
+    if not seconds:
+        return {"mean": 0.0, "p95": 0.0, "max": 0.0}
+
+    def at(percentile: float) -> float:
+        return seconds[min(len(seconds) - 1, int(percentile * len(seconds)))]
+
+    ordered = sorted(seconds)
+    return {
+        "mean": round(sum(ordered) / len(ordered), 4),
+        "p95": round(at(0.95), 4),
+        "max": round(ordered[-1], 4),
+    }
+
+
+async def _run_agreement(corpus: list[dict] | None = None) -> int:
+    """Replay the corpus through Layer 1.5 and Layer 1 and report where they differ."""
+    corpus = corpus if corpus is not None else _build_corpus()
+    lane = await _run_embedding(corpus)
+    classifier = await _run_llm(corpus)
+
+    rows: list[dict] = []
+    agreed = decided = differed = 0
+    for item in corpus:
+        pid = item["id"]
+        embedding, llm = lane["per_prompt"][pid], classifier["per_prompt"][pid]
+        if embedding == [None, None]:
+            verdict = "lane_abstained"
+        elif embedding == llm:
+            verdict = "agree"
+            agreed += 1
+            decided += 1
+        else:
+            verdict = "differ"
+            differed += 1
+            decided += 1
+        rows.append({"id": pid, "embedding": embedding, "llm": llm, "verdict": verdict})
+
+    print(f"{'prompt id':44} {'embedding lane':26} {'LLM classifier':26} verdict")
+    for row in rows:
+        print(
+            f"{row['id'][:44]:44} "
+            f"{str(row['embedding'])[1:-1][:26]:26} "
+            f"{str(row['llm'])[1:-1][:26]:26} "
+            f"{row['verdict']}"
+        )
+
+    total = len(corpus)
+    print("\n── agreement report ──")
+    print(
+        f"lane coverage : {lane['fired']}/{total} prompts decided "
+        f"({(lane['fired'] / total * 100 if total else 0):.1f}%); "
+        f"abstained {total - lane['fired']}"
+    )
+    print(
+        f"agreement     : {agreed}/{decided} of the decided rows "
+        f"({(agreed / decided * 100 if decided else 0):.1f}%), {differed} differ"
+    )
+    print(
+        f"accuracy      : embedding lane {_fmt_accuracy(lane)}, LLM classifier "
+        f"{_fmt_accuracy(classifier)}"
+    )
+    print(f"latency (s)   : embedding lane {_latency_stats(lane['seconds'])}")
+    print(f"latency (s)   : LLM classifier {_latency_stats(classifier['seconds'])}")
+    if not lane["fired"]:
+        print(
+            "\nNOTE: the lane decided nothing — the embedder was unreachable or no score cleared "
+            "EMBED_ROUTER_MIN_SCORE/_MIN_MARGIN. Agreement is unmeasurable from this run."
+        )
+    return 0
+
+
+def _fmt_accuracy(run: dict) -> str:
+    labeled = run["labeled_total"]
+    return "no labeled rows" if not labeled else f"{run['accuracy'] * 100:.1f}% of {labeled}"
 
 
 def _resolve_served_model(base: str | None, variant: str | None) -> str | None:
@@ -305,7 +443,14 @@ def _assert_baseline(rebless: bool) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--layer", choices=["keywords", "llm"])
+    parser.add_argument("--layer", choices=["keywords", "llm", "embedding"])
+    parser.add_argument(
+        "--agreement",
+        action="store_true",
+        help="Replay the corpus through the embedding lane and the LLM classifier, "
+        "then print coverage, agreement rate, per-lane accuracy and latency. The "
+        "measurement Layer 1's retirement is decided on.",
+    )
     parser.add_argument("--mock-llm", action="store_true")
     parser.add_argument("--labeled-corpus", action="store_true")
     parser.add_argument(
@@ -325,13 +470,19 @@ def main() -> None:
     if args.assert_baseline or args.rebless:
         sys.exit(_assert_baseline(rebless=args.rebless))
 
+    if args.agreement:
+        sys.exit(asyncio.run(_run_agreement()))
+
     if not args.layer:
-        parser.error("--layer is required unless --assert-baseline/--rebless is given")
+        parser.error("--layer is required unless --assert-baseline/--rebless/--agreement is given")
 
     corpus = _build_corpus()
 
     if args.layer == "keywords":
         results = asyncio.run(_run_keywords(corpus))
+        print(json.dumps(results, indent=2, sort_keys=True))
+    elif args.layer == "embedding":
+        results = asyncio.run(_run_embedding(corpus))
         print(json.dumps(results, indent=2, sort_keys=True))
     else:
         results = asyncio.run(_run_llm(corpus))

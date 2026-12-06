@@ -37,6 +37,7 @@ from portal.platform.inference.router.power import (
 from portal.platform.inference.router.routing import (
     _LLM_ROUTER_ENABLED,
     _LLM_ROUTER_MODEL,
+    warm_embedding_router,
     warm_router_model,
 )
 from portal.platform.inference.router.state import (
@@ -259,6 +260,15 @@ async def _warmup_llm_router() -> None:
         logger.debug(
             "LLM router warmup returned HTTP %d — router will cold-load on first use", status
         )
+
+
+async def _warmup_embedding_router() -> None:
+    """Cache the lane's intent prototypes at startup; a miss is an inert abstention."""
+    count = await warm_embedding_router()
+    if count:
+        logger.info("Warmup complete: embedding router cached %d intent prototypes", count)
+    else:
+        logger.debug("Embedding router warmup found no vectors — lane will abstain")
 
 
 #: Seconds a preferred resident is protected from eviction (refreshed every tick). It
@@ -490,7 +500,7 @@ async def _keep_preferred_residents(registry: BackendRegistry) -> None:
 async def _run_startup_warmups(registry: BackendRegistry) -> None:
     """Fire startup warmups in parallel; never raises.
 
-    Both warmups swallow their own exceptions; ``return_exceptions=True`` is
+    Every warmup swallows its own exceptions; ``return_exceptions=True`` is
     belt-and-suspenders. Launched as a background task so startup isn't
     blocked — warmups optimize, they don't gate.
 
@@ -500,6 +510,7 @@ async def _run_startup_warmups(registry: BackendRegistry) -> None:
     await asyncio.gather(
         _warmup_auto_model(registry),
         _warmup_llm_router(),
+        _warmup_embedding_router(),
         return_exceptions=True,
     )
 

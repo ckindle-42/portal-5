@@ -23,6 +23,7 @@ from portal.platform.inference.router.routing import (
     _HARMFUL_INTENT_LANE,
     _ROUTER_FALLBACK,
     _detect_workspace,
+    _route_with_embeddings,
     _route_with_llm,
     auto_routing_matches,
     claim_pre_layer,
@@ -343,6 +344,19 @@ async def _suggest_specialist_workspace(
     _handoff_notice.set(_specialist_user_notice(detected))
 
 
+async def _embedding_lane_route(
+    routing_messages: list[dict[str, Any]], memory_chars_excluded: int
+) -> str | None:
+    """Layer 1.5 answer, recorded the same way every other lane records one."""
+    detected = await _route_with_embeddings(routing_messages)
+    if not detected:
+        return None
+    _note_auto_route(routing_messages, "embedding_router", detected, memory_chars_excluded)
+    logger.info("Auto-routing (embedding): detected workspace '%s' from message content", detected)
+    _router_layer_total.labels(layer="embedding", workspace=detected).inc()
+    return detected
+
+
 async def _resolve_auto_routing(
     workspace_id: str,
     messages: list[dict[str, Any]],
@@ -354,7 +368,8 @@ async def _resolve_auto_routing(
     """Run LLM-based and keyword-based auto-routing when workspace_id is 'auto'.
 
     Explicit general workspaces get an optional specialist suggestion. Auto
-    workspaces use Layer 1 classification with keyword fallback.
+    workspaces use the embedding lane, then Layer 1 classification with keyword
+    fallback.
     Returns the detected workspace_id, or 'auto' if no workspace was detected.
     """
     if workspace_id != "auto":
@@ -414,6 +429,8 @@ async def _resolve_auto_routing(
         logger.info("Auto-routing (deterministic intent): detected workspace '%s'", dest)
         _router_layer_total.labels(layer=layer, workspace=dest).inc()
         return dest
+    if embedding_lane := await _embedding_lane_route(routing_messages, memory_chars_excluded):
+        return embedding_lane
     # LLM router first — semantic intent, ~100ms, falls back on timeout/low confidence
     detected = await _route_with_chat_cache(routing_messages, chat_id)
     if detected:

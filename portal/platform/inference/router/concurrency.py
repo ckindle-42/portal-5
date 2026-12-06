@@ -1,18 +1,19 @@
 """Request-concurrency machinery — semaphores, limits, and RequestSlot.
 
-Owns the three semaphores (global request, per-workspace, per-API-key) and
-:class:`RequestSlot`, which provides single-owner lifecycle for all three within
-one request.
+Owns the four semaphores (global request, per-workspace, per-API-key, per-user)
+and :class:`RequestSlot`, which provides single-owner lifecycle for all of them
+within one request.
 
 Mutable singletons (``_request_semaphore``, ``_workspace_semaphores``,
-``_api_key_semaphores``) live here and are never facade-re-exported from
-``router_pipe.py``; ``lifespan`` sets ``_request_semaphore`` directly on this
-module.
+``_api_key_semaphores``, ``_user_semaphores``) live here and are never
+facade-re-exported from ``router_pipe.py``; ``lifespan`` sets
+``_request_semaphore`` directly on this module.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 
@@ -50,6 +51,8 @@ _workspace_semaphores: dict[str, asyncio.Semaphore] = {}
 _workspace_sem_lock = asyncio.Lock()
 _api_key_semaphores: dict[str, asyncio.Semaphore] = {}
 _api_key_sem_lock = asyncio.Lock()
+_user_semaphores: dict[str, asyncio.Semaphore] = {}
+_user_sem_lock = asyncio.Lock()
 
 
 # ── Per-workspace semaphore helpers ───────────────────────────────────────────
@@ -167,16 +170,44 @@ async def _acquire_api_key_sem(api_key: str) -> asyncio.Semaphore | None:
         return sem
 
 
+# ── Per-Open-WebUI-user semaphore helpers (P5-ROAD-031 fairness) ──────────────
+
+
+def _user_limit(user_hash: str) -> int:
+    """Per-user concurrent-request cap; ``USER_CONCURRENCY_<PREFIX>`` then the default 5, ``<= 0`` off."""
+    prefix = user_hash[:8]
+    env_key = f"USER_CONCURRENCY_{prefix.upper()}"
+    if env_key in os.environ:
+        return int(os.environ[env_key])
+    return int(os.environ.get("PORTAL5_DEFAULT_USER_CONCURRENCY", "5"))
+
+
+async def _acquire_user_sem(user_id: str) -> asyncio.Semaphore | None:
+    """The user's semaphore keyed by SHA-256 of the forwarded id; ``None`` without one or when off."""
+    if not user_id:
+        return None
+    user_hash = hashlib.sha256(user_id.encode()).hexdigest()
+    limit = _user_limit(user_hash)
+    if limit <= 0:
+        return None
+    async with _user_sem_lock:
+        sem = _user_semaphores.get(user_hash)
+        if sem is None:
+            sem = asyncio.Semaphore(limit)
+            _user_semaphores[user_hash] = sem
+            logger.info("User semaphore created: %s limit=%d", user_hash[:8], limit)
+        return sem
+
+
 # ── RequestSlot ───────────────────────────────────────────────────────────────
 
 
 class RequestSlot:
-    """Owns the three request semaphores and the concurrent-requests gauge for
-    exactly one request. Single release authority.
+    """Owns the request semaphores and the concurrent-requests gauge for one request.
 
-    Acquisition is staged (global → api-key → workspace → mark_active) because
-    the workspace is unknown until routing resolves. Release is one idempotent
-    method: reverse-order semaphore release + gauge dec if held.
+    Acquisition is staged (global → api-key → user → workspace → mark_active)
+    because the workspace is unknown until routing resolves. Release is one
+    idempotent method: reverse-order semaphore release + gauge dec if held.
     """
 
     def __init__(self) -> None:
@@ -233,6 +264,24 @@ class RequestSlot:
             raise HTTPException(
                 status_code=429,
                 detail="API key at concurrency limit. Please retry.",
+                headers={"Retry-After": "5"},
+            ) from None
+        self._held.append(sem)
+
+    async def acquire_user(self, user_id: str) -> None:
+        """Acquire the per-user semaphore; no-op without a forwarded id."""
+        from portal.platform.inference.router.metrics import _user_semaphore_busy_total
+
+        sem = await _acquire_user_sem(user_id)
+        if sem is None:
+            return
+        try:
+            await asyncio.wait_for(sem.acquire(), timeout=_SEMAPHORE_TIMEOUT)
+        except TimeoutError:
+            _user_semaphore_busy_total.inc()
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests in flight for this user. Please retry.",
                 headers={"Retry-After": "5"},
             ) from None
         self._held.append(sem)

@@ -1568,8 +1568,8 @@ async def chat_completions(
 
     Routes, applies policy, dispatches to a backend, and streams (or returns)
     the response. Phases, in order:
-    1. Auth + size limit + three-tier semaphore acquisition (global, per-API-key,
-       per-workspace; timeout → HTTP 429 with Retry-After).
+    1. Auth + size limit + four-tier semaphore acquisition (global, per-API-key,
+       per-user, per-workspace; timeout → HTTP 429 with Retry-After).
     2. Persona-to-workspace resolution (``_PERSONA_MAP[slug].workspace_model``).
     3. Auto-routing for ``auto`` (LLM intent classifier → keyword fallback).
     4. auto-vision text-only fallback (no image → reroute to auto-reasoning).
@@ -1601,15 +1601,19 @@ async def chat_completions(
     start_timings()
 
     slot = RequestSlot()
-    await slot.acquire_global()
-
-    # Per-API-key semaphore
-    _api_key_raw = authorization.removeprefix("Bearer ").strip() if authorization else ""
-    await slot.acquire_api_key(_api_key_raw)
-
     workspace_id: str = "unknown"
     start_time = time.monotonic()
     try:
+        # Every tier inside the try: a 429 must hand back what was already taken.
+        await slot.acquire_global()
+
+        # Per-API-key semaphore
+        _api_key_raw = authorization.removeprefix("Bearer ").strip() if authorization else ""
+        await slot.acquire_api_key(_api_key_raw)
+
+        # Per-user semaphore: the key tier cannot distinguish users (P5-ROAD-031).
+        await slot.acquire_user(no_answer.user_id(request.headers))
+
         workspace_id, body, stream, persona, candidates = await _resolve_request_route(
             request, slot
         )
