@@ -28,7 +28,7 @@ class Procedure:
     """
 
     procedure_id: str  # e.g. "proc-kerberoast_to_da"
-    scenario: str  # scenario name from SCENARIOS
+    scenario: str  # scenario name the procedure was filed under
     technique_ids: frozenset[str]  # MITRE ATT&CK IDs (tags)
     target_host: str | None = None
     difficulty: str = ""
@@ -186,7 +186,8 @@ def build_gap(
 class CapabilityGraph:
     """The capability graph — procedures, detections, and gaps.
 
-    Seeded from existing assets (SCENARIOS, spl_detections, oracles).
+    Seeded from existing assets (spl_detections, oracles); the scenario
+    procedures ended with the scenario catalog (2026-12-03).
     Updated by episode outcomes.
     """
 
@@ -249,27 +250,14 @@ class CapabilityGraph:
 
 
 def seed_graph_from_assets() -> CapabilityGraph:
-    """Seed the capability graph from existing SCENARIOS + spl_detections.
+    """Seed the capability graph from the SPL detection library.
 
-    This is the initial population — no episodes yet, so all gaps are NEITHER
-    or BLUE_ONLY (detection exists but not exercised).
+    The scenario procedures are gone with the scenario catalog (dictionary-
+    driven hunt removed 2026-12-03); only the detection half still seeds.
     """
-    from .exec_chain import SCENARIOS
     from .siem.spl_detections import techniques_covered
 
     graph = CapabilityGraph()
-
-    # Seed procedures from scenarios
-    for name, scenario in SCENARIOS.items():
-        technique_ids = frozenset(scenario.get("detect_ground_truth", []))
-        proc = Procedure(
-            procedure_id=f"proc-{name}",
-            scenario=name,
-            technique_ids=technique_ids,
-            target_host=scenario.get("target_host"),
-            difficulty=scenario.get("difficulty", ""),
-        )
-        graph.add_procedure(proc)
 
     # Seed detections from SPL library
     for tid in techniques_covered():

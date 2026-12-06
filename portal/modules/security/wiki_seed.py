@@ -24,27 +24,21 @@ def _ensure_bench_path() -> None:
 
 
 def seed_technique_signatures(dry_run: bool = False) -> list[KnowledgeUnit]:
-    """Seed technique-signature KnowledgeUnits from spl_detections.yaml
-    and SCENARIOS detect_ground_truth.
+    """Seed technique-signature KnowledgeUnits from spl_detections.yaml.
+
+    The SCENARIOS annotations were removed with the scenario catalog
+    (dictionary-driven hunt retired 2026-12-03).
 
     Returns list of units created.
     """
     _ensure_bench_path()
-    from portal.modules.security.core.exec_chain import SCENARIOS
     from portal.modules.security.core.siem.spl_detections import spl_for, technique_reference
 
     ref = technique_reference()
     units: list[KnowledgeUnit] = []
 
-    # Build scenario → techniques map
-    scenario_map: dict[str, list[str]] = {}
-    for name, scenario in SCENARIOS.items():
-        for tid in scenario.get("detect_ground_truth", []):
-            scenario_map.setdefault(tid, []).append(name)
-
     for tid, description in ref.items():
         spl = spl_for(tid)
-        scenarios = scenario_map.get(tid, [])
 
         # Build the body: what this technique looks like per telemetry source
         body_parts = [
@@ -64,18 +58,6 @@ def seed_technique_signatures(dry_run: bool = False) -> list[KnowledgeUnit]:
                     "",
                 ]
             )
-
-        # Add scenario context
-        if scenarios:
-            body_parts.extend(
-                [
-                    "## Exercised By Scenarios",
-                    "",
-                ]
-            )
-            for sc_name in scenarios[:5]:
-                body_parts.append(f"- `{sc_name}`")
-            body_parts.append("")
 
         # Add OS/source-specific signatures
         body_parts.extend(
@@ -151,9 +133,7 @@ def seed_technique_signatures(dry_run: bool = False) -> list[KnowledgeUnit]:
         else:
             body_parts.append(f"| (generic) | Activity consistent with {tid} |")
 
-        body_parts.extend(
-            ["", "---", "*Unit auto-generated from spl_detections.yaml + SCENARIOS.*"]
-        )
+        body_parts.extend(["", "---", "*Unit auto-generated from spl_detections.yaml.*"])
 
         # Build sources list
         sources = [
@@ -163,8 +143,6 @@ def seed_technique_signatures(dry_run: bool = False) -> list[KnowledgeUnit]:
             ),
             SourceRef(type="mitre", path=f"ATT&CK:{tid}"),
         ]
-        for sc_name in scenarios[:3]:
-            sources.append(SourceRef(type="scenario", path=f"exec_chain.py#{sc_name}"))
 
         unit = KnowledgeUnit(
             id=f"unit-{tid}-signature",

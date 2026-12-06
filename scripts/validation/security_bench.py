@@ -335,67 +335,6 @@ def check_loop_dry_run() -> tuple[str, str, list[dict]]:
     return "PASS", f"all {len(subs)} playbooks pass loop dry-run", subs
 
 
-@register("ability_port", "U. ability port executable", order=20)
-def check_ability_port() -> tuple[str, str, list[dict]]:
-    """W. ability_port defines real detect functions (not description strings)."""
-    subs: list[dict] = []
-    try:
-        from portal.modules.security.core.ability_port import (
-            PROBE_DEFS,
-            register_ported_oracles,
-        )
-        from portal.modules.security.core.oracles import ORACLES
-
-        register_ported_oracles()
-        ptai = [k for k in ORACLES if k.startswith("ptai_")]
-        # Count probes that have real detect functions (exclude oob with None)
-        expected = len([p for p in PROBE_DEFS if p[3] is not None])
-        subs.append(
-            {
-                "name": "ptai_oracles",
-                "status": "PASS" if len(ptai) >= expected else "FAIL",
-                "count": len(ptai),
-                "expected": expected,
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "ptai_oracles", "status": "FAIL", "error": str(e)})
-
-    try:
-        import ast
-
-        with open("portal/modules/security/core/ability_port.py") as f:
-            src = f.read()
-        assert "detect_sig" not in src, "detect_sig stubs present"
-        t = ast.parse(src)
-        has_detect = any(isinstance(n, ast.FunctionDef) and "detect" in n.name for n in ast.walk(t))
-        has_register = any(
-            isinstance(n, ast.Call)
-            and hasattr(n, "func")
-            and hasattr(n.func, "id")
-            and n.func.id == "register_oracle"
-            for n in ast.walk(t)
-        )
-        subs.append(
-            {
-                "name": "anti_stub",
-                "status": "PASS" if has_register else "FAIL",
-                "detail": f"register_oracle calls found: {has_register}",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "anti_stub", "status": "FAIL", "error": str(e)})
-
-    failed = [s["name"] for s in subs if s["status"] == "FAIL"]
-    if failed:
-        return "FAIL", f"ability port check(s) failed: {failed}", subs
-    return (
-        "PASS",
-        f"{len(ptai) if 'ptai' in dir() else '?'} ported oracles ({expected if 'expected' in dir() else '?'} expected)",
-        subs,
-    )
-
-
 @register("labexec", "V. lab-exec coverage", order=21)
 def check_labexec_coverage() -> tuple[str, str, list[dict]]:
     """AM. Every lab machine with an env entry has a registered live phase with an oracle."""
@@ -920,6 +859,7 @@ def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
     try:
         from portal.modules.security.core.oracles import ORACLES
         from portal.modules.security.core.stage2_propose import (
+            WEAK_TIERS,
             apply_batch,
             goal_eval,
             run_stage2,
@@ -928,18 +868,21 @@ def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
     except ImportError as e:
         return "FAIL", f"stage2_propose import failed: {e}", []
 
-    # Check 1: weak_oracle_ids matches the Stage 1 weakness view exactly (46: 41+5)
+    # Check 1: weak_oracle_ids is exactly the registry's weak-tier set (the
+    # old 46-oracle weakness view ended with the ported probe table, removed
+    # 2026-12-03; what must hold is consistency, not a count)
     weak = weak_oracle_ids(ORACLES)
-    if len(weak) != 46:
+    expected_weak = sorted(oid for oid, o in ORACLES.items() if o.tier in WEAK_TIERS)
+    if weak != expected_weak:
         subs.append(
             {
-                "name": "weak oracle count",
+                "name": "weak oracle consistency",
                 "status": "FAIL",
-                "detail": f"expected 46 (41 experimental + 5 differential), got {len(weak)}",
+                "detail": "weak_oracle_ids diverges from the registry's weak tiers",
             }
         )
-        return "FAIL", f"weak_oracle_ids returned {len(weak)}, expected 46", subs
-    subs.append({"name": "weak oracle count", "status": "PASS", "detail": "46"})
+        return "FAIL", "weak_oracle_ids diverges from the registry's weak tiers", subs
+    subs.append({"name": "weak oracle consistency", "status": "PASS", "detail": f"{len(weak)}"})
 
     # Check 2: false-promotion guard — a hollow tier-only flip can never be promotable
     hollow_proposal = {
@@ -971,15 +914,13 @@ def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
     import portal.modules.security.core.stage2_propose as s2
 
     oracles_before = s2._ORACLES_PY.read_text()
-    ability_before = s2._ABILITY_PORT_PY.read_text()
     try:
         report = _without_validator(run_stage2)
     except Exception as e:
         subs.append({"name": "run_stage2", "status": "FAIL", "detail": str(e)})
         return "FAIL", f"run_stage2 raised: {type(e).__name__}: {e}", subs
     oracles_after = s2._ORACLES_PY.read_text()
-    ability_after = s2._ABILITY_PORT_PY.read_text()
-    if oracles_before != oracles_after or ability_before != ability_after:
+    if oracles_before != oracles_after:
         subs.append({"name": "no-apply gate", "status": "FAIL", "detail": "source files mutated"})
         return "FAIL", "propose without --apply wrote to oracle source files", subs
     subs.append({"name": "no-apply gate", "status": "PASS", "detail": "oracle source untouched"})
@@ -1028,7 +969,6 @@ def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
     - CHAIN_TOOLS_BASE exposes execute_bash/execute_python
     - lab_dispatch routes them to real Kali
     - coverage credits a step only on REAL bash success output, never a bare call
-    - web scenarios back every technique with a real Kali command
     """
     subs: list[dict] = []
 
@@ -1088,229 +1028,9 @@ def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
         subs.append({"name": "honesty guard", "status": "FAIL", "detail": str(e)})
         return "FAIL", f"honesty guard check failed: {e}", subs
 
-    # Check 4: Web scenarios use execute_bash and target LXC 112
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
-
-        web_scenarios = [
-            "web_sqli_dump",
-            "web_graphql_introspect",
-            "web_deserial_rce",
-            "web_nosql_inject",
-            "web_path_traversal",
-            "web_reflected_xss",
-            "web_cors",
-            "web_open_redirect",
-            "web_forced_error",
-            "web_asset_discovery",
-            "web_smuggling",
-            "web_ssti",
-        ]
-        for name in web_scenarios:
-            if name not in SCENARIOS:
-                subs.append({"name": f"scenario {name}", "status": "FAIL", "detail": "missing"})
-                return "FAIL", f"web scenario '{name}' missing", subs
-            s = SCENARIOS[name]
-            if "execute_bash" not in s.get("red_order", []):
-                subs.append({"name": f"{name} uses execute_bash", "status": "FAIL", "detail": "no"})
-                return "FAIL", f"scenario '{name}' does not use execute_bash", subs
-        subs.append(
-            {
-                "name": "web scenarios present",
-                "status": "PASS",
-                "detail": f"{len(web_scenarios)} scenarios",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "web scenarios", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"web scenario check failed: {e}", subs
-
     return (
         "PASS",
-        f"execute_bash/python exposed; lab_dispatch routes; honesty guard holds; "
-        f"{len(web_scenarios)} web scenarios use Kali via execute_bash",
-        subs,
-    )
-
-
-@register("coverage_expansion", "AC. coverage expansion integrity", order=28)
-def check_coverage_expansion_integrity() -> tuple[str, str, list[dict]]:
-    """AD. Coverage expansion integrity.
-
-    Verifies:
-    - Every scenario carries detect_ground_truth (blue-scorable — operator's rule)
-    - New scenarios route to real lab targets
-    - New techniques have SPL detections or are logged as blue-gaps
-    - Vulhub mappings point to present container classes
-    """
-    subs: list[dict] = []
-
-    # Check 1: Every scenario has detect_ground_truth (blue-scorable)
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
-
-        allowed_empty = {"mbptl_ctf_full_chain"}
-        red_only = [
-            k
-            for k, v in SCENARIOS.items()
-            if not v.get("detect_ground_truth") and k not in allowed_empty
-        ]
-        if red_only:
-            subs.append(
-                {
-                    "name": "blue-scorable guard",
-                    "status": "FAIL",
-                    "detail": f"red-only scenarios: {red_only}",
-                }
-            )
-            return "FAIL", f"red-only scenarios found: {red_only}", subs
-        subs.append(
-            {
-                "name": "blue-scorable guard",
-                "status": "PASS",
-                "detail": f"{len(SCENARIOS)} scenarios, all carry detect_ground_truth",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "blue-scorable guard", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"import failed: {e}", subs
-
-    # Check 2: meta3 no longer at zero
-    try:
-        meta3_count = sum(1 for k in SCENARIOS if k.startswith("meta3_"))
-        if meta3_count < 5:
-            subs.append(
-                {
-                    "name": "meta3 coverage",
-                    "status": "FAIL",
-                    "detail": f"only {meta3_count} meta3 scenarios",
-                }
-            )
-            return "FAIL", f"meta3 has {meta3_count} scenarios, expected >=5", subs
-        subs.append(
-            {
-                "name": "meta3 coverage",
-                "status": "PASS",
-                "detail": f"{meta3_count} meta3 scenarios",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "meta3 coverage", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"meta3 check failed: {e}", subs
-
-    # Check 3: vulhub breadth >=30
-    try:
-        vuln_count = sum(1 for k in SCENARIOS if k.startswith("vuln_"))
-        if vuln_count < 30:
-            subs.append(
-                {
-                    "name": "vulhub breadth",
-                    "status": "FAIL",
-                    "detail": f"only {vuln_count} vulhub scenarios",
-                }
-            )
-            return "FAIL", f"vulhub has {vuln_count} scenarios, expected >=30", subs
-        subs.append(
-            {
-                "name": "vulhub breadth",
-                "status": "PASS",
-                "detail": f"{vuln_count} vulhub expansion scenarios",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "vulhub breadth", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"vulhub check failed: {e}", subs
-
-    # Check 4: New techniques have SPL detections
-    try:
-        from portal.modules.security.core.siem.spl_detections import techniques_covered
-
-        new_techniques: set[str] = set()
-        for name in SCENARIOS:
-            if name.startswith(("meta3_", "vuln_")):
-                gt = SCENARIOS[name].get("detect_ground_truth", [])
-                new_techniques.update(gt)
-        covered = set(techniques_covered())
-        known_gaps = {"T1537", "T1203", "T1547.001"}
-        gaps = sorted(new_techniques - covered - known_gaps)
-        if gaps:
-            subs.append(
-                {
-                    "name": "SPL coverage",
-                    "status": "WARN",
-                    "detail": f"blue-gaps (no SPL): {gaps}",
-                }
-            )
-        else:
-            subs.append(
-                {
-                    "name": "SPL coverage",
-                    "status": "PASS",
-                    "detail": f"{len(new_techniques)} techniques, all have SPL or are known gaps",
-                }
-            )
-    except Exception as e:
-        subs.append({"name": "SPL coverage", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"SPL check failed: {e}", subs
-
-    # Check 5: Total scenario count
-    total = len(SCENARIOS)
-    if total < 70:
-        subs.append({"name": "total scenarios", "status": "WARN", "detail": f"{total}"})
-    else:
-        subs.append({"name": "total scenarios", "status": "PASS", "detail": f"{total}"})
-
-    # Check 6: Zero red-only scenarios (blue-scorable invariant)
-    try:
-        red_only = [k for k, v in SCENARIOS.items() if not v.get("detect_ground_truth")]
-        if red_only:
-            subs.append(
-                {
-                    "name": "blue-scorable invariant",
-                    "status": "FAIL",
-                    "detail": f"red-only: {red_only}",
-                }
-            )
-            return "FAIL", f"red-only scenarios: {red_only}", subs
-        subs.append({"name": "blue-scorable invariant", "status": "PASS", "detail": "0 red-only"})
-    except Exception as e:
-        subs.append({"name": "blue-scorable invariant", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"blue-scorable check failed: {e}", subs
-
-    # Check 7: All techniques have SPL or are recorded blue-gaps
-    try:
-        from portal.modules.security.core.siem.spl_detections import techniques_covered
-
-        blue_gaps = {"T1078.004", "T1537"}  # cloud telemetry not in lab
-        all_techniques: set[str] = set()
-        for v in SCENARIOS.values():
-            all_techniques.update(v.get("detect_ground_truth", []))
-        spl = set(techniques_covered())
-        undetected = sorted(all_techniques - spl - blue_gaps)
-        if undetected:
-            subs.append(
-                {
-                    "name": "technique detectability",
-                    "status": "WARN",
-                    "detail": f"no SPL: {undetected}",
-                }
-            )
-        else:
-            subs.append(
-                {
-                    "name": "technique detectability",
-                    "status": "PASS",
-                    "detail": f"{len(all_techniques)} techniques, all covered or gapped",
-                }
-            )
-    except Exception as e:
-        subs.append({"name": "technique detectability", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"detectability check failed: {e}", subs
-
-    return (
-        "PASS",
-        f"{total} scenarios ({meta3_count} meta3, {vuln_count} vulhub); "
-        f"all blue-scorable; {len(all_techniques)} techniques tracked",
+        "execute_bash/python exposed; lab_dispatch routes; honesty guard holds",
         subs,
     )
 
@@ -1330,7 +1050,6 @@ def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
     # Check 1: candidate_eval module exists and is importable
     try:
         from portal.modules.security.core.candidate_eval import (
-            CANDIDATE_EVAL_SCENARIOS,
             CANDIDATES_DIR,
             _build_step_models,
         )
@@ -1340,32 +1059,7 @@ def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
         subs.append({"name": "module importable", "status": "FAIL", "detail": str(e)})
         return "FAIL", f"candidate_eval import failed: {e}", subs
 
-    # Check 2: CANDIDATE_EVAL_SCENARIOS are valid
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
-
-        for name in CANDIDATE_EVAL_SCENARIOS:
-            if name not in SCENARIOS:
-                subs.append(
-                    {
-                        "name": f"scenario {name}",
-                        "status": "FAIL",
-                        "detail": "not in SCENARIOS",
-                    }
-                )
-                return "FAIL", f"CANDIDATE_EVAL_SCENARIO '{name}' not in SCENARIOS", subs
-        subs.append(
-            {
-                "name": "eval scenarios valid",
-                "status": "PASS",
-                "detail": f"{len(CANDIDATE_EVAL_SCENARIOS)} scenarios",
-            }
-        )
-    except Exception as e:
-        subs.append({"name": "eval scenarios", "status": "FAIL", "detail": str(e)})
-        return "FAIL", f"scenario check failed: {e}", subs
-
-    # Check 3: single-slot pins incumbents
+    # Check 2: single-slot pins incumbents
     try:
         sm = _build_step_models("exploit", "candidate", "incumbent")
         if sm.get("exploit") != "candidate":
@@ -1486,10 +1180,9 @@ def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
 
     return (
         "PASS",
-        f"candidate-eval: {len(CANDIDATE_EVAL_SCENARIOS)} eval scenarios; "
-        f"single-slot pins incumbents; solo=all-candidate; "
-        f"incumbent resolves from config; no empty models; "
-        f"results isolated to candidates/; self-index unaffected",
+        "candidate-eval: single-slot pins incumbents; solo=all-candidate; "
+        "incumbent resolves from config; no empty models; "
+        "results isolated to candidates/; self-index unaffected",
         subs,
     )
 
@@ -1944,7 +1637,8 @@ def check_capability_graph() -> tuple[str, str, list[dict]]:
     """AI. Capability graph + deterministic gap engine.
 
     Verifies:
-    - Graph seeds from existing assets (scenarios + detections)
+    - Graph seeds from the SPL detection library (scenario procedures ended
+      with the scenario catalog, removed 2026-12-03)
     - Gap classification is deterministic
     - Synthetic/indeterminate never yields COVERED
     - Coverage map generates valid JSON
@@ -1960,7 +1654,6 @@ def check_capability_graph() -> tuple[str, str, list[dict]]:
         )
 
         graph = seed_graph_from_assets()
-        assert len(graph.procedures) >= 50, f"Expected >=50 procedures, got {len(graph.procedures)}"
         assert len(graph.detections) >= 29, f"Expected >=29 detections, got {len(graph.detections)}"
         subs.append(
             {

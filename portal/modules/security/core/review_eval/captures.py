@@ -17,9 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from portal.modules.security.core.bully.bots_answer_key import BOTS_ANSWER_KEY
-from portal.modules.security.core.exec_chain import SCENARIOS
 from portal.modules.security.core.siem.capture_enrichment import (
-    EXPECTED_SIGNALS,
     validate_capture_signals,
 )
 
@@ -307,9 +305,9 @@ def _signal_reasons(
     outside_found = set(outside_validation.get("found") or [])
     unscoped_found = set(unscoped_validation.get("found") or [])
     all_found = set(all_validation.get("found") or [])
-    declared = tuple(
-        str(item) for item in SCENARIOS.get(scenario, {}).get("detect_ground_truth", [])
-    )
+    # The scenario catalog was removed with the dictionary-driven hunt
+    # (2026-12-03); no declared ground truth exists to diff against.
+    declared: tuple[str, ...] = ()
     result: dict[str, tuple[str, ...]] = {}
     for technique in declared:
         reasons: set[str] = set()
@@ -396,27 +394,14 @@ def validate_capture(capture: Mapping[str, Any]) -> CaptureValidation:
 
 
 def _known_answer_fixture() -> tuple[dict[str, Any], str]:
-    for scenario, definition in sorted(SCENARIOS.items()):
-        techniques = tuple(str(item) for item in definition.get("detect_ground_truth", []))
-        if len(techniques) != 1:
-            continue
-        signal = EXPECTED_SIGNALS.get(techniques[0])
-        if signal and signal[1]:
-            source, lines = signal
-            start = 1_700_000_000.0
-            end = start + 60.0
-            return (
-                {
-                    "scenario": scenario,
-                    "schema_version": 2,
-                    "episode_id": "review-capture-selftest",
-                    "collected_since_epoch": start,
-                    "captured_at": end,
-                    "telemetry": {source: [f"{lines[0]} TimeCreated={start + 10.0:.0f}"]},
-                },
-                source,
-            )
-    raise CaptureSelfTestError("no single-technique known-answer capture fixture is available")
+    # The scenario catalog that supplied the known-answer fixture was removed
+    # with the dictionary-driven hunt (2026-12-03). The self-test still runs
+    # before every certification and fails closed when no fixture is
+    # derivable, so no store can be certified without a proven validator.
+    raise CaptureSelfTestError(
+        "no single-technique known-answer capture fixture is available "
+        "(scenario catalog removed 2026-12-03)"
+    )
 
 
 def run_known_answer_selftest() -> dict[str, Any]:
@@ -486,9 +471,9 @@ def certify_capture_store(
         result = validate_capture(capture)
         if result.valid:
             scenario = str(capture.get("scenario") or "")
-            techniques = tuple(
-                str(item) for item in SCENARIOS.get(scenario, {}).get("detect_ground_truth", [])
-            )
+            # Catalog removed with the dictionary-driven hunt; no declared
+            # techniques remain, so every admitted capture classifies as none.
+            techniques: tuple[str, ...] = ()
             known_techniques = {entry.technique for entry in BOTS_ANSWER_KEY}
             truth_class = {
                 technique: "cousin" if technique in known_techniques else "novel"

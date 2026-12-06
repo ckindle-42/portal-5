@@ -107,7 +107,6 @@ from scripts.validation.personas import (  # noqa: E402, F401
 )
 from scripts.validation.platform import check_agent_core  # noqa: E402, F401
 from scripts.validation.security_bench import (  # noqa: E402, F401
-    check_ability_port,
     check_bench_parallel_dispatch_safety,
     check_bench_security_catalog,
     check_bench_supervisor_integrity,
@@ -115,7 +114,6 @@ from scripts.validation.security_bench import (  # noqa: E402, F401
     check_capability_graph,
     check_capability_index,
     check_ci_parity,
-    check_coverage_expansion_integrity,
     check_drift_gate,
     check_goal_decide_dryrun,
     check_kali_rescore_integrity,

@@ -9,7 +9,7 @@ the retired growth-loop gate (now successor-owned here) plus dry execution
 against the replayed capture. The three detection-proof legs execute for
 real:
 
-- **fires-on-attack** via ``capture_recipes``/``capture_store`` replay
+- **fires-on-attack** via ``capture_store`` replay
 - **quiet-on-benign** via the benign corpus (``benign_corpus_bench``)
 - **no-regression** via the BQ/AZ ``validate_system`` lanes
 
@@ -215,7 +215,7 @@ def validate_spl_syntax(spl: str) -> tuple[bool, list[str]]:
     return not errors, errors
 
 
-# ── proof leg 1: fires-on-attack (capture_recipes replay) ─────────────────
+# ── proof leg 1: fires-on-attack (capture_store replay) ───────────────────
 
 
 def gather_fires_on_attack(

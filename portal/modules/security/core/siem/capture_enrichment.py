@@ -80,19 +80,10 @@ def validate_capture_signals(scenario: str, telemetry: dict[str, list[str]]) -> 
     evidence. Downstream replay and ablation consumers rely on this gate to
     certify technique-specific evidence without repeating a live capture.
     """
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
-    except ImportError:
-        return {
-            "valid": False,
-            "coverage": 0.0,
-            "found": [],
-            "missing": [],
-            "unchecked": [],
-            "techniques_checked": 0,
-        }
-
-    sc = SCENARIOS.get(scenario, {})
+    # The scenario catalog was removed with the dictionary-driven hunt
+    # (2026-12-03); no scenario declares ground truth any more, so every
+    # lookup lands in the unknown-scenario fail-closed path below.
+    sc: dict[str, Any] = {}
     gt = sc.get("detect_ground_truth", [])
     if not gt:
         return {

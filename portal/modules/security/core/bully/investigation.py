@@ -95,9 +95,10 @@ def _to_acceptance_episode(episode: Any) -> Any:
     if hasattr(episode, "techniques") and hasattr(episode, "telemetry"):
         return episode
     from ..agentic_blue_eval import Episode as AcceptanceEpisode
-    from ..exec_chain import SCENARIOS
 
-    scenario = SCENARIOS.get(episode.scenario) or {}
+    # The scenario catalog was removed with the dictionary-driven hunt
+    # (2026-12-03); no declared ground truth exists to inherit, so the
+    # adapter passes the episode's own techniques through.
     telemetry: dict[str, list[str]] = {}
     for reference in getattr(episode, "evidence_refs", ()):
         path = Path(reference)
@@ -112,7 +113,7 @@ def _to_acceptance_episode(episode: Any) -> Any:
     return AcceptanceEpisode(
         scenario=episode.scenario,
         target_host=episode.target_host or "",
-        techniques=list(scenario.get("detect_ground_truth") or []),
+        techniques=list(getattr(episode, "techniques", []) or []),
         telemetry=telemetry,
         captured_at=episode.started_at,
     )

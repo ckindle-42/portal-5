@@ -56,13 +56,12 @@ ALGORITHM_VERSION = "inject-plane-v1"
 #
 # R.5a (loop reintegration): extended from 2 to 8 chains across THREE
 # vocabularies -- netexec/nxc, impacket, nmap -- reusing the SAME documented
-# portal.lab credentials `capture_recipes.py`'s proven blue-validation
-# recipes already use (administrator:LabAdmin1!, arya.stark:Winter1!,
+# portal.lab credentials the proven blue-validation captures already used
+# (administrator:LabAdmin1!, arya.stark:Winter1!,
 # ned.stark, jon.snow, guest), so every command here is known-working
 # against this lab, not a fresh guess. Kept single-purpose and read/recon-
 # style (no persistence, no ACL writes) to match this module's existing
-# minimal-footprint chains, unlike capture_recipes.py's multi-step blue-
-# validation scenarios which intentionally create+delete a scheduled task.
+# minimal-footprint chains.
 _LIVE_CHAINS: tuple[dict[str, Any], ...] = (
     {
         "family": "discovery",
