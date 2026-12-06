@@ -257,6 +257,38 @@ def _same_model_line(record: Record) -> str:
     )
 
 
+def _broken_steps(verdict: Record) -> list[int]:
+    """Steps of an ordinary claim where counted rows contradict more than they support."""
+    return [
+        int(step["step"])
+        for step in verdict.get("steps") or []
+        if step["contradict"] > step["support"]
+    ]
+
+
+def _ordinary_act(verdict: Record) -> str:
+    """Why a hostile majority acts on an ordinary claim: name each step the rows broke."""
+    vote = f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile"
+    broken = _broken_steps(verdict)
+    if not broken:
+        return vote
+    names = f"steps {', '.join(map(str, broken))}" if len(broken) > 1 else f"step {broken[0]}"
+    which = "them" if len(broken) > 1 else "it"
+    return (
+        f"{vote}, and {names} of this ordinary claim broke: counted rows contradict {which} "
+        f"more than they support {which}"
+    )
+
+
+def _ordinary_unbroken(verdict: Record) -> str:
+    """Why a hostile majority on an ordinary claim still goes to a person: no step broke."""
+    return (
+        f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile "
+        "on an ordinary claim, but no step broke: counted rows do not contradict any step "
+        "more than they support it, so a person must decide"
+    )
+
+
 def _blocked_count(verdict: Record) -> str:
     """Why a majority still goes to a person, naming the steps that blocked it."""
     listed = [int(step) for step in verdict["blocked"]]
@@ -279,7 +311,11 @@ def _case_head(verdict: Record) -> str:
     """How the challengers landed, counted; never a score and never the lead's view."""
     if verdict["where"] == "act":
         counted = (
-            f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile"
+            _ordinary_act(verdict)
+            if verdict.get("says") == "ordinary"
+            else (
+                f"{verdict['hostile']} of {verdict['challengers']} challengers cited rows for hostile"
+            )
         )
     elif verdict["where"] == "ordinary":
         counted = (
@@ -295,6 +331,12 @@ def _case_head(verdict: Record) -> str:
         counted = (
             f"challengers disagree: {verdict['hostile']} hostile, {verdict['ordinary']} ordinary"
         )
+    elif (
+        verdict.get("says") == "ordinary"
+        and verdict["hostile"] > verdict["challengers"] // 2
+        and not verdict["ordinary"]
+    ):
+        counted = _ordinary_unbroken(verdict)
     else:
         counted = (
             f"too little proof: {verdict['hostile']} hostile, {verdict['ordinary']} ordinary, "

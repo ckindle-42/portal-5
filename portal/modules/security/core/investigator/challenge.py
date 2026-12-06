@@ -236,18 +236,27 @@ def _holds(step: Record) -> bool:
     return bool(step["support"] > step["contradict"])
 
 
-def _where(hostile: int, ordinary: int, roster: int, steps: list[Record]) -> str:
-    """Counting only; a disagreement, one session, too little proof, or a story most of whose steps
-    no challenger could confirm goes to a person. A few challengers cannot check every step of a long
-    attack, so half is enough, and the page shows how each step fared."""
+def _broken(step: Record) -> bool:
+    return bool(step["contradict"] > step["support"])
+
+
+def _hostile_majority(says: str, steps: list[Record]) -> str:
+    """A hostile claim needs half its steps held. An ordinary claim acts when any step is broken."""
+    if says == "ordinary":
+        return "act" if any(map(_broken, steps)) else "decide"
+    if 2 * sum(map(_holds, steps)) < len(steps):
+        return "decide"
+    return "act"
+
+
+def _where(hostile: int, ordinary: int, roster: int, steps: list[Record], says: str) -> str:
+    """A split vote or one session goes to a person. A hostile majority then follows the claim's says."""
     if not roster:
         return "unchallenged"
     if roster < 2 or (hostile and ordinary):
         return "decide"
     if hostile > roster // 2:
-        if 2 * sum(map(_holds, steps)) < len(steps):
-            return "decide"
-        return "act"
+        return _hostile_majority(says, steps)
     if ordinary > roster // 2:
         return "ordinary"
     return "decide"
@@ -343,10 +352,12 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     ordinary = sum(1 for ruling in counted if ruling["finding"] == "ordinary")
     finished = sum(1 for session in roster if session["status"] == "done" or session.get("ruling"))
     steps = _step_tally(case, roster)
-    where = _where(hostile, ordinary, len(roster), steps) if finished else "unchallenged"
+    says = str(case["says"])
+    where = _where(hostile, ordinary, len(roster), steps, says) if finished else "unchallenged"
+    vote = _where(hostile, ordinary, len(roster), [], says)
     blocked = (
         [step["step"] for step in steps if not _holds(step)]
-        if where == "decide" and _where(hostile, ordinary, len(roster), []) == "act"
+        if where == "decide" and vote == "act"
         else []
     )
     where, blocked = _cover(where, blocked, case, counted)
