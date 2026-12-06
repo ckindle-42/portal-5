@@ -377,6 +377,31 @@
  {
   "type": "function",
   "function": {
+   "name": "compliance_oscal_export",
+   "description": "Export persisted assessment results and SME-approved mappings as OSCAL 1.2.3 JSON; deterministic for an unchanged store, evidence clipped and stated.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "assessment_id": {
+      "type": "string"
+     },
+     "run_id": {
+      "type": "string"
+     },
+     "include_mappings": {
+      "type": "boolean"
+     },
+     "max_evidence_chars": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
    "name": "compliance_orphans",
    "description": "Ingested policy/procedure sections mapping to no requirement in the coverage matrix \u2014 dead weight, or evidence the requirement register is incomplete.",
    "parameters": {

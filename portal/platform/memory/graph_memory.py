@@ -107,6 +107,14 @@ def _conn() -> Any:
     return _db
 
 
+def _ensure_columns(tbl: Any, fields: list[Any]) -> Any:
+    """Add nullable columns an older store lacks; no-op once present."""
+    missing = pa.schema([f for f in fields if f.name not in tbl.schema.names])
+    if len(missing):
+        tbl.add_columns(missing)  # mutates in place; returns a result object, not the table
+    return tbl
+
+
 def _memory_table() -> Any:
     if "mem" not in _tables:
         db = _conn()
@@ -122,12 +130,17 @@ def _memory_table() -> Any:
                 pa.field("created_at", pa.float64()),
                 pa.field("last_accessed_at", pa.float64()),
                 pa.field("access_count", pa.int64()),
+                pa.field("superseded_at", pa.float64()),
+                pa.field("superseded_by", pa.string()),
             ]
         )
         _tables["mem"] = (
             db.create_table(MEMORY_TABLE, schema=schema)
             if MEMORY_TABLE not in list_all_table_names(db)
-            else _open_checked(db, MEMORY_TABLE)
+            else _ensure_columns(
+                _open_checked(db, MEMORY_TABLE),
+                [pa.field("superseded_at", pa.float64()), pa.field("superseded_by", pa.string())],
+            )
         )
     return _tables["mem"]
 
@@ -169,12 +182,17 @@ def _relations() -> Any:
                 pa.field("observed_at", pa.float64()),
                 pa.field("source_memory_id", pa.string()),
                 pa.field("weight", pa.float64()),
+                pa.field("invalidated_at", pa.float64()),
+                pa.field("invalidated_by", pa.string()),
             ]
         )
         _tables["rel"] = (
             db.create_table(RELATIONS_TABLE, schema=schema)
             if RELATIONS_TABLE not in list_all_table_names(db)
-            else db.open_table(RELATIONS_TABLE)
+            else _ensure_columns(
+                db.open_table(RELATIONS_TABLE),
+                [pa.field("invalidated_at", pa.float64()), pa.field("invalidated_by", pa.string())],
+            )
         )
     return _tables["rel"]
 
@@ -347,7 +365,57 @@ async def _upsert_entity(name: str, etype: str = "concept") -> None:
     )
 
 
-async def _ingest_graph(text: str, source_memory_id: str) -> None:
+def _superseded_relations(new_rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Invalidate relations contradicted by new_rows; return {old id: superseding id}."""
+    tbl = _relations()
+    now = time.time()
+    supersedes: dict[str, str] = {}
+    for row in new_rows:
+        for old in (
+            tbl.search()
+            .where(f"user_id = '{_user()}' AND src = '{row['src']}'")
+            .limit(500)
+            .to_list()
+        ):
+            if (
+                old["dst"] == row["dst"]
+                or old["rel_type"] != row["rel_type"]
+                or old.get("invalidated_at") is not None
+            ):
+                continue
+            tbl.delete(f"id = '{old['id']}'")
+            old.pop("_distance", None)
+            old["invalidated_at"] = now
+            old["invalidated_by"] = row["source_memory_id"]
+            tbl.add([old])
+            if old["source_memory_id"]:
+                supersedes[old["source_memory_id"]] = row["source_memory_id"]
+            logger.info(
+                "memory supersession: %s --%s--> %s invalidated by memory %s",
+                old["src"],
+                old["rel_type"],
+                old["dst"],
+                old["invalidated_by"],
+            )
+    return supersedes
+
+
+def _mark_superseded(old_id: str, new_id: str) -> None:
+    """Stamp a memory superseded by a newer contradicting one; kept, not deleted."""
+    tbl = _memory_table()
+    now = time.time()
+    for r in tbl.search().where(f"user_id = '{_user()}' AND id = '{old_id}'").limit(1).to_list():
+        if r.get("superseded_at") is not None:
+            return
+        tbl.delete(f"id = '{old_id}' AND user_id = '{_user()}'")
+        r.pop("_distance", None)
+        r["superseded_at"] = now
+        r["superseded_by"] = new_id
+        tbl.add([r])
+        logger.info("memory %s superseded by %s", old_id, new_id)
+
+
+async def _ingest_graph(text: str, source_memory_id: str, supersede: bool = True) -> dict[str, str]:
     ex = await _extract(text)
     for name, etype in ex["entities"]:
         try:
@@ -375,8 +443,12 @@ async def _ingest_graph(text: str, source_memory_id: str) -> None:
                 "weight": 1.0,
             }
         )
+    supersedes = _superseded_relations(rows) if supersede and rows else {}
     if rows:
         _relations().add(rows)
+    for old_id, new_id in supersedes.items():
+        _mark_superseded(old_id, new_id)
+    return supersedes
 
 
 def _rels_for(names: set[str]) -> list[dict[str, Any]]:
@@ -393,7 +465,8 @@ def _rels_for(names: set[str]) -> list[dict[str, Any]]:
             .limit(100)
             .to_list()
         ):
-            out[r["id"]] = r
+            if r.get("invalidated_at") is None:  # recall expands current facts only
+                out[r["id"]] = r
     return list(out.values())
 
 
@@ -435,8 +508,16 @@ async def _remember_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
             }
         ]
     )
-    await _ingest_graph(text, mid)  # populate the graph on write
-    return {"id": mid, "stored": True, "category": category, "graph_updated": True}, 200
+    superseded = await _ingest_graph(text, mid)  # populate the graph on write
+    payload: dict[str, Any] = {
+        "id": mid,
+        "stored": True,
+        "category": category,
+        "graph_updated": True,
+    }
+    if superseded:
+        payload["superseded_memories"] = sorted(superseded)
+    return payload, 200
 
 
 async def _recall_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -449,6 +530,7 @@ async def _recall_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
     category = args.get("category")
     tags = args.get("tags", [])
     hops = min(int(args.get("hops", 2)), 3)
+    include_superseded = bool(args.get("include_superseded", False))
     try:
         qvec = await _embed(query, Role.QUERY)
     except Exception as e:  # noqa: BLE001
@@ -464,6 +546,8 @@ async def _recall_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
         for r in mtbl.search(qvec).metric("cosine").where(where).limit(min(top_k * 3, 60)).to_list()
         if 1 - r.get("_distance", 1.0) >= RECALL_FLOOR
     ]
+    if not include_superseded:  # current facts by default; superseded history stays queryable
+        seed_mem = [r for r in seed_mem if r.get("superseded_at") is None]
     if tags:
         ts = set(tags)
         seed_mem = [r for r in seed_mem if ts & set(r.get("tags", []))]
@@ -480,6 +564,11 @@ async def _recall_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
             "tags": r["tags"],
             "similarity": round(1 - r.get("_distance", 1.0), 3),
             "created_at": r["created_at"],
+            **(
+                {"superseded_at": r["superseded_at"], "superseded_by": r["superseded_by"]}
+                if r.get("superseded_at") is not None
+                else {}
+            ),
         }
         for r in seed_mem
     ]
@@ -559,6 +648,8 @@ async def _list_memories_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int
                     "category": r["category"],
                     "tags": r["tags"],
                     "created_at": r["created_at"],
+                    "superseded_at": r.get("superseded_at"),
+                    "superseded_by": r.get("superseded_by"),
                 }
                 for r in rows
             ],
@@ -654,6 +745,8 @@ async def _entity_timeline_impl(args: dict[str, Any]) -> tuple[dict[str, Any], i
                         "dst": r["dst"],
                         "rel_type": r["rel_type"],
                         "source_memory_id": r.get("source_memory_id", ""),
+                        "invalidated_at": r.get("invalidated_at"),
+                        "invalidated_by": r.get("invalidated_by"),
                     }
                     for r in rels
                 ],
@@ -693,7 +786,7 @@ async def migrate_existing() -> dict[str, Any]:
     rows = _memory_table().search().where(f"user_id = '{_user()}'").limit(100000).to_list()
     done = 0
     for r in rows:
-        await _ingest_graph(r["text"], r["id"])
+        await _ingest_graph(r["text"], r["id"], supersede=False)  # migration never invalidates
         done += 1
     return {"migrated": done}
 

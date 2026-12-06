@@ -960,6 +960,27 @@ class Repository:
         ).fetchall()
         return [json.loads(r["result_json"]) for r in rows]
 
+    def assessment_records(
+        self, *, assessment_id: str = "", run_id: str = ""
+    ) -> list[dict[str, Any]]:
+        """Persisted results for one assessment or run, each with its stored ``created_at``."""
+        if assessment_id:
+            rows = self._conn.execute(
+                "SELECT result_json, created_at FROM assessment_results WHERE assessment_id = ?",
+                (assessment_id,),
+            ).fetchall()
+        elif run_id:
+            rows = self._conn.execute(
+                "SELECT result_json, created_at FROM assessment_results "
+                "WHERE run_id = ? ORDER BY requirement_id, assessment_id",
+                (run_id,),
+            ).fetchall()
+        else:
+            return []
+        return [
+            {"result": json.loads(r["result_json"]), "created_at": r["created_at"]} for r in rows
+        ]
+
     def run_assessment_ids(self, run_id: str) -> list[str]:
         rows = self._conn.execute(
             "SELECT assessment_id FROM assessment_results WHERE run_id = ? ORDER BY requirement_id",

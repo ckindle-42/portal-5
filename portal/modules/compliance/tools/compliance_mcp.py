@@ -792,6 +792,75 @@ def compliance_mappings(requirement_id: str = "", approved_only: bool = False) -
 
 
 @mcp.tool()
+def compliance_oscal_export(
+    assessment_id: str = "",
+    run_id: str = "",
+    include_mappings: bool = True,
+    max_evidence_chars: int = 4000,
+) -> dict[str, Any]:
+    """Export persisted assessment results and approved mappings as deterministic OSCAL 1.2.3 JSON."""
+    if not (assessment_id or run_id or include_mappings):
+        return {"error": "nothing to export: pass assessment_id, run_id or include_mappings"}
+    if assessment_id and run_id:
+        return {"error": "pass one of assessment_id or run_id, not both"}
+    try:
+        from portal.modules.compliance.core import oscal_export
+
+        documents: dict[str, Any] = {}
+        counts = {"assessment_results": 0, "approved_mappings": 0}
+        if assessment_id or run_id:
+            exported, count = _export_results(assessment_id, run_id, max_evidence_chars)
+            documents["assessment-results"] = exported
+            counts["assessment_results"] = count
+        if include_mappings:
+            from portal.modules.compliance.core.mapping_store import MappingStore
+
+            rows = [m for m in MappingStore()._rows if m.is_approved]  # noqa: SLF001
+            counts["approved_mappings"] = len(rows)
+            if rows:
+                documents["component-definition"] = oscal_export.component_definition(rows)[
+                    "component-definition"
+                ]
+        return {
+            "oscal_version": oscal_export.OSCAL_VERSION,
+            "documents": documents,
+            "counts": counts,
+            "notes": [
+                "assessment results carry Portal's documentary-coverage judgment only; "
+                "no implementation or certification is claimed",
+                "identical store state exports identical JSON",
+            ],
+        }
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
+def _export_results(
+    assessment_id: str, run_id: str, max_evidence_chars: int
+) -> tuple[dict[str, Any], int]:
+    from portal.modules.compliance.core import oscal_export
+
+    repo = _repo()
+    try:
+        if run_id and repo.get_run(run_id) is None:
+            raise ValueError(f"unknown run_id: {run_id}")
+        records = repo.assessment_records(assessment_id=assessment_id, run_id=run_id)
+    finally:
+        repo.close()
+    if not records:
+        raise ValueError(f"no persisted assessment results for {run_id or assessment_id}")
+    source = (
+        "urn:portal5:compliance:assessment-run:" + run_id
+        if run_id
+        else "urn:portal5:compliance:assessment:" + assessment_id
+    )
+    document = oscal_export.assessment_results(
+        records, source=source, max_evidence_chars=max_evidence_chars
+    )
+    return document["assessment-results"], len(records)
+
+
+@mcp.tool()
 def compliance_scope(kb_id: str = "operator_corpus") -> dict[str, Any]:
     """The asset applicability scope derived from the operator's own ingested
     corpus, with its citing evidence. Queued (`applicability_scope`) rather
@@ -2198,6 +2267,7 @@ _DISPATCH: dict[str, Callable[..., Any]] = {
     "compliance_search": compliance_search,
     "compliance_orphans": compliance_orphans,
     "compliance_mappings": compliance_mappings,
+    "compliance_oscal_export": compliance_oscal_export,
     "compliance_scope": compliance_scope,
     "compliance_route": compliance_route,
     "compliance_review_list": compliance_review_list,
