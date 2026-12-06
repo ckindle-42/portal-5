@@ -39,6 +39,12 @@ RECALL_FLOOR = float(os.environ.get("MEMORY_RECALL_FLOOR", "0.60"))
 DEFAULT_USER = "default"
 
 
+def _q(value: object) -> str:
+    """Quote a value for a LanceDB filter string: single quotes doubled, so user-derived
+    names, ids and scopes can never close the literal and change the filter."""
+    return str(value).replace("'", "''")
+
+
 def _user() -> str:
     """The memory owner for this call: the WFE run under an evaluation scope, else the
     operator. Every read and write goes through it, so a scoped call can neither see nor
@@ -338,10 +344,12 @@ async def _upsert_entity(name: str, etype: str = "concept") -> None:
     name = _safe(name)
     tbl = _entities()
     now = time.time()
-    existing = tbl.search().where(f"user_id = '{_user()}' AND name = '{name}'").limit(1).to_list()
+    existing = (
+        tbl.search().where(f"user_id = '{_q(_user())}' AND name = '{_q(name)}'").limit(1).to_list()
+    )
     if existing:
         e = existing[0]
-        tbl.delete(f"id = '{e['id']}'")
+        tbl.delete(f"id = '{_q(e['id'])}' AND user_id = '{_q(_user())}'")
         e["last_seen"] = now
         e["mention_count"] = int(e.get("mention_count", 0)) + 1
         e.pop("_distance", None)
@@ -373,17 +381,19 @@ def _superseded_relations(new_rows: list[dict[str, Any]]) -> dict[str, str]:
     for row in new_rows:
         for old in (
             tbl.search()
-            .where(f"user_id = '{_user()}' AND src = '{row['src']}'")
+            .where(f"user_id = '{_q(_user())}' AND src = '{_q(row['src'])}'")
             .limit(500)
             .to_list()
         ):
+            if old.get("user_id") != _user():  # defense in depth: never mutate another user's row
+                continue
             if (
                 old["dst"] == row["dst"]
                 or old["rel_type"] != row["rel_type"]
                 or old.get("invalidated_at") is not None
             ):
                 continue
-            tbl.delete(f"id = '{old['id']}'")
+            tbl.delete(f"id = '{_q(old['id'])}' AND user_id = '{_q(_user())}'")
             old.pop("_distance", None)
             old["invalidated_at"] = now
             old["invalidated_by"] = row["source_memory_id"]
@@ -404,10 +414,12 @@ def _mark_superseded(old_id: str, new_id: str) -> None:
     """Stamp a memory superseded by a newer contradicting one; kept, not deleted."""
     tbl = _memory_table()
     now = time.time()
-    for r in tbl.search().where(f"user_id = '{_user()}' AND id = '{old_id}'").limit(1).to_list():
+    for r in (
+        tbl.search().where(f"user_id = '{_q(_user())}' AND id = '{_q(old_id)}'").limit(1).to_list()
+    ):
         if r.get("superseded_at") is not None:
             return
-        tbl.delete(f"id = '{old_id}' AND user_id = '{_user()}'")
+        tbl.delete(f"id = '{_q(old_id)}' AND user_id = '{_q(_user())}'")
         r.pop("_distance", None)
         r["superseded_at"] = now
         r["superseded_by"] = new_id
@@ -461,7 +473,7 @@ def _rels_for(names: set[str]) -> list[dict[str, Any]]:
             continue
         for r in (
             tbl.search()
-            .where(f"user_id = '{_user()}' AND (src = '{n}' OR dst = '{n}')")
+            .where(f"user_id = '{_q(_user())}' AND (src = '{_q(n)}' OR dst = '{_q(n)}')")
             .limit(100)
             .to_list()
         ):
@@ -578,7 +590,7 @@ async def _recall_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
             _entities()
             .search(qvec)
             .metric("cosine")
-            .where(f"user_id = '{_user()}'")
+            .where(f"user_id = '{_q(_user())}'")
             .limit(3)
             .to_list()
         )
@@ -616,8 +628,8 @@ async def _forget_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
     except ValueError as e:
         return {"error": f"id is required and must be a memory id: {e}"}, 400
     try:  # only the caller's own memory (the operator, or an evaluation run)
-        _memory_table().delete(f"id = '{mid}' AND user_id = '{_user()}'")
-        _relations().delete(f"source_memory_id = '{mid}' AND user_id = '{_user()}'")
+        _memory_table().delete(f"id = '{_q(mid)}' AND user_id = '{_q(_user())}'")
+        _relations().delete(f"source_memory_id = '{_q(mid)}' AND user_id = '{_q(_user())}'")
         return {"id": mid, "deleted": True}, 200
     except Exception as e:  # noqa: BLE001
         return {"error": str(e)}, 500
@@ -662,7 +674,7 @@ async def _clear_memories_impl(args: dict[str, Any]) -> tuple[dict[str, Any], in
     if args.get("confirm_token") != "YES_DELETE_ALL":
         return {"error": "confirm_token must be 'YES_DELETE_ALL'"}, 400
     for t in (_memory_table(), _entities(), _relations()):
-        t.delete(f"user_id = '{_user()}'")
+        t.delete(f"user_id = '{_q(_user())}'")
     return {"deleted": "all", "user_id": _user()}, 200
 
 
@@ -729,7 +741,7 @@ async def _entity_timeline_impl(args: dict[str, Any]) -> tuple[dict[str, Any], i
         rels = (
             _relations()
             .search()
-            .where(f"user_id = '{_user()}' AND (src = '{name}' OR dst = '{name}')")
+            .where(f"user_id = '{_q(_user())}' AND (src = '{_q(name)}' OR dst = '{_q(name)}')")
             .limit(500)
             .to_list()
         )
@@ -783,7 +795,7 @@ _entity_timeline = _args_route(_entity_timeline_impl)
 
 async def migrate_existing() -> dict[str, Any]:
     """One-way, in-task migration: process every existing memory into the graph."""
-    rows = _memory_table().search().where(f"user_id = '{_user()}'").limit(100000).to_list()
+    rows = _memory_table().search().where(f"user_id = '{_q(_user())}'").limit(100000).to_list()
     done = 0
     for r in rows:
         await _ingest_graph(r["text"], r["id"], supersede=False)  # migration never invalidates
@@ -819,7 +831,7 @@ async def _forget_scope(request: Request) -> JSONResponse:
     if scope is None:
         return JSONResponse({"error": "an evaluation scope is required"}, status_code=400)
     for t in (_memory_table(), _entities(), _relations()):
-        t.delete(f"user_id = '{scope['run']}'")
+        t.delete(f"user_id = '{_q(scope['run'])}'")
     return JSONResponse({"deleted": "all", "user_id": scope["run"]})
 
 
