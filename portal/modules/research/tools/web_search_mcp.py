@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote_plus, urlparse
 
@@ -427,7 +428,8 @@ async def _fetch_payload(url: str, max_chars: int) -> dict[str, Any]:
             if r.status_code >= 400:
                 fb = await _browser_fallback(f"HTTP {r.status_code}")
                 return fb or {"error": f"HTTP {r.status_code}", "url": url}
-            text = _html_to_text(r.content[:WEB_FETCH_MAX_BYTES].decode("utf-8", errors="replace"))
+            html = r.content[:WEB_FETCH_MAX_BYTES].decode("utf-8", errors="replace")
+            text = _html_to_text(html)
             if not text.strip():
                 fb = await _browser_fallback("empty body")
                 if fb:
@@ -437,6 +439,12 @@ async def _fetch_payload(url: str, max_chars: int) -> dict[str, Any]:
                 "url": str(r.url),
                 "status_code": r.status_code,
                 "content_type": r.headers.get("content-type", ""),
+                "last_modified": r.headers.get("last-modified", ""),
+                "page_dates": "; ".join(
+                    dict.fromkeys(
+                        re.findall(r"<[^>]+\bdatetime\s*=\s*['\"]([^'\"]+)['\"]", html, re.I)
+                    )
+                ),
                 "char_count": len(text),
                 "truncated": truncated,
                 "text": text[:max_chars] + ("\n\n[...truncated]" if truncated else ""),
@@ -532,12 +540,15 @@ def _deep_research_terms(text: str) -> list[str]:
 
 
 def _deep_research_gaps(question: str, sources: list[dict[str, str]]) -> list[str]:
-    corpus_terms = {
-        word.casefold()
-        for source in sources
-        for word in _DEEP_RESEARCH_WORD.findall(source["text"])
-    }
-    return [term for term in _deep_research_terms(question) if term not in corpus_terms][:6]
+    parts = re.split(r"[?!.;]|\band\b", question, flags=re.IGNORECASE)
+    gaps: list[str] = []
+    for part in parts:
+        terms = _deep_research_terms(part)
+        if terms and not any(
+            _deep_research_excerpt(source["text"], set(terms)) for source in sources
+        ):
+            gaps.extend(terms)
+    return list(dict.fromkeys(gaps))[:6]
 
 
 def _deep_research_excerpt(text: str, terms: set[str]) -> str:
@@ -577,7 +588,20 @@ def _deep_research_report(
         if not excerpt:
             continue
         url = source["url"].replace("<", "%3C").replace(">", "%3E").replace("\n", "")
-        lines.append(f"- “{excerpt}” ([Source {findings + 1}](<{url}>))")
+        date_signals = []
+        if source.get("published"):
+            date_signals.append(f"search published {source['published']}")
+        if source.get("last_modified"):
+            date_signals.append(f"page updated {source['last_modified']}")
+        if source.get("page_dates"):
+            date_signals.append(f"page dates {source['page_dates']}")
+        if not date_signals:
+            date_signals.append("no page date surfaced")
+        date_signals.append(f"fetched {source.get('fetched_at', 'unknown')}")
+        lines.append(
+            f"- “{excerpt}” (as-of evidence: {'; '.join(date_signals)}; "
+            f"[Source {findings + 1}](<{url}>))"
+        )
         findings += 1
     if not findings:
         lines.append("No fetched page yielded a directly relevant excerpt.")
@@ -599,7 +623,9 @@ def _deep_research_json_bytes(value: dict[str, Any]) -> int:
 async def _deep_research_candidates(
     query: str, remaining: int, seen_urls: set[str]
 ) -> list[dict[str, Any]]:
-    search = await _search_payload(query, min(3, remaining), "any", "general")
+    search = await _search_payload(
+        query, min(remaining, _DEEP_RESEARCH_MAX_SOURCES), "any", "general"
+    )
     results = search.get("results", [])
     candidates: list[dict[str, Any]] = []
     if not isinstance(results, list):
@@ -638,7 +664,12 @@ async def _deep_research_fetch_sources(
         available = input_limit - research_used
         if available < 256:
             return research_used, new_sources, "token_budget"
-        page = await _fetch_payload(url, min(5000, available // 4))
+        page: dict[str, Any] = {}
+        for _ in range(2):
+            page = await _fetch_payload(url, min(5000, available // 4))
+            text = page.get("text")
+            if isinstance(text, str) and text.strip():
+                break
         text = page.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
@@ -647,7 +678,16 @@ async def _deep_research_fetch_sources(
         if not text:
             continue
         research_used += len(text.encode("utf-8"))
-        fetched.append({"url": str(page.get("url") or url), "text": text})
+        fetched.append(
+            {
+                "url": str(page.get("url") or url),
+                "text": text,
+                "published": str(item.get("published") or ""),
+                "last_modified": str(page.get("last_modified") or ""),
+                "page_dates": str(page.get("page_dates") or ""),
+                "fetched_at": datetime.now(UTC).date().isoformat(),
+            }
+        )
         new_sources += 1
     return research_used, new_sources, ""
 
@@ -677,8 +717,8 @@ async def _deep_research_step(
     if stop_reason:
         return research_used, trace_item, stop_reason
     if not new_sources:
-        return research_used, trace_item, "no_new_fetched_sources"
-    return research_used, trace_item, "no_uncovered_question_terms" if not gaps else ""
+        return research_used, trace_item, "" if gaps else "no_new_fetched_sources"
+    return research_used, trace_item, "no_uncovered_question_parts" if not gaps else ""
 
 
 def _deep_research_response(
