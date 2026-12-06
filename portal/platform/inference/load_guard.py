@@ -1348,6 +1348,11 @@ class LoadGuard:
                 sizes[mid] = size
         return sizes
 
+    async def refresh_ceiling_metric(self) -> None:
+        """Read oMLX headroom once before the first admission."""
+        async with self._client() as client:
+            await self._headroom(client)
+
     async def _headroom(self, client: httpx.AsyncClient) -> tuple[float, float] | None:
         """Current oMLX headroom, without waiting for transition state."""
         st = await self._omlx_status(client)
