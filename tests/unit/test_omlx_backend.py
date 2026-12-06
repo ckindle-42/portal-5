@@ -247,18 +247,6 @@ class TestAutoCodingOmlxShadowRouting:
 
     def test_omlx_coding_outranks_ollama_coding(self, coding_candidates):
         assert [c.id for c in coding_candidates] == ["omlx-coding", "ollama-coding"]
-        import yaml
-
-        from portal.platform.inference.router.handlers import _prioritize_hinted_backend
-
-        workspaces = yaml.safe_load(open("config/portal.yaml", encoding="utf-8"))["workspaces"]
-        base_hint = workspaces["auto-coding"]["model_hint"]
-        omlx = next(c for c in coding_candidates if c.id == "omlx-coding")
-        assert omlx.resolve_model(base_hint) is None
-        assert _prioritize_hinted_backend(coding_candidates, base_hint)[0].id == "ollama-coding"
-        for variant in ("heavy", "qwen38coder"):
-            hint = workspaces["auto-coding"]["variants"][variant]["model_hint"]
-            assert _prioritize_hinted_backend(coding_candidates, hint)[0].id == "omlx-coding"
 
     @pytest.mark.parametrize(
         ("hint", "native_id"),
@@ -275,6 +263,49 @@ class TestAutoCodingOmlxShadowRouting:
 
         ordered = _prioritize_hinted_backend(coding_candidates, hint)
         assert ordered[0].id == "omlx-coding"
+
+    def test_auto_coding_base_seat_restored_to_omlx_mtp_with_gguf_fallback(self):
+        """P5-OMLX-QWEN38-MTP-001 resolved (template parity default): auto-coding
+        serves the oMLX MTP seat again, with the evaluated Ollama GGUF tag as its
+        fallback; general-deep, auto-compliance, and auto-coding variants keep
+        their serving unchanged."""
+        import yaml
+
+        from portal.platform.inference.router.handlers import _prioritize_hinted_backend
+
+        reg = BackendRegistry(config_path="config/backends.yaml")
+        for b in reg.list_backends():
+            b.healthy = True
+        reg._refresh_healthy_cache()
+
+        portal = yaml.safe_load(open("config/portal.yaml", encoding="utf-8"))
+        workspaces = portal["workspaces"]
+
+        def _first(ws_id: str, hint: str) -> tuple[str, str | None]:
+            ordered = _prioritize_hinted_backend(reg.get_backend_candidates(ws_id), hint)
+            return ordered[0].id, ordered[0].resolve_model(hint)
+
+        base_hint = workspaces["auto-coding"]["model_hint"]
+        _primary_id, _primary_model = _first("auto-coding", base_hint)
+        assert (_primary_id, _primary_model) == ("omlx-coding", "Qwen3.8-27B-oQ4e-mtp")
+        # The evaluated GGUF arm stays reachable as the same seat's fallback.
+        coding = [c for c in reg.get_backend_candidates("auto-coding") if c.group == "coding"]
+        fallback = next(c for c in coding if c.id == "ollama-coding")
+        assert fallback.resolve_model(base_hint) == base_hint
+        assert _first(
+            "auto-daily::deep", workspaces["auto-daily"]["variants"]["deep"]["model_hint"]
+        ) == ("omlx-general", "Qwen3.8-27B-oQ4e-mtp")
+        assert _first("auto-compliance", workspaces["auto-compliance"]["model_hint"]) == (
+            "omlx-reasoning",
+            "Qwen3.8-27B-oQ4e-mtp",
+        )
+        assert _first(
+            "auto-coding::heavy", workspaces["auto-coding"]["variants"]["heavy"]["model_hint"]
+        ) == ("omlx-coding", "Qwen3.8-27B-oQ4e-mtp")
+        assert _first(
+            "auto-coding::qwen38coder",
+            workspaces["auto-coding"]["variants"]["qwen38coder"]["model_hint"],
+        ) == ("omlx-coding", "Qwen3.8-27B-oQ4e-mtp")
 
 
 class TestAutoSecurityOmlxRouting:
