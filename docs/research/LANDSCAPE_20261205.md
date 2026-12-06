@@ -208,3 +208,183 @@ Ten trials, most useful first. Each one is a decision the live system can settle
 - Scores that appear only inside a screenshot on the Qwen4 card were not typed out.
 - Secondary roundups (llmcheck, Tokenstead, local-AI weeklies, NetProjects' port list) were used for dates and file sizes when the primary page was also opened, and labelled when they were the only source.
 - No claim about tokens per second on this Mac. Engine numbers are the publisher's hardware.
+
+## Shortlist item 3 — A/B trial spec and record (2026-12-06)
+
+This section is the run's governing record for item 3: the seat decision, the code walk, the
+exact commands, and (to be filled by the live run) the numbers. Per
+`docs/MODEL_SEAT_PROCESS.md` — no vendor number is ever the verdict; the trial settles with a
+live receipt through Open WebUI → Pipeline → engine.
+
+### Seat decision (seat-process rule 1)
+
+| Field | Value |
+| --- | --- |
+| Seat | `auto-coding` (config/portal.yaml, module coding) |
+| Incumbent | `Qwen3.8-27B-oQ4e-mtp` (oMLX) — seated as hint `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k`, shadowed onto the oMLX checkpoint by the priority-10 `omlx-coding` aliases (config/backends.yaml:781–786) |
+| Candidate | `Inkling-2-Mini-oQ4e-mtp` (oMLX, registered in `omlx-general`, config/backends.yaml:894–915) |
+| Action if the candidate wins | Seat-process rule 7: candidate goes live in the seat for a 2–3 day real-use trial, then kept or reverted by one config edit. Not a direct swap. |
+| Default if unproven | Incumbent stays (rule 9) |
+| Budget | canary 2 rows → screen 24 rows (12 screen tasks × 2 arms × 1 draw) → confirm 36 tasks × 2 arms × 3 repeats, curtailable against a complete incumbent (`--no-curtail` off) |
+| Hypothesis (vendor, 2026-11-20 card — a hypothesis, not evidence) | The table in §1 above: Inkling ahead on SWE-bench variants (79.2 vs 77.8 SV, 77.9 vs 73.8 Pro v2 Hard, 48.2 vs 42.2 DeepSWE), behind on Terminal-Bench 2.1 (71.6 vs 73.0). The live loop disagrees → the incumbent stays. |
+
+Both checkpoints are already local (Inkling oMLX 15.7 GiB incl. DSpark draft; live-probed on
+Ollama 2026-11-22 per config/model_card_expectations.yaml `inkling-2-mini`). The trial is a
+hint swap, not a download.
+
+### Code walk (pipeline first, then the instrument)
+
+**Routing.** `config/backends.yaml` `workspace_routing` maps `auto-coding: [coding, general]`
+(:1239). `BackendRegistry.get_backend_candidates` walks groups in that order, priority
+descending. The incumbent hint resolves through `omlx-coding` (priority 10, :770) via the
+GGUF→oMLX alias; the candidate tag `Inkling-2-Mini-oQ4e-mtp` is registered in `omlx-general`
+(priority 10, group general), the second group of the same ladder — so **both arms resolve on
+the seated ladder with zero config change**. Verified offline (config parse only, no network)
+with the campaign's own resolver on 2026-12-06:
+
+```
+'hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k' -> backend=omlx-coding resolved=Qwen3.8-27B-oQ4e-mtp
+'Inkling-2-Mini-oQ4e-mtp' -> backend=omlx-general resolved=Inkling-2-Mini-oQ4e-mtp
+```
+
+`tests/wfe/campaign.py::seat_primary` reports this resolution per arm before any row runs.
+
+**Fallback.** Ollama fallback `inkling-2-mini:ctx256k` is registered in `ollama-general`
+(backends.yaml:95–100) but deliberately NOT aliased in `omlx-general`, and the only
+`Inkling-2-Mini-oQ4e-mtp → inkling-2-mini:ctx256k` alias lives in `ollama-reasoning`
+(:541–543), a group outside this ladder. Consequence: the challenger arm has **no live
+failover path on this lane** — if oMLX hiccups mid-arm the rows fail honestly instead of
+tainting, and `campaign.py::served_mismatch` voids any row where a turn served off-seat
+either way. This is a validity feature, not a defect to fix for the trial.
+
+**Engines / load guard.** Both arms swap on one oMLX host. `omlx-general`'s Inkling
+registration carries engine-side settings the incumbent does not have: `mtp_enabled`,
+`max_context_window: 262144`, `turboquant_kv_enabled` (affine8, from the 2026-12-05 KV A/B
+noted in that registration), and `chat_template_kwargs: reasoning_effort: high`;
+`omlx-coding`'s Qwen3.8 entry carries `reasoning_effort_default: medium`
+(P5-OMLX-QWEN38-MTP-001 parity tier). These are recorded registration facts, read as
+confounds below — not changed for the trial. Cold loads are serialised and refused with 507
+by the host-wide guard (`portal/platform/inference/load_guard.py`);
+`scripts/wfe_campaign.sh` checks engine health between arms, and arm-at-a-time processes keep
+one model's failure from poisoning the other (`tests/wfe/campaign.py` header).
+
+**The instrument (module).** `tests/wfe/suites/coding_production.jsonl` — auto-coding's
+production suite: 36 tasks (12 marked screen) built by
+`tests/wfe/suites/build_coding_production.py`; kinds implement (12) / fix (10) / refactor (6)
+/ read (8); each task seeds a small repo in the row's sandbox (`tool_mode: sandbox`:
+file_read / file_write / pytest_run); gold is hidden pytest the model never sees
+(`tests/wfe/graded/cp_*`, expected values computed from reference solutions). Grading is test
+outcomes, exactly what docs/design/CORE_SET_MEMORY_ARCHITECTURE_20261126.md demands for this
+seat ("real repo repairs with test outcomes; a general chat/tool win is not coding evidence").
+Precedent: this suite is what seated the incumbent — `realuse_s5s7s10_20261030b` 15/16 vs
+Qwen3-Coder 5/16 — and `tests/wfe/plans/auto_coding_next_screen_20261019.yaml` ran the same
+lane shape (incumbent + two challengers incl. `Qwen3.8-27B-oQ4e-mtp` itself).
+
+**Sampling parity.** The seat block (config/portal.yaml auto-coding) pins the incumbent's
+card sampling: T=1.0, top_p=0.95, top_k=20, think true (pinned from the 15/16 run). The
+challenger arm gets card sampling automatically: `campaign.py::_with_card_sampling` →
+`portal/platform/inference/model_cards.py::card_sampling` → config/model_card_expectations.yaml
+`inkling-2-mini` `recommended_sampling {temperature: 1.0, top_p: 0.95}`. Both arms therefore
+run T=1.0/p=0.95; `tests/wfe/settings_audit.py` reports per-row sampling so any drift is
+visible.
+
+**Changes to `portal/` code required by this trial: none.** The only artifact is the plan
+file below (tests/wfe/plans/). No seat, model, routing, or effort change — the trial is a
+hint swap through the seated ladder.
+
+### Outside findings (2026-12-06 web search) — tied to files, or stated to change nothing
+
+1. **HF `thinkingmachines/Inkling-2-Mini` discussion #64 (2026-11-27): the model writes tool
+   calls as XML text in content and reopens/loops thinking, reported on three engines
+   (vLLM/squid/Basalt); worst at t=0, better at t≥0.6; `tool_choice=required` rescues it.**
+   Prediction for this trial: the candidate's failures should concentrate as never-dispatched
+   sandbox calls (row fails with no `pytest_run`/`file_read` in audited_tool_calls), visible
+   in the arm's `.debug.jsonl` and classified MODEL (not SETUP) by the canary. Ties to:
+   nothing to change — the served path is oMLX, whose parser already speaks Inkling's channel
+   protocol (`inkling2_loop`, per the `omlx-general` registration comment) and whose
+   registration was tool-probed; the trial measures the Portal path as served, which is the
+   point.
+2. **DEV Community (2026-12-03, D. Poccia): `Inkling-2-Mini-pi-adapted` (harness-hub) lifts
+   correct parallel tool calls from ~1/3 to ~9/10 behind Pi.** Changes nothing here: that
+   adapter is not registered anywhere in this repo (no config/backends.yaml entry); trialling
+   it is shortlist item 9, explicitly out of scope for this trial.
+3. **Unsloth GGUF line checkpoint 12 (2026-12-02, faster prefill/decode, bit-identical
+   output) and the OpenBeast "Derisked" note (lenient server parsing can rescue text-written
+   calls, which "can only help Inkling against Qwen3.8").** Changes nothing: cp12 is
+   GGUF-side (the Ollama fallback build, not an arm); the lenient-parsing caution is an
+   interpretation rule — count a tool call only as the pipeline recorded it (`served` plus
+   structured `tool_calls`), never from the text of a reply.
+4. No revision of the registered checkpoint (`mlx-community/Inkling-2-Mini-oQ4e-mtp`) was
+   found after 2026-12-05. No file changes from outside findings.
+
+### Protocol — what the orchestrator runs
+
+Plan file to drop in as `tests/wfe/plans/inkling2mini_autocoding_ab_20261206.yaml`:
+
+```yaml
+# A/B (this doc, item 3): seated auto-coding Qwen3.8-27B vs Inkling-2-Mini-oQ4e-mtp on the
+# production coding suite. Zero config change: both tags resolve on auto-coding's routing
+# ladder [coding, general] — see item 3 section above.
+workloads:
+  auto-coding:
+    tool_mode: sandbox
+    home: coding_production
+    discovery: []
+    arms:
+      incumbent: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
+      challengers:
+        - Inkling-2-Mini-oQ4e-mtp
+```
+
+Commands (house-standard drivers; resume-safe; `--engine pipeline` needs no env):
+
+```bash
+# 0. Setup proof (seat-process rule 3): one row per arm, classified SETUP vs MODEL;
+#    exit 0 only when no row is SETUP and every arm froze and served its own identity.
+./scripts/wfe_campaign.sh inkling2mini_autocoding_20261206 \
+    --plan tests/wfe/plans/inkling2mini_autocoding_ab_20261206.yaml \
+    --tier screen --engine pipeline --canary
+
+# 1. Screen: 12 screen tasks x 2 arms x 1 draw (screen always runs 1).
+./scripts/wfe_campaign.sh inkling2mini_autocoding_20261206 \
+    --plan tests/wfe/plans/inkling2mini_autocoding_ab_20261206.yaml \
+    --tier screen --engine pipeline
+
+# 2. Advance the screen winners, or proceed straight to confirm:
+#    uv run python -m tests.wfe.report --campaign inkling2mini_autocoding_20261206 \
+#        --screen-out tests/wfe/plans/advance_inkling2mini_20261206.yaml
+# 3. Confirm: every task x 3 repeats per arm (DEFAULT_REPEATS=3), curtailable.
+./scripts/wfe_campaign.sh inkling2mini_autocoding_20261206 \
+    --plan tests/wfe/plans/inkling2mini_autocoding_ab_20261206.yaml \
+    --tier confirm --engine pipeline [--advance tests/wfe/plans/advance_inkling2mini_20261206.yaml]
+
+# 4. Optional blind judge on the paired rows (reported, not gated):
+#    WFE_JUDGE_MODEL=<judge id> appended to the confirm invocation with --judge
+```
+
+Reading the receipt:
+
+- Final line `CAMPAIGN inkling2mini_autocoding_20261206: complete (…) rows done/total`,
+  exit 0. Non-zero: 5 arm stopped (instrument drift / seat loss), 10 nothing measured,
+  4 gate refusal — treat as invalid, not as a model result.
+- Rows and report under
+  `${PORTAL_DATA_ROOT}/tests/wfe/results/campaigns/inkling2mini_autocoding_20261206/`
+  (repo `tests/wfe/results/` holds nothing — pre-commit path rule).
+- Per row: served identity (`served.model` must equal the seat's primary for every model
+  turn; `served_mismatch` text `pipeline served … seat is …` voids the row), per-kind pass
+  counts from the hidden pytest, tokens/timing from the debug jsonl.
+- Known-result reproduction (rule 4): the incumbent arm is the same lane and block that
+  produced 15/16 on the real-use instrument; a screen arm far below its prior is a setup
+  smell before it is a model fact.
+
+### Results — PENDING the live run (not filled offline)
+
+Intentionally empty. The worker lane does not run the live system
+(`coding_task/WORKER_CONTRACT.md` §0); the orchestrator owns the live proof. When the run
+completes, record here: canary verdict (SETUP/MODEL per arm), screen and confirm per-arm pass
+counts per kind (implement/fix/refactor/read) on the same tasks, served-identity cleanliness,
+tokens/s per row, and the judge rows if `--judge` ran. A vendor number copied from the
+2026-11-20 card is not a result and must not appear in this section as one.
+
+Decision rule: candidate wins → rule-7 2–3 day real-use trial in the seat (one config edit,
+operator); unproven or incumbent wins → incumbent stays, ledger row closes.
