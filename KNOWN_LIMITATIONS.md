@@ -13,6 +13,7 @@ The register is a rendered view, not an independent ledger, which is the whole p
 ### Code Sandbox Requires Privileged Container
 
 - **ID**: P5-ROAD-SEC-001
+- **Status**: OPEN — privileged Docker-in-Docker remains required by this deployment; host hardening is the mitigation.
 - **Description**: The `dind` (Docker-in-Docker) service in `deploy/portal-5/docker-compose.yml` runs with `privileged: true`. Docker-in-Docker cannot function without host kernel capabilities; the compose comment documents that `docker:dind-rootless` needs kernel user-namespace support unavailable in Docker Desktop's LinuxKit VM, so privileged DinD is accepted there. `mcp-sandbox` (port 8914) dispatches code execution through this DinD engine.
 - **Impact**: In hardened environments, a compromised sandbox container could potentially escape to the host.
 - **Mitigation**: Disable the code sandbox by removing `mcp-sandbox` and `dind` from the compose file, or apply host-level controls (AppArmor/seccomp on the Docker daemon). On bare-metal Linux hosts, the compose comments describe the rootless alternative.
@@ -26,6 +27,7 @@ The isolation boundary on macOS lives in Docker Desktop's LinuxKit VM, so privil
 ### No Built-in Multi-User Rate Limiting
 
 - **ID**: P5-ROAD-031
+- **Status**: OPEN — per-user concurrency is bounded, but the stack has no per-user request-rate quota.
 - **Description**: There is no per-user **rate** limiting (requests per minute) in the stack. In-flight concurrency is now namespaced per user: `portal/platform/inference/router/concurrency.py` keeps a per-Open-WebUI-user semaphore (`_user_semaphores`, `PORTAL5_DEFAULT_USER_CONCURRENCY`, default 5 — a quarter of the global cap, `0` turns the tier off) keyed on the SHA-256 of the `X-OpenWebUI-User-Id` header Open WebUI forwards, and `RequestSlot` acquires it between the API-key and workspace tiers. One user therefore cannot hold the fleet: the key tier never could distinguish users, because every Open WebUI chat shares the Pipeline API key. What remains open: a request-rate quota, and the fact that the identity is a forwarded header rather than an authenticated claim (locally that is the trust model; a hostile multi-tenant deployment is not what this platform is for). `streaming.py` documents that a slot is held for the entire multi-hop conversation, not per HTTP request, so the cap bounds concurrent conversations per user, not turns.
 - **Mitigation**: For per-minute quotas, deploy behind a reverse proxy (nginx, Traefik) with rate limiting, or use Open WebUI's admin controls. `portal5_user_semaphore_busy_total` counts the rejections the fairness tier produces.
 
@@ -38,6 +40,7 @@ Concurrency slots protect the backend from oversubscription; the per-user tier g
 ### VL Retrieval Server (:8942) — Serial Inference Queue
 
 - **ID**: P5-VL-RETR-001
+- **Status**: OPEN — model calls remain serialized, so concurrent reranks wait for the single MLX worker.
 - **Description**: `scripts/vl-retrieval-server.py` serialises every model call behind one `asyncio.Lock`. Measured (`reports/runtime/HARDENING_V2_P4_MEASUREMENTS.md`, O2): N concurrent `kb_search` reranks form a strict FIFO queue — wall time ≈ N × single-call latency (N=2 → 17 s, N=3 → 28 s, N=5 → 46 s) — and **every request returns HTTP 200**, nothing is dropped. That queueing is intended: MLX/Metal cannot encode command buffers concurrently, so throughput is bounded by the one GPU stream regardless.
 - **RESOLVED (liveness half)**: the original defect was that the forward pass ran *inline on the event-loop thread*, so `mx.eval` held the GIL and `/health` / `/ready` blocked for the full length of a rerank (8–27 s, `ReadTimeout` at N=5) — a short-timeout launchd probe could false-negative and restart the server mid-rerank. Every MLX touch now runs on a **single persistent worker thread** (`_mx_pool`, `max_workers=1`, via `_run_mx`). The precedent that banned `run_in_executor` here was a *multi-worker* pool; one worker preserves the exact serialisation the inline path had while freeing the loop. Soak-verified: 49 requests over 330 s of mixed sequential + concurrent load, **0 failures, no Metal crash**, and `/health` p95 **4 ms** (was 8–27 s). `VL_MX_EXECUTOR=0` reverts to the inline path.
 - **Remaining**: concurrent callers still wait their turn — that is a GPU-throughput bound, not a bug. `/health` and `/stats` expose an `inflight` gauge so an operator can see queue depth. The service is launchd-supervised (`com.portal5.vl-retrieval`), which O1's `VL_MAX_REQUESTS` self-exit depends on.
@@ -52,6 +55,7 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### VL retrieval — `VL_TEXT_GATE` is an absolute threshold coupled to the text-extraction path
 
 - **ID**: P5-VL-RETR-002
+- **Status**: REVIEW REQUIRED — later T2-RAG-TAU-001 documents the current figure-scoped path; reconcile this older diagnosis before relying on it.
 - **Description**: `rag_multimodal._search` promotes the visual arm only when the top-1 text cosine falls below `VL_TEXT_GATE` (default **0.72**). That is an absolute constant over embedding scores, so **any change that shifts the text arm's cosine distribution can silently invalidate it** — no exception, no log line, just worse ranking. This is not hypothetical: adding docling to the `rag` extra (replacing the raw-PyMuPDF fallback) recovered figure captions and table cells, lifted diagram-page cosines into the prose band, and dropped diagram recall@1 **1.000 → 0.714**. Only the retrieval eval caught it.
 - **Why it is not simply fixed**: the obvious scale-free replacements were measured and both lost. A **relative** gate (top-1 margin over the candidate median) is dominated on both axes, because the margin turns out to be *anti*-correlated with need — diagram queries carry the larger margin (0.117 vs prose 0.055). Storing τ as a per-KB **percentile** of the KB's own cosine distribution would be self-calibrating, but the two working thresholds share no percentile (0.67 at p56.8 on PyMuPDF, 0.72 at p67.6 on docling), so there is nothing to store. Details: `reports/runtime/HARDENING_V2_P4_MEASUREMENTS.md`, P9.
 - **Also note**: on docling the diagram and prose cosine populations **overlap by 0.072** (4 diagram + 10 prose eval queries share the band), so *no* absolute τ is perfect there — 3 misclassifications of 37 is the information floor, and 0.72 sits on it. Under PyMuPDF the same populations were cleanly separated (gap 0.098), which is why 0.67 read as robust for as long as it did.
@@ -65,6 +69,7 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### Compliance council — the seat F2 numbers are prompt-sensitive
 
 - **ID**: P5-CMPL-PROMPT-001
+- **Status**: OPEN — single-prompt F2 values remain unsuitable for ordering seats; the recorded probe says the ranking is stable.
 - **Description**: Y23 re-ran the 30-case judgment probe across four
   semantically-equivalent wordings of the seat system prompt. Two of the three
   shipped seats move more than the gaps between seats:
@@ -627,6 +632,7 @@ A hunt that reads one slice of a 266M-event index and reports its ranking as the
 
 ### Image / Video Generation Run Outside Docker (MLX, host layer)
 
+- **Status**: OPEN — generation still requires host-native MLX services and manual installation on Apple Silicon.
 - **Description**: Image generation (MFLUX MCP, :8933) and video generation (video-mlx MCP, :8935) run host-native on the Apple Silicon MLX layer, not in Docker — a container cannot reach the Metal GPU. `_launch_install_mflux` / `_launch_install_video_mlx` in `scripts/lib/services.sh` set them up as launchd services (Apple Silicon only; no CPU/CUDA fallback). This replaced a ComfyUI-based path removed in TASK_IMAGE_VIDEO_OVERHAUL_V1 — Metal has no FP8, so ComfyUI's standard quantized checkpoints never ran here.
 - **Impact**: Manual engine setup is required on a fresh box outside `./launch.sh up` — `./launch.sh install-mflux` for image and `install-video-mlx` for video; module enablement lives in `config/portal.yaml` (`portal config show`, wiki `unit-fact-module-states`). Video stays heavy, thermally punishing, preview-grade, ~4–6 s practical ceiling — the 2026-11-19 media trace measured the video worker at ~9 GB peak with system free memory ≥52%.
 - **Mitigation**: `./launch.sh install-mflux` / `install-video-mlx` handle setup on Apple Silicon.
@@ -640,6 +646,7 @@ The MLX generation servers sit alongside the other host-native MLX runtimes (spe
 ### Voice Cloning Constraints (Higgs Audio v2)
 
 - **ID**: P5-SPEECH-CLONE-001
+- **Status**: OPEN — cloning remains Apple-Silicon-only, reference-dependent, and without an output provenance watermark.
 - **Description**: Cloning runs through `mlx-community/higgs-audio-v2-3B-mlx-q8` (Boson AI Higgs Audio v2) in the host `scripts/mlx-speech.py` — Apple-Silicon-only, no CPU/CUDA/Docker path (the Docker `tts_mcp.py` only proxies to it). Zero-shot from a clip/profile — **not** a fine-tune, so fidelity tracks reference-clip quality, and the engine reads only the first ~10-15s of the reference (a tight, expressive clip beats a long flat one). Output is 24 kHz. Higgs Audio v2 emits **no provenance watermark**, so clones are not automatically identifiable as AI-generated. Chosen over Chatterbox (`mlx-community/chatterbox-fp16`, still selectable via `MLX_CLONE_MODEL`) in the operator fidelity gate — Chatterbox's output was consistently ~1 kHz darker in spectral centroid than the reference. Higgs is a 3B model: measured on this host, load ~3s (warm; first pull ~3-4 GB), per-clone ~4s, ~7 GB peak working set (Chatterbox ~3.4 GB).
 - **Impact**: Off Apple Silicon, cloning is unavailable. A poor reference yields a poor clone. Unwatermarked output should not be presented as an indistinguishable real recording.
 - **Mitigation**: Capture trainer reference clips carefully (quiet room, close mic, 10-15s, natural delivery, accurate transcript) and register them as profiles once — `register_voice` tool, `POST /v1/voices`, or `scripts/register_trainer_voice.py`. `MLX_CLONE_MODEL=mlx-community/chatterbox-fp16` falls back to the lighter engine.
@@ -722,6 +729,7 @@ A model's `supports_tools` declaration must be backed by a live response probe, 
 ### Asteroids Bench Score Variance Is the Benchmark's Purpose
 
 - **ID**: P5-BENCH-001
+- **Status**: INTENTIONAL — score variance is the benchmark signal, not a harness defect.
 - **Description**: The CC-01 Asteroids challenge is the creative-coding benchmark wired across the `bench-` workspaces in `config/portal.yaml`, one identical task per model (ship rotation, thrust, bullet fire, asteroid split, level advance). The bench persona catalog (`config/personas/`) shares a single `prompt_template`, and `tests/benchmarks/bench/prompts.py` documents that CC-01 deliberately uses the coding category so cross-bench numbers stay comparable even though creative coding is not every model's strength. Score variance on the fixed task is therefore the benchmark's purpose: it reflects model capability, not a test harness defect.
 - **Operator action**: Use bench scores as model-selection signal. A low CC-01 score against a reasoning-heavy model is expected, not a defect; a model that cannot clear a basic creative-coding bar should not be promoted into HTML-generation routing.
 
@@ -795,6 +803,7 @@ Ollama's claimed MLX speedups are real enough to measure but unusable in product
 
 ### P5-MLX-EVAL-001 — GGUF fleet regressed slightly on 0.31.1; MTP is MLX-engine-only
 
+- **Status**: HISTORICAL / UNVERIFIED — this entry records Ollama 0.31.1 results; current-version impact is not established here.
 - **Description**: Ollama 0.31.1's claimed MTP speedup applies only when Ollama selects its own MLX engine subprocess (triggered by official `-mlx`-tagged models), so the GGUF fleet routed through `llama-server` regardless of version. Separately, the GGUF fleet measured slower after the 0.31.1 upgrade, and the 5-11% regression is recorded in `coding_task/TASK_SEC_DRIFT_GATE_V1.md` as the motivating example for the delta gate it adds — a version-induced performance shift that absolute gates would not flag. The MTP claim and its MLX-engine-only scope are documented in `coding_task/TASK_EVAL_GEMMA4_MLX_TAGS_V1.md`.
 - **Impact**: None today (no config changed). Documented so a future Ollama upgrade isn't mistaken for a routing/pipeline regression.
 
@@ -806,6 +815,7 @@ An Ollama point release silently shifting GGUF throughput is exactly the failure
 
 ### P5-MLX-EVAL-002 — Ollama's official gemma4 `-mlx` tags are not drop-in swaps
 
+- **Status**: REVIEW REQUIRED — the recorded comparison is historical; current capability and quality parity remain unverified.
 - **Description**: Ollama's official `gemma4:{e2b,e4b,12b}-mlx` library tags are not drop-in replacements for the production `gemma4:{e2b,e4b,12b}-it-qat` GGUF models. The evaluation in `coding_task/TASK_EVAL_GEMMA4_MLX_TAGS_V1.md` documents the swap-blocking differences: parameter counts differ per tier, the quantization schemes differ (QAT versus nvfp4), and the 12b tag reports a different architecture name (`gemma4_unified` vs `gemma4`). At the time of the original evaluation the `-mlx` tags lacked the vision/audio capability that the QAT variants' multimodal projection provides.
 - **Impact**: Cannot be swapped in as a pure speed upgrade. A workspace routing image/audio input to the QAT tags would silently lose that capability if swapped to `-mlx`. Output quality is also unverified — QAT training targets low-precision quality retention, which nvfp4 post-training quant does not guarantee.
 - **Future work needed**: (1) Audit which workspaces using these models rely on vision/audio input vs text-only. (2) Run a live tool-call probe on any candidate before promotion — never infer `supports_tools` from the model card. (3) Run a quality eval, not just TPS, before promoting. **Do not add `gemma4:*-mlx` tags to `config/backends.yaml` until all three are done.**
@@ -818,6 +828,7 @@ A model tag that is faster but semantically different — different weights, dif
 
 ### P5-MLX-EVAL-003 — HF-hosted MLX models are currently unreachable by the Pipeline
 
+- **Status**: REVIEW REQUIRED — the Ollama-only premise is stale because the registry supports oMLX and current configs contain oMLX aliases; live model availability is unproven.
 - **Description**: Ollama's `hf.co/` puller only accepts GGUF repos; pulling any `mlx-community` safetensors repo fails with the "Repository is not GGUF or is not compatible with llama.cpp" error, as `tests/benchmarks/bench_mlx_hf.py` documents. Only Ollama's curated `-mlx` library tags can be served through its MLX engine. None of the HF-hosted MLX conversions is usable in production because `BackendRegistry` in `portal/platform/inference/cluster_backends.py` talks only to Ollama's OpenAI-compatible endpoint (`chat_url` appends `/v1/chat/completions`), so a raw `mlx_lm`-served model is unreachable without new serving infrastructure.
 - **Impact**: Real, measured speed gains exist for part of the catalog but are inaccessible through the pipeline as built.
 - **Tooling**: `tests/benchmarks/bench_mlx_hf.py` (committed) pulls and benches any HF MLX repo directly via `mlx_lm`. It is not a serving mechanism; its docstring forbids adding launch hooks or pipeline integration without a deliberate decision to revive MLX serving.
@@ -832,6 +843,7 @@ The pipeline's backend contract is one endpoint family, and its URL construction
 
 ### P5-MLX-EVAL-004 — Large single-blob MLX downloads hang intermittently
 
+- **Status**: UNVERIFIED — the recorded stalls were connection-specific; current recurrence is not established and no retry wrapper is committed.
 - **Description**: During the MLX evaluation, several separate large downloads (each in the 18-26GB range) silently stalled mid-transfer for 30+ minutes with no error — the blob stopped growing with stale TCP close-wait sockets. It happened on both the official registry (`ollama pull`, via `./launch.sh pull-models`) and HuggingFace (`hf download`, the mechanism `scripts/lib/services.sh` uses for MLX model pulls), so it is a network/CDN reliability issue for large single-file transfers on this connection, not a tool-specific bug. No stalls appeared on smaller pulls.
 - **Mitigation**: A stall-detection wrapper (poll the blob size every 10s, kill and retry after 90s with no growth) recovered every case on retry. It is **not** a committed script — the codebase has no such wrapper today. If large-model pulls become a recurring pain point, promote this pattern into `scripts/`.
 
@@ -843,6 +855,7 @@ The platform's model-download path is plain `ollama pull` / `hf download` with n
 
 ### P5-MLX-EVAL-005 — Two security-tier fine-tunes have no working MLX conversion
 
+- **Status**: REVIEW REQUIRED — current config has an oMLX alias for supergemma4; reconcile the GGUF-only claim for that model, while huihui remains listed on Ollama.
 - **Description**: `supergemma4-26b-uncensored` (the `redteam-deep` and `purpleteam-exec` variant `model_hint` in `config/portal.yaml`, and registered in `config/backends.yaml`) and `huihui_ai/gemma-4-abliterated:E2b-qat` were searched across multiple HF uploaders for a text-only MLX conversion. Every MLX conversion found for these specific fine-tunes is a multimodal/vision-language checkpoint whose weights crash on plain text-only `mlx_lm` load with a parameter-count mismatch. The GGUF paths remain the only working forms.
 - **Impact**: These models stay GGUF-only for the foreseeable future; the pipeline serves them through Ollama's GGUF path regardless.
 - **Do not** spend further time searching for a working MLX conversion for either unless a new text-only-compatible upload appears.
@@ -856,6 +869,7 @@ A fine-tune's MLX port can quietly change modality — producing a vision-langua
 ### devstral:24b Runtime VRAM Footprint (25.7 GB)
 
 - **ID**: P5-VRAM-DEVSTRAL-001
+- **Status**: RETIRED — the source record is archived as historical runtime-footprint evidence.
 - **Description**: `devstral:24b` is registered in `config/backends.yaml` under both the general and coding groups. `config/portal.yaml` lists its file size at ~14 GB, but runtime Ollama resident size runs roughly double that because a large default context window drives KV-cache allocation. This can cause memory-pressure eviction of other loaded models; on M4 Pro 64 GB it is non-critical (graceful CPU offload), but relevant on tighter budgets.
 - **Impact**: When devstral is active, it may evict the LLM router model. The first post-eviction routing request falls back to Layer 2 keyword scoring (correct behavior), then the router cold-loads and stays warm; subsequent requests route normally.
 - **This is graceful, not a crash**: Ollama offloads CPU layers under memory pressure rather than failing. Unlike the former MLX Metal OOM, no kernel panic occurs.
@@ -883,6 +897,7 @@ When the proxy died, three sections describing its speculative-decoding limitati
 ### phi4-reasoning:plus crashes Ollama's llama-server on this host — CONFIRMED NOT a corrupted download
 
 - **ID**: P5-MODEL-PHI4REASONING-001
+- **Status**: MITIGATED — the model remains excluded from the production reasoning group; the underlying crash is unresolved.
 - **Description**: `phi4-reasoning:plus` crashes Ollama's llama-server on this host — the runtime reports `llama-server process has terminated: signal: abort trap` on direct generation. `config/backends.yaml` records the confirmed exclusion: the `reasoning` group deliberately omits `phi4-reasoning:plus-ctx32k` with a comment saying the model crashes Ollama's llama-server on load and must not be made reachable from any production workspace until resolved upstream. This is a local Ollama/model-file incompatibility (llama.cpp device-memory-fitting at load on the Apple Silicon Metal backend), not a routing or pipeline bug.
 - **Root cause confirmed**: a full `ollama rm` plus re-pull of the base model and rebuild of the ctx-tagged variants reproduced the identical abort — not a corrupted download.
 - **Impact**: The `phi4stemanalyst` persona was re-identified generically: `config/personas/phi4stemanalyst.yaml` has no `model_pin` and documents the crash, serving `auto-reasoning`'s pool default (`DeepSeek-R1-0528-Qwen3-8B`) instead of Phi-4-reasoning-plus.
@@ -898,6 +913,7 @@ A model that aborts during load is indistinguishable from a corrupted download w
 ### 70B Dense Models Unusable for Daily Routing on M4 Pro 64GB
 
 - **ID**: P5-SPEED-001
+- **Status**: RETIRED — the recorded 70B models were removed from daily routing and retained only as retired catalog history.
 - **Description**: Dense 70B-class models are unusable for daily routing on this M4 Pro 64GB host. The catalog removal record in `tests/unit/test_pipeline.py` documents measured 3.8 TPS for `llama3.3:70b-q4_k_m`, below the project's 20 TPS interactive floor, with `supports_tools: false`, bench-only. Both `llama3.3:70b-q4_k_m` and `dolphin-llama3:70b-q4_k_m` survive only as `retired: true` entries in the `config/portal.yaml` pull registry, excluded from default pulls. An MLX 3-bit ~28GB variant was theorized but never validated, and the MLX inference tier itself is retired.
 - **Mitigation**: No 70B dense model is registered in any `config/backends.yaml` backend group for daily routing. Daily-routed workspaces use the compact catalog; 70B variants exist only as retired registry history.
 
@@ -910,6 +926,7 @@ The 64GB unified-memory budget and a 20 TPS interactive-latency floor combine to
 ### Ollama /v1 ignores options.num_ctx and options.num_batch
 
 - **ID**: P5-OLLAMA-OPTIONS-001
+- **Status**: PARTIALLY MITIGATED — Pipeline Ollama calls use native `/api/chat`; `num_ctx` relies on baked context tags, and direct `/v1` callers remain limited.
 - **Description**: Ollama's OpenAI-compatible `/v1/chat/completions` endpoint ignores the `options` sub-object (VERIFY-1 probes, 2026-06). The pipeline still injects `options.num_ctx` (from each workspace's `context_limit`) and `options.num_batch` (fixed 2048) because a future Ollama version may honor them; `predict_limit` is mapped to top-level `max_tokens`, which IS honored. `_apply_workspace_settings` in `portal/platform/inference/router/validation.py` implements all three injections.
 - **Consequence**: `context_limit` per workspace (e.g. `auto-coding: 16384`) is not enforced through `/v1` — it must be baked into the model's Modelfile or set via `OLLAMA_CONTEXT_LENGTH`. `num_batch` injection is likewise inert.
 - **Mitigation proof**: Raw `granite4.1:30b` loaded at 131,072 tokens while `granite4.1:8b` loaded at the same default, so the security evaluation workspaces now use baked `granite4.1:30b-ctx16k` and `granite4.1:8b-ctx8k` tags (registered in `config/backends.yaml`; used by `portal/modules/security/core/blue_orchestrate.py` and `agentic_blue_eval.py`). Ollama then reports contexts 16,384 and 8,192 respectively. This mitigates the operated workspaces but does not resolve the general `/v1` limitation.
@@ -925,6 +942,7 @@ The `/v1` compatibility surface is convenient but drops the `options` object, so
 ### auto-coding's Ollama fallback tag does not fit this host
 
 - **ID**: P5-CODING-CTX256K-001
+- **Status**: REVIEW REQUIRED — auto-coding now names Qwen3.8-27B at 96K, but its Ollama fallback fit is not established by the old Qwen3-Coder 256K measurement.
 - **Description**: `auto-coding`'s `model_hint` is `qwen3-coder:30b-a3b-q4_K_M-ctx256k` (`config/portal.yaml`, `context_limit: 262144`). Measured on this 64GB M4 Pro (2026-09-08, Ollama 0.33.2): **76.1GB resident, 59.0GB on GPU**, ~17GB past the 57,344MB `iogpu.wired_limit_mb`, driving **41.5GB of swap with 3% system memory free**. The same model's other baked tags measure 20.3GB (`-ctx8k`) and 22.2GB (`-ctx16k`), a linear ~226 KB/token of context — so `-ctx64k` projects to ~33GB and `-ctx128k` to ~47GB.
 - **Not a 256k problem**: `portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k` holds the same 262,144 window in **25.5GB, 100% GPU**, re-measured the same day. The cost is this model's KV geometry, not the window size.
 - **How it got here**: `ebd6d90a` and `6e950785` (2026-08-26) justified full-native context with real measurement — *"~24GB footprint, still 100% GPU, no CPU offload"*, *"marginal memory cost … negligible (~1GB per model)"* — but on HauhauCS Qwen3.6-35B, gemma4-heretic, Ornith-1.5, qwen3-coder-**next**, AgentWorld and omnicoder2. Never on `qwen3-coder:30b-a3b-q4_K_M`. Those measurements still reproduce; they were generalised to a model they were not taken on. `6501e6c5` (2026-08-29) then created this tag and pointed `auto-coding` at it, verifying routing plus two UAT coding challenges — but by its own text the default is oMLX-served and the Ollama tag is the fallback path, with its live check recording *"auto → Qwen3-Coder-30B (oMLX primary)"*. **The tag's memory footprint was never measured.** The WFE preflight is the first known load of it.
@@ -1006,6 +1024,8 @@ Large-MoE marketing focuses on the small active-parameter count, which predicts 
 ---
 
 ### V8 Catalog Deferred (insufficient hardware)
+
+- **Status**: DEFERRED — the listed models remain outside the routed catalog pending suitable hardware or a cluster plan.
 
 The following models were evaluated for the V8 catalog and deferred on hardware grounds. None of them is registered in `config/backends.yaml` or appears as a workspace in `config/portal.yaml`, so they are not routable today:
 
