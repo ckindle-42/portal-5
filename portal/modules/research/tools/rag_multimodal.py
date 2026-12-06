@@ -125,7 +125,9 @@ async def _standalone_query(query: str, turns: tuple[str, ...]) -> str:
     if not 3 <= len(rewritten) <= len(query) * 4 or "\n" in rewritten:
         return query
     if rewritten != query:
-        logger.info("kb_search rewrite: %r -> %r", query, rewritten)
+        logger.info(
+            "kb_search rewrite applied: query_len=%d rewritten_len=%d", len(query), len(rewritten)
+        )
     return rewritten
 
 
