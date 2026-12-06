@@ -1,0 +1,13 @@
+# Per-category retention for the shared workspace generated/ tree (Rule 11).
+# Read by `portal workspace clean` / `./launch.sh workspace-clean` (dry run by
+# default; deletion needs --apply). A value is <int><s|m|h|d|w> or "never" —
+# only categories with an age are eligible. uploads/ is never touched.
+categories:
+  speech: 7d
+  transcripts: never
+  documents: never
+  images: never
+  videos: never
+  music: never
+  tasks: never
+  models3d: never

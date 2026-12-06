@@ -475,6 +475,13 @@ Alerting lives in the pipeline process rather than a separate daemon so it share
 ./launch.sh workspace-show       # Resolved paths (host vs container)
 ```
 
+**Clean (retention, opt-in per category):**
+```bash
+./launch.sh workspace-clean                            # Dry run — per-category stale listing
+./launch.sh workspace-clean --category speech --apply  # Delete stale files in one category
+```
+Ages live in `config/workspace_retention.yaml` (`<int><s|m|h|d|w>` or `never`); `uploads/` and any category set to `never` are never touched.
+
 **Use from MCP code (new modules):**
 ```python
 from portal.platform.mcp_host import get_uploads_dir, get_generated_dir, resolve_upload_path
@@ -653,6 +660,7 @@ All commands below are the actual `case` branches in `launch.sh` (or dispatch in
 ./launch.sh workspace-init     # Create shared workspace tree (uploads, generated/*)
 ./launch.sh workspace-status   # File counts and sizes per category
 ./launch.sh workspace-show     # Resolved paths (host vs container)
+./launch.sh workspace-clean    # Dry-run (default) or --apply retention cleanup of generated/*
 
 #### Why
 

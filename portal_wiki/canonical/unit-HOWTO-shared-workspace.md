@@ -5,9 +5,14 @@ title: "HOWTO \u2014 Shared Workspace"
 sources:
 - type: code
   path: portal/platform/mcp_host/workspace.py
+- type: code
+  path: config/workspace_retention.yaml
 claims:
 - probe: repo.path.exists
   path: portal/platform/mcp_host/workspace.py
+  equals: true
+- probe: repo.path.exists
+  path: config/workspace_retention.yaml
   equals: true
 confidence: high
 tags:
@@ -46,6 +51,13 @@ tags:
 ./launch.sh workspace-status     # File counts and sizes per category (cli workspace status)
 ./launch.sh workspace-show       # Resolved paths (host vs container)
 ```
+
+**Clean (retention, opt-in per category):**
+```bash
+./launch.sh workspace-clean                            # Dry run — per-category stale listing
+./launch.sh workspace-clean --category speech --apply  # Delete stale files in one category
+```
+Ages live in `config/workspace_retention.yaml` (`<int><s|m|h|d|w>` or `never`); `uploads/` and any category set to `never` are never touched.
 
 **Use from MCP code (new modules):**
 ```python
