@@ -25,7 +25,7 @@ modules:
     enabled: true
   # Keep the public multi-advisor route hidden until its live proof is complete.
   council:
-    enabled: false
+    enabled: true
   data:
     enabled: true
   detection:
