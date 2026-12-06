@@ -152,6 +152,76 @@ def auth_headers(token: str) -> dict:
 # --- Tool Server Registration -------------------------------------------------
 
 
+def _set_tool_server_enabled(connection: dict, enabled: bool) -> bool:
+    config = connection.get("config")
+    if not isinstance(config, dict):
+        config = {}
+    if config.get("enable", True) == enabled:
+        return False
+    connection["config"] = {**config, "enable": enabled}
+    return True
+
+
+def _normalize_tool_server_url(url: str) -> str:
+    return url.rstrip("/").removesuffix("/mcp")
+
+
+def _reconcile_tool_servers(
+    current_connections: list[dict], servers: list[dict]
+) -> tuple[list[dict], int, int, int, int]:
+    current_server_ids = {server.get("id", "") for server in servers}
+    kept_connections = []
+    removed = 0
+    for connection in current_connections:
+        info = connection.get("info") or {}
+        connection_id = info.get("id", "")
+        if connection_id.startswith("portal_") and connection_id not in current_server_ids:
+            print(f"  Removing stale: {info.get('name', connection_id)}")
+            removed += 1
+        else:
+            kept_connections.append(connection)
+
+    current_connections = kept_connections
+    added = skipped = updated = 0
+    for server in servers:
+        url = server["url"]
+        key = server.get("api_key", "")
+        existing = next(
+            (
+                connection
+                for connection in current_connections
+                if _normalize_tool_server_url(connection.get("url", ""))
+                == _normalize_tool_server_url(url)
+            ),
+            None,
+        )
+        if existing is not None:
+            if "enabled" in server and _set_tool_server_enabled(existing, bool(server["enabled"])):
+                updated += 1
+                print(f"  Updating enable state: {server['name']} -> {server['enabled']}")
+            print(f"  Skip (exists): {server['name']}")
+            skipped += 1
+            continue
+
+        server_id = server.get("id", "")
+        connection: dict = {
+            "url": url,
+            "path": "mcp",
+            "type": "mcp",
+            "auth_type": "none" if not key else "bearer",
+            "headers": None,
+            "key": key,
+            "config": {"enable": bool(server.get("enabled", True))},
+        }
+        if server_id:
+            connection["info"] = {"id": server_id, "name": server["name"]}
+        current_connections.append(connection)
+        print(f"  Adding: {server['name']}")
+        added += 1
+
+    return current_connections, added, skipped, removed, updated
+
+
 async def register_tool_servers_async(client: httpx.AsyncClient, token: str) -> None:
     """Register all Portal MCP servers as Tool Servers in Open WebUI.
 
@@ -182,62 +252,11 @@ async def register_tool_servers_async(client: httpx.AsyncClient, token: str) -> 
     except Exception as e:
         print(f"  Warning: could not fetch existing tool server config: {e}")
 
-    # OWUI normalizes tool server URLs by stripping the /mcp suffix when storing.
-    # Normalize both sides to prevent duplicate entries on re-runs.
-    def _normalize_url(u: str) -> str:
-        return u.rstrip("/").removesuffix("/mcp")
+    current_connections, added, skipped, removed, updated = _reconcile_tool_servers(
+        current_connections, servers
+    )
 
-    existing_urls = {_normalize_url(c.get("url", "")) for c in current_connections}
-    current_server_ids = {s.get("id", "") for s in servers}
-
-    # Drop stale connections: any entry whose info.id looks like ours
-    # (portal_*, our own naming convention) but is no longer in
-    # mcp-servers.json — e.g. a portal_* tool server whose backend was
-    # removed from the fleet (found live 2026-08-27: such entries stayed
-    # registered indefinitely, since this function only ever added, never
-    # reconciled).
-    # Never touches a connection an operator added manually outside our
-    # portal_* convention.
-    removed = 0
-    kept_connections: list[dict] = []
-    for c in current_connections:
-        info = c.get("info") or {}
-        cid = info.get("id", "")
-        if cid.startswith("portal_") and cid not in current_server_ids:
-            print(f"  Removing stale: {info.get('name', cid)}")
-            removed += 1
-        else:
-            kept_connections.append(c)
-    current_connections = kept_connections
-
-    added = skipped = 0
-    for server in servers:
-        url = server["url"]
-        key = server.get("api_key", "")
-        if _normalize_url(url) in existing_urls:
-            print(f"  Skip (exists): {server['name']}")
-            skipped += 1
-        else:
-            # These tool servers use MCP transport, not OpenAPI schema discovery.
-            # info.id is required by OWUI 0.9.x to generate stable tool IDs
-            # (server:mcp:{info.id}) used in workspace model toolIds.
-            server_id = server.get("id", "")
-            conn: dict = {
-                "url": url,
-                "path": "mcp",
-                "type": "mcp",
-                "auth_type": "none" if not key else "bearer",
-                "headers": None,
-                "key": key,
-                "config": {"enable": True},
-            }
-            if server_id:
-                conn["info"] = {"id": server_id, "name": server["name"]}
-            current_connections.append(conn)
-            print(f"  Adding: {server['name']}")
-            added += 1
-
-    if added > 0 or removed > 0:
+    if added > 0 or removed > 0 or updated > 0:
         try:
             resp = await client.post(
                 f"{OPENWEBUI_URL}/api/v1/configs/tool_servers",

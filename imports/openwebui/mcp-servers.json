@@ -27,6 +27,13 @@
    "api_key": ""
   },
   {
+   "name": "Portal OCR (opt-in)",
+   "id": "portal_ocr",
+   "url": "http://mcp-ocr:8940/mcp",
+   "api_key": "",
+   "enabled": false
+  },
+  {
    "name": "Portal Code",
    "id": "portal_code",
    "url": "http://host.docker.internal:8914/mcp",

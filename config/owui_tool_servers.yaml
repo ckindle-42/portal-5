@@ -2,6 +2,7 @@
 servers:
   portal_code: [execute_bash, execute_nodejs, execute_powershell, execute_python, sandbox_status]
   portal_documents: [create_word_document, create_powerpoint, create_excel, convert_document, list_generated_files, read_word_document, read_excel, read_powerpoint, read_pdf]
+  portal_ocr: [ocr_pdf]
   portal_whisper: [transcribe_audio, transcribe_with_speakers]
   portal_tts: [speak, clone_voice, register_voice, list_voices]
   portal_music: [music_start, music_status, music_models]

@@ -30,6 +30,8 @@ modules:
     enabled: true
   netforensics:
     enabled: true
+  ocr:
+    enabled: false
   orchestration:
     enabled: true
   research:
