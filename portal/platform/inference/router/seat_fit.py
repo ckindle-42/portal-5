@@ -56,6 +56,51 @@ def production_seats(registry: Any) -> list[dict[str, Any]]:
     return seats
 
 
+def _workspace_hint(config: Any, workspace_id: str) -> str:
+    base, sep, variant = workspace_id.partition("::")
+    spec = config.workspaces.get(base)
+    if spec is None:
+        return ""
+    if not sep:
+        return str(spec.model_hint or "")
+    entry = spec.variants.get(variant)
+    if isinstance(entry, dict):
+        return str(entry.get("model_hint") or "")
+    return str(getattr(entry, "model_hint", "") or "")
+
+
+def co_resident_sets_for_guard(registry: Any) -> list[dict[str, Any]]:
+    """Resolve declared working sets to each workspace's current backend model ids."""
+    config = load_portal_config()
+    resolved_sets: list[dict[str, Any]] = []
+    for set_id, spec in config.working_sets.items():
+        models: set[tuple[str, str]] = set()
+        unserved: list[str] = []
+        for workspace_id in spec.workspaces:
+            hint = _workspace_hint(config, workspace_id)
+            matches: list[tuple[str, str]] = []
+            if hint:
+                for backend in registry.get_backend_candidates(workspace_id):
+                    if backend.type in ("ollama", "omlx"):
+                        resolved = backend.resolve_model(hint)
+                        if resolved:
+                            matches.append((backend.type, str(resolved)))
+            if matches:
+                models.update(matches)
+            else:
+                unserved.append(workspace_id)
+        resolved_sets.append(
+            {
+                "id": str(set_id),
+                "mode": str(spec.mode),
+                "workspaces": list(spec.workspaces),
+                "models": sorted(models),
+                "unserved_workspaces": unserved,
+            }
+        )
+    return resolved_sets
+
+
 def _working_set_budget_gib(report: dict[str, Any], uses_omlx: bool) -> float | None:
     """Budget for a working set: oMLX prefill-safe room when oMLX models participate."""
     available = report.get("available_gib")

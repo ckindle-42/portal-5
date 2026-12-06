@@ -827,11 +827,24 @@ class LoadGuard:
         ollama_url: Callable[[], str | None] = lambda: None,
         counterpart: Callable[[str, str], str | set[str] | None] | None = None,
         hot_seat_protect_s: float = 0.0,
+        co_resident_sets: list[dict[str, Any]] | None = None,
     ) -> None:
         self._omlx_url = omlx_url
         self._ollama_url = ollama_url
         self._counterpart = counterpart or (lambda _engine, model: model)
         self._hot_seat_protect_s = max(0.0, float(hot_seat_protect_s))
+        self._co_resident_sets: dict[str, dict[str, Any]] = {
+            str(item.get("id")): {
+                "workspaces": frozenset(str(ws) for ws in item.get("workspaces") or []),
+                "models": frozenset(
+                    (str(engine), str(model))
+                    for engine, model in item.get("models") or []
+                    if engine in (OLLAMA, OMLX) and model
+                ),
+            }
+            for item in co_resident_sets or []
+            if item.get("id")
+        }
         self._protected: dict[tuple[str, str], float] = {}  # (engine, model) -> monotonic deadline
         self._failover_protected: dict[tuple[str, str], float] = {}
         self._failed: dict[tuple[str, str], float] = {}  # evicted before any other resident
@@ -969,6 +982,43 @@ class LoadGuard:
     def begin(self, engine: str, model: str) -> Callable[[], None]:
         """Count one in-flight request; return its idempotent end()."""
         return self._begin_with_activity_lock(engine, model, self._activity_lock(engine, model))
+
+    def begin_co_resident_work(self, workspace_id: str) -> Callable[[], None] | None:
+        """Hold shared activity locks on the workspace's declared set until end() (stall-based)."""
+        base = workspace_id.partition("::")[0]
+        matching = [
+            item
+            for item in self._co_resident_sets.values()
+            if workspace_id in item["workspaces"]
+            or base in item["workspaces"]
+            or any(w.partition("::")[0] == workspace_id for w in item["workspaces"])
+        ]
+        if not matching:
+            return None
+        models: set[tuple[str, str]] = set()
+        for item in matching:
+            models.update(item["models"])
+        if not models:
+            raise RuntimeError(f"co-resident set for {workspace_id!r} has no served models")
+        locks: list[Any] = []
+        for engine, model in sorted(models):
+            lock = self._activity_lock(engine, model)
+            if lock is None:
+                for held in locks:
+                    self._release_activity_lock(held)
+                raise RuntimeError(f"could not hold co-resident activity lock for {model}")
+            locks.append(lock)
+        ended = False
+
+        def end() -> None:
+            nonlocal ended
+            if ended:
+                return
+            ended = True
+            for lock in reversed(locks):
+                self._release_activity_lock(lock)
+
+        return end
 
     def has_activity(self) -> bool:
         """Whether any worker is admitting, loading, or serving an inference request."""

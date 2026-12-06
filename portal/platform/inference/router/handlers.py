@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 from fastapi import Header, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from prometheus_client import generate_latest
 from prometheus_client import values as _prom_values
 
@@ -644,6 +644,42 @@ async def admin_seat_fit(authorization: str | None = Header(None)) -> dict[str, 
         raise HTTPException(status_code=503, detail="load guard not initialised")
     report = await load_guard.GUARD.seat_fit(ollama.rstrip("/"), production_seats(registry))
     return annotate(report)
+
+
+async def admin_co_resident_lease(
+    request: Request, authorization: str | None = Header(None)
+) -> Response:
+    """POST /admin/co-resident-lease — hold a set's activity locks until the stream closes."""
+    _verify_key(authorization)
+    from portal.platform.inference import load_guard
+
+    if load_guard.GUARD is None:
+        raise HTTPException(status_code=503, detail="load guard not initialised")
+    try:
+        body = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="workspace_id is required") from None
+    workspace_id = str(body.get("workspace_id") or "").strip() if isinstance(body, dict) else ""
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="workspace_id is required")
+    try:
+        end_lease = load_guard.GUARD.begin_co_resident_work(workspace_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    if end_lease is None:
+        return PlainTextResponse("", status_code=204)
+
+    async def lease_stream() -> AsyncIterator[bytes]:
+        try:
+            yield b"lease active\n"
+            while not await request.is_disconnected():
+                await asyncio.sleep(20)
+                if not await request.is_disconnected():
+                    yield b": active\n\n"
+        finally:
+            end_lease()
+
+    return StreamingResponse(lease_stream(), media_type="text/event-stream")
 
 
 async def admin_reclaim_idle_memory(
