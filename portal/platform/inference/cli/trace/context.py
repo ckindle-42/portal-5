@@ -54,15 +54,21 @@ def env_value(name: str, default: str = "") -> str:
     return default
 
 
+def to_host_url(url: str) -> str:
+    """Rewrite container-only hostnames to loopback when running outside Docker."""
+    value = url.rstrip("/")
+    if Path("/.dockerenv").exists():
+        return value
+    host = urlsplit(value).hostname or ""
+    if host not in CONTAINER_HOSTS:
+        return value
+    return value.replace(host, "127.0.0.1", 1)
+
+
 def host_url(name: str, default: str, override: str = "") -> str:
     """A host-side endpoint: .env carries container hostnames, which become loopback here."""
     value = (env_value(override) if override else "") or env_value(name, default)
-    if Path("/.dockerenv").exists():
-        return value.rstrip("/")
-    host = urlsplit(value).hostname or ""
-    if host not in CONTAINER_HOSTS:
-        return value.rstrip("/")
-    return value.replace(host, "127.0.0.1", 1).rstrip("/")
+    return to_host_url(value)
 
 
 def run_cmd(cmd: list[str], timeout: float = 20.0) -> CommandResult:

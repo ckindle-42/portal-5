@@ -1,0 +1,21 @@
+{
+  "_note": "Defaults for Layer 1 (LLM) and Layer 1.5 (embedding) auto-routing. Environment variables override these values when set.",
+  "llm_router": {
+    "enabled": true,
+    "model": "hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k",
+    "confidence_threshold": 0.5,
+    "timeout_ms": 2000
+  },
+  "embed_router": {
+    "enabled": true,
+    "min_score": 0.72,
+    "min_margin": 0.03,
+    "top_k": 2,
+    "timeout_ms": 750,
+    "build_timeout_s": 15.0,
+    "retry_s": 60.0,
+    "text_chars": 500,
+    "posture_class": "_harmful_posture",
+    "task": "classification"
+  }
+}

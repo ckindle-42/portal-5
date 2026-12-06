@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from portal.platform.embedding.contract import cosine
+from portal.platform.embedding.contract import Role, Task, cosine, format_text, parse_task
 from portal.platform.inference import load_guard as _load_guard
 from portal.platform.inference.config import load_portal_config
 from portal.platform.inference.router.embeddings import UPSTREAM_PATH, load_embedder_config
@@ -386,17 +386,27 @@ for _ws_id, _ws_cfg in _WORKSPACE_ROUTING.items():
 # Timeout 2000ms (2026-09-25, live): warm calls 0.5-1.0 s (mean 0.8 s through the
 # pipeline), a cold routing prefix 1.32 s — 1000ms sat inside the normal spread.
 
-_LLM_ROUTER_ENABLED: bool = os.environ.get("LLM_ROUTER_ENABLED", "true").lower() == "true"
-_LLM_ROUTER_MODEL: str = os.environ.get(
-    "LLM_ROUTER_MODEL", "hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k"
-)
+_ROUTING_DEFAULTS: dict[str, Any] = _load_data("routing_defaults")
+_LLM_DEFAULTS: dict[str, Any] = _ROUTING_DEFAULTS["llm_router"]
+_EMBED_DEFAULTS: dict[str, Any] = _ROUTING_DEFAULTS["embed_router"]
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    return default if raw is None else raw.lower() == "true"
+
+
+_LLM_ROUTER_ENABLED: bool = _env_bool("LLM_ROUTER_ENABLED", bool(_LLM_DEFAULTS["enabled"]))
+_LLM_ROUTER_MODEL: str = os.environ.get("LLM_ROUTER_MODEL") or str(_LLM_DEFAULTS["model"])
 _LLM_ROUTER_CONFIDENCE_THRESHOLD: float = float(
-    os.environ.get("LLM_ROUTER_CONFIDENCE_THRESHOLD", "0.5")
+    os.environ.get("LLM_ROUTER_CONFIDENCE_THRESHOLD", str(_LLM_DEFAULTS["confidence_threshold"]))
 )
-_LLM_ROUTER_TIMEOUT_MS: int = int(os.environ.get("LLM_ROUTER_TIMEOUT_MS", "2000"))
-_LLM_ROUTER_OLLAMA_URL: str = os.environ.get(
-    "LLM_ROUTER_OLLAMA_URL", "http://host.docker.internal:11434"
+_LLM_ROUTER_TIMEOUT_MS: int = int(
+    os.environ.get("LLM_ROUTER_TIMEOUT_MS", str(_LLM_DEFAULTS["timeout_ms"]))
 )
+_LLM_ROUTER_OLLAMA_URL: str = (
+    os.environ.get("LLM_ROUTER_OLLAMA_URL") or load_portal_config().ollama_url
+).rstrip("/")
 
 # Workspaces the auto-router must never select, declared as `router: false` in
 # config/portal.yaml, and the lane each hands off to instead. `bench-*` is
@@ -916,61 +926,100 @@ def _infer_variant(base: str, message: str) -> str:
     return _without_disabled_variant(f"{base}::{winner}")
 
 
-# ── Embedding lane (Layer 1.5): cosine over routing descriptions, abstains to Layer 1 ──
-_EMBED_ROUTER_ENABLED: bool = os.environ.get("EMBED_ROUTER_ENABLED", "true").lower() == "true"
-_EMBED_ROUTER_MIN_SCORE: float = float(os.environ.get("EMBED_ROUTER_MIN_SCORE", "0.45"))
-_EMBED_ROUTER_MIN_MARGIN: float = float(os.environ.get("EMBED_ROUTER_MIN_MARGIN", "0.05"))
+# ── Embedding lane (Layer 1.5): cosine over routing prototypes, abstains to Layer 1 ──
+_EMBED_ROUTER_ENABLED: bool = _env_bool("EMBED_ROUTER_ENABLED", bool(_EMBED_DEFAULTS["enabled"]))
+_EMBED_ROUTER_MIN_SCORE: float = float(
+    os.environ.get("EMBED_ROUTER_MIN_SCORE", str(_EMBED_DEFAULTS["min_score"]))
+)
+_EMBED_ROUTER_MIN_MARGIN: float = float(
+    os.environ.get("EMBED_ROUTER_MIN_MARGIN", str(_EMBED_DEFAULTS["min_margin"]))
+)
+_EMBED_ROUTER_TOP_K: int = int(os.environ.get("EMBED_ROUTER_TOP_K", str(_EMBED_DEFAULTS["top_k"])))
 #: Request-path deadline in ms: a busy or cold embedder must cost an abstention, not a stall.
-_EMBED_ROUTER_TIMEOUT_MS: int = int(os.environ.get("EMBED_ROUTER_TIMEOUT_MS", "750"))
-#: The prototype batch (~20 texts) is built at startup warm-up, where waiting is cheap.
-_EMBED_ROUTER_BUILD_TIMEOUT_S = 15.0
+_EMBED_ROUTER_TIMEOUT_MS: int = int(
+    os.environ.get("EMBED_ROUTER_TIMEOUT_MS", str(_EMBED_DEFAULTS["timeout_ms"]))
+)
+#: Prototype batch build timeout at startup warm-up, where waiting is cheap.
+_EMBED_ROUTER_BUILD_TIMEOUT_S: float = float(_EMBED_DEFAULTS["build_timeout_s"])
 #: Seconds to leave the embedder alone after a failed prototype build.
-_EMBED_ROUTER_RETRY_S = 60.0
+_EMBED_ROUTER_RETRY_S: float = float(_EMBED_DEFAULTS["retry_s"])
 #: Never a lane answer: harmful-posture text goes to Layer 1, which judges posture.
-_EMBED_POSTURE_CLASS = "_harmful_posture"
+_EMBED_POSTURE_CLASS: str = str(_EMBED_DEFAULTS["posture_class"])
 #: Same truncation Layer 1 uses, so both lanes are asked about the same string.
-_EMBED_ROUTER_TEXT_CHARS = 500
+_EMBED_ROUTER_TEXT_CHARS: int = int(_EMBED_DEFAULTS["text_chars"])
+_EMBED_ROUTER_TASK: Task = parse_task(str(_EMBED_DEFAULTS["task"]))
 
 _intent_cache: tuple[str, dict[str, list[list[float]]]] | None = None
 _intent_failed_at = 0.0
 
 
+def _load_routing_prototypes() -> dict[str, list[str]]:
+    """Load per-intent prototype utterances from ``config/inference/routing_prototypes.json``."""
+    path = _resolve_routing_config_dir() / "inference" / "routing_prototypes.json"
+    try:
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            protos = raw.get("prototypes", {})
+            if isinstance(protos, dict):
+                return {
+                    str(k): [str(t) for t in v if str(t).strip()]
+                    for k, v in protos.items()
+                    if isinstance(v, list)
+                }
+    except Exception as e:
+        logger.warning("Embedding router: failed to load routing_prototypes.json: %s", e)
+    return {}
+
+
 def _intent_prototypes() -> tuple[str, list[tuple[str, str]]]:
     """(content digest, [(class, prototype text)]) from the operator's routing files."""
     descriptions, examples = _load_routing_config()
-    prototypes = [
-        (ws_id, desc)
-        for ws_id, desc in descriptions.items()
-        if ws_id in _VALID_WORKSPACE_IDS and desc.strip()
-    ]
-    prototypes.extend(
-        (_EMBED_POSTURE_CLASS, str(ex.get("message", "")))
-        for ex in (examples or [])
-        if str(ex.get("posture", "")).strip().lower() == "harmful"
-        and str(ex.get("message", "")).strip()
-    )
+    proto_map = _load_routing_prototypes()
+    prototypes: list[tuple[str, str]] = []
+    for ws_id in sorted(_VALID_WORKSPACE_IDS):
+        if utterances := proto_map.get(ws_id):
+            prototypes.extend((ws_id, text) for text in utterances)
+        elif desc := descriptions.get(ws_id, "").strip():
+            prototypes.append((ws_id, desc))
+    if posture_utterances := proto_map.get(_EMBED_POSTURE_CLASS):
+        prototypes.extend((_EMBED_POSTURE_CLASS, text) for text in posture_utterances)
+    else:
+        prototypes.extend(
+            (_EMBED_POSTURE_CLASS, str(ex.get("message", "")))
+            for ex in (examples or [])
+            if str(ex.get("posture", "")).strip().lower() == "harmful"
+            and str(ex.get("message", "")).strip()
+        )
     digest = hashlib.sha256("\n".join(f"{n}\x00{t}" for n, t in prototypes).encode()).hexdigest()
     return digest, prototypes
 
 
 async def _embed_texts(texts: list[str], timeout_s: float) -> list[list[float]] | None:
-    """One batch through the platform embedder; ``None`` on any failure (the lane abstains)."""
+    """Embed texts through the platform embedder in max_batch chunks; ``None`` on failure."""
     config = load_embedder_config()
     if config is None or not texts or _http_client is None:
         return None
+    formatted = [format_text(t, _EMBED_ROUTER_TASK, Role.QUERY) for t in texts]
+    vectors: list[list[float]] = []
+    batch_size = max(1, config.max_batch)
     try:
-        resp = await asyncio.wait_for(
-            _http_client.post(
-                f"{config.url}{UPSTREAM_PATH}", json={"model": config.model, "input": texts}
-            ),
-            timeout=timeout_s,
-        )
-        if resp.status_code != 200:
-            return None
-        rows = resp.json().get("data")
-        if not isinstance(rows, list) or len(rows) != len(texts):
-            return None
-        vectors = [[float(x) for x in row["embedding"]] for row in rows if row.get("embedding")]
+        for start in range(0, len(formatted), batch_size):
+            chunk = formatted[start : start + batch_size]
+            resp = await asyncio.wait_for(
+                _http_client.post(
+                    f"{config.url}{UPSTREAM_PATH}",
+                    json={"model": config.model, "input": chunk},
+                ),
+                timeout=timeout_s,
+            )
+            if resp.status_code != 200:
+                return None
+            rows = resp.json().get("data")
+            if not isinstance(rows, list) or len(rows) != len(chunk):
+                return None
+            vectors.extend(
+                [float(x) for x in row["embedding"]] for row in rows if row.get("embedding")
+            )
     except Exception as e:
         logger.debug("Embedding router: embed failed (non-fatal): %s", e)
         return None
@@ -1001,8 +1050,16 @@ async def _intent_vectors() -> dict[str, list[list[float]]] | None:
     return by_class
 
 
+def _score_class(query_vec: list[float], class_vecs: list[list[float]]) -> float:
+    """Mean of top-k cosine similarities to one class's prototype vectors."""
+    sims = sorted((cosine(query_vec, v) for v in class_vecs), reverse=True)[
+        : max(1, _EMBED_ROUTER_TOP_K)
+    ]
+    return sum(sims) / len(sims)
+
+
 async def _route_with_embeddings(messages: list[dict[str, Any]]) -> str | None:
-    """Nearest workspace description by embedding; ``None`` means abstain to Layer 1."""
+    """Nearest workspace intent by embedding; ``None`` means abstain to Layer 1."""
     _t0 = time.monotonic()
     if not _EMBED_ROUTER_ENABLED:
         return None
@@ -1022,10 +1079,7 @@ async def _route_with_embeddings(messages: list[dict[str, Any]]) -> str | None:
         )
         return None
     ranked = sorted(
-        (
-            (name, max(cosine(query[0], vector) for vector in vectors))
-            for name, vectors in prototypes.items()
-        ),
+        ((name, _score_class(query[0], vectors)) for name, vectors in prototypes.items()),
         key=lambda item: item[1],
         reverse=True,
     )
