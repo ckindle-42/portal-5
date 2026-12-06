@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -24,7 +25,6 @@ from portal.platform.inference.router.backend_introspect import (
     _approx_prompt_tokens,
     _backend_type_for_url,
 )
-from portal.platform.inference.router.client_tools import merge_client_tools
 from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 from portal.platform.inference.router.context_budget import ContextOverflowError
 from portal.platform.inference.router.context_budget import fit_prompt as fit_context
@@ -43,7 +43,6 @@ from portal.platform.inference.router.download_links import (
 from portal.platform.inference.router.eval_gate import (
     apply_bite_tool_scope,
     apply_eval_scope,
-    filter_bite_client_tools,
     note_tools_exposed,
     resolve_bite_tool_pool,
 )
@@ -52,7 +51,6 @@ from portal.platform.inference.router.metrics import (
     _empty_answer_retried,
     _hint_fallback_total,
     _tool_calls_recovered,
-    _tool_repeat_suppressed,
     _toolless_synthesis_retried,
 )
 from portal.platform.inference.router.power import _record_engine_call, _record_usage
@@ -73,20 +71,20 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
-    choice_after_documents,
     clip_fresh_calls,
+    next_hop_tool_offer,
     no_tool_call_retry,
     owed_document_retry,
     pin_owed_document,
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
-    tools_for_owed_document,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
     _select_explicit_required_tools,
-    explicit_required_offer,
+    attach_workspace_tools,
+    dispatch_guarded_tool_calls,
     format_tool_result_carry,
     partition_tool_calls,
     pending_document_creates,
@@ -301,6 +299,17 @@ _ENGINE_SPECIFIC_KEYS = (
 )
 
 
+def _with_engine_options(
+    body: dict[str, Any], backend_type: str, workspace_id: str
+) -> dict[str, Any]:
+    """Inject engine-specific sampling and runtime options onto ``body``."""
+    if backend_type == "ollama":
+        return _inject_ollama_options(body, workspace_id)
+    if backend_type == "omlx":
+        return _inject_omlx_options(body, workspace_id)
+    return body
+
+
 def resolve_hop_target(
     workspace_id: str, hop_model: str, primary_url: str, hop_body: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
@@ -325,10 +334,7 @@ def resolve_hop_target(
         body = {**hop_body, "model": native}
         for key in _ENGINE_SPECIFIC_KEYS:
             body.pop(key, None)
-        if b.type == "ollama":
-            body = _inject_ollama_options(body, workspace_id)
-        elif b.type == "omlx":
-            body = _inject_omlx_options(body, workspace_id)
+        body = _with_engine_options(body, b.type, workspace_id)
         # The hop's served engine and model, so the turn's record does not leave the
         # later hops attributed to the primary seat alone.
         trace_span("chain.hop", requested=hop_model, backend=b.id, model=native)
@@ -674,31 +680,22 @@ async def _dispatch_owned_for_carry(
     persona: str,
     guard: ToolRepeatGuard,
 ) -> list[dict[str, Any]]:
-    """Run pipeline-owned calls from a mixed turn, in the order the model emitted them."""
-    repeats = [guard.seen(call) for call in calls]
-    fresh = iter(
-        [
-            await _dispatch_tool_call(call, tools, workspace_id, persona, f"ns-{int(time.time())}")
-            for call, repeated in zip(calls, repeats, strict=True)
-            if not repeated
-        ]
+    """Run pipeline-owned calls sequentially, answering cached repeats via ``guard``."""
+    return await dispatch_guarded_tool_calls(
+        calls,
+        tools,
+        workspace_id,
+        persona,
+        lambda: f"ns-{int(time.time())}",
+        guard,
+        dispatch_fn=_dispatch_tool_call,
+        on_repeat=lambda call: logger.warning(
+            "Non-stream tool loop: workspace=%s tool=%s repeated with the same "
+            "arguments; answered from the earlier result",
+            workspace_id,
+            call["function"]["name"],
+        ),
     )
-    results: list[dict[str, Any]] = []
-    for call, repeated in zip(calls, repeats, strict=True):
-        if repeated:
-            results.append(guard.repeat_result(call))
-            _tool_repeat_suppressed.labels(workspace=workspace_id).inc()
-            logger.warning(
-                "Non-stream tool loop: workspace=%s tool=%s repeated with the same "
-                "arguments; answered from the earlier result",
-                workspace_id,
-                call["function"]["name"],
-            )
-        else:
-            result = next(fresh)
-            guard.remember(call, result)
-            results.append(result)
-    return results
 
 
 async def _seal_capped_client_calls(
@@ -1201,6 +1198,832 @@ def _request_timeout_for(backend: Any, workspace_config: dict[str, Any]) -> floa
     return max(timeout, 900.0)
 
 
+@dataclass
+class _NonStreamAttemptResult:
+    response: JSONResponse | None = None
+    prefill_refusal: str | None = None
+    local_refusal: bool = False
+    last_request_body: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class _NonStreamLoopState:
+    messages: list[dict[str, Any]]
+    tool_calls: list[dict[str, Any]]
+    dispatchable: bool
+    guard: ToolRepeatGuard
+    call_limit: int | None
+    tool_byte_budget: int
+    creation_succeeded: bool
+    keep_names: frozenset[str]
+    require_tool: bool
+    pending_documents: tuple[str, ...]
+    carry_tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    carry_results: list[dict[str, Any]] = field(default_factory=list)
+    hops: int = 0
+    fresh_total: int = 0
+    close_for_budget: bool = False
+    tool_result_bytes: int = 0
+
+
+def _resolve_ns_fallback_model(
+    backend: Any,
+    workspace_id: str,
+    model_hint: str,
+    tried: dict[tuple[str, str], str] | None,
+) -> str | None:
+    """Resolve a fallback model when ``model_hint`` is absent or unmatched on ``backend``."""
+    if not backend.models:
+        logger.warning(
+            "Backend %s has empty models list — cannot resolve fallback. Skipping.",
+            backend.id,
+        )
+        return None
+    if model_hint and tried:
+        logger.warning(
+            "workspace=%s: hinted model %s failed on every backend that serves it — "
+            "not substituting a different model",
+            workspace_id,
+            model_hint,
+        )
+        return None
+    literal_model = backend.resolve_model(workspace_id)
+    target_model = literal_model if literal_model is not None else backend.models[0]
+    if model_hint and target_model != model_hint:
+        logger.warning(
+            "workspace=%s: model_hint mismatch — wanted %s, serving %s via %s "
+            "(all preferred backends exhausted; response may be from wrong model)",
+            workspace_id,
+            model_hint,
+            target_model,
+            backend.id,
+        )
+        _hint_fallback_total.labels(
+            workspace=workspace_id,
+            hinted=model_hint,
+            served=target_model,
+            path="non_streaming",
+        ).inc()
+        note_hint_mismatch(
+            workspace=workspace_id,
+            hinted=model_hint,
+            served=target_model,
+            backend=backend.id,
+            path="non_streaming",
+        )
+    return str(target_model)
+
+
+def _select_ns_target_model(
+    backend: Any,
+    workspace_id: str,
+    ws_cfg: dict[str, Any],
+    enforce_hint: bool,
+    tried: dict[tuple[str, str], str] | None,
+) -> str | None:
+    """Select ``target_model`` for ``backend`` and skip candidates already recorded in ``tried``."""
+    model_hint = ws_cfg.get("model_hint", "")
+    resolved_hint = backend.resolve_model(model_hint) if model_hint else None
+    if model_hint and resolved_hint is not None:
+        target_model: str | None = resolved_hint
+    elif model_hint and enforce_hint:
+        logger.debug(
+            "Backend %s lacks hinted model %s for workspace=%s — skipping",
+            backend.id,
+            model_hint,
+            workspace_id,
+        )
+        return None
+    else:
+        target_model = _resolve_ns_fallback_model(backend, workspace_id, model_hint, tried)
+    if target_model is None:
+        return None
+    if tried is not None:
+        attempt = (backend.chat_url, target_model)
+        if attempt in tried:
+            logger.debug(
+                "Backend %s: %s on %s already attempted for this request — skipping",
+                backend.id,
+                target_model,
+                backend.chat_url,
+            )
+            return None
+        tried[attempt] = ""
+    if enforce_hint:
+        logger.info(
+            "Non-stream routing: workspace=%s backend=%s model=%s",
+            workspace_id,
+            backend.id,
+            target_model,
+        )
+    return target_model
+
+
+async def _prepare_ns_request_body(
+    body: dict[str, Any],
+    backend: Any,
+    target_model: str,
+    workspace_id: str,
+    persona: str,
+) -> tuple[dict[str, Any], list[str], bool, bool]:
+    """Build the non-streaming request body, inject engine options, and attach tools."""
+    req_body = {**body, "model": target_model, "stream": False}
+    req_body.pop("portal_bite_max_hops", None)
+    req_body = _with_engine_options(req_body, backend.type, workspace_id)
+    thinking_allowed = _thinking_enabled(req_body)
+
+    persona_data: PersonaSpec | dict[str, Any] = _PERSONA_MAP.get(persona, {}) if persona else {}
+    ns_tools = resolve_bite_tool_pool(
+        req_body, persona, workspace_id, _PERSONA_MAP, WORKSPACES, _resolve_persona_tools
+    )
+    ns_tools = apply_eval_scope(req_body, ns_tools)
+    ns_tools, bite_allowlist = apply_bite_tool_scope(req_body, ns_tools)
+    client_tools_only = bool(req_body.pop("portal_client_tools_only", False))
+    if client_tools_only or req_body.get("tool_choice") == "none":
+        ns_tools = []
+    supports_tools = _model_supports_tools(target_model)
+    if req_body.pop("portal_no_tools", False) or not supports_tools:
+        req_body.pop("tools", None)
+        req_body.pop("tool_choice", None)
+        ns_tools = []
+    if ns_tools and supports_tools:
+        await attach_workspace_tools(
+            req_body,
+            ns_tools,
+            bite_allowlist,
+            workspace_id,
+            persona,
+            _resolve_persona_tool_choice(persona_data)
+            or WORKSPACES.get(workspace_id, {}).get("tool_choice"),
+            select_required_fn=_select_explicit_required_tools,
+            log_prefix="Tool-call (non-stream)",
+            target_model=target_model,
+            allow_client_fallback=False,
+        )
+    note_tools_exposed(req_body)
+    return req_body, ns_tools, client_tools_only, thinking_allowed
+
+
+async def _post_first_ns_hop(
+    backend: Any,
+    req_body: dict[str, Any],
+    workspace_id: str,
+    target_model: str,
+    timeout_obj: httpx.Timeout,
+    tried: dict[tuple[str, str], str] | None,
+    attempt: _NonStreamAttemptResult,
+) -> tuple[dict[str, Any] | None, float]:
+    """POST the first non-streaming hop and reject an empty completion."""
+    logger.info(
+        "NON-STREAM POST → %s | model=%s %d msgs, %d tools | timeout=%s",
+        backend.chat_url,
+        req_body.get("model", "?"),
+        len(req_body.get("messages", [])),
+        len(req_body.get("tools", [])),
+        timeout_obj,
+    )
+    tool_names = [t.get("function", {}).get("name", "?") for t in req_body.get("tools", [])]
+    logger.info("NON-STREAM tools: %s", tool_names)
+    trace_capture(backend_request=req_body)
+    model_started = time.monotonic()
+    data, model_started, attempt.last_request_body = await _first_answer(
+        _http_client,
+        backend.chat_url,
+        timeout_obj,
+        req_body,
+        workspace_id,
+        target_model,
+        model_started,
+    )
+    resp_tc = _collect_tool_calls(data)
+    resp_content = ""
+    for choice in data.get("choices") or []:
+        resp_content = ((choice.get("message") or {}).get("content") or "")[:200]
+    logger.info(
+        "NON-STREAM ← %s | %d tool_calls, content=%r",
+        backend.chat_url,
+        len(resp_tc),
+        resp_content[:100],
+    )
+    if not resp_tc and _empty_completion(data):
+        reason = _empty_reply_reason(data, req_body.get("max_tokens"))
+        _record_error(
+            workspace_id,
+            "empty_completion_budget" if _budget_spent_on_reasoning(data) else "empty_completion",
+        )
+        if tried is not None:
+            tried[(backend.chat_url, target_model)] = f"{target_model}: empty completion ({reason})"
+        logger.warning(
+            "Non-stream: workspace=%s model=%s returned an empty completion (%s); "
+            "treating it as a failed hop",
+            workspace_id,
+            target_model,
+            reason,
+        )
+        return None, model_started
+    return data, model_started
+
+
+def _init_ns_loop_state(
+    req_body: dict[str, Any],
+    data: dict[str, Any],
+    ns_tools: list[str],
+    workspace_id: str,
+) -> _NonStreamLoopState:
+    """Initialise per-turn guards, budgets, and dispatch state for the non-stream tool loop."""
+    tool_calls = _collect_tool_calls(data)
+    dispatchable = bool(ns_tools) and _all_offered(tool_calls, ns_tools)
+    return _NonStreamLoopState(
+        messages=list(req_body.get("messages") or []),
+        tool_calls=tool_calls,
+        dispatchable=dispatchable,
+        guard=ToolRepeatGuard(),
+        call_limit=_configured_tool_calls(workspace_id),
+        tool_byte_budget=tool_result_byte_budget(workspace_context_limit(workspace_id)),
+        creation_succeeded=not offers_file_creation(req_body.get("tools")),
+        keep_names=prior_office_filenames(req_body.get("messages")),
+        require_tool=bool(WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer")),
+        pending_documents=pending_document_creates(
+            list(req_body.get("messages") or []),
+            set(ns_tools),
+            req_body.get("tool_choice"),
+            _select_explicit_required_tools,
+        ),
+    )
+
+
+async def _maybe_retry_ungrounded_ns(
+    backend: Any,
+    req_body: dict[str, Any],
+    data: dict[str, Any],
+    loop: _NonStreamLoopState,
+    workspace_id: str,
+    target_model: str,
+    model_started: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    attempt: _NonStreamAttemptResult,
+) -> tuple[dict[str, Any], float]:
+    """Retry once when an answer bypassed required tools or a require-tool workspace."""
+    if (
+        not (loop.require_tool or req_body.get("tool_choice") == "required")
+        or not req_body.get("tools")
+        or loop.tool_calls
+        or not any((c.get("message") or {}).get("content") for c in data.get("choices") or [])
+    ):
+        return data, model_started
+    ask = no_tool_call_retry(loop.guard, loop.require_tool)
+    if ask is None:
+        return data, model_started
+    _answer_without_tool_retried.labels(workspace=workspace_id).inc()
+    logger.warning(
+        "Non-stream: workspace=%s answered without a tool call; asking once for a %s",
+        workspace_id,
+        "grounded answer" if loop.require_tool else "tool call first",
+    )
+    loop.messages = [*loop.messages, ask]
+    _record_intermediate_model(data, target_model, workspace_id, model_started)
+    model_started = time.monotonic()
+    attempt.last_request_body = {**req_body, "messages": loop.messages}
+    retry_resp = await _post_fitted(
+        _http_client, backend.chat_url, attempt.last_request_body, timeout_obj, workspace_id
+    )
+    _raise_for_backend_status(retry_resp)
+    data = _completion_body(retry_resp, workspace_id)
+    _recover_or_withhold_markup(
+        data, req_body.get("tools"), req_body.get("model", ""), workspace_id
+    )
+    loop.tool_calls = _collect_tool_calls(data)
+    loop.dispatchable = bool(ns_tools) and _all_offered(loop.tool_calls, ns_tools)
+    return data, model_started
+
+
+def _build_ns_synthesis_body(
+    req_body: dict[str, Any],
+    loop: _NonStreamLoopState,
+    last_hop: bool,
+    spent_batch: bool,
+) -> tuple[dict[str, Any], Any]:
+    """Build the follow-up request body after dispatching a non-streaming tool batch."""
+    if (
+        loop.guard.force_synthesis
+        and not spent_batch
+        and (not loop.messages or loop.messages[-1] != FINAL_ANSWER_REQUEST)
+    ):
+        loop.messages = [*loop.messages, FINAL_ANSWER_REQUEST]
+    hop_tools, synth_choice, loop.pending_documents = next_hop_tool_offer(
+        req_body.get("tools"), req_body.get("tool_choice"), loop.tool_calls, loop.pending_documents
+    )
+    synth_body = {
+        **req_body,
+        "messages": loop.messages,
+        "tools": None if last_hop else hop_tools,
+        "tool_choice": None if last_hop else synth_choice,
+    }
+    if spent_batch:
+        prepare_cited_synthesis(synth_body, loop.guard)
+    elif loop.guard.force_synthesis:
+        prepare_toolless_finalizer(synth_body, loop.guard)
+    return synth_body, synth_choice
+
+
+async def _post_ns_synthesis_hop(
+    backend: Any,
+    req_body: dict[str, Any],
+    loop: _NonStreamLoopState,
+    synth_body: dict[str, Any],
+    synth_choice: Any,
+    last_hop: bool,
+    workspace_id: str,
+    target_model: str,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    attempt: _NonStreamAttemptResult,
+) -> tuple[dict[str, Any], float]:
+    """POST the follow-up synthesis hop, retry empty toolless synthesis, and check owed docs."""
+    attempt.last_request_body = synth_body
+    model_started = time.monotonic()
+    synth_resp = await _post_fitted(
+        _http_client, backend.chat_url, synth_body, timeout_obj, workspace_id
+    )
+    _raise_for_backend_status(synth_resp)
+    data = _completion_body(synth_resp, workspace_id)
+    _recover_or_withhold_markup(
+        data, synth_body.get("tools"), req_body.get("model", ""), workspace_id
+    )
+    if last_hop:
+        data, model_started, retry_body = await _retry_empty_toolless_synthesis(
+            _http_client,
+            backend.chat_url,
+            timeout_obj,
+            req_body,
+            loop.messages,
+            data,
+            workspace_id,
+            target_model,
+            model_started,
+        )
+        if retry_body is not None:
+            attempt.last_request_body = retry_body
+    logger.info(
+        "Non-stream tool loop: workspace=%s hop %d dispatched %d tool(s)",
+        workspace_id,
+        loop.hops,
+        len(loop.tool_calls),
+    )
+    loop.tool_calls = _collect_tool_calls(data)
+    loop.dispatchable = (
+        not last_hop and bool(loop.tool_calls) and _all_offered(loop.tool_calls, ns_tools)
+    )
+    owed = await _ask_for_owed_document(
+        messages=loop.messages,
+        pending=loop.pending_documents,
+        guard=loop.guard,
+        last_hop=last_hop,
+        req_body=req_body,
+        choice=synth_choice,
+        url=backend.chat_url,
+        timeout=timeout_obj,
+        workspace_id=workspace_id,
+        offered=set(ns_tools),
+    )
+    if owed is not None:
+        data, loop.messages, loop.tool_calls, loop.dispatchable, attempt.last_request_body = owed
+    return data, model_started
+
+
+async def _run_ns_tool_hop(
+    backend: Any,
+    req_body: dict[str, Any],
+    data: dict[str, Any],
+    loop: _NonStreamLoopState,
+    workspace_id: str,
+    target_model: str,
+    persona: str,
+    model_started: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    thinking_allowed: bool,
+    max_hops: int,
+    attempt: _NonStreamAttemptResult,
+) -> tuple[dict[str, Any], float, bool]:
+    """Dispatch one non-streaming tool hop and run the follow-up model call."""
+    _record_intermediate_model(data, target_model, workspace_id, model_started)
+    kept, loop.fresh_total, spent_batch = _clip_ns_batch(
+        loop.tool_calls, loop.guard, loop.fresh_total, loop.call_limit
+    )
+    if not kept:
+        loop.close_for_budget = True
+        return data, model_started, False
+    loop.tool_calls = kept
+    loop.hops += 1
+    dispatched = await _dispatch_owned_for_carry(
+        loop.tool_calls, set(ns_tools), workspace_id, persona, loop.guard
+    )
+    loop.creation_succeeded = loop.creation_succeeded or any(
+        successful_file_creation(result) for result in dispatched
+    )
+    loop.carry_tool_calls.extend(loop.tool_calls)
+    loop.carry_results.extend(dispatched)
+    assistant_msg = _assistant_turn(
+        data,
+        loop.tool_calls,
+        thinking_allowed,
+        loop.creation_succeeded,
+        keep_names=loop.keep_names,
+    )
+    loop.messages = loop.messages + [assistant_msg] + list(dispatched)
+    loop.tool_result_bytes = apply_tool_byte_budget(
+        loop.tool_result_bytes, dispatched, loop.tool_byte_budget, workspace_id
+    )
+    last_hop = loop.hops >= max_hops or loop.guard.force_synthesis or spent_batch
+    synth_body, synth_choice = _build_ns_synthesis_body(req_body, loop, last_hop, spent_batch)
+    data, model_started = await _post_ns_synthesis_hop(
+        backend,
+        req_body,
+        loop,
+        synth_body,
+        synth_choice,
+        last_hop,
+        workspace_id,
+        target_model,
+        timeout_obj,
+        ns_tools,
+        attempt,
+    )
+    return data, model_started, True
+
+
+async def _finalize_ns_response(
+    backend: Any,
+    body: dict[str, Any],
+    req_body: dict[str, Any],
+    data: dict[str, Any],
+    loop: _NonStreamLoopState,
+    workspace_id: str,
+    target_model: str,
+    persona: str,
+    start_time: float,
+    model_started: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    client_tools_only: bool,
+    thinking_allowed: bool,
+) -> JSONResponse:
+    """Seal budget/client exits, emit grounding notice, schedule write-back, and wrap JSONResponse."""
+    if loop.close_for_budget:
+        data, model_started = await _replace_with_cited_answer(
+            _http_client,
+            backend.chat_url,
+            timeout_obj,
+            req_body,
+            loop.messages,
+            loop.guard,
+            workspace_id,
+        )
+        loop.tool_calls = []
+    data, model_started, loop.creation_succeeded, ns_carry = await _settle_client_owned_turn(
+        data,
+        loop.tool_calls,
+        set(ns_tools or ()),
+        body.get("tools"),
+        workspace_id,
+        persona,
+        loop.guard,
+        loop.carry_tool_calls,
+        loop.carry_results,
+        loop.creation_succeeded,
+        client=_http_client,
+        url=backend.chat_url,
+        timeout=timeout_obj,
+        req_body=req_body,
+        messages=loop.messages,
+        hops=loop.hops,
+        thinking_allowed=thinking_allowed,
+        target_model=target_model,
+        model_started=model_started,
+        seal_client_calls=loop.call_limit is not None and not client_tools_only,
+    )
+    if loop.guard.grounding_retried and not loop.guard.grounded:
+        for choice in data.get("choices") or []:
+            msg = choice.get("message") or {}
+            msg["content"] = (msg.get("content") or "") + UNGROUNDED_NOTICE
+    from portal.platform.inference.router.context_inject import schedule_writeback
+
+    schedule_writeback(workspace_id, body.get("messages", []), get_correlation_id())
+    return _apply_non_stream_response(
+        data,
+        backend,
+        workspace_id,
+        target_model,
+        start_time,
+        successful_creation=loop.creation_succeeded,
+        keep_names=loop.keep_names,
+        model_elapsed_s=max(0.0, time.monotonic() - model_started),
+        tool_result_carry=ns_carry,
+        thinking_allowed=thinking_allowed,
+        published_results=loop.carry_results,
+    )
+
+
+def _record_ns_attempt_failure(
+    exc: Exception,
+    backend: Any,
+    workspace_id: str,
+    target_model: str,
+    tried: dict[tuple[str, str], str] | None,
+    last_request_body: dict[str, Any],
+) -> _NonStreamAttemptResult:
+    """Record a failed non-streaming attempt, surfacing in-band capacity refusals."""
+    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+    raw_body = exc.response.content if isinstance(exc, httpx.HTTPStatusError) else b""
+    detail = backend_error_detail(raw_body) if status is not None else str(exc)
+    prefill_refusal = _omlx_prefill_refusal_detail(backend, exc)
+    if tried is not None:
+        tried[(backend.chat_url, target_model)] = f"{target_model}: {detail[:300]}"
+    logger.warning(
+        "Backend %s request failed for workspace=%s model=%s: %s: %s",
+        backend.id,
+        workspace_id,
+        target_model,
+        type(exc).__name__,
+        detail[:300],
+    )
+    trace_span(
+        "backend.failed",
+        backend=backend.id,
+        model=target_model,
+        status_code=status,
+        error=detail[:200],
+    )
+    if status is None and _is_capacity_error(detail):
+        raise BackendRequestError(400, detail) from None
+    return _NonStreamAttemptResult(
+        response=None, prefill_refusal=prefill_refusal, last_request_body=last_request_body
+    )
+
+
+async def _run_ns_tool_loop(
+    backend: Any,
+    req_body: dict[str, Any],
+    data: dict[str, Any],
+    loop: _NonStreamLoopState,
+    workspace_id: str,
+    target_model: str,
+    persona: str,
+    model_started: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    thinking_allowed: bool,
+    max_hops: int,
+    attempt: _NonStreamAttemptResult,
+) -> tuple[dict[str, Any], float]:
+    """Run non-streaming tool hops until no dispatchable calls remain or budget closes."""
+    while loop.tool_calls and loop.dispatchable:
+        data, model_started, keep_looping = await _run_ns_tool_hop(
+            backend,
+            req_body,
+            data,
+            loop,
+            workspace_id,
+            target_model,
+            persona,
+            model_started,
+            timeout_obj,
+            ns_tools,
+            thinking_allowed,
+            max_hops,
+            attempt,
+        )
+        if not keep_looping:
+            break
+    return data, model_started
+
+
+def _record_ns_context_overflow(
+    exc: ContextOverflowError,
+    backend: Any,
+    workspace_id: str,
+    target_model: str,
+    tried: dict[tuple[str, str], str] | None,
+    last_request_body: dict[str, Any],
+) -> _NonStreamAttemptResult:
+    """Record a local prompt-overflow refusal without pinning a backend failure."""
+    if tried is not None:
+        tried[(backend.chat_url, target_model)] = f"{target_model}: {exc}"
+    logger.warning(
+        "Backend %s refused locally for workspace=%s model=%s: %s",
+        backend.id,
+        workspace_id,
+        target_model,
+        str(exc)[:300],
+    )
+    return _NonStreamAttemptResult(
+        response=None, local_refusal=True, last_request_body=last_request_body
+    )
+
+
+async def _run_ns_pipeline(
+    backend: Any,
+    body: dict[str, Any],
+    req_body: dict[str, Any],
+    workspace_id: str,
+    target_model: str,
+    persona: str,
+    start_time: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    client_tools_only: bool,
+    thinking_allowed: bool,
+    tried: dict[tuple[str, str], str] | None,
+    max_hops: int,
+    attempt: _NonStreamAttemptResult,
+) -> JSONResponse | None:
+    """Run first hop, optional ungrounded retry, tool loop, and finalization."""
+    data, model_started = await _post_first_ns_hop(
+        backend, req_body, workspace_id, target_model, timeout_obj, tried, attempt
+    )
+    if data is None:
+        return None
+    loop = _init_ns_loop_state(req_body, data, ns_tools, workspace_id)
+    data, model_started = await _maybe_retry_ungrounded_ns(
+        backend,
+        req_body,
+        data,
+        loop,
+        workspace_id,
+        target_model,
+        model_started,
+        timeout_obj,
+        ns_tools,
+        attempt,
+    )
+    data, model_started = await _run_ns_tool_loop(
+        backend,
+        req_body,
+        data,
+        loop,
+        workspace_id,
+        target_model,
+        persona,
+        model_started,
+        timeout_obj,
+        ns_tools,
+        thinking_allowed,
+        max_hops,
+        attempt,
+    )
+    return await _finalize_ns_response(
+        backend,
+        body,
+        req_body,
+        data,
+        loop,
+        workspace_id,
+        target_model,
+        persona,
+        start_time,
+        model_started,
+        timeout_obj,
+        ns_tools,
+        client_tools_only,
+        thinking_allowed,
+    )
+
+
+async def _execute_ns_attempt(
+    backend: Any,
+    body: dict[str, Any],
+    req_body: dict[str, Any],
+    workspace_id: str,
+    target_model: str,
+    persona: str,
+    start_time: float,
+    timeout_obj: httpx.Timeout,
+    ns_tools: list[str],
+    client_tools_only: bool,
+    thinking_allowed: bool,
+    tried: dict[tuple[str, str], str] | None,
+    max_hops: int,
+) -> _NonStreamAttemptResult:
+    """POST -> tool loop -> normalise -> return a ``_NonStreamAttemptResult``."""
+    attempt = _NonStreamAttemptResult(last_request_body=req_body)
+    try:
+        attempt.response = await _run_ns_pipeline(
+            backend,
+            body,
+            req_body,
+            workspace_id,
+            target_model,
+            persona,
+            start_time,
+            timeout_obj,
+            ns_tools,
+            client_tools_only,
+            thinking_allowed,
+            tried,
+            max_hops,
+            attempt,
+        )
+        return attempt
+    except safety_guard.ToolResultGuardError as exc:
+        attempt.response = _tool_result_refusal_response(exc, target_model)
+        return attempt
+    except (httpx.TimeoutException, BackendRequestError):
+        raise
+    except ContextOverflowError as exc:
+        return _record_ns_context_overflow(
+            exc, backend, workspace_id, target_model, tried, attempt.last_request_body
+        )
+    except Exception as exc:
+        return _record_ns_attempt_failure(
+            exc, backend, workspace_id, target_model, tried, attempt.last_request_body
+        )
+
+
+async def _retry_ns_on_timeout(
+    timeout_exc: httpx.TimeoutException,
+    req_timeout: float,
+    backend: Any,
+    workspace_id: str,
+    target_model: str,
+    failover_hop: bool,
+    tried: dict[tuple[str, str], str] | None,
+    retry_fn: Callable[[], Awaitable[_NonStreamAttemptResult]],
+) -> JSONResponse | None:
+    """Probe engine state after a timeout; retry once if the model is still running."""
+    logger.warning(
+        "Backend %s timed out [%s] for workspace=%s (%.0fs; non-stream external safety/read-idle limit) — probing engine state",
+        backend.id,
+        type(timeout_exc).__name__,
+        workspace_id,
+        req_timeout,
+    )
+    from portal.platform.inference.router.backend_introspect import (
+        model_still_running as _msr,
+    )
+
+    still_running = await _msr(backend.chat_url, timeout_s=60.0)
+    if still_running:
+        logger.warning(
+            "Backend %s: engine reports model still running — retrying once with %.0fs timeout",
+            backend.id,
+            req_timeout,
+        )
+        try:
+            attempt = await retry_fn()
+        except httpx.TimeoutException:
+            attempt = _NonStreamAttemptResult()
+        if attempt.response is not None:
+            if failover_hop:
+                _protect_served_model(backend, target_model)
+            return attempt.response
+    if tried is not None:
+        tried[(backend.chat_url, target_model)] = (
+            f"{target_model}: timed out after {req_timeout:.0f}s"
+        )
+    if still_running:
+        logger.warning(
+            "Backend %s retry also failed for workspace=%s — cascading",
+            backend.id,
+            workspace_id,
+        )
+    else:
+        logger.warning(
+            "Backend %s: engine unreachable or no model running — cascading to next candidate",
+            backend.id,
+        )
+    _note_failed_model(backend, target_model)
+    return None
+
+
+async def _maybe_retry_omlx_capacity(
+    attempt: _NonStreamAttemptResult,
+    backend: Any,
+    workspace_id: str,
+    target_model: str,
+    tried: dict[tuple[str, str], str] | None,
+    retry_fn: Callable[[], Awaitable[_NonStreamAttemptResult]],
+) -> _NonStreamAttemptResult:
+    """Free idle Ollama models and retry oMLX once after a capacity refusal."""
+    if (
+        attempt.response is not None
+        or getattr(backend, "type", "") != "omlx"
+        or not _is_capacity_error((tried or {}).get((backend.chat_url, target_model), ""))
+    ):
+        return attempt
+    from portal.platform.inference.router.backend_introspect import free_ollama_for_omlx
+
+    if freed := await free_ollama_for_omlx():
+        logger.info(
+            "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
+            workspace_id,
+            freed,
+        )
+        return await retry_fn()
+    return attempt
+
+
 async def _try_non_streaming(
     backend: Any,
     body: dict[str, Any],
@@ -1212,746 +2035,64 @@ async def _try_non_streaming(
     tried: dict[tuple[str, str], str] | None = None,
     max_hops: int = 1,
 ) -> JSONResponse | None:
-    """Attempt one non-streaming completion against ``backend``; ``None`` on failure.
-
-    This is the **fallback engine**. It runs in two distinct
-    callers:
-
-    1. ``handlers._dispatch_non_streaming`` — iterates candidates until
-       one succeeds.
-    2. ``streaming._stream_with_fallback`` — when a stream fails before
-       any output reached the client, the remaining candidates are tried.
-
-    Every failure path returns ``None`` so the caller's loop can try the
-    next candidate — except a request the backend rejects as malformed
-    (``BackendRequestError``, HTTP 400/413/422), which every candidate would
-    reject alike and which the caller surfaces instead of cascading, and an
-    oMLX prefill refusal that survives the free/retry, which the caller may
-    still cascade past to a candidate with a different memory profile.
-    ``tried`` (shared across one request's attempts) maps each
-    ``(chat_url, model)`` pair already attempted to its failure reason:
-    several backend groups front the same engine, and resending an identical
-    request to it is a repeat, not a fallback. The reasons let the caller
-    tell the client why every attempt failed.
-
-    Major steps in order:
-
-    1. **Pick target model** from ``model_hint``.
-       Return ``None`` if ``enforce_hint=True`` and the hint isn't
-       satisfied.
-    2. **Inject Ollama options** via ``_inject_ollama_options``.
-    3. **Inject tool schemas** when the persona has effective tools
-       AND ``_model_supports_tools(target_model)``.
-    4. **POST**, parse JSON.
-    5. **Non-streaming tool loop**: dispatch tool calls and synthesize
-       up to ``max_hops``; the default is one hop.
-     6. **Reasoning normalisation**: keep reasoning in its separate field,
-       filter inline protocol wrappers, and classify a reasoning-only result
-       as an incomplete answer.
-     7. **Record metrics** + **emit ``x-portal-route`` header** so
-       callers and operators can see which workspace × backend ×
-       model served.
-
-    The streaming variant uses the workspace ``max_tool_hops`` cap, falling
-    back to ``MAX_TOOL_HOPS`` when unset. Non-streaming callers default to one
-    hop, but a workspace cap also applies to chat requests; undispatched
-    end-of-turn calls are stripped and answered by one final toolless turn.
-    This path serves callers that own their answer capture
-    rather than an interactive stream — API clients, the channels/Telegram
-    bot, the Anthropic-compat endpoint, and OWUI task calls. When the final
-    toolless turn has no visible answer, the router retries once via
-    ``FINAL_ANSWER_REQUEST`` (counter ``portal5_toolless_synthesis_retried_total``).
-
-    Args:
-        backend: A ``Backend`` instance from the registry.
-        body: The user's full request body. Not mutated.
-        workspace_id: For metric labels and config lookup.
-        start_time: ``time.monotonic()`` of the original request;
-            used for elapsed-time metrics.
-        enforce_hint: When ``True``, return ``None`` if the
-            backend doesn't carry the hinted model. The caller
-            sets this to ``False`` on the last candidate so the
-            last shot accepts any model as fallback.
-        persona: Persona slug; resolves to ``_PERSONA_MAP`` entry
-            for tool authorization. Empty string falls back to
-            the workspace-level tool list.
-
-    Returns:
-        ``JSONResponse`` on success (200 from the backend, well-formed
-        JSON, normalisations applied), ``None`` on any failure mode
-        the caller should treat as "try next candidate".
-    """
+    """Attempt one non-streaming completion against ``backend``; ``None`` on failure."""
     if _http_client is None:
         return None
     ws_cfg = WORKSPACES.get(workspace_id, {})
-    model_hint = ws_cfg.get("model_hint", "")
-
-    # Pick target model from the workspace's model_hint, translating through
-    # the backend's aliases (e.g. GGUF hint -> oMLX native id) when the hint
-    # isn't served under its literal name.
-    _resolved_hint = backend.resolve_model(model_hint) if model_hint else None
-    if model_hint and _resolved_hint is not None:
-        target_model = _resolved_hint
-    elif model_hint and enforce_hint:
-        logger.debug(
-            "Backend %s lacks hinted model %s for workspace=%s — skipping",
-            backend.id,
-            model_hint,
-            workspace_id,
-        )
+    failover_hop = bool(tried)
+    target_model = _select_ns_target_model(backend, workspace_id, ws_cfg, enforce_hint, tried)
+    if target_model is None:
         return None
-    else:
-        if not backend.models:
-            logger.warning(
-                "Backend %s has empty models list — cannot resolve fallback. Skipping.",
-                backend.id,
-            )
-            return None
-        if model_hint and tried:
-            # The hinted model was reached and failed (error or timeout).
-            # Substituting an unrelated model loads it under the same memory
-            # pressure and answers with a model the user didn't pick; the
-            # any-model last resort is for a hint no healthy backend serves.
-            logger.warning(
-                "workspace=%s: hinted model %s failed on every backend that serves it — "
-                "not substituting a different model",
-                workspace_id,
-                model_hint,
-            )
-            return None
-        _literal_model = backend.resolve_model(workspace_id)
-        target_model = _literal_model if _literal_model is not None else backend.models[0]
-        if model_hint and target_model != model_hint:
-            logger.warning(
-                "workspace=%s: model_hint mismatch — wanted %s, serving %s via %s "
-                "(all preferred backends exhausted; response may be from wrong model)",
-                workspace_id,
-                model_hint,
-                target_model,
-                backend.id,
-            )
-            _hint_fallback_total.labels(
-                workspace=workspace_id,
-                hinted=model_hint,
-                served=target_model,
-                path="non_streaming",
-            ).inc()
-            note_hint_mismatch(
-                workspace=workspace_id,
-                hinted=model_hint,
-                served=target_model,
-                backend=backend.id,
-                path="non_streaming",
-            )
 
-    _failover_hop = bool(tried)  # an earlier attempt for this request already failed
-    if tried is not None:
-        _attempt = (backend.chat_url, target_model)
-        if _attempt in tried:
-            logger.debug(
-                "Backend %s: %s on %s already attempted for this request — skipping",
-                backend.id,
-                target_model,
-                backend.chat_url,
-            )
-            return None
-        tried[_attempt] = ""
-
-    if enforce_hint:
-        logger.info(
-            "Non-stream routing: workspace=%s backend=%s model=%s",
-            workspace_id,
-            backend.id,
-            target_model,
-        )
-
-    # oMLX prefill and reasoning requests get at least 600s; others use the registry timeout.
-    _req_timeout = _request_timeout_for(backend, ws_cfg)
-    _timeout_obj = httpx.Timeout(_req_timeout, connect=5.0)
-
-    req_body = {**body, "model": target_model, "stream": False}
-    req_body.pop("portal_bite_max_hops", None)
-    if backend.type == "ollama":
-        req_body = _inject_ollama_options(req_body, workspace_id)
-    elif backend.type == "omlx":
-        req_body = _inject_omlx_options(req_body, workspace_id)
-    _ns_thinking_allowed = _thinking_enabled(req_body)
-
-    # Inject tool schemas — same logic as the streaming path. Required when
-    # _try_non_streaming is used as a fallback after a streaming attempt fails
-    # (empty streaming chunks indicate a streaming/non-streaming shape
-    # mismatch), so the tool schemas aren't silently dropped in the fallback.
-    _persona_data: PersonaSpec | dict[str, Any] = _PERSONA_MAP.get(persona, {}) if persona else {}
-    _ns_tools = resolve_bite_tool_pool(
-        req_body, persona, workspace_id, _PERSONA_MAP, WORKSPACES, _resolve_persona_tools
+    req_timeout = _request_timeout_for(backend, ws_cfg)
+    timeout_obj = httpx.Timeout(req_timeout, connect=5.0)
+    req_body, ns_tools, client_tools_only, thinking_allowed = await _prepare_ns_request_body(
+        body, backend, target_model, workspace_id, persona
     )
-    # portal_client_tools_only / portal_no_tools / the non-tool-model strip:
-    # same contract as streaming._build_streaming_request, so a request (or a
-    # stream's non-streaming fallback) behaves the same in either mode.
-    _ns_tools = apply_eval_scope(req_body, _ns_tools)
-    _ns_tools, _bite_allowlist = apply_bite_tool_scope(req_body, _ns_tools)
-    _ns_client_tools_only = bool(req_body.pop("portal_client_tools_only", False))
-    if _ns_client_tools_only or req_body.get("tool_choice") == "none":
-        _ns_tools = []  # client-only tools, or an explicit no-tool turn
-    _supports_tools = _model_supports_tools(target_model)
-    if req_body.pop("portal_no_tools", False) or not _supports_tools:
-        req_body.pop("tools", None)
-        req_body.pop("tool_choice", None)
-        _ns_tools = []
-    if _ns_tools and _supports_tools:
-        from portal.platform.inference.tool_registry import tool_registry  # noqa: PLC0415
 
-        # Same offer rule as streaming: a document-only selection stays wide.
-        _ns_offer_tools, _required_tools, _keep_client_tools = explicit_required_offer(
-            req_body.get("messages", []),
-            _ns_tools,
-            req_body.get("tool_choice"),
-            _select_explicit_required_tools,
-        )
-        if _required_tools:
-            req_body["tool_choice"] = "required"
-            logger.info(
-                "Tool-call (non-stream): workspace=%s explicit side-effect intent "
-                "selected required tools=%s",
-                workspace_id,
-                _required_tools,
-            )
-        await tool_registry.refresh()
-        filter_bite_client_tools(
+    async def _run_once() -> _NonStreamAttemptResult:
+        return await _execute_ns_attempt(
+            backend,
+            body,
             req_body,
-            _bite_allowlist,
-            _ns_tools,
-            tool_registry.list_tool_names(),
+            workspace_id,
+            target_model,
+            persona,
+            start_time,
+            timeout_obj,
+            ns_tools,
+            client_tools_only,
+            thinking_allowed,
+            tried,
+            max_hops,
         )
-        _tools_arr = tool_registry.get_openai_tools(_ns_offer_tools)
-        # Merge client-injected tools with workspace tools — same logic as the
-        # streaming path (handlers.py). Without this, clients (e.g. bench
-        # blue/purple) that inject domain-specific tools via body["tools"]
-        # had them silently discarded and replaced with only the workspace's
-        # own registered tools (found 2026-07-05).
-        _client_tools = req_body.get("tools", []) if _keep_client_tools else []
-        if _tools_arr:
-            if _client_tools:
-                merge_client_tools(
-                    _tools_arr,
-                    _client_tools,
-                    tool_registry.list_tool_names(),
-                    drop_portal_mirrors=_bite_allowlist is None,
-                )
-            req_body["tools"] = _tools_arr
-            req_body["tool_choice"] = (
-                req_body.get("tool_choice")
-                or _resolve_persona_tool_choice(_persona_data)
-                or WORKSPACES.get(workspace_id, {}).get("tool_choice")
-                or "auto"
-            )
-            logger.info(
-                "Tool-call (non-stream): workspace=%s persona=%s model=%s exposed %d tools (merged)",
-                workspace_id,
-                persona or "(none)",
-                target_model,
-                len(_tools_arr),
-            )
-
-    note_tools_exposed(req_body)
-
-    _prefill_refusal: str | None = None
-    _local_refusal = False
-    _last_request_body: dict[str, Any] = req_body
-
-    async def _run_request() -> JSONResponse | None:
-        """POST → tool loop → normalise → return. None on any failure."""
-
-        nonlocal _prefill_refusal, _last_request_body, _local_refusal
-        carry_tool_calls: list[dict[str, Any]] = []
-        carry_results: list[dict[str, Any]] = []
-        _prefill_refusal = None
-        _local_refusal = False
-        _last_request_body = req_body
-        try:
-            _req_tools = len(req_body.get("tools", []))
-            _req_msgs = len(req_body.get("messages", []))
-            _req_model = req_body.get("model", "?")
-            logger.info(
-                "NON-STREAM POST → %s | model=%s %d msgs, %d tools | timeout=%s",
-                backend.chat_url,
-                _req_model,
-                _req_msgs,
-                _req_tools,
-                _timeout_obj,
-            )
-            # Log tool names so we can see what's exposed
-            _tool_names = [
-                t.get("function", {}).get("name", "?") for t in req_body.get("tools", [])
-            ]
-            logger.info("NON-STREAM tools: %s", _tool_names)
-            trace_capture(backend_request=req_body)
-            _model_started = time.monotonic()
-            data, _model_started, _last_request_body = await _first_answer(
-                _http_client,
-                backend.chat_url,
-                _timeout_obj,
-                req_body,
-                workspace_id,
-                target_model,
-                _model_started,
-            )
-            _resp_tc: list[dict[str, Any]] = []
-            for _c in data.get("choices") or []:
-                _resp_tc.extend((_c.get("message") or {}).get("tool_calls") or [])
-            _resp_content = ""
-            for _c in data.get("choices") or []:
-                # content is null on a tool-call reply from OpenAI-shaped
-                # engines; slicing None failed every such response.
-                _resp_content = ((_c.get("message") or {}).get("content") or "")[:200]
-            logger.info(
-                "NON-STREAM ← %s | %d tool_calls, content=%r",
-                backend.chat_url,
-                len(_resp_tc),
-                _resp_content[:100],
-            )
-
-            # Non-streaming tool loop: if the model returned tool_calls, dispatch them
-            # and call the model once more for synthesis. This handles OWUI's second
-            # non-streaming request (which it always sends when workspace tools are enabled)
-            # so that the committed DB response contains the recalled content, not a stub.
-            _ns_tool_calls: list[dict[str, Any]] = []
-            for _c in data.get("choices") or []:
-                _ns_tool_calls.extend((_c.get("message") or {}).get("tool_calls") or [])
-
-            if not _ns_tool_calls and _empty_completion(data):
-                # 200 with no content and no call is not an answer (2026-11-20: a
-                # one-token thinking warm-up was logged as success, then the seat's
-                # fallback copy was loaded and the oMLX copy evicted).
-                reason = _empty_reply_reason(data, req_body.get("max_tokens"))
-                _record_error(
-                    workspace_id,
-                    "empty_completion_budget"
-                    if _budget_spent_on_reasoning(data)
-                    else "empty_completion",
-                )
-                if tried is not None:
-                    tried[(backend.chat_url, target_model)] = (
-                        f"{target_model}: empty completion ({reason})"
-                    )
-                logger.warning(
-                    "Non-stream: workspace=%s model=%s returned an empty completion (%s); "
-                    "treating it as a failed hop",
-                    workspace_id,
-                    target_model,
-                    reason,
-                )
-                return None
-
-            # Only auto-dispatch when every requested call belongs to the
-            # workspace's own whitelist. A client-injected tool (e.g. bench
-            # blue/purple's synthetic query_windows_events) has no real MCP
-            # registry entry — _dispatch_tool_call correctly rejects it, but
-            # that consumes the tool_calls and forces a synthesis reply
-            # instead of returning them to the caller to handle itself
-            # (found 2026-07-05: auto-blueteam's own tools mixed with
-            # client-injected ones caused every client tool call to be
-            # silently rejected and turned into a prose "unavailable" answer).
-            _ns_dispatchable = bool(_ns_tools) and all(
-                (tc.get("function") or {}).get("name", "").strip() in _ns_tools
-                for tc in _ns_tool_calls
-            )
-            _ns_messages = list(req_body.get("messages") or [])
-            _ns_hops = 0
-            _ns_guard = ToolRepeatGuard()
-            _ns_call_limit = _configured_tool_calls(workspace_id)
-            _ns_fresh_total = 0
-            _close_for_budget = False
-            _ns_tool_byte_budget = tool_result_byte_budget(workspace_context_limit(workspace_id))
-            _ns_tool_result_bytes = 0
-            # no file tools offered: nothing to filter
-            _ns_creation_succeeded = not offers_file_creation(req_body.get("tools"))
-            _ns_keep_names = prior_office_filenames(req_body.get("messages"))
-            _ns_require_tool = bool(
-                WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer")
-            )
-            _pending_documents = pending_document_creates(
-                list(req_body.get("messages") or []),
-                set(_ns_tools),
-                req_body.get("tool_choice"),
-                _select_explicit_required_tools,
-            )
-            if (
-                (_ns_require_tool or req_body.get("tool_choice") == "required")
-                and req_body.get("tools")
-                and not _ns_tool_calls
-                and any(
-                    (_c.get("message") or {}).get("content") for _c in data.get("choices") or []
-                )
-            ):
-                # Answered with no tool call although one was wanted (a require_tool
-                # workspace, or tool_choice="required" that Ollama cannot express): ask
-                # once for the call (tools still offered); an answer that is still
-                # ungrounded on a require_tool workspace is delivered with a notice.
-                _ask = no_tool_call_retry(_ns_guard, _ns_require_tool)
-                if _ask is not None:
-                    _answer_without_tool_retried.labels(workspace=workspace_id).inc()
-                    logger.warning(
-                        "Non-stream: workspace=%s answered without a tool call; asking once for a %s",
-                        workspace_id,
-                        "grounded answer" if _ns_require_tool else "tool call first",
-                    )
-                    _ns_messages = [*_ns_messages, _ask]
-                    _record_intermediate_model(data, target_model, workspace_id, _model_started)
-                    _model_started = time.monotonic()
-                    _last_request_body = {**req_body, "messages": _ns_messages}
-                    _ns_retry = await _post_fitted(
-                        _http_client,
-                        backend.chat_url,
-                        _last_request_body,
-                        _timeout_obj,
-                        workspace_id,
-                    )
-                    _raise_for_backend_status(_ns_retry)
-                    data = _completion_body(_ns_retry, workspace_id)
-                    _recover_or_withhold_markup(
-                        data, req_body.get("tools"), req_body.get("model", ""), workspace_id
-                    )
-                    _ns_tool_calls = _collect_tool_calls(data)
-                    _ns_dispatchable = bool(_ns_tools) and _all_offered(_ns_tool_calls, _ns_tools)
-            while _ns_tool_calls and _ns_dispatchable:
-                _record_intermediate_model(data, target_model, workspace_id, _model_started)
-                _kept, _ns_fresh_total, _spent_batch = _clip_ns_batch(
-                    _ns_tool_calls, _ns_guard, _ns_fresh_total, _ns_call_limit
-                )
-                if not _kept:
-                    _close_for_budget = True
-                    break
-                _ns_tool_calls = _kept
-                _ns_hops += 1
-                _ns_repeats = [_ns_guard.seen(tc) for tc in _ns_tool_calls]
-                # In emitted order, one at a time: dependent calls must see each other land.
-                _ns_fresh = iter(
-                    [
-                        await _dispatch_tool_call(
-                            tc, set(_ns_tools), workspace_id, persona, f"ns-{int(time.time())}"
-                        )
-                        for tc, rep in zip(_ns_tool_calls, _ns_repeats, strict=True)
-                        if not rep
-                    ]
-                )
-                _ns_dispatch = []
-                for tc, rep in zip(_ns_tool_calls, _ns_repeats, strict=True):
-                    if rep:
-                        _ns_dispatch.append(_ns_guard.repeat_result(tc))
-                        _tool_repeat_suppressed.labels(workspace=workspace_id).inc()
-                        logger.warning(
-                            "Non-stream tool loop: workspace=%s tool=%s repeated with the same "
-                            "arguments; answered from the earlier result",
-                            workspace_id,
-                            tc["function"]["name"],
-                        )
-                    else:
-                        _ns_result = next(_ns_fresh)
-                        _ns_guard.remember(tc, _ns_result)
-                        _ns_dispatch.append(_ns_result)
-                _ns_creation_succeeded = _ns_creation_succeeded or any(
-                    successful_file_creation(result) for result in _ns_dispatch
-                )
-                carry_tool_calls.extend(_ns_tool_calls)
-                carry_results.extend(_ns_dispatch)
-                _ns_assistant_msg = _assistant_turn(
-                    data,
-                    _ns_tool_calls,
-                    _ns_thinking_allowed,
-                    _ns_creation_succeeded,
-                    keep_names=_ns_keep_names,
-                )
-                _ns_messages = _ns_messages + [_ns_assistant_msg] + list(_ns_dispatch)
-                _ns_tool_result_bytes = apply_tool_byte_budget(
-                    _ns_tool_result_bytes,
-                    _ns_dispatch,
-                    _ns_tool_byte_budget,
-                    workspace_id,
-                )
-                # Every turn but the last keeps the tools, so a turn that needs a second
-                # lookup gets it; the last is the synthesis, run with none.
-                _ns_last = _ns_hops >= max_hops or _ns_guard.force_synthesis or _spent_batch
-                if (
-                    _ns_guard.force_synthesis
-                    and not _spent_batch
-                    and (not _ns_messages or _ns_messages[-1] != FINAL_ANSWER_REQUEST)
-                ):
-                    _ns_messages = [*_ns_messages, FINAL_ANSWER_REQUEST]
-                _ns_synth_choice, _pending_documents = choice_after_documents(
-                    req_body.get("tool_choice"), _ns_tool_calls, _pending_documents
-                )
-                _hop_tools = (
-                    tools_for_owed_document(
-                        req_body.get("tools"), _ns_synth_choice, _pending_documents
-                    )
-                    if _pending_documents
-                    else req_body.get("tools")
-                )
-                _synth_body = {
-                    **req_body,
-                    "messages": _ns_messages,
-                    "tools": None if _ns_last else _hop_tools,
-                    "tool_choice": None if _ns_last else _ns_synth_choice,
-                }
-                if _spent_batch:
-                    prepare_cited_synthesis(_synth_body, _ns_guard)
-                elif _ns_guard.force_synthesis:
-                    prepare_toolless_finalizer(_synth_body, _ns_guard)
-                _last_request_body = _synth_body
-                _model_started = time.monotonic()
-                _synth_resp = await _post_fitted(
-                    _http_client, backend.chat_url, _synth_body, _timeout_obj, workspace_id
-                )
-                _raise_for_backend_status(_synth_resp)
-                data = _completion_body(_synth_resp, workspace_id)
-                _recover_or_withhold_markup(
-                    data, _synth_body.get("tools"), req_body.get("model", ""), workspace_id
-                )
-                if _ns_last:
-                    data, _model_started, _retry_body = await _retry_empty_toolless_synthesis(
-                        _http_client,
-                        backend.chat_url,
-                        _timeout_obj,
-                        req_body,
-                        _ns_messages,
-                        data,
-                        workspace_id,
-                        target_model,
-                        _model_started,
-                    )
-                    if _retry_body is not None:
-                        _last_request_body = _retry_body
-                logger.info(
-                    "Non-stream tool loop: workspace=%s hop %d dispatched %d tool(s)",
-                    workspace_id,
-                    _ns_hops,
-                    len(_ns_tool_calls),
-                )
-                _ns_tool_calls = _collect_tool_calls(data)
-                _ns_dispatchable = (
-                    not _ns_last
-                    and bool(_ns_tool_calls)
-                    and _all_offered(_ns_tool_calls, _ns_tools)
-                )
-                _owed = await _ask_for_owed_document(
-                    messages=_ns_messages,
-                    pending=_pending_documents,
-                    guard=_ns_guard,
-                    last_hop=_ns_last,
-                    req_body=req_body,
-                    choice=_ns_synth_choice,
-                    url=backend.chat_url,
-                    timeout=_timeout_obj,
-                    workspace_id=workspace_id,
-                    offered=set(_ns_tools),
-                )
-                if _owed is not None:
-                    (
-                        data,
-                        _ns_messages,
-                        _ns_tool_calls,
-                        _ns_dispatchable,
-                        _last_request_body,
-                    ) = _owed
-
-            if _close_for_budget:
-                data, _model_started = await _replace_with_cited_answer(
-                    _http_client,
-                    backend.chat_url,
-                    _timeout_obj,
-                    req_body,
-                    _ns_messages,
-                    _ns_guard,
-                    workspace_id,
-                )
-                _ns_tool_calls = []
-
-            # Client calls go back to the caller. Owned calls in that turn are dispatched first.
-            (
-                data,
-                _model_started,
-                _ns_creation_succeeded,
-                _ns_carry,
-            ) = await _settle_client_owned_turn(
-                data,
-                _ns_tool_calls,
-                set(_ns_tools or ()),
-                body.get("tools"),
-                workspace_id,
-                persona,
-                _ns_guard,
-                carry_tool_calls,
-                carry_results,
-                _ns_creation_succeeded,
-                client=_http_client,
-                url=backend.chat_url,
-                timeout=_timeout_obj,
-                req_body=req_body,
-                messages=_ns_messages,
-                hops=_ns_hops,
-                thinking_allowed=_ns_thinking_allowed,
-                target_model=target_model,
-                model_started=_model_started,
-                # Client-only callers run their own loop; the cap seals workspace turns only.
-                seal_client_calls=_ns_call_limit is not None and not _ns_client_tools_only,
-            )
-
-            if _ns_guard.grounding_retried and not _ns_guard.grounded:
-                for _c in data.get("choices") or []:
-                    _m = _c.get("message") or {}
-                    _m["content"] = (_m.get("content") or "") + UNGROUNDED_NOTICE
-
-            # Salient memory write-back (fire-and-forget; once per OWUI turn).
-            # Persists only salient USER statements; no-op unless the workspace
-            # sets memory_writeback. Never blocks or fails the response.
-            from portal.platform.inference.router.context_inject import schedule_writeback
-
-            schedule_writeback(workspace_id, body.get("messages", []), get_correlation_id())
-
-            return _apply_non_stream_response(
-                data,
-                backend,
-                workspace_id,
-                target_model,
-                start_time,
-                successful_creation=_ns_creation_succeeded,
-                keep_names=_ns_keep_names,
-                model_elapsed_s=max(0.0, time.monotonic() - _model_started),
-                tool_result_carry=_ns_carry,
-                thinking_allowed=_ns_thinking_allowed,
-                published_results=carry_results,
-            )
-        except safety_guard.ToolResultGuardError as exc:
-            return _tool_result_refusal_response(exc, target_model)
-        except (httpx.TimeoutException, BackendRequestError):
-            raise  # timeout: outer handler checks /api/ps; 4xx: caller surfaces it
-        except ContextOverflowError as exc:
-            # A local refusal: nothing was sent, so the backend did not fail —
-            # record and cascade without a P-2 pin (the pin blocked later loads,
-            # 2026-11-20 bench cascade).
-            _local_refusal = True
-            if tried is not None:
-                tried[(backend.chat_url, target_model)] = f"{target_model}: {exc}"
-            logger.warning(
-                "Backend %s refused locally for workspace=%s model=%s: %s",
-                backend.id,
-                workspace_id,
-                target_model,
-                str(exc)[:300],
-            )
-            return None
-        except Exception as exc:
-            # The cause used to be swallowed: a cascade to the next candidate
-            # left only "Backend X failed" in the log.
-            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-            raw_body = exc.response.content if isinstance(exc, httpx.HTTPStatusError) else b""
-            detail = backend_error_detail(raw_body) if status is not None else str(exc)
-            _prefill_refusal = _omlx_prefill_refusal_detail(backend, exc)
-            if tried is not None:
-                tried[(backend.chat_url, target_model)] = f"{target_model}: {detail[:300]}"
-            logger.warning(
-                "Backend %s request failed for workspace=%s model=%s: %s: %s",
-                backend.id,
-                workspace_id,
-                target_model,
-                type(exc).__name__,
-                detail[:300],
-            )
-            trace_span(
-                "backend.failed",
-                backend=backend.id,
-                model=target_model,
-                status_code=status,
-                error=detail[:200],
-            )
-            if status is None and _is_capacity_error(detail):
-                # An engine's memory refusal written inside an HTTP 200 body is a
-                # capacity refusal, not a malformed request: the caller may cascade,
-                # and an API client is told what it was, not "all backends failed".
-                raise BackendRequestError(400, detail) from None
-            return None
 
     try:
         from portal.platform.inference.router.backend_introspect import make_room_for_omlx
 
         await make_room_for_omlx(backend, body)
-        result = await _run_request()
-        if (
-            result is None
-            and getattr(backend, "type", "") == "omlx"
-            and _is_capacity_error((tried or {}).get((backend.chat_url, target_model), ""))
-        ):
-            # oMLX rejected the prompt for memory held by idle Ollama models it
-            # cannot reclaim: free them and retry oMLX once before cascading.
-            from portal.platform.inference.router.backend_introspect import free_ollama_for_omlx
-
-            freed = await free_ollama_for_omlx()
-            if freed:
-                logger.info(
-                    "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
-                    workspace_id,
-                    freed,
-                )
-                result = await _run_request()
-        if result is not None:
-            if _failover_hop:
+        attempt = await _maybe_retry_omlx_capacity(
+            await _run_once(), backend, workspace_id, target_model, tried, _run_once
+        )
+        if attempt.response is not None:
+            if failover_hop:
                 _protect_served_model(backend, target_model)
-            return result
-        _raise_prefill_capacity_error(_prefill_refusal, _last_request_body)
-        # Non-timeout failure (HTTP error, JSON parse, etc.) — cascade immediately.
-        if not _local_refusal:  # a local refusal is not a backend failure (P-2)
+            return attempt.response
+        _raise_prefill_capacity_error(attempt.prefill_refusal, attempt.last_request_body)
+        if not attempt.local_refusal:
             _note_failed_model(backend, target_model)
         logger.warning(
-            "Backend %s failed for workspace=%s — trying next candidate",
-            backend.id,
-            workspace_id,
+            "Backend %s failed for workspace=%s — trying next candidate", backend.id, workspace_id
         )
         return None
     except httpx.TimeoutException as timeout_exc:
-        # Before cascading, check whether the engine is still running the model.
-        # A timeout on a reasoning model mid-generation is not a backend failure.
-        logger.warning(
-            "Backend %s timed out [%s] for workspace=%s (%.0fs; non-stream external safety/read-idle limit) — probing engine state",
-            backend.id,
-            type(timeout_exc).__name__,
+        return await _retry_ns_on_timeout(
+            timeout_exc,
+            req_timeout,
+            backend,
             workspace_id,
-            _req_timeout,
+            target_model,
+            failover_hop,
+            tried,
+            _run_once,
         )
-        from portal.platform.inference.router.backend_introspect import (
-            model_still_running as _msr,
-        )
-
-        _model_still_running = await _msr(backend.chat_url, timeout_s=60.0)
-
-        if _model_still_running:
-            logger.warning(
-                "Backend %s: engine reports model still running — retrying once with %.0fs timeout",
-                backend.id,
-                _req_timeout,
-            )
-            try:
-                result = await _run_request()
-            except httpx.TimeoutException:
-                result = None  # a second timeout must cascade, not escape
-            if result is not None:
-                if _failover_hop:
-                    _protect_served_model(backend, target_model)
-                return result
-        if tried is not None:
-            tried[(backend.chat_url, target_model)] = (
-                f"{target_model}: timed out after {_req_timeout:.0f}s"
-            )
-        if _model_still_running:
-            logger.warning(
-                "Backend %s retry also failed for workspace=%s — cascading",
-                backend.id,
-                workspace_id,
-            )
-        else:
-            logger.warning(
-                "Backend %s: engine unreachable or no model running — cascading to next candidate",
-                backend.id,
-            )
-        _note_failed_model(backend, target_model)
-        return None

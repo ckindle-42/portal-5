@@ -299,6 +299,18 @@ def _epoch(value: Any) -> float:
         return 0.0
 
 
+def workspace_aliases(target: SeatTarget) -> set[str]:
+    """Every id a turn can be recorded under: the resolved workspace, the id the
+    request carried, and the Open WebUI alias a variant persona is addressed by."""
+    aliases = {target.workspace}
+    if target.request_workspace:
+        aliases.add(target.request_workspace)
+    owui_alias = target.owui_id or OWUI_ID.get(target.workspace)
+    if owui_alias:
+        aliases.add(owui_alias)
+    return aliases
+
+
 def select_trace(
     traces: list[dict[str, Any]],
     target: SeatTarget,
@@ -311,12 +323,7 @@ def select_trace(
         for trace in traces:
             if any(str(trace.get(key) or "") == correlation_id for key in id_fields):
                 return trace
-    aliases = {target.workspace}
-    if target.request_workspace:
-        aliases.add(target.request_workspace)
-    owui_alias = target.owui_id or OWUI_ID.get(target.workspace)
-    if owui_alias:
-        aliases.add(owui_alias)
+    aliases = workspace_aliases(target)
     matches = [
         trace
         for trace in traces
@@ -421,9 +428,7 @@ def trace_failures(target: SeatTarget, trace: dict[str, Any] | None) -> list[str
     if trace is None:
         return ["no Pipeline /v1/trace record matched the OWUI turn"]
     failures = []
-    expected_workspaces = {target.workspace}
-    if target.request_workspace:
-        expected_workspaces.add(target.request_workspace)
+    expected_workspaces = workspace_aliases(target)
     if trace.get("workspace") not in expected_workspaces:
         failures.append(
             f"trace resolved {trace.get('workspace')!r}, not one of {sorted(expected_workspaces)!r}"

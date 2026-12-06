@@ -19,7 +19,6 @@ import yaml
 
 from ._data import RESULTS_DIR
 from .exec_chain import (
-    SCENARIOS,
     _prepare_scenario,
     _run_multimodel_chain,
 )
@@ -398,16 +397,14 @@ def candidate_eval_main(argv: list[str] | None = None) -> int:
 
     cfg = BenchConfig(chain_tools=list(CHAIN_TOOLS_BASE))
 
+    # The scenario catalog was removed with the dictionary-driven hunt
+    # (2026-12-03); every requested name now resolves as unknown, so the eval
+    # reports the gap instead of silently running nothing.
     scenario_names = [args.scenario] if args.scenario else CANDIDATE_EVAL_SCENARIOS
-    scenarios = []
-    for name in scenario_names:
-        if name not in SCENARIOS:
-            print(f"  WARNING: scenario '{name}' not found — skipping")
-            continue
-        scenarios.append(SCENARIOS[name])
+    scenarios: list[dict[str, Any]] = []
 
     if not scenarios:
-        print("  ERROR: no valid scenarios to run")
+        print(f"  ERROR: no valid scenarios to run (requested: {scenario_names})")
         return 1
 
     print(f"\n  [3/4] Running {len(scenarios)} scenario(s) ...")

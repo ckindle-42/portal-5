@@ -16,10 +16,6 @@ sources:
 - type: code
   path: scripts/security_replay_verify.py
 - type: code
-  path: scripts/security_capture_recipes.py
-- type: code
-  path: portal/modules/security/core/capture_recipes.py
-- type: code
   path: config/security_corpus.yaml
 claims:
 - probe: repo.path.exists
@@ -51,9 +47,9 @@ hollow captures even when they contain telemetry, preventing a request without
 execution proof from becoming blue/purple ground truth. Agentic-blue replay
 uses an opaque model-visible scenario name so catalog labels such as an exploit
 name cannot leak the scorer's answer into the investigation prompt. Capture
-save, replay, and agentic load also resolve target metadata through the current
-scenario catalog; a capture made before DHCP-driven target repair cannot send
-blue back to the obsolete address.
+save, replay, and agentic load used to resolve target metadata through the
+scenario catalog; the catalog was removed with the dictionary-driven hunt
+(2026-12-03), so stored capture metadata is now canonical.
 
 Run the readiness gate against the current lab before validation:
 
@@ -70,12 +66,13 @@ result records carry `data_mode`, `evidence_origin`, and
 `answer_key_visibility`, so metrics can be compared per source before any
 combined summary is used for detection design.
 
-The 93-entry scenario catalog is not itself the live denominator. The corpus
-contract explicitly identifies theory or unbacked exercises that have no
-deployed target contract; they remain visible, with reasons, but cannot count
-as missing or valid lab replay. `security_replay_verify.py --live` re-ships
-every scoreable capture and requires Splunk indexing confirmation, closing the
-gap between a locally valid JSON artifact and a capture blue can actually query.
+The 93-entry scenario catalog (removed 2026-12-03 with the dictionary-driven
+hunt) was not itself the live denominator. The corpus contract explicitly
+identifies theory or unbacked exercises that have no deployed target contract;
+they remained visible, with reasons, but could not count as missing or valid
+lab replay. `security_replay_verify.py --live` re-ships every scoreable capture
+and requires Splunk indexing confirmation, closing the gap between a locally
+valid JSON artifact and a capture blue can actually query.
 
 At the 2026-07-31 stopping point, 36 of the 72 backed lab exercises have a
 valid live capture. The combined live-probed gate is ready for blue/purple
@@ -84,13 +81,12 @@ the external labeled lane covers 14, and their union covers 18 of the 25
 backed target techniques. These are source-stratified figures; outside data
 still supplements detection coverage and never substitutes for live lab proof.
 
-Deterministic capture recipes now own target readiness, host-side setup,
+The deterministic capture recipes owned target readiness, host-side setup,
 execution, target-side postconditions, PCAP collection, enrichment, indexing,
 validity, replay checks, and teardown as one certification transaction. A
-recipe cannot certify from an exploit-shaped request alone. Where execution is
-claimed, correlated response or target-side state must prove it; externally
-observable callbacks may certify initial access only when that is the declared
-ground truth.
+recipe could not certify from an exploit-shaped request alone. The recipes and
+their runner were removed with the dictionary-driven hunt (2026-12-03); the
+replay gate below still rejects hollow captures on the stored corpus.
 
 ## Why
 

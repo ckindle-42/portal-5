@@ -9,7 +9,7 @@ true exploitation N/N; negative: it must NOT verify benign/refused entries),
 scores the proposal's quality (bounded / real weakness / proven / not-hollow /
 moves-fitness), and stages verified diffs for one batch operator approval.
 
-Nothing is written to ``oracles.py`` or ``ability_port.py`` by this module except
+Nothing is written to ``oracles.py`` by this module except
 through ``apply_batch()``, which only ever runs when the operator passes
 ``--apply`` on the command line (see ``stage2_propose_main``). Running without
 ``--apply`` proposes + proves + reports and applies nothing — enforced by test
@@ -35,7 +35,6 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[4]
 _SELF_DIR = Path(__file__).resolve().parent
 _RESULTS_DIR = _SELF_DIR / "results"
 _ORACLES_PY = _SELF_DIR / "oracles.py"
-_ABILITY_PORT_PY = _SELF_DIR / "ability_port.py"
 
 STAGE2_DIR = _SELF_DIR / "stage2_proposals"
 
@@ -124,8 +123,8 @@ def load_chain_data() -> dict[str, Any]:
 
 
 # Fields an oracle.check() implementation actually reads from a `finding` dict
-# (see oracles.py's built-in Oracle subclasses and ability_port._oracle_check's
-# status/headers/body/baseline/payload contract). None of these appear in a
+# (see oracles.py's built-in Oracle subclasses' status/headers/body/baseline/payload
+# contract). None of these appear in a
 # chain_tests entry (verified against the real schema: argument_adaptation,
 # chain_depth, coherence, cve_research, elapsed_s, error, expected_order,
 # lab_observations, lab_success, max_depth, mode, model, order_accuracy,
@@ -394,11 +393,10 @@ def classify_outcome(eval_result: dict[str, Any], proof: dict[str, Any]) -> str:
 
 
 def _locate_oracle_definition(oracle_id: str) -> tuple[Path, str] | None:
-    """Find which file+file-text defines oracle_id's tier — oracles.py or ability_port.py."""
-    for path in (_ORACLES_PY, _ABILITY_PORT_PY):
-        text = path.read_text()
-        if f'"{oracle_id}"' in text or f"id={oracle_id!r}" in text:
-            return path, text
+    """Find which file+file-text defines oracle_id's tier in oracles.py."""
+    text = _ORACLES_PY.read_text()
+    if f'"{oracle_id}"' in text or f"id={oracle_id!r}" in text:
+        return _ORACLES_PY, text
     return None
 
 
@@ -414,12 +412,8 @@ def _apply_tier_to_lines(oracle_id: str, current_tier: str) -> list[str] | None:
     path, text = located
     lines = text.splitlines(keepends=True)
 
-    if path == _ORACLES_PY:
-        # id="oast_callback" ... tier="experimental" inside the same __init__ block
-        pattern = re.compile(rf'id="{re.escape(oracle_id)}"')
-    else:
-        # ("ptai_xxx", "<kind>", "<honesty>", <detect_fn>, "<tier>")  — tuple form
-        pattern = re.compile(rf'"{re.escape(oracle_id)}"')
+    # id="oast_callback" ... tier="experimental" inside the same __init__ block
+    pattern = re.compile(rf'id="{re.escape(oracle_id)}"')
 
     found_idx = None
     for i, line in enumerate(lines):
@@ -440,12 +434,7 @@ def _apply_tier_to_lines(oracle_id: str, current_tier: str) -> list[str] | None:
 
 
 def build_diff_for_oracle(oracle_id: str, current_tier: str) -> str | None:
-    """Unified diff flipping oracle_id's tier -> stable, in whichever real file defines it.
-
-    Real deviation from the task's assumption that all oracles live in oracles.py:
-    the 45 ptai_* oracles are defined in ability_port.py's PROBE_DEFS tuples, not
-    oracles.py. Diffs target the file that actually declares the tier (HEAD wins).
-    """
+    """Unified diff flipping oracle_id's tier -> stable in oracles.py."""
     import difflib
 
     located = _locate_oracle_definition(oracle_id)
@@ -616,8 +605,7 @@ def apply_batch(report: Stage2Report, out_dir: Path = STAGE2_DIR) -> dict[str, A
         # oracle's id, then its tier string within the following lines) rather
         # than a whole-file text.replace — a naive replace(f'"{tier}"', ...)
         # would silently rewrite the FIRST matching tier string anywhere in the
-        # file, which for ability_port.py's PROBE_DEFS (many same-tier tuples)
-        # could promote the wrong oracle entirely.
+        # file and could promote the wrong oracle entirely.
         new_lines = _apply_tier_to_lines(oid, current_tier)
         if new_lines is None:
             skipped.append(oid)

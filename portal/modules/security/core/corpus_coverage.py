@@ -15,7 +15,6 @@ from typing import Any
 import yaml
 
 from .corpus_replay_bench import CURATED_TECHNIQUES
-from .exec_chain import SCENARIOS
 from .siem.capture_store import (
     CAPTURE_DIR,
     capture_ground_truth_status,
@@ -92,12 +91,10 @@ def build_coverage_report(
     source_cfg = contract["sources"]
     require_pcap = bool(source_cfg["portal_live"].get("require_pcap"))
     excluded = dict(contract.get("scenario_scope", {}).get("excluded_from_lab_replay") or {})
-    unknown_exclusions = sorted(set(excluded) - set(SCENARIOS))
-    if unknown_exclusions:
-        raise ValueError(f"unknown excluded security scenarios: {unknown_exclusions}")
-    scoped_scenarios = {
-        name: scenario for name, scenario in SCENARIOS.items() if name not in excluded
-    }
+    # The scenario catalog was removed with the dictionary-driven hunt
+    # (2026-12-03); no scenarios can be scoped any more, so the report's
+    # scenario leg is empty and its readiness gates say so honestly.
+    scoped_scenarios: dict[str, Any] = {}
 
     scenario_status: dict[str, dict[str, Any]] = {}
     live_techniques: set[str] = set()
@@ -143,7 +140,7 @@ def build_coverage_report(
         "external_validation": external_validation,
         "scenario_coverage": {
             "data_mode": "lab-exercise",
-            "catalog_total": len(SCENARIOS),
+            "catalog_total": 0,
             "total": len(scoped_scenarios),
             "excluded_from_lab_replay": excluded,
             "live_valid": len(valid_scenarios),

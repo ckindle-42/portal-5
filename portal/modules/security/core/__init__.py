@@ -1,4 +1,4 @@
-"""bench_security — auto-register ported oracles on import."""
+"""bench_security — bench entry re-exports."""
 
 from __future__ import annotations
 
@@ -7,10 +7,6 @@ import time
 from typing import Any
 
 import httpx
-
-from .ability_port import register_ported_oracles
-
-register_ported_oracles()
 
 
 def _candidate_urls() -> list[str]:

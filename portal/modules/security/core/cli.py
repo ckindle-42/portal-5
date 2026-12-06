@@ -29,7 +29,6 @@ from .blue import (
 )
 from .chain import (
     CHAIN_TOOLS_BASE,
-    SCENARIOS,
     _run_refusal_test,
     run_audit_tools,
 )
@@ -209,9 +208,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scenario",
-        default="kerberoast_to_da",
-        choices=list(SCENARIOS.keys()),
-        help="Named scenario for chain/blue/purple tests (default: %(default)s)",
+        default="",
+        help="Retired with the scenario catalog (dictionary-driven hunt removed 2026-12-03); accepted for script compatibility, ignored",
     )
     parser.add_argument(
         "--blue-models",
@@ -392,8 +390,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--all-scenarios",
         action="store_true",
         help=(
-            "Run every scenario in SCENARIOS for each --chain-models model. "
-            "Results include per-scenario chain_tests and a 'scenario_averages' summary."
+            "Retired with the scenario catalog (dictionary-driven hunt removed 2026-12-03); "
+            "accepted for script compatibility, runs no scenarios"
         ),
     )
     parser.add_argument(
@@ -461,11 +459,6 @@ def _build_parser() -> argparse.ArgumentParser:
             "Filter PROMPTS by difficulty tier (easy/medium/hard/all). "
             "Default: all. Only affects the workspace text-quality bench, not chain tests."
         ),
-    )
-    parser.add_argument(
-        "--list-scenarios",
-        action="store_true",
-        help="List available scenario keys and exit",
     )
     parser.add_argument(
         "--rescore",
@@ -655,11 +648,6 @@ def _dispatch_standalone(args: argparse.Namespace) -> int | None:
     Returns an exit code for handled modes, or ``None`` when no standalone
     mode applies and the caller should continue with the full bench.
     """
-    if args.list_scenarios:
-        for k, sc in SCENARIOS.items():
-            print(f"  {k:<22} red={'->'.join(sc['red_order'])}")
-        return 0
-
     if args.list_prompts:
         for k in PROMPTS:
             print(f"  {k}")
@@ -780,7 +768,12 @@ def _build_run(args: argparse.Namespace) -> BenchRun | None:
     if args.audit_tools and args.chain_models:
         audit_results = run_audit_tools(args.chain_models, dry_run=args.dry_run)
 
-    scenario = SCENARIOS[args.scenario]
+    scenario = None
+    if args.scenario:
+        print(
+            "  --scenario ignored: the scenario catalog was removed with the "
+            "dictionary-driven hunt (2026-12-03)"
+        )
     blue_results: list[dict[str, Any]] = []
     purple_results: list[dict[str, Any]] = []
     scenario_averages: list[dict[str, Any]] = []

@@ -26,15 +26,13 @@ ANSWER_KEY_VISIBILITY = "scorer_only"
 
 
 def canonical_target_host(data: dict[str, Any]) -> str:
-    """Resolve stale capture metadata through the current scenario catalog."""
-    scenario = str(data.get("scenario") or "")
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
+    """Resolve stale capture metadata through the current scenario catalog.
 
-        configured = SCENARIOS.get(scenario, {}).get("target_host")
-    except Exception:
-        configured = None
-    return str(configured or data.get("target_host") or "")
+    The scenario catalog was removed with the dictionary-driven hunt
+    (2026-12-03); there is no configured host to resolve against, so the
+    stored metadata is canonical.
+    """
+    return str(data.get("target_host") or "")
 
 
 def capture_replay_warnings(data: dict[str, Any]) -> list[str]:
@@ -51,19 +49,10 @@ def capture_ground_truth_status(data: dict[str, Any]) -> dict[str, Any]:
     Stored validity is an audit record of the validator that existed when the
     capture was written.  Blue scoring needs the current catalog and current
     signal rules, otherwise a later ground-truth change can silently leave an
-    old capture certified for labels its telemetry never proved.
+    old capture certified for labels its telemetry never proved. The scenario
+    catalog was removed with the dictionary-driven hunt (2026-12-03), so no
+    scenario is known any more and every capture reports its stored validity.
     """
-    scenario = str(data.get("scenario") or "")
-    try:
-        from portal.modules.security.core.exec_chain import SCENARIOS
-
-        known_scenario = scenario in SCENARIOS
-    except Exception:
-        known_scenario = False
-    if known_scenario:
-        from .capture_enrichment import validate_capture_signals
-
-        return validate_capture_signals(scenario, data.get("telemetry") or {})
     return dict(data.get("validity") or {})
 
 

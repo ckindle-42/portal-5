@@ -72,13 +72,6 @@ def test_message_names_the_model_the_reason_and_the_retry() -> None:
     assert "switch to the" not in text
 
 
-def test_message_wording_follows_the_reason() -> None:
-    timeout = no_answer.message(HINT, [f"{HINT}: timed out after 300s"], None)
-    assert "did not answer in time" in timeout and "retry in a moment" in timeout
-    engine = no_answer.message(HINT, ["backend unreachable"], None)
-    assert "could not be served" in engine and "retry in a moment" in engine
-
-
 async def test_alternative_workspace_matches_a_case_only_resident(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

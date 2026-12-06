@@ -59,19 +59,6 @@ def load_purple_results(path: str | Path) -> list[dict[str, Any]]:
     return d.get("purple_tests") or d.get("results") or []
 
 
-def _is_really_detected(rec: dict[str, Any]) -> bool:
-    """Independent re-check: synthetic-fallback NEVER counts as detected here,
-    regardless of what capability_verdict says upstream. Defense in depth for
-    the report layer specifically (a presentation bug must not able to launder
-    a synthetic result into a stakeholder-facing "detected" claim)."""
-    if rec.get("blue_used_synthetic_fallback"):
-        return False
-    ep = rec.get("episode") or {}
-    if ep.get("used_synthetic"):
-        return False
-    return rec.get("capability_verdict") == "PROVEN"
-
-
 def _compliance_map() -> dict[str, dict[str, Any]]:
     """tid -> {matrix, compliance_mapping} from spl_detections.yaml (Phase 1)."""
     try:
@@ -147,18 +134,10 @@ def build_report_data(
     # depth at the presentation layer specifically) — a technique only counts
     # as detected here if BOTH the coverage map says CONFIRMED AND at least
     # one result whose scenario exercises that technique passes the report's
-    # own synthetic-never-counts re-check.
-    from portal.modules.security.core.exec_chain import SCENARIOS
-
-    really_detected_scenarios = {
-        rec.get("episode", {}).get("scenario", rec.get("scenario"))
-        for rec in results
-        if _is_really_detected(rec)
-    }
+    # own synthetic-never-counts re-check. The scenario catalog behind that
+    # mapping was removed with the dictionary-driven hunt (2026-12-03), so no
+    # technique can be independently proven any more.
     really_detected_tids: set[str] = set()
-    for name, scenario in SCENARIOS.items():
-        if name in really_detected_scenarios:
-            really_detected_tids |= set(scenario.get("detect_ground_truth", []))
 
     proven_tids = {
         tid

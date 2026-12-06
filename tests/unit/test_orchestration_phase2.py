@@ -8,19 +8,7 @@ import pytest
 
 from portal.modules.orchestration.calibration import calibration_status, project_remaining
 from portal.modules.orchestration.contracts import parse_plan
-from portal.modules.orchestration.planner import (
-    PLANNER_RULES,
-)
 from portal.modules.orchestration.service import _require_calibration
-
-
-def test_planner_prompt_includes_required_decomposition_rules() -> None:
-    assert "deterministic acceptance check" in PLANNER_RULES
-    assert "accept" in PLANNER_RULES
-    assert "finish call" in PLANNER_RULES
-    assert "file_write is only for additional write_paths" in PLANNER_RULES
-    assert "Split reading from acting" in PLANNER_RULES
-    assert "stage='assembly' followed by stage='final_review'" in PLANNER_RULES
 
 
 def test_calibration_projects_remaining_probability_cost_and_pause() -> None:

@@ -55,9 +55,6 @@ from .exec_chain import (
     OLLAMA_URL as OLLAMA_URL,
 )
 from .exec_chain import (
-    SCENARIOS as SCENARIOS,
-)
-from .exec_chain import (
     _assign_steps as _assign_steps,
 )
 from .exec_chain import (

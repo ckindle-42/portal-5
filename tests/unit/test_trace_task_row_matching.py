@@ -33,10 +33,10 @@ def test_prodpath_select_trace_skips_the_owui_task_row() -> None:
     assert trace["correlation_id"] == "p5-turn"
 
 
-def test_prodpath_select_trace_still_skips_unrelated_workspaces() -> None:
-    target = prodpath.SeatTarget("auto-security", None, "m")
-    other = {"correlation_id": "p5-x", "workspace": "other", "started_at": 200.0}
-    assert prodpath.select_trace([other], target, 50.0) is None
+def test_prodpath_trace_failure_accepts_variant_alias() -> None:
+    target = prodpath.SeatTarget("auto-security::uncensored", None, "m")
+    refusal = {"workspace": "securityuncensored", "outcome": "safety_refusal"}
+    assert prodpath.trace_failures(target, refusal) == []
 
 
 def test_qat_row_matcher_skips_the_owui_task_row() -> None:

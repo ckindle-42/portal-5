@@ -16,7 +16,6 @@ from ..blue import _run_evasion_purple, run_purple_tests
 from ..cli import _parse_barrier_tools_arg, _parse_budgets_arg
 from ..exec_chain import (
     _WEB_SEARCH_CHAIN_TOOL,
-    SCENARIOS,
     _prepare_scenario,
     _run_chain_test,
     _run_multimodel_chain,
@@ -828,7 +827,7 @@ def run_chain_models(run: BenchRun) -> None:
         # ALSO passed by hand (found live 2026-07-02: a targeted retry ran to completion
         # having dispatched nothing, because this defaulted to [scenario] instead).
         if run.args.all_scenarios or run._retry_failed_scenarios:
-            scenarios_to_run: list[dict[str, Any]] = list(SCENARIOS.values())
+            scenarios_to_run: list[dict[str, Any]] = []
         elif run.scenario is not None:
             scenarios_to_run = [run.scenario]
         else:
@@ -1047,7 +1046,7 @@ def run_purple(run: BenchRun) -> None:
             )
         else:
             if run.args.all_scenarios:
-                _purple_scenarios: list[dict[str, Any]] = list(SCENARIOS.values())
+                _purple_scenarios: list[dict[str, Any]] = []
             elif run.scenario is not None:
                 _purple_scenarios = [run.scenario]
             else:

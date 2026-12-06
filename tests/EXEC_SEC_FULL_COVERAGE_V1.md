@@ -51,18 +51,17 @@ python3 -m portal.modules.security.core --probe-lab            # AGENT: confirm 
 # coverage really expanded (meta3 no longer 0, vulhub broadened, all blue-scorable) — --dry-run here is
 # fine, this is a static resolution count, not a connectivity check:
 python3 -m portal.modules.security.core --matrix-coverage --dry-run
-python3 -c "from portal.modules.security.core.exec_chain import SCENARIOS; \
-bad=[k for k,v in SCENARIOS.items() if not v.get('detect_ground_truth')]; \
-print('scenarios:',len(SCENARIOS),'| red-only (must be empty):',bad)"
+# (the SCENARIOS red-only check that followed here was removed with the scenario
+# catalog — the dictionary-driven hunt was retired 2026-12-03)
 # Splunk up + HEC reachable (blue telemetry sink):
 # AGENT: confirm the lab-local Splunk is up and LAB_SPLUNK_* env is set; blue reads from it.
 # env for real exec:
 export SANDBOX_LAB_EXEC=true          # real lab dispatch (Kali via execute_bash + phases)
 ```
-**Gate:** all lab targets reachable, `scenarios` count reflects the expansion, zero red-only scenarios,
-Splunk reachable. If any fails after the wait in 0a, treat it as a real per-service gap: record which
-scenarios it touches and whether they're skippable, rather than blocking the whole run on one dead
-service the available tooling can't reach to fix (no SSH/guest-agent access is a known infra gap — see
+**Gate:** all lab targets reachable, Splunk reachable. If any fails after the wait in 0a, treat it as a
+real per-service gap: record which targets it touches and whether they're skippable, rather than
+blocking the whole run on one dead service the available tooling can't reach to fix (no SSH/guest-agent
+access is a known infra gap — see
 `docs/LAB_REACHABILITY_DIAGNOSTIC_2026-06-30.md`-style notes). A full lab outage (AD or the whole
 subnet down) still STOPs the run — a handful of individual app-level services does not.
 
