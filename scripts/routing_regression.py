@@ -48,8 +48,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -196,20 +200,54 @@ async def _run_keywords(corpus: list[dict]) -> dict[str, list]:
     return results
 
 
-async def _run_llm(corpus: list[dict]) -> dict:
+def _configure_host_endpoints() -> None:
+    """Resolve platform embedder and LLM classifier endpoints for host-side runs."""
+    from portal.platform.inference.cli.trace.context import env_value, to_host_url
+    from portal.platform.inference.router import embeddings, routing
+
+    if env_embed := env_value("EG2_EMBEDDING_URL"):
+        if not os.environ.get("EG2_EMBEDDING_URL"):
+            os.environ["EG2_EMBEDDING_URL"] = env_embed
+            embeddings._CONFIG = None
+    if (cfg := embeddings.load_embedder_config()) is not None and embeddings._CONFIG is not None:
+        host_embed = to_host_url(cfg.url)
+        if host_embed != cfg.url:
+            embeddings._CONFIG = (embeddings._CONFIG[0], replace(cfg, url=host_embed))
+    llm_url = (
+        os.environ.get("LLM_ROUTER_OLLAMA_URL")
+        or env_value("LLM_ROUTER_OLLAMA_URL")
+        or os.environ.get("OLLAMA_URL")
+        or env_value("OLLAMA_URL")
+        or routing._LLM_ROUTER_OLLAMA_URL
+    )
+    routing._LLM_ROUTER_OLLAMA_URL = to_host_url(llm_url)
+
+
+@asynccontextmanager
+async def _routing_client() -> AsyncIterator[None]:
+    """Ensure ``routing._http_client`` is open against host-reachable endpoints."""
     import httpx
 
     import portal.platform.inference.router.routing as routing
 
-    # _route_with_llm degrades to None whenever routing._http_client is
-    # unset (it's normally set by router_pipe's lifespan on server startup,
-    # which never runs for a standalone script) — set it here so this
-    # actually exercises the real router model instead of silently
-    # short-circuiting to "no opinion" on every prompt.
+    _configure_host_endpoints()
     owns_client = routing._http_client is None
     if owns_client:
         routing._http_client = httpx.AsyncClient()
     try:
+        yield
+    finally:
+        if owns_client and routing._http_client is not None:
+            await routing._http_client.aclose()
+            routing._http_client = None
+
+
+async def _run_llm(corpus: list[dict]) -> dict:
+    import portal.platform.inference.router.routing as routing
+
+    # Warm first so cold-load latency does not fail prompt 0 on _route_with_llm.
+    async with _routing_client():
+        await routing.warm_router_model()
         correct = 0
         total = 0
         per_prompt: dict[str, list] = {}
@@ -229,26 +267,21 @@ async def _run_llm(corpus: list[dict]) -> dict:
         return {
             "per_prompt": per_prompt,
             "accuracy": accuracy,
+            "labeled_correct": correct,
             "labeled_total": total,
             "seconds": seconds,
         }
-    finally:
-        if owns_client:
-            await routing._http_client.aclose()
 
 
 async def _run_embedding(corpus: list[dict]) -> dict:
     """Layer 1.5 over the corpus through the live embedder, sharing the client like ``_run_llm``."""
-    import httpx
-
     import portal.platform.inference.router.routing as routing
 
-    owns_client = routing._http_client is None
-    if owns_client:
-        routing._http_client = httpx.AsyncClient()
-    try:
+    async with _routing_client():
+        await routing.warm_embedding_router()
         correct = 0
         total = 0
+        decided_labeled = 0
         fired = 0
         per_prompt: dict[str, list] = {}
         seconds: list[float] = []
@@ -265,29 +298,31 @@ async def _run_embedding(corpus: list[dict]) -> dict:
                 fired += 1
             if expected:
                 total += 1
+                if raw:
+                    decided_labeled += 1
                 if base == expected or raw == expected:
                     correct += 1
-        accuracy = (correct / total) if total else None
+        accuracy = (correct / decided_labeled) if decided_labeled else (0.0 if total else None)
         return {
             "per_prompt": per_prompt,
             "accuracy": accuracy,
+            "labeled_correct": correct,
+            "decided_labeled": decided_labeled,
             "labeled_total": total,
             "fired": fired,
             "seconds": seconds,
         }
-    finally:
-        if owns_client:
-            await routing._http_client.aclose()
 
 
 def _latency_stats(seconds: list[float]) -> dict[str, float]:
     if not seconds:
         return {"mean": 0.0, "p95": 0.0, "max": 0.0}
 
-    def at(percentile: float) -> float:
-        return seconds[min(len(seconds) - 1, int(percentile * len(seconds)))]
-
     ordered = sorted(seconds)
+
+    def at(percentile: float) -> float:
+        return ordered[min(len(ordered) - 1, int(percentile * len(ordered)))]
+
     return {
         "mean": round(sum(ordered) / len(ordered), 4),
         "p95": round(at(0.95), 4),
@@ -354,7 +389,14 @@ async def _run_agreement(corpus: list[dict] | None = None) -> int:
 
 def _fmt_accuracy(run: dict) -> str:
     labeled = run["labeled_total"]
-    return "no labeled rows" if not labeled else f"{run['accuracy'] * 100:.1f}% of {labeled}"
+    if not labeled:
+        return "no labeled rows"
+    if "decided_labeled" in run and run["decided_labeled"] < labeled:
+        return (
+            f"{run['accuracy'] * 100:.1f}% of {run['decided_labeled']} decided "
+            f"({run['labeled_correct']}/{labeled} of all labeled)"
+        )
+    return f"{run['accuracy'] * 100:.1f}% of {labeled}"
 
 
 def _resolve_served_model(base: str | None, variant: str | None) -> str | None:
@@ -470,13 +512,15 @@ def main() -> None:
     if args.assert_baseline or args.rebless:
         sys.exit(_assert_baseline(rebless=args.rebless))
 
+    corpus = _build_corpus()
+    if args.labeled_corpus:
+        corpus = [item for item in corpus if item.get("expected_workspace")]
+
     if args.agreement:
-        sys.exit(asyncio.run(_run_agreement()))
+        sys.exit(asyncio.run(_run_agreement(corpus)))
 
     if not args.layer:
         parser.error("--layer is required unless --assert-baseline/--rebless/--agreement is given")
-
-    corpus = _build_corpus()
 
     if args.layer == "keywords":
         results = asyncio.run(_run_keywords(corpus))

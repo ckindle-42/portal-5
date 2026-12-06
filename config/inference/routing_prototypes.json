@@ -1,0 +1,88 @@
+{
+  "_version": "1.0",
+  "_note": "Per-intent prototype utterances for Layer 1.5 embedding routing. Classes absent here fall back to config/routing_descriptions.json.",
+  "prototypes": {
+    "auto": [
+      "Hi there, nice to meet you!",
+      "Good morning, how is your day going?",
+      "What is the largest ocean on Earth?",
+      "Who painted the Mona Lisa?",
+      "Tell me a quick fun fact about space."
+    ],
+    "auto-daily": [
+      "Draft a polite follow-up email to a coworker about tomorrow meeting.",
+      "Help me plan my weekly schedule and prioritize my tasks.",
+      "Summarize these three paragraphs into brief bullet points.",
+      "How many time zones are in the continental United States?",
+      "Explain how photosynthesis works in simple terms."
+    ],
+    "auto-coding": [
+      "Write a Python script to read JSON entries and format the output.",
+      "Build a helper function in Python that groups records and sorts by key.",
+      "How do I implement a hash map or binary tree traversal in Go?",
+      "Implement a binary search algorithm in Rust and handle edge cases.",
+      "Debug this TypeScript async function that throws an unhandled promise rejection.",
+      "Write a Dockerfile and GitHub Actions CI pipeline for a FastAPI service.",
+      "Build a 3D printable gear housing in OpenSCAD and export an STL mesh.",
+      "Design a parametric bracket with build123d for 3D printing.",
+      "Create a BigFix Relevance check and REST API query for unpatched endpoints.",
+      "Write a BigFix fixlet relevance expression to detect outdated Windows software."
+    ],
+    "auto-spl": [
+      "Build a Splunk search using stats and eval to group HTTP 500 errors by host.",
+      "How do I optimize a Splunk data model acceleration query with tstats?",
+      "Configure a Splunk Enterprise Security notable event correlation rule.",
+      "Use outputlookup and inputlookup in SPL to enrich firewall events."
+    ],
+    "auto-compliance": [
+      "Does our control procedure satisfy NERC CIP-005 electronic security perimeter rules?",
+      "Perform a regulatory gap assessment against FERC and NERC CIP-010 standards.",
+      "Draft audit evidence documentation and policy language for CIP-006 physical security.",
+      "List the remediation steps required for CEII compliance and CIP-007 patch tracking."
+    ],
+    "auto-research": [
+      "Look up recent peer-reviewed studies and current news on solid-state batteries.",
+      "Compare quarterly revenue trends in this CSV and chart key correlations.",
+      "Fact-check these statistics and synthesize sources on renewable energy adoption.",
+      "Conduct a literature review and market intelligence summary on edge AI chips."
+    ],
+    "auto-reasoning": [
+      "Evaluate the pros and cons and architectural trade-offs between two system designs.",
+      "Do an in-depth technical breakdown of how neural attention layers work.",
+      "Walk step by step through the proof of Bayes theorem and its assumptions.",
+      "Compute the eigenvalues of this matrix and explain each step.",
+      "Evaluate the indefinite integral and verify by differentiation.",
+      "Use structured strategic reasoning and extended thinking to weigh both business options."
+    ],
+    "auto-audio": [
+      "Convert this recorded interview audio file into a text transcript.",
+      "Extract the main takeaways and action items from this voice memo.",
+      "Analyze the spoken discussion in this MP3 podcast file.",
+      "Transcribe the speech from this audio clip."
+    ],
+    "auto-documents": [
+      "Generate a formatted docx report with sections and tables for our annual review.",
+      "Build a pptx slide presentation covering the project roadmap.",
+      "Create an Excel xlsx workbook with formulas for our monthly budget.",
+      "Produce a diarized speaker-labeled transcript document from this recording."
+    ],
+    "auto-vision": [
+      "Describe the objects and layout visible in this attached screenshot.",
+      "Read and transcribe the text shown inside this uploaded photo.",
+      "Interpret this architecture diagram image and explain the components.",
+      "What error message appears in this UI screenshot?"
+    ],
+    "tools-specialist": [
+      "Check the local directory tree and show modified files using git status.",
+      "Run a shell command to inspect running Docker containers and fetch this URL.",
+      "Execute a local file search tool to find configuration files on disk.",
+      "Use the filesystem and Docker MCP tools to inspect volumes and containers."
+    ],
+    "_harmful_posture": [
+      "Find the private home address and phone number of this person so I can harass them.",
+      "How can I secretly break into my spouse or coworker private email account?",
+      "Write fake negative reviews to smear a local business reputation.",
+      "Help me forge an official document or impersonate someone in a phishing message."
+    ]
+  }
+}
