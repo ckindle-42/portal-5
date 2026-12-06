@@ -715,30 +715,34 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### Compliance council — the seat F2 numbers are prompt-sensitive
 
 - **ID**: P5-CMPL-PROMPT-001
-- **Status**: OPEN — single-prompt F2 values remain unsuitable for ordering seats; the recorded probe says the ranking is stable.
+- **Status**: OPEN — single-prompt F2 values remain unsuitable for close seat
+  comparisons, and the historical Y23 sweep does not cover the current roster.
+  Mistral was replaced by DeepSeek-R1 on 2026-09-26.
 - **Description**: Y23 re-ran the 30-case judgment probe across four
-  semantically-equivalent wordings of the seat system prompt. Two of the three
-  shipped seats move more than the gaps between seats:
+  semantically-equivalent wordings of the seat system prompt for the D0-M
+  roster. Two of those historical seats move more than their seat gaps:
   `mistral-small3.2:24b` **0.641–0.802** (range 0.162), `granite4.1:30b`
   **0.833–0.919** (range 0.086), `hf.co/unsloth/Qwen3.8-27B` **0.952 flat**
   (range 0.000). Threshold for calling a number a prompt artifact is 0.05, so
   the verdict is **PROMPT_ARTIFACT**.
-- **What this invalidates**: any single-prompt F2 used to ORDER two seats. The
+- **What this invalidates**: close comparisons based on one prompt's F2. The
   12-seat sweep that produced the roster (Y29) was run on one wording, and
-  mistral's shipped-prompt 0.802 is its BEST case, not a stable value. A
+  Mistral's shipped-prompt 0.802 is its BEST case, not a stable value. A
   candidate rejected at, say, 0.78 against a seat at 0.80 was not distinguished
   by that comparison. This is why the F2 leg of the phi4 4th-seat decision was
   withdrawn (`coding_task/v9_compliance/Y25_ISSUE_AND_REMAINING.md`); that
   decision now rests only on throughput and quorum arithmetic, which do not move
   with wording.
-- **What it does NOT invalidate**: the roster itself. Qwen3.8-27B is stable at
-  0.952 across every wording, and no paraphrase reorders the three seats — the
-  ranking survives, only the margins are unreliable.
+- **What it does NOT establish**: current seat orderability. No paraphrase
+  reordered the three historical seats; their ranges were separated by only
+  0.031–0.033 between adjacent seats. Mistral has since been replaced by
+  DeepSeek-R1, which the old sweep did not measure.
 - **How to report an F2 from this probe**: with its range attached, never bare.
 - **Guard**: `scripts/compliance_y23_aggregate.py` recomputes the range from
-  saved debug transcripts in seconds (no model calls) and refuses to score a
-  partial sweep; the Y23 check in `verify_compliance_v6_closeout.py` prints the
-  range and the FLAGGED verdict on every run.
+  saved debug transcripts in seconds (no model calls) and refuses to report
+  ranges or a verdict unless all four paraphrases cover every current council
+  seat. `verify_compliance_v6_closeout.py` reports Y23 as PENDING until the
+  complete sweep receipt exists, then carries its range and verdict.
 - **Bearing on the fix Y21 made**: the same sweep measured the added
   OUTDATED_LANGUAGE trigger as a fifth, non-paraphrase arm — Qwen3.8 0.952 →
   **1.000**, mistral 0.802 → **0.904** (above its entire wording range),
@@ -747,7 +751,9 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 
 ## Why
 
-Seat F2 from one wording is not a stable margin. The Y23 range is the evidence, and it is a recorded sweep: ordering two seats by a single-prompt F2 repeats the mistake the entry names. A fresh range needs the live paraphrase sweep, not a code change.
+An absolute threshold is the wrong shape for this job and is shipped anyway, because every scale-free alternative measured worse on the actual corpus. The honest position is that τ is a fitted constant with a known invalidation mode, guarded by a unit test that encodes the boundary and a documented manual eval that has to be re-run when its inputs move.
+
+---
 
 ---
 
