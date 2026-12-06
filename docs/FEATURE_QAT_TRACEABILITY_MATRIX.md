@@ -86,7 +86,7 @@ this table carries the audit-relevant fields. `tools` counts the granted tool li
 | `auto-documents` | documents | yes | `gemma4:26b-a4b-it-qat-ctx32k` | None | False | 7 | 1 | s2-p1-auto-documents; s4-auto-documents-{core,tools,continuity,edge}; s2-p3-auto-documents; s2-p3-auto-documents-pdf-read; s5-documents-office-content; s5-documents-upload-readback-rag; s4-auto-documents-tools |
 | `auto-research` | research | yes | `hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx16k` | None | True | 11 | 1 | s2-p1-auto-research; s4-auto-research-{core,tools,continuity,edge}; s2-p2-auto-research; s2-p3-rag-roundtrip; s5-rag-followup |
 | `auto-vision` | general | yes | `qwen3-vl:32b-ctx8k` | None | False | 5 | 2 | s2-p1-auto-vision; s4-auto-vision-{core,tools,continuity,edge}; s2-p1-auto-vision (inline PNG); s2-p2-auto-vision; s4-auto-vision-tools (generate_image) |
-| `security-reviewer` | security | yes | `granite4.1:8b-ctx8k` | None | False | 13 | 0 | s2-p1-security-reviewer; s4-security-reviewer-{core,tools,continuity,edge}; s3-security-reviewer; s5-security-hunt-workflow (hunt_sources/start/status/leads) |
+| `security-reviewer` | security | yes | `granite4.1:8b-ctx8k` | None | False | 13 | 0 | s2-p1-security-reviewer; s4-security-reviewer-{core,tools,continuity,edge}; s3-security-reviewer (review_queue) |
 | `hunt-reasoning` | security | no | `gemma4:26b-a4b-it-qat-ctx8k-hunt` | None | False | 0 | 0 | internal hunt judge seat (review service); no direct QAT scenario |
 | `auto-compliance` | compliance | yes | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | False | True | 46 | 1 | s2-p1-auto-compliance; s4-auto-compliance-{core,tools,continuity,edge}; s2-p8-auto-compliance (IN_SERVICE=False annotation); s5-compliance-multiframework (compliance_ask); s5-compliance-abstention |
 | `compliance-mapping` | compliance | no | `gemma4:26b-a4b-it-q4_K_M-ctx128k` | False | False | 0 | 0 | internal engine/council seat; no dedicated QAT scenario |
@@ -626,7 +626,7 @@ no scenario exercises the tool itself (server /health probes do not count).
 
 ### 6.22 Security Review MCP (:8943)
 
-`portal/modules/security/tools/review_mcp.py` — 13 tool(s).
+`portal/modules/security/tools/review_mcp.py` — 8 tool(s).
 
 | tool | file:line | bucket | wiring | QAT scenario / Stage 5 target |
 |---|---|---|---|---|
@@ -638,11 +638,6 @@ no scenario exercises the tool itself (server /health probes do not count).
 | `review_queue` | `portal/modules/security/tools/review_mcp.py:183` | ACTIVE_UNTESTED | `security-reviewer`, `owui:portal_review` | — → s5-review-queue |
 | `review_explain` | `portal/modules/security/tools/review_mcp.py:195` | ACTIVE_UNTESTED | `security-reviewer`, `owui:portal_review` | — → s5-review-queue |
 | `review_doctor` | `portal/modules/security/tools/review_mcp.py:201` | ACTIVE_UNTESTED | `security-reviewer`, `owui:portal_review` | — → s5-review-queue |
-| `hunt_sources` | `portal/modules/security/tools/review_mcp.py:213` | ACTIVE_TESTED | `security-reviewer`, `owui:portal_review` | s5-security-hunt-workflow |
-| `hunt_start` | `portal/modules/security/tools/review_mcp.py:248` | ACTIVE_TESTED | `security-reviewer`, `owui:portal_review` | s5-security-hunt-workflow |
-| `hunt_status` | `portal/modules/security/tools/review_mcp.py:298` | ACTIVE_TESTED | `security-reviewer`, `owui:portal_review` | s5-security-hunt-workflow |
-| `hunt_leads` | `portal/modules/security/tools/review_mcp.py:305` | ACTIVE_TESTED | `security-reviewer`, `owui:portal_review` | s5-security-hunt-workflow |
-| `hunt_case` | `portal/modules/security/tools/review_mcp.py:330` | ACTIVE_UNTESTED | `security-reviewer`, `owui:portal_review` | — → s5-review-queue |
 
 ### 6.23 Security MCP (:8919)
 
@@ -989,9 +984,9 @@ Covers (30): `classify_vulnerability`, `get_epss`, `check_kev`, `triage_cve`, `s
 
 ### s5-review-queue — Security review queue end-to-end
 
-security-reviewer: review_start on a real lab finding → review_status → review_result / review_verdict / review_explain; review_queue then review_cancel on a second finding; review_doctor health; hunt_case on a terminal hunt.
+security-reviewer: review_start on a real lab finding → review_status → review_result / review_verdict / review_explain; review_queue then review_cancel on a second finding; review_doctor health. The retired dictionary-driven hunt tools (hunt_sources/start/status/leads/case) left the service with the investigator replacing them.
 
-Covers (9): `review_start`, `review_status`, `review_result`, `review_cancel`, `review_verdict`, `review_queue`, `review_explain`, `review_doctor`, `hunt_case`.
+Covers (8): `review_start`, `review_status`, `review_result`, `review_cancel`, `review_verdict`, `review_queue`, `review_explain`, `review_doctor`.
 
 ### s5-compliance-register — Compliance register + review workflow
 
