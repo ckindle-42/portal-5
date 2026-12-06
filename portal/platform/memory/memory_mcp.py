@@ -120,8 +120,14 @@ async def recall(
     tags: list[str] | None = None,
     hops: int = 2,
     top_k: int = 5,
+    include_superseded: bool = False,
 ) -> dict[str, Any]:
-    args: dict[str, Any] = {"query": query, "hops": hops, "top_k": top_k}
+    args: dict[str, Any] = {
+        "query": query,
+        "hops": hops,
+        "top_k": top_k,
+        "include_superseded": include_superseded,
+    }
     if category is not None:
         args["category"] = category
     if tags is not None:

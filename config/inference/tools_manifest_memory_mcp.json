@@ -47,6 +47,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "include_superseded": {
+          "default": false,
+          "description": "Include memories superseded by later contradictions (default: current facts only). Superseded rows carry superseded_at/superseded_by; entity_timeline always shows the full history.",
+          "type": "boolean"
+        },
         "query": {
           "type": "string"
         },

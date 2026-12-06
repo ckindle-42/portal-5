@@ -81,6 +81,20 @@ New graph tools: `link` (add an explicit edge between two entities),
 time-ordered relations observed for an entity — how understanding of it
 evolved), and `graph_recall` (an alias for the now-graph-aware `recall`).
 
+Supersession (roadmap M1, 2026-12-05): a `remember` write whose extracted
+relation repeats an existing relation's subject and predicate with a different
+object — exact same-entity match, never cosine — invalidates that relation
+(kept, stamped `invalidated_at` / `invalidated_by` in `memory_relations`) and
+marks its source memory superseded (`superseded_at` / `superseded_by` in
+`memory`). Recall returns current facts by default (`include_superseded` opts
+back in), graph context expands active relations only, and `entity_timeline`
+always shows the full history including invalidations; the `remember` receipt
+lists `superseded_memories`, and every invalidation is logged for audit. Same
+subject + predicate + object re-observed is a duplicate, not a contradiction,
+and non-exclusive predicates ("likes X" then "likes Y") supersede by this same
+rule. Legacy stores gain the nullable columns on first open;
+`migrate_existing` re-processes without ever invalidating.
+
 ## Why it exists
 
 A flat vector store answers "what memory is similar to this" but is blind to
