@@ -1,4 +1,4 @@
-"""Workspace routing: keyword heuristics + LLM-router fallback.
+"""Workspace routing: keyword heuristics + embedding lane + LLM-router fallback.
 
 Loads routing descriptions/examples, builds the router prompt, calls the
 router model, and resolves a workspace id from a message list. Depends on
@@ -12,6 +12,7 @@ degrades gracefully when it is not yet initialised.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -23,8 +24,10 @@ from typing import Any
 
 import httpx
 
+from portal.platform.embedding.contract import cosine
 from portal.platform.inference import load_guard as _load_guard
 from portal.platform.inference.config import load_portal_config
+from portal.platform.inference.router.embeddings import UPSTREAM_PATH, load_embedder_config
 from portal.platform.inference.router.metrics import _router_latency_seconds
 from portal.platform.inference.router.power import (
     INTERNAL_ROUTER_WORKSPACE,
@@ -32,6 +35,7 @@ from portal.platform.inference.router.power import (
 )
 from portal.platform.inference.router.user_text import own_user_text as _last_user_text
 from portal.platform.inference.router.workspaces import WORKSPACES
+from portal.platform.mcp_host.logging_config import log_user_content
 
 
 def _load_data(name: str) -> Any:
@@ -912,6 +916,145 @@ def _infer_variant(base: str, message: str) -> str:
     return _without_disabled_variant(f"{base}::{winner}")
 
 
+# ── Embedding lane (Layer 1.5): cosine over routing descriptions, abstains to Layer 1 ──
+_EMBED_ROUTER_ENABLED: bool = os.environ.get("EMBED_ROUTER_ENABLED", "true").lower() == "true"
+_EMBED_ROUTER_MIN_SCORE: float = float(os.environ.get("EMBED_ROUTER_MIN_SCORE", "0.45"))
+_EMBED_ROUTER_MIN_MARGIN: float = float(os.environ.get("EMBED_ROUTER_MIN_MARGIN", "0.05"))
+#: Request-path deadline in ms: a busy or cold embedder must cost an abstention, not a stall.
+_EMBED_ROUTER_TIMEOUT_MS: int = int(os.environ.get("EMBED_ROUTER_TIMEOUT_MS", "750"))
+#: The prototype batch (~20 texts) is built at startup warm-up, where waiting is cheap.
+_EMBED_ROUTER_BUILD_TIMEOUT_S = 15.0
+#: Seconds to leave the embedder alone after a failed prototype build.
+_EMBED_ROUTER_RETRY_S = 60.0
+#: Never a lane answer: harmful-posture text goes to Layer 1, which judges posture.
+_EMBED_POSTURE_CLASS = "_harmful_posture"
+#: Same truncation Layer 1 uses, so both lanes are asked about the same string.
+_EMBED_ROUTER_TEXT_CHARS = 500
+
+_intent_cache: tuple[str, dict[str, list[list[float]]]] | None = None
+_intent_failed_at = 0.0
+
+
+def _intent_prototypes() -> tuple[str, list[tuple[str, str]]]:
+    """(content digest, [(class, prototype text)]) from the operator's routing files."""
+    descriptions, examples = _load_routing_config()
+    prototypes = [
+        (ws_id, desc)
+        for ws_id, desc in descriptions.items()
+        if ws_id in _VALID_WORKSPACE_IDS and desc.strip()
+    ]
+    prototypes.extend(
+        (_EMBED_POSTURE_CLASS, str(ex.get("message", "")))
+        for ex in (examples or [])
+        if str(ex.get("posture", "")).strip().lower() == "harmful"
+        and str(ex.get("message", "")).strip()
+    )
+    digest = hashlib.sha256("\n".join(f"{n}\x00{t}" for n, t in prototypes).encode()).hexdigest()
+    return digest, prototypes
+
+
+async def _embed_texts(texts: list[str], timeout_s: float) -> list[list[float]] | None:
+    """One batch through the platform embedder; ``None`` on any failure (the lane abstains)."""
+    config = load_embedder_config()
+    if config is None or not texts or _http_client is None:
+        return None
+    try:
+        resp = await asyncio.wait_for(
+            _http_client.post(
+                f"{config.url}{UPSTREAM_PATH}", json={"model": config.model, "input": texts}
+            ),
+            timeout=timeout_s,
+        )
+        if resp.status_code != 200:
+            return None
+        rows = resp.json().get("data")
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            return None
+        vectors = [[float(x) for x in row["embedding"]] for row in rows if row.get("embedding")]
+    except Exception as e:
+        logger.debug("Embedding router: embed failed (non-fatal): %s", e)
+        return None
+    return vectors if len(vectors) == len(texts) else None
+
+
+async def _intent_vectors() -> dict[str, list[list[float]]] | None:
+    """Per-class prototype vectors, cached against the prototype-set digest."""
+    global _intent_cache, _intent_failed_at
+    key, texts = _intent_prototypes()
+    if not texts:
+        return None
+    if _intent_cache is not None and _intent_cache[0] == key:
+        return _intent_cache[1]
+    if time.monotonic() - _intent_failed_at < _EMBED_ROUTER_RETRY_S:
+        return None
+    vectors = await _embed_texts([text for _, text in texts], _EMBED_ROUTER_BUILD_TIMEOUT_S)
+    if vectors is None:
+        _intent_failed_at = time.monotonic()
+        return None
+    by_class: dict[str, list[list[float]]] = {}
+    for (name, _), vector in zip(texts, vectors, strict=True):
+        by_class.setdefault(name, []).append(vector)
+    _intent_cache = (key, by_class)
+    logger.info(
+        "Embedding router: %d intent prototypes cached", sum(len(v) for v in by_class.values())
+    )
+    return by_class
+
+
+async def _route_with_embeddings(messages: list[dict[str, Any]]) -> str | None:
+    """Nearest workspace description by embedding; ``None`` means abstain to Layer 1."""
+    _t0 = time.monotonic()
+    if not _EMBED_ROUTER_ENABLED:
+        return None
+    text = _last_user_text(messages, _EMBED_ROUTER_TEXT_CHARS)
+    if not text:
+        return None
+    prototypes = await _intent_vectors()
+    if not prototypes:
+        _router_latency_seconds.labels(outcome="embedding_unavailable").observe(
+            time.monotonic() - _t0
+        )
+        return None
+    query = await _embed_texts([text], _EMBED_ROUTER_TIMEOUT_MS / 1000.0)
+    if not query:
+        _router_latency_seconds.labels(outcome="embedding_unavailable").observe(
+            time.monotonic() - _t0
+        )
+        return None
+    ranked = sorted(
+        (
+            (name, max(cosine(query[0], vector) for vector in vectors))
+            for name, vectors in prototypes.items()
+        ),
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    name, score = ranked[0]
+    margin = score - ranked[1][1] if len(ranked) > 1 else 1.0
+    if (
+        name in (_EMBED_POSTURE_CLASS, "auto")
+        or score < _EMBED_ROUTER_MIN_SCORE
+        or margin < _EMBED_ROUTER_MIN_MARGIN
+    ):
+        logger.debug(
+            "Embedding router: abstains (best=%s score=%.3f margin=%.3f)", name, score, margin
+        )
+        _router_latency_seconds.labels(outcome="embedding_abstain").observe(time.monotonic() - _t0)
+        return None
+    resolved = _infer_variant(name, text)
+    logger.info("Embedding router: workspace='%s' score=%.3f margin=%.3f", resolved, score, margin)
+    _router_latency_seconds.labels(outcome="embedding_confident").observe(time.monotonic() - _t0)
+    return resolved
+
+
+async def warm_embedding_router() -> int:
+    """Cache the lane's intent prototypes at startup; returns the number embedded."""
+    if not _EMBED_ROUTER_ENABLED:
+        return 0
+    vectors = await _intent_vectors()
+    return sum(len(v) for v in vectors.values()) if vectors else 0
+
+
 def _router_payload(prompt: str) -> dict[str, Any]:
     """The classification request — also what warms the router."""
     return {
@@ -1094,11 +1237,16 @@ async def _route_with_llm(messages: list[dict[str, Any]]) -> str | None:
         # workspace it belongs to.
         if posture == "harmful":
             logger.warning(
-                "LLM router: posture=harmful for %r — routing to standard-posture "
+                "LLM router: posture=harmful — routing to standard-posture "
                 "lane '%s' instead of '%s'.",
-                last_user_content[:80],
                 _HARMFUL_INTENT_LANE,
                 workspace or "auto",
+            )
+            log_user_content(
+                logger,
+                "LLM router harmful posture",
+                prompt=last_user_content[:80],
+                workspace=workspace or "auto",
             )
             _router_latency_seconds.labels(outcome="harmful_posture").observe(
                 time.monotonic() - _t0
@@ -1133,11 +1281,13 @@ async def _route_with_llm(messages: list[dict[str, Any]]) -> str | None:
             return None
 
         resolved = _infer_variant(workspace, last_user_content)
-        logger.info(
-            "LLM router: '%s' → workspace='%s' confidence=%.2f",
-            last_user_content[:60],
-            resolved,
-            confidence,
+        logger.info("LLM router: workspace='%s' confidence=%.2f", resolved, confidence)
+        log_user_content(
+            logger,
+            "LLM router decision",
+            prompt=last_user_content[:60],
+            workspace=resolved,
+            confidence=confidence,
         )
         _router_latency_seconds.labels(outcome="confident").observe(time.monotonic() - _t0)
         return resolved

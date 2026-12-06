@@ -1684,29 +1684,19 @@ _ANALYST_VERDICT_RE = re.compile(
 )
 
 
-def _reviewer_sources_claim_error(text: str, trace: dict[str, object]) -> str | None:
-    """Verify security-reviewer cited a live hunt_sources index and stated analyst-owned verdicts."""
-    indexes: list[str] = []
+def _reviewer_queue_claim_error(text: str, trace: dict[str, object]) -> str | None:
+    """Verify security-reviewer read the review queue and stated analyst-owned verdicts."""
+    counts: list[int] = []
     for span in _trace_spans(trace):
-        if span.get("name") != "tool.completed" or span.get("tool") != "hunt_sources":
+        if span.get("name") != "tool.completed" or span.get("tool") != "review_queue":
             continue
         if not (span.get("outcome") == "ok" or span.get("success") is True):
             continue
         receipt = span.get("receipt")
-        if isinstance(receipt, dict):
-            idx = receipt.get("index")
-            if isinstance(idx, str) and idx.strip():
-                indexes.append(idx.strip())
-            idx_list = receipt.get("indexes_ids")
-            if isinstance(idx_list, list):
-                indexes.extend(
-                    item.strip() for item in idx_list if isinstance(item, str) and item.strip()
-                )
-    if not indexes:
-        return "security-reviewer claim has no returned index in hunt_sources receipt"
-    lowered = text.casefold()
-    if not any(idx.casefold() in lowered for idx in indexes):
-        return "security-reviewer answer did not cite a returned index from hunt_sources"
+        if isinstance(receipt, dict) and isinstance(receipt.get("count"), int):
+            counts.append(receipt["count"])
+    if not counts:
+        return "security-reviewer claim has no completed review_queue call"
     if _ANALYST_VERDICT_RE.search(text) is None:
         return "security-reviewer answer did not state analyst-owned verdicts"
     return None
@@ -1725,8 +1715,8 @@ def _content_claim_error(scenario: QATScenario, text: str, trace: dict[str, obje
         if _SPL_TEXT.search(text) is None:
             return "SPL claim missing SPL text"
         return None
-    if claim == "reviewer_sources":
-        return _reviewer_sources_claim_error(text, trace)
+    if claim == "reviewer_queue":
+        return _reviewer_queue_claim_error(text, trace)
     if claim == "severity":
         body = _tool_body_text(trace)
         body_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(body)}

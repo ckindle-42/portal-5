@@ -11,8 +11,10 @@ The public surface is re-exported from ``router_pipe.py``.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from collections.abc import Collection
 from typing import Any, TypeVar, overload
 
 from portal.platform.inference.config import (
@@ -160,6 +162,22 @@ def _workspace_tools(workspace_id: str) -> list[str]:
     """
     raw = WORKSPACES.get(workspace_id, {}).get("tools", [])
     return list(raw) if isinstance(raw, list) else []
+
+
+def tool_schema_definition_bytes(tools: list[dict[str, Any]]) -> int:
+    """UTF-8 size of an OpenAI ``tools`` array, the payload the model is offered."""
+    if not tools:
+        return 0
+    return len(json.dumps(tools, ensure_ascii=False).encode())
+
+
+def offered_tool_definition_bytes(names: Collection[str]) -> int:
+    """Byte size of the definitions ``names`` assemble to in the tool registry."""
+    from portal.platform.inference.tool_registry import tool_registry
+
+    return tool_schema_definition_bytes(
+        tool_registry.get_openai_tools([str(name) for name in names])
+    )
 
 
 def _resolve_persona_tools(persona: PersonaSpec | dict[str, Any], workspace_id: str) -> list[str]:

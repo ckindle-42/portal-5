@@ -49,6 +49,10 @@ if _inserted_script_dir:
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
+from portal.platform.mcp_host.logging_config import (  # noqa: E402
+    configure_service_logging,
+    uvicorn_log_level,
+)
 from portal.platform.mcp_host.workspace import (  # noqa: E402
     get_workspace_root,
     resolve_upload_path,
@@ -59,6 +63,7 @@ logging.basicConfig(
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+configure_service_logging()
 logger = logging.getLogger("mlx-speech")
 
 # ── Configuration ──────────────────────────────────────────────────────────────
@@ -902,4 +907,4 @@ if __name__ == "__main__":
     )
     logger.info("ASR backend: Qwen3-ASR (%s)", QWEN3_ASR_MODEL)
     logger.info("Models load lazily on first request.")
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    uvicorn.run(app, host=HOST, port=PORT, log_level=uvicorn_log_level())

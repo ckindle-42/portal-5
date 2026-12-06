@@ -163,6 +163,7 @@ from portal.platform.inference.router.workspaces import (
     _resolve_persona_tools,
     _tool_hop_limit,
 )
+from portal.platform.mcp_host.logging_config import log_user_content
 
 if TYPE_CHECKING:
     from portal.platform.inference.router.concurrency import RequestSlot
@@ -589,11 +590,18 @@ def _repetition_stop_frames(
     instead of cascading a retry of the same prompt.
     """
     logger.warning(
-        "Repetition guard ended the stream: workspace=%s hop=%s line repeated %dx: %.120r",
+        "Repetition guard ended the stream: workspace=%s hop=%s line repeated %dx (len=%d)",
         workspace_id,
         hop,
         guard.tripped_count,
-        guard.tripped_line,
+        len(guard.tripped_line or ""),
+    )
+    log_user_content(
+        logger,
+        "Repetition guard sample",
+        workspace=workspace_id,
+        hop=hop,
+        sample=(guard.tripped_line or "")[:120],
     )
     _record_error(workspace_id, "repetition_stop")
     trace_note(
@@ -1109,7 +1117,7 @@ async def _dispatch_hop_tool_calls(
     max_hops: int,
     guard: ToolRepeatGuard | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Dispatch one hop's tool calls sequentially, answering cached repeats via ``guard``."""
+    """Dispatch one hop. Independent calls overlap; results stay in call order."""
 
     def _log_repeat(tc: dict[str, Any]) -> None:
         logger.warning(
@@ -1859,11 +1867,18 @@ def _flush_holdback_and_think_tail(
             hop_state.finish_reason = "tool_calls"
         else:
             logger.warning(
-                "Tool loop hop %d: unparseable tool-call markup withheld (workspace=%s model=%s): %.200r",
+                "Tool loop hop %d: unparseable tool-call markup withheld (workspace=%s model=%s chars=%d)",
                 turn.hop,
                 turn.workspace_id,
                 turn.current_body.get("model", ""),
-                held,
+                len(held),
+            )
+            log_user_content(
+                logger,
+                "Unparseable tool-call markup",
+                workspace=turn.workspace_id,
+                hop=turn.hop,
+                held=held[:200],
             )
             _record_error(turn.workspace_id, "unparsed_tool_call")
             visible_held = hop_state.think_filter.feed(drop_unparsed_markup(held))

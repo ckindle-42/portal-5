@@ -34,6 +34,7 @@ import httpx
 from starlette.responses import JSONResponse
 
 from portal.platform.mcp_host import eval_scope
+from portal.platform.mcp_host.logging_config import log_user_content
 from portal.platform.retrieval import chunking as _chunking
 from portal.platform.retrieval import embedding as _embedding
 from portal.platform.retrieval import extraction as _extraction
@@ -128,6 +129,7 @@ async def _standalone_query(query: str, turns: tuple[str, ...]) -> str:
         logger.info(
             "kb_search rewrite applied: query_len=%d rewritten_len=%d", len(query), len(rewritten)
         )
+        log_user_content(logger, "kb_search rewrite", query=query, rewritten=rewritten)
     return rewritten
 
 
@@ -379,6 +381,14 @@ async def _search_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
     turns = eval_scope.CONVERSATION_TURNS.get()
     if turns:
         query = await _standalone_query(query, turns)
+    log_user_content(
+        logger,
+        "kb_search",
+        kb_id=kb_id,
+        query=query,
+        query_type=args.get("query_type", "vector"),
+        top_k=top_k,
+    )
     try:
         result = await _pipeline.search(_scoped_composition(), kb_id, query, top_k)
         return result, 200
@@ -401,6 +411,13 @@ async def _search_all_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
     top_k = min(int(args.get("top_k", 5)), 30)
     if not query:
         return {"error": "query required"}, 400
+    log_user_content(
+        logger,
+        "kb_search_all",
+        query=query,
+        query_type=args.get("query_type", "vector"),
+        top_k=top_k,
+    )
     try:
         result = await _pipeline.search_all(_scoped_composition(), query, top_k)
         return result, 200

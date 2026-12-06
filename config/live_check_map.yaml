@@ -65,6 +65,9 @@ rules:
       - "s5-route-kubernetes-rbac"
       - "s5-route-math-integral"
       - "s5-daily-out-of-lane"
+    extra_commands:
+      # Layer 1.5 vs Layer 1 over the fixed corpus: coverage, agreement, accuracy, latency.
+      - "python3 scripts/routing_regression.py --agreement"
 
   - id: pipeline-inference-other
     description: "Other inference platform files (fallback when no narrower rule matched)"

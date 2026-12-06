@@ -32,9 +32,11 @@ from portal.platform.inference.router.concurrency import (  # noqa: F401
     _SEMAPHORE_TIMEOUT,
     RequestSlot,
     _acquire_api_key_sem,
+    _acquire_user_sem,
     _acquire_workspace_sem,
     _api_key_limit,
     _get_workspace_concurrency_limit,
+    _user_limit,
 )
 
 # Handlers (router/handlers.py)

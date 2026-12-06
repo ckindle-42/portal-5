@@ -7,6 +7,9 @@ given request:
 2. Per-workspace ``tool_preselect:`` block in ``config/portal.yaml``
    (absence -> bypassed even when the global flag is on).
 
+A definition-bytes threshold sits beside those: a catalog smaller than
+``definition_bytes_threshold`` keeps the full tool list.
+
 See portal/platform/inference/tool_preselect/README.md for the full design.
 """
 
@@ -17,6 +20,10 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_PRESELECT_MODEL = "hf.co/openbmb/MiniCPM5-1B-GGUF:Q4_K_M"
+# Below 5% of the context window, ranking costs more than sending the list.
+_DEFAULT_CONTEXT_TOKENS = 32768
+_CATALOG_CONTEXT_FRACTION = 0.05
+_BYTES_PER_TOKEN = 4
 
 
 @dataclass(frozen=True)
@@ -63,6 +70,25 @@ def resolve_workspace_config(
     k = block.get("k", default_k(total_tools))
     confidence_floor = block.get("confidence_floor", 0.5)
     return WorkspacePreselectConfig(enabled=True, k=k, confidence_floor=confidence_floor)
+
+
+def definition_bytes_threshold(context_limit: int | None = None) -> int:
+    """UTF-8 size below which an opted-in catalog keeps every tool. Env override admits all at 0."""
+    raw = os.environ.get("PORTAL5_TOOL_PRESELECT_MIN_DEFINITION_BYTES")
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    tokens = _DEFAULT_CONTEXT_TOKENS
+    if isinstance(context_limit, int) and not isinstance(context_limit, bool) and context_limit > 0:
+        tokens = context_limit
+    return int(tokens * _CATALOG_CONTEXT_FRACTION * _BYTES_PER_TOKEN)
+
+
+def catalog_below_threshold(definition_bytes: int, context_limit: int | None = None) -> bool:
+    """True when the offered definitions are too small to be worth narrowing."""
+    return definition_bytes < definition_bytes_threshold(context_limit)
 
 
 def is_preselect_enabled(workspace_id: str, workspace_config: dict[str, Any]) -> bool:

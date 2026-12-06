@@ -7,6 +7,7 @@ metrics, state, and tool_registry; never imports router_pipe.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -26,7 +27,7 @@ from portal.platform.inference.router.metrics import (
     _tool_repeat_suppressed,
 )
 from portal.platform.inference.router.state import _record_error
-from portal.platform.inference.router.tool_repeat import ToolRepeatGuard
+from portal.platform.inference.router.tool_repeat import ToolRepeatGuard, is_read_only
 from portal.platform.inference.router.trace import (
     add_tool_time,
     bounded_tool_result,
@@ -48,6 +49,8 @@ _TOOL_RESULT_CARRY_ENABLED = os.environ.get("PORTAL_TOOL_RESULT_CARRY", "true").
     "yes",
 )
 _TOOL_RESULT_CARRY_MAX_CHARS = 2048
+_MIN_CALL_ID_LEN = 8
+_DEFAULT_HOP_CONCURRENCY = 4
 
 
 def _guard_tool_result(result: Any) -> str:
@@ -703,6 +706,153 @@ async def _dispatch_tool_call(
     }
 
 
+def _tool_hop_concurrency() -> int:
+    """How many independent tool calls of one hop may run at once."""
+    raw = os.environ.get("PORTAL_TOOL_HOP_CONCURRENCY", str(_DEFAULT_HOP_CONCURRENCY))
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return _DEFAULT_HOP_CONCURRENCY
+
+
+def _call_arguments_text(call: dict[str, Any]) -> str:
+    fn = call.get("function")
+    if not isinstance(fn, dict):
+        return ""
+    args = fn.get("arguments", "")
+    if isinstance(args, str):
+        return args
+    try:
+        return json.dumps(args, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        return ""
+
+
+def _call_name(call: dict[str, Any]) -> str:
+    fn = call.get("function")
+    if not isinstance(fn, dict):
+        return ""
+    return str(fn.get("name") or "")
+
+
+def _calls_to_wait_for(calls: list[dict[str, Any]], index: int) -> list[int]:
+    """Earlier indexes that must finish first: every call before a write, else the latest write and any cited id."""
+    if not is_read_only(_call_name(calls[index])):
+        return list(range(index))
+    text = _call_arguments_text(calls[index])
+    waits: list[int] = []
+    latest_write: int | None = None
+    for earlier in range(index):
+        call_id = calls[earlier].get("id")
+        if isinstance(call_id, str) and len(call_id) >= _MIN_CALL_ID_LEN and call_id in text:
+            waits.append(earlier)
+        if not is_read_only(_call_name(calls[earlier])):
+            latest_write = earlier
+    if latest_write is not None:
+        waits.append(latest_write)
+    return waits
+
+
+def _fresh_request_id(request_id: str | Callable[[], str]) -> str:
+    return request_id() if callable(request_id) else request_id
+
+
+async def _dispatch_fresh_sequential(
+    pending: list[tuple[int, dict[str, Any]]],
+    effective_tools: set[str],
+    workspace_id: str,
+    persona: str,
+    request_id: str | Callable[[], str],
+    dispatch_fn: Callable[[dict[str, Any], set[str], str, str, str], Awaitable[dict[str, Any]]],
+    on_fresh: Callable[[], None] | None,
+) -> list[dict[str, Any]]:
+    fresh: list[dict[str, Any]] = []
+    for _index, call in pending:
+        fresh.append(
+            await dispatch_fn(
+                call,
+                effective_tools,
+                workspace_id,
+                persona,
+                _fresh_request_id(request_id),
+            )
+        )
+        if on_fresh is not None:
+            on_fresh()
+    return fresh
+
+
+async def _dispatch_fresh_concurrent(
+    calls: list[dict[str, Any]],
+    pending: list[tuple[int, dict[str, Any]]],
+    effective_tools: set[str],
+    workspace_id: str,
+    persona: str,
+    request_id: str | Callable[[], str],
+    dispatch_fn: Callable[[dict[str, Any], set[str], str, str, str], Awaitable[dict[str, Any]]],
+    on_fresh: Callable[[], None] | None,
+) -> list[dict[str, Any]]:
+    """Run independent calls together. Writes and cited ids wait for earlier calls."""
+    sem = asyncio.Semaphore(_tool_hop_concurrency())
+    tasks: dict[int, asyncio.Task[dict[str, Any]]] = {}
+
+    async def run(index: int, call: dict[str, Any]) -> dict[str, Any]:
+        for earlier in _calls_to_wait_for(calls, index):
+            if earlier in tasks:
+                await tasks[earlier]
+        async with sem:
+            result = await dispatch_fn(
+                call,
+                effective_tools,
+                workspace_id,
+                persona,
+                _fresh_request_id(request_id),
+            )
+        if on_fresh is not None:
+            on_fresh()
+        return result
+
+    for index, call in pending:
+        tasks[index] = asyncio.create_task(run(index, call))
+    gathered = await asyncio.gather(*[tasks[index] for index, _call in pending])
+    return list(gathered)
+
+
+async def _dispatch_fresh_calls(
+    calls: list[dict[str, Any]],
+    repeats: list[bool],
+    effective_tools: set[str],
+    workspace_id: str,
+    persona: str,
+    request_id: str | Callable[[], str],
+    dispatch_fn: Callable[[dict[str, Any], set[str], str, str, str], Awaitable[dict[str, Any]]],
+    on_fresh: Callable[[], None] | None,
+) -> list[dict[str, Any]]:
+    pending = [(i, tc) for i, (tc, rep) in enumerate(zip(calls, repeats, strict=True)) if not rep]
+    if not pending:
+        return []
+    if _tool_hop_concurrency() == 1:
+        return await _dispatch_fresh_sequential(
+            pending,
+            effective_tools,
+            workspace_id,
+            persona,
+            request_id,
+            dispatch_fn,
+            on_fresh,
+        )
+    return await _dispatch_fresh_concurrent(
+        calls,
+        pending,
+        effective_tools,
+        workspace_id,
+        persona,
+        request_id,
+        dispatch_fn,
+        on_fresh,
+    )
+
+
 async def dispatch_guarded_tool_calls(
     calls: list[dict[str, Any]],
     effective_tools: set[str],
@@ -717,15 +867,18 @@ async def dispatch_guarded_tool_calls(
     on_fresh: Callable[[], None] | None = None,
     on_repeat: Callable[[dict[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Dispatch calls sequentially, answering cached read-only repeats from ``guard``."""
+    """Run one hop. Independent reads overlap; writes wait; results stay in call order."""
     repeats = [guard is not None and guard.seen(tc) for tc in calls]
-    fresh: list[dict[str, Any]] = []
-    for tc, rep in zip(calls, repeats, strict=True):
-        if not rep:
-            rid = request_id() if callable(request_id) else request_id
-            fresh.append(await dispatch_fn(tc, effective_tools, workspace_id, persona, rid))
-            if on_fresh is not None:
-                on_fresh()
+    fresh = await _dispatch_fresh_calls(
+        calls,
+        repeats,
+        effective_tools,
+        workspace_id,
+        persona,
+        request_id,
+        dispatch_fn,
+        on_fresh,
+    )
     fresh_iter = iter(fresh)
     results: list[dict[str, Any]] = []
     for tc, rep in zip(calls, repeats, strict=True):
@@ -780,6 +933,10 @@ async def attach_workspace_tools(
         tool_registry.list_tool_names(),
     )
     tools_array = tool_registry.get_openai_tools(offer_tools)
+    if tools_array and req_body.get("tool_choice") != "required":
+        tools_array = await _preselect_offered_tools(
+            tools_array, offer_tools, req_body, workspace_id
+        )
     client_tools = req_body.get("tools", []) if keep_client_tools else []
     if allow_client_fallback and not tools_array and bite_allowlist is not None and client_tools:
         tools_array = list(client_tools)
@@ -812,3 +969,36 @@ async def attach_workspace_tools(
             len(tools_array),
         )
     return True
+
+
+async def _preselect_offered_tools(
+    tools_array: list[dict[str, Any]],
+    offer_tools: list[str],
+    req_body: dict[str, Any],
+    workspace_id: str,
+) -> list[dict[str, Any]]:
+    """Keep every offered schema unless preselect is on and the catalog is large."""
+    from portal.platform.inference.config import ollama_url
+    from portal.platform.inference.router.workspaces import (
+        WORKSPACES,
+        tool_schema_definition_bytes,
+    )
+    from portal.platform.inference.tool_preselect.config import is_preselect_enabled
+    from portal.platform.inference.tool_preselect.preselector import preselect
+
+    ws = WORKSPACES.get(workspace_id) or {}
+    if not isinstance(ws, dict) or not is_preselect_enabled(workspace_id, ws):
+        return tools_array
+    messages = req_body.get("messages") or []
+    subset, _outcome = await preselect(
+        set(offer_tools),
+        _own_user_text(messages if isinstance(messages, list) else []),
+        workspace_id,
+        ws,
+        ollama_url(),
+        definition_bytes=tool_schema_definition_bytes(tools_array),
+    )
+    if subset >= set(offer_tools):
+        return tools_array
+    narrowed = [tool for tool in tools_array if (tool.get("function") or {}).get("name") in subset]
+    return narrowed or tools_array

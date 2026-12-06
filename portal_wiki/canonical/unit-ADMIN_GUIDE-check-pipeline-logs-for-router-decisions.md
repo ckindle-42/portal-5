@@ -22,10 +22,10 @@ tags:
 
 ---
 
-Router decisions are logged by the pipeline. The LLM layer logs each confident classification from `_route_with_llm` in routing.py as `LLM router: '<text>' → workspace='<id>' confidence=<n>`, and every timeout, low-confidence result, or error logs "falling back to keywords". The dispatch layer logs `Routing workspace=<id>` in handlers.py when a request is sent to a backend. `./launch.sh logs` tails the portal-pipeline container by default (the `logs` case runs `docker compose logs -f portal-pipeline`). A practical filter is:
+Router decisions are logged by the pipeline. The embedding lane logs each answer from `_route_with_embeddings` in routing.py as `Embedding router: workspace='<id>' score=<n> margin=<n>` — score and margin only, never the user's text — and abstentions at DEBUG. The LLM layer logs each confident classification from `_route_with_llm` as `LLM router: '<text>' → workspace='<id>' confidence=<n>`, and every timeout, low-confidence result, or error logs "falling back to keywords". The dispatch layer logs `Routing workspace=<id>` in handlers.py when a request is sent to a backend, and each layer it reached is counted in `portal5_router_layer_total{layer=…}`. `./launch.sh logs` tails the portal-pipeline container by default (the `logs` case runs `docker compose logs -f portal-pipeline`). A practical filter is:
 
 ```bash
-./launch.sh logs | grep -E "LLM router|Routing workspace|falling back to keywords"
+./launch.sh logs | grep -E "Embedding router|LLM router|Routing workspace|falling back to keywords"
 ```
 
 ## Why

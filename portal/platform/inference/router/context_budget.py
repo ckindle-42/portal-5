@@ -28,6 +28,7 @@ from portal.platform.inference.model_addressing import (
 from portal.platform.inference.model_cards import card_entry
 from portal.platform.inference.router.metrics import _context_fit_total
 from portal.platform.inference.router.truncation import note_fit, window_of
+from portal.platform.mcp_host.logging_config import log_user_content
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,13 @@ def fit_prompt(body: dict[str, Any], *, workspace_id: str, model: str, engine: s
             limit,
             budget,
             "; ".join(shrunk),
-            _system_fingerprint(body),
+            _system_fingerprint(body, include_preview=False),
+        )
+        log_user_content(
+            logger,
+            "Context fit system",
+            workspace=workspace_id,
+            fingerprint=_system_fingerprint(body, include_preview=True),
         )
         note_fit(model=model, limit=limit, estimate=estimated, cuts=tuple(cuts))
     report = FitReport(workspace_id, model, engine, limit, budget, before, estimated, tuple(shrunk))
@@ -200,12 +207,13 @@ def _system_text(message: Any) -> str:
     return json.dumps(content, ensure_ascii=False, default=str) if content else ""
 
 
-def _system_fingerprint(body: dict[str, Any]) -> str:
-    """The system prompt that will reach the engine: size, hash, opening words."""
+def _system_fingerprint(body: dict[str, Any], *, include_preview: bool = False) -> str:
+    """The system prompt that will reach the engine: size, hash, and optional preview."""
     messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
     system = _system_text(next((m for m in messages if m.get("role") == "system"), None))
     digest = hashlib.sha256(system.encode()).hexdigest()[:12]
-    return f"system={len(system)} chars sha256={digest} first={system[:80]!r}"
+    base = f"system={len(system)} chars sha256={digest}"
+    return f"{base} first={system[:80]!r}" if include_preview else base
 
 
 def _log_body(body: dict[str, Any], report: FitReport) -> None:
@@ -218,7 +226,7 @@ def _log_body(body: dict[str, Any], report: FitReport) -> None:
         report.limit,
         report.estimated_after,
         ", ".join(f"{m.get('role')}:{len(str(m.get('content') or ''))}" for m in messages),
-        _system_fingerprint(body),
+        _system_fingerprint(body, include_preview=True),
     )
 
 

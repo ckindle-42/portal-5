@@ -1080,6 +1080,9 @@ async def list_tools(request: Request) -> JSONResponse:
 
 
 if __name__ == "__main__":
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
+    configure_service_logging(mcp=mcp)
     port = int(os.getenv("PROXMOX_MCP_PORT", "8927"))
     # Same direct-kwargs pattern every other MCP server in this repo uses.
     # A prior attempt to also support host/port via mcp.settings (for a

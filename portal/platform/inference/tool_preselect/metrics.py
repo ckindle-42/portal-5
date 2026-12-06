@@ -56,7 +56,13 @@ def record_preselect_call(
             reason,
             getattr(outcome, "latency_ms", 0),
         )
-        if reason != "ok":
+        if reason == "bypass_small_catalog":
+            logger.info(
+                "preselect kept full list ws=%s tools=%d",
+                workspace_id,
+                tools_available,
+            )
+        elif isinstance(reason, str) and reason.startswith("fallback"):
             logger.warning(
                 "preselect fallback ws=%s outcome=%s tools_in=%d",
                 workspace_id,

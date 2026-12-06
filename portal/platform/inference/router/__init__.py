@@ -15,9 +15,9 @@ client_tools
     Shared client-tool merge: external schemas join the workspace's offered
     tools; OWUI ``portal_*`` mirrors of Portal MCP tools are dropped.
 concurrency
-    Global request semaphore, per-workspace/API-key semaphores,
-    :class:`RequestSlot` — single-owner lifecycle for all three semaphores
-    and the concurrent-requests gauge within one request.
+    Global request semaphore, per-workspace/API-key/user semaphores,
+    :class:`RequestSlot` — single-owner lifecycle for all of them and the
+    concurrent-requests gauge within one request.
 context_budget
     Token estimate, resolved seat window, and the head/turn shrink that keeps a
     prompt inside it (refused in band when it cannot fit).
@@ -43,8 +43,8 @@ preinject
     vision fallback, temporal context, system prompt append, file
     attachment normalization.
 routing
-    Workspace detection — keyword scoring (Layer 2) and LLM-router fallback
-    (Layer 1).
+    Workspace detection — keyword scoring (Layer 2), embedding-similarity lane
+    (Layer 1.5) and LLM-router fallback (Layer 1).
 state
     Metrics-state persistence (``_save_state`` / ``_load_state``) and
     per-event recorders (``_record_error``, ``_record_persona``, …).

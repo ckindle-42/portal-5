@@ -243,6 +243,7 @@ PORTAL_ROOT="${PORTAL_ROOT}"
 # Keys music_mcp.py, workspace.py and owui_files.py read. Do not source .env.
 . "\$PORTAL_ROOT/scripts/lib/host_dotenv.sh"
 portal_export_dotenv_keys "\$PORTAL_ROOT/.env" \
+    LOG_LEVEL PORTAL_DEBUG_LOGS \
     OWUI_API_KEY PORTAL_PUBLIC_URL OPENWEBUI_URL AI_OUTPUT_DIR WORKSPACE_DIR \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE \
     MUSIC_ACE_DIT MUSIC_ACE_LM MUSIC_MINIMAX_MODEL MUSIC_MINIMAX_PORT \
@@ -328,6 +329,7 @@ PORTAL_ROOT="${PORTAL_ROOT}"
 # Keys mflux_mcp.py, workspace.py and owui_files.py read. Do not source .env.
 . "\$PORTAL_ROOT/scripts/lib/host_dotenv.sh"
 portal_export_dotenv_keys "\$PORTAL_ROOT/.env" \
+    LOG_LEVEL PORTAL_DEBUG_LOGS \
     OWUI_API_KEY PORTAL_PUBLIC_URL OPENWEBUI_URL AI_OUTPUT_DIR WORKSPACE_DIR \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE \
     MFLUX_DEFAULT_MODEL MFLUX_TIMEOUT MFLUX_QUANTIZE MFLUX_LOW_RAM MFLUX_COMPUTE_PRECISION \
@@ -490,6 +492,7 @@ PORTAL_ROOT="${PORTAL_ROOT}"
 # Keys video_mlx_mcp.py, workspace.py and owui_files.py read. Do not source .env.
 . "\$PORTAL_ROOT/scripts/lib/host_dotenv.sh"
 portal_export_dotenv_keys "\$PORTAL_ROOT/.env" \
+    LOG_LEVEL PORTAL_DEBUG_LOGS \
     OWUI_API_KEY PORTAL_PUBLIC_URL OPENWEBUI_URL AI_OUTPUT_DIR WORKSPACE_DIR \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE \
     VIDEO_MLX_WAN_BIN VIDEO_MLX_DEFAULT_MODEL VIDEO_MLX_TIMEOUT VIDEO_MLX_LOW_RAM \

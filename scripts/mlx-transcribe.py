@@ -65,6 +65,11 @@ import mlx_cache  # noqa: E402
 if _inserted_script_dir:
     sys.path.remove(_script_dir)
 from portal.platform.mcp_host import eval_scope  # noqa: E402
+from portal.platform.mcp_host.logging_config import (  # noqa: E402
+    configure_service_logging,
+    log_user_content,
+    uvicorn_log_level,
+)
 from portal.platform.mcp_host.owui_files import publish_file_sync  # noqa: E402
 from portal.platform.mcp_host.workspace import (  # noqa: E402
     audio_beside,
@@ -75,10 +80,10 @@ from portal.platform.mcp_host.workspace import (  # noqa: E402
 )
 
 logging.basicConfig(
-    level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+configure_service_logging()
 logger = logging.getLogger("mlx-transcribe")
 
 # ── Configuration ──────────────────────────────────────────────────────────────
@@ -273,10 +278,12 @@ def _decoded_audio_path(audio_path: str) -> Iterator[str]:
                 f"cannot decode audio input {source.name!r}: {decode_error}; ffmpeg is unavailable"
             ) from decode_error
         logger.info(
-            "Audio decoder rejected %s (format %s): %s; converting with ffmpeg",
-            source,
+            "Audio decoder rejected upload (format %s): %s; converting with ffmpeg",
             source.suffix.lower() or "unknown",
-            decode_error,
+            type(decode_error).__name__,
+        )
+        log_user_content(
+            logger, "mlx-transcribe ffmpeg fallback", source=str(source), error=str(decode_error)
         )
         with tempfile.TemporaryDirectory(prefix="portal-transcribe-") as temp_dir:
             converted = Path(temp_dir) / "audio.wav"
@@ -940,7 +947,8 @@ def _resolve_audio_input(file: str | None) -> tuple[Path | None, str]:
     if file is None or _PLACEHOLDER_RE.match(file.strip()):
         p = _latest_audio_upload()
         if p is not None:
-            logger.info("Auto-detected most recent audio upload: %s", p.name)
+            logger.info("Auto-detected most recent audio upload (ext=%s)", p.suffix or "none")
+            log_user_content(logger, "mlx-transcribe auto-detected upload", file=p.name)
             return p, p.name
         return None, "no audio file found in uploads directory — please upload an audio file first"
     if not file.strip():
@@ -1052,10 +1060,15 @@ async def _dispatch_tool(tool_name: str, arguments: dict) -> JSONResponse:
                 return JSONResponse(result)
             except Exception as e:
                 logger.error(
-                    "invoke_tool transcribe_with_speakers failed for %s: %s",
-                    path,
-                    e,
+                    "invoke_tool transcribe_with_speakers failed (%s)",
+                    type(e).__name__,
                     exc_info=True,
+                )
+                log_user_content(
+                    logger,
+                    "invoke_tool transcribe_with_speakers failed",
+                    path=str(path),
+                    error=str(e),
                 )
                 return JSONResponse({"error": _transcription_error(path, e)}, status_code=500)
     elif tool_name == "transcribe_audio":
@@ -1073,7 +1086,10 @@ async def _dispatch_tool(tool_name: str, arguments: dict) -> JSONResponse:
                 return JSONResponse(result)
             except Exception as e:
                 logger.error(
-                    "invoke_tool transcribe_audio failed for %s: %s", path, e, exc_info=True
+                    "invoke_tool transcribe_audio failed (%s)", type(e).__name__, exc_info=True
+                )
+                log_user_content(
+                    logger, "invoke_tool transcribe_audio failed", path=str(path), error=str(e)
                 )
                 return JSONResponse({"error": _transcription_error(path, e)}, status_code=500)
     else:
@@ -1292,7 +1308,8 @@ async def transcribe_audio(file: str | None = None, language: str | None = None)
             result["source"] = source_name
             return result
         except Exception as e:
-            logger.error("MCP transcribe_audio failed for %s: %s", path, e, exc_info=True)
+            logger.error("MCP transcribe_audio failed (%s)", type(e).__name__, exc_info=True)
+            log_user_content(logger, "MCP transcribe_audio failed", path=str(path), error=str(e))
             return {"error": _transcription_error(path, e)}
 
 
@@ -1342,14 +1359,22 @@ async def transcribe_with_speakers(
         On error: {"error": "..."}
     """
     logger.info(
-        "transcribe_with_speakers called: file=%r num_speakers=%r language=%r",
-        file,
+        "transcribe_with_speakers called: has_file=%s num_speakers=%r language=%r",
+        bool(file),
         num_speakers,
         language,
     )
+    log_user_content(
+        logger,
+        "transcribe_with_speakers",
+        file=file,
+        num_speakers=num_speakers,
+        language=language,
+    )
     path, source_name = _resolve_audio_input(file)
     if path is None:
-        logger.warning("file not resolved: %r — %s", file, source_name)
+        logger.warning("file not resolved (has_file=%s)", bool(file))
+        log_user_content(logger, "mlx-transcribe unresolved file", file=file, reason=source_name)
         return {"error": source_name}
 
     async with _pipeline_lock:
@@ -1360,7 +1385,12 @@ async def transcribe_with_speakers(
             result["engine"] = "parakeet+sortformer"
             return result
         except Exception as e:
-            logger.error("MCP transcribe_with_speakers failed for %s: %s", path, e, exc_info=True)
+            logger.error(
+                "MCP transcribe_with_speakers failed (%s)", type(e).__name__, exc_info=True
+            )
+            log_user_content(
+                logger, "MCP transcribe_with_speakers failed", path=str(path), error=str(e)
+            )
             return {"error": _transcription_error(path, e)}
 
 
@@ -1385,4 +1415,4 @@ if __name__ == "__main__":
     logger.info("Diarizer: %s (skipped above %.0f min)", DIARIZE_MODEL, DIARIZE_MAX_S / 60)
     logger.info("Output dir: %s", get_generated_dir("transcripts"))
     logger.info("Models load lazily on first request. No HF token required.")
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    uvicorn.run(app, host=HOST, port=PORT, log_level=uvicorn_log_level())

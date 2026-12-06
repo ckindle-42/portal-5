@@ -166,6 +166,7 @@ case "${1:-up}" in
         echo "[portal-5] Slack tokens configured — including Slack bot"
     fi
     echo "[portal-5] Starting stack..."
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     _compose_up_enabled "$_PROFILES"
     echo "[portal-5] Checking image freshness..."
@@ -249,6 +250,7 @@ case "${1:-up}" in
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
     fi
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     docker compose --profile telegram up -d
     echo "[portal-5] Stack + Telegram started"
@@ -271,6 +273,7 @@ case "${1:-up}" in
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
     fi
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     docker compose --profile slack up -d
     echo "[portal-5] Stack + Slack started"
@@ -283,6 +286,7 @@ case "${1:-up}" in
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
     fi
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     docker compose --profile telegram --profile slack up -d
     echo "[portal-5] Stack + all channels started"
@@ -342,6 +346,7 @@ case "${1:-up}" in
     # Rebuild and restart all Docker images (pipeline + MCP servers)
     _sync_venv_when_lock_ahead
     set -a; source "$ENV_FILE" 2>/dev/null || true; set +a
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     BUILD_SERVICES="$(_compose_built_services)"
     [ -n "$BUILD_SERVICES" ] || { echo "[portal-5] could not derive the services to build from compose" >&2; exit 1; }
@@ -383,6 +388,7 @@ case "${1:-up}" in
   rebuild-mcp)
     # Rebuild and restart all MCP containers (e.g. after a docker-compose.yml or Dockerfile.mcp change)
     set -a; source "$ENV_FILE" 2>/dev/null || true; set +a
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     MCP_SERVICES="$(_compose_built_services --mcp)"
     echo "[portal-5] Rebuilding MCP images..."
@@ -395,12 +401,14 @@ case "${1:-up}" in
     ;;
 
   restart-mcp)
-    # Restart all MCP containers without rebuilding (e.g. after a config or env change)
+    # Recreate/restart all MCP containers and native MCPs without rebuilding (applies .env changes)
     set -a; source "$ENV_FILE" 2>/dev/null || true; set +a
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
     MCP_SERVICES="$(_compose_built_services --mcp)"
     echo "[portal-5] Restarting MCP containers..."
-    docker compose restart $MCP_SERVICES
+    docker compose up -d --no-deps --force-recreate $MCP_SERVICES
+    _restart_native_mcps
     echo "[portal-5] Done. Check status: ./launch.sh status"
     ;;
 

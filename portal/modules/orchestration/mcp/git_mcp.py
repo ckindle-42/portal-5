@@ -256,5 +256,8 @@ async def git_push(repo_path: str, remote: str = "origin", branch: str = "") -> 
 
 
 if __name__ == "__main__":
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
+    configure_service_logging(mcp=mcp)
     # Same direct-kwargs pattern every other MCP server in this repo uses.
     mcp.run(transport="streamable-http", host="0.0.0.0", port=GIT_MCP_PORT)

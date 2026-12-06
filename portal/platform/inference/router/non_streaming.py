@@ -112,6 +112,7 @@ from portal.platform.inference.router.workspaces import (
     _resolve_persona_tool_choice,
     _resolve_persona_tools,
 )
+from portal.platform.mcp_host.logging_config import log_user_content
 
 # Set by lifespan — same push pattern as streaming.py
 _http_client: Any = None
@@ -681,7 +682,7 @@ async def _dispatch_owned_for_carry(
     persona: str,
     guard: ToolRepeatGuard,
 ) -> list[dict[str, Any]]:
-    """Run pipeline-owned calls sequentially, answering cached repeats via ``guard``."""
+    """Run one hop's owned calls, overlapping independent ones, repeats from ``guard``."""
     return await dispatch_guarded_tool_calls(
         calls,
         tools,
@@ -1401,10 +1402,13 @@ async def _post_first_ns_hop(
     for choice in data.get("choices") or []:
         resp_content = ((choice.get("message") or {}).get("content") or "")[:200]
     logger.info(
-        "NON-STREAM ← %s | %d tool_calls, content=%r",
+        "NON-STREAM ← %s | %d tool_calls, content_len=%d",
         backend.chat_url,
         len(resp_tc),
-        resp_content[:100],
+        len(resp_content),
+    )
+    log_user_content(
+        logger, "NON-STREAM response", backend=backend.chat_url, content=resp_content[:200]
     )
     if not resp_tc and _empty_completion(data):
         reason = _empty_reply_reason(data, req_body.get("max_tokens"))

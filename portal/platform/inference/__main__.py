@@ -8,9 +8,11 @@ import os
 
 import uvicorn
 
+from portal.platform.mcp_host.logging_config import configure_service_logging
+
 
 def main() -> None:
-    log_level = os.environ.get("LOG_LEVEL", "INFO").lower()
+    log_level = configure_service_logging().lower()
     port = int(os.environ.get("PIPELINE_PORT", "9099"))
 
     # Workers: default to CPU count, capped at 4 for memory-bounded workloads.
@@ -29,7 +31,6 @@ def main() -> None:
         os.environ["PROMETHEUS_MULTIPROC_DIR"] = _mp_dir
         logging.debug("Prometheus multiprocess dir: %s", _mp_dir)
 
-    logging.basicConfig(level=getattr(logging, log_level.upper(), logging.INFO))
     logging.info("Starting Portal Pipeline on :%d with %d worker(s)", port, workers)
 
     uvicorn.run(

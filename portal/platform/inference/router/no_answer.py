@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 #: (``open_webui/utils/session_pool.py``), so its turns carry aiohttp's default UA;
 #: forwarded-user mode adds ``X-OpenWebUI-*``. Repo clients speak httpx/curl/fetch.
 _UA_MARKER = "aiohttp"
-_FORWARDED_HEADERS = ("x-openwebui-user-id", "x-openwebui-user-email", "x-openwebui-user-jwt")
+_USER_ID_HEADER = "x-openwebui-user-id"
+_FORWARDED_HEADERS = (_USER_ID_HEADER, "x-openwebui-user-email", "x-openwebui-user-jwt")
 _CLIENT_HEADER = "x-portal-client"
 _CHAT_CLIENTS = frozenset({"chat", "ui", "owui"})
 
@@ -63,6 +64,11 @@ def is_chat_ui(headers: Any, body: Mapping[str, Any] | None = None) -> bool:
 def set_chat_ui(headers: Any, body: Mapping[str, Any] | None = None) -> None:
     """Record the request's audience for the whole turn (set once in the handler)."""
     _chat_ui.set(is_chat_ui(headers, body))
+
+
+def user_id(headers: Any) -> str:
+    """The forwarded Open WebUI user id, or "" — a local claim, not authentication."""
+    return str(headers.get(_USER_ID_HEADER) or "").strip()
 
 
 def chat_ui() -> bool:

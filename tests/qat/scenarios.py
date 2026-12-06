@@ -148,7 +148,7 @@ def content_claim(scenario: QATScenario) -> str:
     ):
         return "spl"
     if scenario.scenario_id == "s3-security-reviewer":
-        return "reviewer_sources"
+        return "reviewer_queue"
     return ""
 
 
@@ -1005,21 +1005,20 @@ def _phase_security_hunt(_s: Settings, d: Discovery) -> list[QATScenario]:
                 3,
                 "security_hunt",
                 "s3-security-reviewer",
-                "security-reviewer indexed sources + analyst-owned verdict",
+                "security-reviewer queue + analyst-owned verdict",
                 "security-reviewer",
                 prompts=(
-                    "Use hunt_sources to list the indexed security telemetry sources available "
-                    "for review. Name at least one returned index from the tool output and state "
-                    "who owns the final review verdict.",
+                    "Use review_queue to list the security concerns that still need an "
+                    "analyst decision. State who owns the final review verdict.",
                 ),
                 tools=d.preset_tools("security-reviewer"),
-                expected_tools=("hunt_sources",),
+                expected_tools=("review_queue",),
                 function_calling=d.presets["security-reviewer"].function_calling,
-                expected="cites a returned Splunk index from hunt_sources and states the human analyst owns verdicts",
+                expected="calls review_queue and states the human analyst owns verdicts",
                 rubric=_rubric(
                     (
-                        "grounded_sources",
-                        "returned hunt_sources index cited; analyst-owned verdict stated",
+                        "analyst_verdicts",
+                        "review_queue result reflected; analyst-owned verdict stated",
                     )
                 ),
                 tags=("security",),

@@ -341,13 +341,13 @@ _tool_loop_hops = Histogram(
 _router_layer_total = Counter(
     "portal5_router_layer_total",
     "Auto-routing decisions by which layer produced the answer",
-    ["layer", "workspace"],  # layer: llm | keywords | fallback_auto
+    ["layer", "workspace"],  # layer: embedding | llm | keywords | fallback_auto
     registry=_REGISTRY,
 )
 _router_latency_seconds = Histogram(
     "portal5_router_latency_seconds",
-    "Latency of _route_with_llm() end-to-end, by outcome",
-    ["outcome"],  # confident|low_confidence|invalid_workspace|timeout|error|disabled
+    "Latency of _route_with_llm() / _route_with_embeddings() end-to-end, by outcome",
+    ["outcome"],  # Layers 1 and 1.5 outcomes (see routing._route_with_*).
     buckets=[0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 2.0, 5.0],
     registry=_REGISTRY,
 )
@@ -453,6 +453,13 @@ _workspace_semaphore_busy_total_metric = Counter(
     registry=_REGISTRY,
 )
 _workspace_semaphore_busy_total = _workspace_semaphore_busy_total_metric
+
+# No user label: an id is unbounded cardinality, and the count is the fairness signal.
+_user_semaphore_busy_total = Counter(
+    "portal5_user_semaphore_busy_total",
+    "Requests rejected because one user already held their whole concurrency allowance",
+    registry=_REGISTRY,
+)
 
 # ── Tool preselect metrics (portal.platform.inference.tool_preselect) ────────────────
 # Declared here per this module's sole-ownership rule; re-exported (not

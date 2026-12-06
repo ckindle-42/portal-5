@@ -1823,3 +1823,48 @@ except Exception as e:
     fi
 
 }
+
+# Propagate LOG_LEVEL and PORTAL_DEBUG_LOGS to every Portal-built container.
+_PORTAL_LOGGING_OVERRIDE=""
+_cleanup_compose_logging_override() {
+    [ -n "${_PORTAL_LOGGING_OVERRIDE:-}" ] && rm -f "$_PORTAL_LOGGING_OVERRIDE"
+}
+_setup_compose_logging_override() {
+    local py="$PORTAL_ROOT/.venv/bin/python"
+    [ -x "$py" ] || py="$(command -v python3 || true)"
+    [ -n "$py" ] || return 0
+    local base_compose="$COMPOSE_DIR/docker-compose.yml"
+    [ -f "$base_compose" ] || return 0
+    local tmp
+    tmp="$(mktemp "${TMPDIR:-/tmp}/portal5-logging-override.XXXXXX")" || return 0
+    local yml="${tmp}.yml"
+    mv "$tmp" "$yml"
+    if "$py" - "$base_compose" "$yml" <<'PY' 2>/dev/null; then
+import sys, yaml
+src, dst = sys.argv[1], sys.argv[2]
+doc = yaml.safe_load(open(src, encoding="utf-8")) or {}
+services = doc.get("services") or {}
+override = {
+    name: {
+        "environment": [
+            "LOG_LEVEL=${LOG_LEVEL:-INFO}",
+            "PORTAL_DEBUG_LOGS=${PORTAL_DEBUG_LOGS:-false}",
+        ]
+    }
+    for name, spec in services.items()
+    if isinstance(spec, dict) and "build" in spec and name not in ("open-webui", "dind")
+}
+if not override:
+    sys.exit(1)
+with open(dst, "w", encoding="utf-8") as fh:
+    yaml.safe_dump({"services": override}, fh)
+PY
+        _PORTAL_LOGGING_OVERRIDE="$yml"
+        trap _cleanup_compose_logging_override EXIT
+        if [ -z "${COMPOSE_FILE:-}" ]; then
+            export COMPOSE_FILE="${base_compose}:${_PORTAL_LOGGING_OVERRIDE}"
+        fi
+    else
+        rm -f "$yml"
+    fi
+}
