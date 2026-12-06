@@ -54,6 +54,7 @@ from portal.platform.inference.router.disconnect import cancel_on_disconnect
 from portal.platform.inference.router.eval_gate import (
     apply_backend_pin,
     bind_attached_uploads,
+    bind_conversation_turns,
     bind_eval_scope,
 )
 from portal.platform.inference.router.lifespan import (
@@ -1347,6 +1348,7 @@ async def _prepare_request_context(
         body = _inject_attached_files(body)
     bind_eval_scope(body)
     bind_attached_uploads(body)
+    bind_conversation_turns(body)
     if is_bite:
         return body
     correlation_id = get_correlation_id()
