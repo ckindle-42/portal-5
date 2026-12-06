@@ -57,6 +57,9 @@ jobs:
           uv export --frozen --extra dev --no-hashes --no-emit-project > /tmp/lock-constraints.txt
           pip install -e ".[dev]" -c /tmp/lock-constraints.txt
 
+      - name: coding_task stays untracked
+        run: bash scripts/check_no_coding_task.sh
+
       - name: Complexity ceiling gate
         run: python scripts/complexity_report.py --gate
 

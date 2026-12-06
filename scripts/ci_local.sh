@@ -32,6 +32,7 @@ run_linux() {
     python -m pip install -q --upgrade pip uv
     uv export --frozen --extra dev --no-hashes --no-emit-project > /tmp/lock-constraints.txt
     uv pip install --system -q -e ".[dev]" -c /tmp/lock-constraints.txt
+    bash scripts/check_no_coding_task.sh
     python scripts/complexity_report.py --gate
     # Drop Docker Desktop DNS so host.docker.internal fails resolution like ubuntu-latest instead of tripping netguard at 192.168.65.254.
     : > /etc/resolv.conf
@@ -85,6 +86,7 @@ env -i \
   uv sync --active --all-extras --frozen -q
   ruff check .
   ruff format --check .
+  bash scripts/check_no_coding_task.sh
   # Complexity ceilings (B4): exceeding one fails here and in CI.
   python3 scripts/complexity_report.py --gate
   # Compliance remains pre-service; keep its unfinished typing debt outside the

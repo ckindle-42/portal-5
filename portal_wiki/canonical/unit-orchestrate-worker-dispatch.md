@@ -25,7 +25,9 @@ while worker harnesses (`opencode`, `codex`, `grok`) do the mechanical work on m
 are cheaper or already paid for. The seam is `~/.claude/orchestrate/bin/dispatch.py`, which
 lives outside this repo on purpose: a new `scripts/` file trips the pre-commit spine gate
 for every session sharing the checkout, and the agents are user-wide so any repo works this
-way. Standing worker rules are `coding_task/WORKER_CONTRACT.md`.
+way. Standing worker rules are `coding_task/WORKER_CONTRACT.md` — local-only
+(gitignored, never tracked); dispatch copies it and the brief into each lane
+worktree from the main checkout.
 
 Routing spends what is already bought before it spends cash. `--tier auto` eliminates any
 plan in a peak window or below 15% headroom, then picks prepaid before metered, ranking
