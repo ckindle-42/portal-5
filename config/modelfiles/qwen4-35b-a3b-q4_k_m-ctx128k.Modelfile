@@ -1,0 +1,26 @@
+# qwen4:35b-a3b-q4_K_M-ctx128k — Ollama GGUF fallback for the Qwen4 security
+# seats (security-reviewer, security-investigator) and bench-qwen4-35b-a3b.
+#
+# Built from the Ollama 0.40.21 library tag qwen4:35b-a3b-q4_K_M (33.60 GiB
+# model + 0.84 GiB mmproj = 34.44 GiB total). RENDERER and PARSER come from the
+# library manifest config (sha256:8115ca07fd44...).
+#
+# Window is 131072 (reduced from the oMLX seat's 262144): Qwen4-35B-A3B has
+# 10 full-attention layers (kvh=2, head_dim=256), so q8_0 KV is 10,880 B/token:
+# 1.33 GiB at 131072 (35.77 GiB static, under the ~37.6 GiB stack-up host
+# headroom on a 64 GB Mac) vs 2.66 GiB at 262144 (37.10 GiB before runtime buffers).
+#
+# Pull base and create tag:
+#   ollama pull qwen4:35b-a3b-q4_K_M
+#   ollama create qwen4:35b-a3b-q4_K_M-ctx128k \
+#     -f config/modelfiles/qwen4-35b-a3b-q4_k_m-ctx128k.Modelfile
+FROM qwen4:35b-a3b-q4_K_M
+RENDERER qwen4
+PARSER qwen4
+PARAMETER num_ctx 131072
+PARAMETER temperature 1.0
+PARAMETER top_p 0.95
+PARAMETER top_k 20
+PARAMETER min_p 0
+PARAMETER presence_penalty 0
+PARAMETER repeat_penalty 1.0

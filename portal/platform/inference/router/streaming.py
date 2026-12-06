@@ -3533,13 +3533,16 @@ async def _stream_with_fallback(
             status_code=_error_status,
             error=_primary_failure_detail[:200],
         )
+        reduced = result.headers.get("x-portal-context-reduced")
         trace_note(backend=resolved_backend, model=resolved_model, outcome="ok", fallback=True)
-        trace_span(
-            "backend.selected",
-            backend=resolved_backend,
-            model=resolved_model,
-            fallback=True,
-        )
+        span_fields: dict[str, Any] = {
+            "backend": resolved_backend,
+            "model": resolved_model,
+            "fallback": True,
+        }
+        if reduced:
+            span_fields["context_reduced"] = reduced
+        trace_span("backend.selected", **span_fields)
 
     _output_sent = False  # any content/reasoning/tool call reached the client
     _error_status: int | None = None

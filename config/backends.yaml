@@ -344,8 +344,15 @@ backends:
     supports_tools: false
   - id: gemma4:12b-it-q4_K_M-ctx16k
     supports_tools: false
+  # Qwen4 library GGUF fallback for Qwen4-35B-A3B-oQ4e-mtp seats (security-reviewer,
+  # security-investigator, bench-qwen4-35b-a3b). Built from qwen4:35b-a3b-q4_K_M
+  # (Ollama 0.40.21, RENDERER qwen4 / PARSER qwen4) with num_ctx 131072 baked to fit
+  # 64 GB host headroom beside the stack (reduced from oMLX's 262144).
+  - id: qwen4:35b-a3b-q4_K_M-ctx128k
+    supports_tools: true
   aliases:
     Inkling-2-Mini-abliterated-oQ4e-mtp: portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k
+    Qwen4-35B-A3B-oQ4e-mtp: qwen4:35b-a3b-q4_K_M-ctx128k
   type: ollama
   url: ${OLLAMA_URL:-http://host.docker.internal:11434}
 - group: coding
@@ -593,6 +600,10 @@ backends:
     supports_tools: true
   - id: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0
     supports_tools: false
+  - id: qwen4:35b-a3b-q4_K_M-ctx128k
+    supports_tools: true
+  aliases:
+    Qwen4-35B-A3B-oQ4e-mtp: qwen4:35b-a3b-q4_K_M-ctx128k
   # phi4-reasoning:plus-ctx32k intentionally NOT added here — confirmed to
   # crash Ollama's llama-server on load on this host (see
   # KNOWN_LIMITATIONS.md § phi4-reasoning crash). Do not make it reachable
@@ -915,7 +926,7 @@ backends:
   # ~/.omlx/model_settings.json (sampling = card thinking arm).
   - id: Qwen4-35B-A3B-oQ4e-mtp
     supports_tools: true
-    keep_reason: "Newest stock Qwen4 MoE checkpoint; oMLX-only until an Ollama Qwen4 tag is pulled (no GGUF fallback exists yet) - see config/MODEL_CATALOG.md."
+    keep_reason: "Ollama fallback qwen4:35b-a3b-q4_K_M-ctx128k is registered in ollama-general and ollama-reasoning and reached by alias; HY's seat check is alias-based on oMLX, so this exemption stays."
     omlx_settings:
       trust_remote_code: true
       qwen4_ple_ssd_offload: true
@@ -1061,11 +1072,10 @@ backends:
   - id: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     supports_tools: true
   # Same checkpoint as omlx-general's Qwen4 entry — the reasoning group's seats
-  # (auto-research::data) reach it here. No alias: the Ollama fallback tag it
-  # will pair with is not pulled yet, so an alias would point at nothing.
+  # reach it here; ollama-reasoning aliases it to qwen4:35b-a3b-q4_K_M-ctx128k.
   - id: Qwen4-35B-A3B-oQ4e-mtp
     supports_tools: true
-    keep_reason: "Newest stock Qwen4 MoE checkpoint; oMLX-only until an Ollama Qwen4 tag is pulled (no GGUF fallback exists yet) - see config/MODEL_CATALOG.md."
+    keep_reason: "Ollama fallback qwen4:35b-a3b-q4_K_M-ctx128k is registered in ollama-general and ollama-reasoning and reached by alias; HY's seat check is alias-based on oMLX, so this exemption stays."
     omlx_settings:
       trust_remote_code: true
       qwen4_ple_ssd_offload: true
