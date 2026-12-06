@@ -23,32 +23,19 @@ tags:
 - verified-v1
 ---
 
-This queue lists open roadmap items. Two of them are grounded in current code:
-`P5-FUT-WS-FROM-MODULE` and `P5-FUT-MODEL-CHAINWALK` both hinge on
-`workspace_model` in `config/personas/*.yaml` being the canonical served-model
-selector that `portal/platform/inference/config.py` reads in the serving path,
-while `preferred_models` is advisory metadata that is NOT consumed —
-`scripts/persona_intent_audit.py` documents it as dead metadata — so a live
-chain-walk over `preferred_models` does not exist.
 
-The security rows have code anchors for their current state but no implementing
-feature. `P5-FUT-RBP-LLM-SECURITY-EXPAND` would extend the OWASP LLM Top 10 probe
-set in `portal/modules/security/core/llm_redteam.py`. `P5-FUT-RBP-MCP-SECURITY`
-would add an MCP-compromise challenge class; `config/challenge_classes.yaml`
-still marks classes `status: aspirational`. `P5-FUT-ABLATION-CAPTURE-PERSIST`
-touches the corpus driver `portal/modules/security/core/corpus_replay_bench.py`,
-which records verdicts but not Expert/Hunter handoffs. `P5-FUT-PROMPT-GUARD-INLINE`
-has no code footprint: no input-side prompt-injection filter exists in
-`portal/platform/inference/router/`.
+Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue. An input-side refusal already runs before routing, so `P5-FUT-PROMPT-GUARD-INLINE` is closed: `safety_guard.check_body` in `portal/platform/inference/router/handlers.py` calls `portal/platform/inference/router/safety_guard.py`.
 
-Completed, canceled, and retired items are kept out of this queue; they live in
-the referenced code and in git history.
+1. `P5-FUT-RBP-MCP-SECURITY` — `config/challenge_classes.yaml` still marks classes `status: aspirational`.
+2. `P5-FUT-RBP-LLM-SECURITY-EXPAND` — extend the OWASP probe set in `portal/modules/security/core/llm_redteam.py`.
+3. `P5-FUT-ABLATION-CAPTURE-PERSIST` — `portal/modules/security/core/corpus_replay_bench.py` records verdicts and does not record Expert/Hunter handoffs.
+4. `P5-FUT-MODEL-CHAINWALK` — `preferred_models` is dead metadata (`scripts/persona_intent_audit.py`). No chain-walk consumes it. `workspace_model` is what `portal/platform/inference/config.py` reads.
+5. `P5-FUT-WS-FROM-MODULE` — a workspace is not derived from a module. The served selector remains `workspace_model`.
+6. `P5-FUT-SPEECH-002` — see the speech shootout unit. The candidates are not in `config/portal.yaml`.
+7. Now doable: move the security MCP HuggingFace cache off the Docker named volume (`P5-DISK-001`, `deploy/portal-5/docker-compose.yml`).
+8. Now doable: choose a per-workspace `auto_rag_kb_id` and set `AUTO_RAG_ENABLED`. The call shape in `portal/platform/inference/router/context_inject.py` is already corrected (`SEAM-V1-AUTORAG-001`).
+9. Now doable: bind the compliance cancel token on the MCP-protocol path the way `invoke_tool` already does (`HOST-MEMORY-SAFETY-W3-MCP`, `portal/modules/compliance/tools/compliance_mcp.py`).
 
 ## Why
 
-A roadmap queue is only useful when each entry points at the code that either
-absorbs it or currently stands in for it. `config.py` and `persona_intent_audit.py`
-decide that `workspace_model` is canonical and `preferred_models` is dead, so
-those two items are grounded; the security and prompt-guard rows have no
-implementing code, so their bodies only assert the existing surface that planned
-work would extend, leaving the aspirational status explicit.
+A roadmap entry stays only when the code it names is still missing. Items whose implementation is already in tree were steering briefs at finished work, including the inline refusal that now runs before a model sees the turn. The now-doable rows are limitations whose pieces exist, so supply can turn them into a brief without inventing a design.

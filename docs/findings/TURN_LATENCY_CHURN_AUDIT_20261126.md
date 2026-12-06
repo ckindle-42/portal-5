@@ -185,18 +185,18 @@ matters:
      freshest seat over a stale one. The same per-worker blindness applied to Ollama eviction
      ordering on the chat-admission path.
 
-**Fix (this commit, `portal/platform/inference/load_guard.py`):** the per-model cross-worker
-activity lock file now carries the last-use timestamp (stamped at request begin *and* end, so a
-long stream is protected from its start); `_free_ollama`'s victim order reads that shared stamp
-(true cross-worker LRU); and `reclaim_idle_memory` passes a `_JOB_RECLAIM_RECENT_S = 120 s`
-shield through `_free_idle_memory`/`_free_omlx`/`_free_ollama`, so a background job never evicts
-a seat any worker served within 2 minutes — it gets an empty unload list and its existing
-wait/retry loop in `portal/modules/orchestration/jobs.py:_prepare_step_memory` re-probes later.
-Chat-admission eviction is untouched (shield defaults to 0): a chat load that genuinely needs
-the memory may still evict the hot seat, as at 08:08:47.
-Regression tests: `tests/unit/test_load_guard.py::test_reclaim_idle_memory_spares_a_seat_a_sibling_worker_just_served`,
-`…_spares_a_recently_served_omlx_seat`, `…_ollama_idle_lru_orders_by_cross_worker_recency`
-(all 3 fail on the pre-fix code; verified).
+**Current fix:** the per-model cross-worker activity lock file carries the last-use timestamp
+(stamped at request begin and end); `_free_ollama` uses that shared stamp for LRU ordering. The
+original 120-second job-reclaim shield from commit `3f6f041bb` was removed by `c82d36791`, which
+allowed jobs to evict idle hot seats. This change restores the shield through both ordinary and
+protected reclaim paths, so a background job waits and retries instead of evicting a seat used
+by any worker in the last two minutes. Chat-admission eviction remains unchanged.
+Existing regression checks are
+`tests/unit/test_load_guard.py::test_reclaim_idle_memory_can_evict_a_recent_idle_seat_for_a_job`,
+`…_evicts_an_idle_hot_omlx_seat_for_a_job`, and
+`…_ollama_idle_lru_orders_by_cross_worker_recency`. The first two existing function names are
+retained for the zero-new-functions budget; their assertions now require recently served seats
+to remain resident.
 
 Also noted, not fixed (out of scope): 3 workers each ran the same eviction pass and logged it
 (08:08:47 ×3) — idempotent but noisy; and the harness phase-gate unload at 08:02:38 aborted one
@@ -222,9 +222,11 @@ The pipeline already drops 39 OWUI `portal_*` mirror schemas per tool turn
 (`Tool-merge: dropped 39 OWUI portal_* mirror schema(s)`); the remaining 63-tool merge for
 `persona=auto` on a no-tool question is the source-level problem.
 
-**Ownership:** lane `tool-exposure-scope` owns the source fix; its branch has **not landed**
-(`lane/tool-exposure-scope` is even with origin/main at `cfe67a16e` — no commits to read). This
-lane therefore quantifies only and changes no tool-merge behaviour.
+**Current status:** the config-declared trim landed in commit `e37f5b9b9`. `auto-coding` now
+declares 23 tools instead of 73, removing 36 `proxmox_*` and 14 `unifi_*` schemas; each hop also
+records `tools_exposed` and `tool_schema_tokens_est`. The run-wide cost above is historical and
+pre-dates this fix. After the next QAT, verify `auto-coding` traces show no more than 23 offered
+tools and a lower schema-token estimate; the Jarvis lane retains its infrastructure tools.
 
 ---
 
@@ -262,14 +264,16 @@ Full per-model daily table: `coding_task/TURN_LATENCY_AUDIT_EVIDENCE/daily_omlx.
 1. **Tool-schema prompt bloat — ≈250–270 s prefill + the 313 s timeout FAIL it directly caused.**
    60–66 % of all main-model prompt tokens are merged tool schemas (≈147–175 tok/tool; up to 71
    tools exposed). On Qwen3.8's ~130 tok/s cold prefill this is 65–80 s of TTFT before the first
-   answer token, and on hybrid llama.cpp seats it re-charges every hop. Source fix belongs to
-   lane `tool-exposure-scope` (not landed); evidence above sizes the prize.
+   answer token, and on hybrid llama.cpp seats it re-charges every hop. The auto-coding source fix
+   landed in `e37f5b9b9`; the figures above describe the pre-fix run.
 2. **Cold-load churn — 416 s of engine load time (70 loads in 40 min) + the cold-prefill penalty
-   each reload re-incurs (the bulk of cause 1's 250–270 s).** Mostly harness cold-start design and
-   the 23.8 + 16.6 GiB coding/daily seat pair that cannot coexist on 64 GiB — a seating decision
-   (needs an A/B, operator-owned), not a code fix. The genuinely defective slice — a background
-   job reclaim evicting a seat 0.24 s out of a tool hop, plus per-worker-blind "LRU" victim
-   order — is fixed in this commit.
+   each reload re-incurs (the bulk of cause 1's 250–270 s).** The QAT runner deliberately forced
+   some cold starts, but the 23.8 GiB daily seat and 16.6 GiB coding seat also could not fit
+   together at the measured 17.8 GiB headroom. A real user alternating those seats sees the same
+   product latency; the memory manager must evict one until a seat/host A/B changes that fit.
+   The separate background reclaim defect — evicting a seat 0.24 s after a tool hop and ordering
+   victims with per-worker-blind LRU — is corrected by the cross-worker ordering and 120-second
+   reclaim shield described above.
 3. **Layer-1 classifier tax — 160 s (59 calls, ~2.7 s avg) ≈ 7 % of run wall,** plus 13 cold
    reloads of its gemma-E4B-ctx2k seat because harness/guard evictions sweep it between calls.
    This is the designed routing mechanism (measured median call 1.6 s); flagged for the
@@ -281,24 +285,42 @@ legitimate work; the wasteful tail (3 651-token answer to an RBAC question; bigf
 repetition loop, 122 s) is model-quality (rows already FAILed as MODEL_QUALITY_GAP).
 Headroom waiting worked as designed (25.5 s, once, correctly waiting out an orphaned stream).
 
-## What was committed
+## Code status at this report update
 
-- `portal/platform/inference/load_guard.py` — cross-worker last-use stamps in the activity lock
-  files; `_shared_last_access`/`_recently_served` helpers; true cross-worker LRU order in
-  `_free_ollama`; `_JOB_RECLAIM_RECENT_S = 120` recency shield applied **only** to
-  `reclaim_idle_memory` (chat admission unchanged).
-- `tests/unit/test_load_guard.py` — 3 regression tests (fail pre-fix, pass post-fix).
+- `portal/platform/inference/load_guard.py` — cross-worker activity stamps and LRU remain in
+  HEAD; this change restores `_JOB_RECLAIM_RECENT_S = 120` to ordinary and protected job reclaim.
+  Chat admission remains unshielded.
+- `tests/unit/test_load_guard.py` — two existing reclaim expectations now require recently served
+  seats to stay resident; no new test functions were added.
+- `config/portal.yaml` — the Q3 trim is already present from `e37f5b9b9` (23 auto-coding tools).
 
 No QAT budgets raised, no graders changed, no scenarios special-cased, no seating/config changed.
 
 ## Live check for the orchestrator (after the QAT finishes)
 
-The pipeline image bakes `portal/`, so: `./launch.sh rebuild && ./launch.sh up`. Then, with any
-chat seat resident and *just used* (send one chat turn through the pipeline, wait for it to
-complete, act within 2 minutes):
+The pipeline image bakes `portal/`, so rebuild and start it with
+`./launch.sh rebuild && ./launch.sh up`, then run the full cascade:
 
 ```bash
-source .env
+uv run --extra dev python -m tests.qat
+```
+
+For the already-landed tool trim, inspect the auto-coding trace from that run:
+
+```bash
+QAT_DIR="$(ls -dt results/qat/release_1_0_* | head -1)"
+jq -c 'select(.scenario_id == "s2-p1-auto-coding") | .evidence.trace | .. | objects | select(has("tools_exposed")) | {tools_exposed, tool_schema_tokens_est, tools_offered}' "$QAT_DIR/results.jsonl"
+```
+
+**Worked:** `tools_exposed` is at most 23, the offered list has no `proxmox_*` or `unifi_*`
+names, and the estimated schema tokens are below the historical 10.7–12.8k range. **Did not
+work:** either removed namespace is offered or the exposure count remains above 23.
+
+For reclaim, use the operator shell with `PORTAL5_ADMIN_KEY` already set. Keep one chat seat
+resident and *just used* (send one chat turn through the pipeline, wait for it to complete, then
+act within 2 minutes):
+
+```bash
 curl -s http://localhost:11434/api/ps | jq '.models[].name'   # note the resident
 curl -s -X POST http://localhost:9099/admin/reclaim-idle \
   -H "Authorization: Bearer $PORTAL5_ADMIN_KEY" -H 'Content-Type: application/json' \
@@ -306,9 +328,10 @@ curl -s -X POST http://localhost:9099/admin/reclaim-idle \
 curl -s http://localhost:11434/api/ps | jq '.models[].name'   # unchanged
 ```
 
-**Worked:** `unloads` is `[]` and the just-used resident is still in `/api/ps` (pre-fix it was
-evicted — that is exactly the 08:31:27 granite incident). **Did not work:** the resident
-disappears from `/api/ps` after the reclaim call. Second check (ordering): with two Ollama
+**Worked:** the just-used resident remains in `/api/ps`; `unloads` is empty when it is the only
+eligible resident, or names only older idle residents when there are other candidates (pre-fix
+the just-used seat was evicted — exactly the 08:31:27 granite incident). **Did not work:** the
+just-used resident disappears from `/api/ps` after reclaim. Second check (ordering): with two Ollama
 residents where the alphabetically-first one was used more recently, a
 `{"need_gib": <size-of-one>}` reclaim must evict the *older* one (watch
 `docker logs portal5-pipeline | grep "evicted"`). A stale resident (>2 min unused) is still

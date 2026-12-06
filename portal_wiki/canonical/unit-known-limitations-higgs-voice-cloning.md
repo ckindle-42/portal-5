@@ -18,6 +18,9 @@ tags:
 
 ### Voice Cloning Constraints
 
+- **Status**: OPEN. Cloning stays on Higgs in `scripts/mlx-speech.py`, Apple Silicon only, with no provenance watermark.
+
+
 - **ID**: P5-SPEECH-CLONE-001
 - **Description**: Cloning runs through `mlx-community/higgs-audio-v2-3B-mlx-q8` (Boson AI
   Higgs Audio v2) in the host `scripts/mlx-speech.py` — Apple-Silicon-only, no

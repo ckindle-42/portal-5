@@ -1,20 +1,20 @@
 {
   "uid": "portal5-orchestrate-drilldown",
-  "title": "Portal 5 \u2014 Orchestrate count drilldown",
+  "title": "Portal 5 — Orchestrate count drilldown",
   "tags": [
     "portal5",
     "orchestrate"
   ],
   "schemaVersion": 38,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "1m",
   "time": {
-    "from": "now-6h",
+    "from": "now-7d",
     "to": "now"
   },
   "timezone": "utc",
-  "description": "Rows behind a count on the usage dashboard. The log cell is a file link. The result column is the dispatch.py result command.",
+  "description": "The drilldown answers the two detail questions: burn history per plan window with reset markers (Q6), and runs, acceptance by verdict source, tokens and time per accepted run for every roster seat × task kind (Q5) — plus the rows behind the counts on the usage dashboard.",
   "templating": {
     "list": [
       {
@@ -176,14 +176,455 @@
   },
   "panels": [
     {
+      "id": 10,
+      "type": "timeseries",
+      "title": "History — burn over time per plan window (used %)",
+      "description": "Q6: vendor-used percent for every pool that publishes one (orchestrate_quota_pct_used). The sawtooth is a window resetting; a line climbing faster than its window's clock is burning ahead. Red markers below the axis are window resets (annotation on orchestrate_quota_reset_timestamp).",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "orchestrate_quota_pct_used",
+          "legendFormat": "{{plan}} {{window}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "pointSize": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Runs & acceptance per seat × kind",
+      "description": "Q5: dispatches per roster seat × task kind (lifetime) with the accept rate, and tokens and wall-seconds per ACCEPTED run (orchestrate_seat_kind_*; the exporter's own division is accepted-tokens ÷ accepted). One or two judged runs is a weak read — routing ranks on cost per accepted slice only once a tier has history.",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "RUNS",
+          "expr": "orchestrate_seat_kind_runs",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "JUDGED",
+          "expr": "orchestrate_seat_kind_judged",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ACC",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "PCT",
+          "expr": "100 * sum by (seat, kind) (orchestrate_seat_kind_accepted) / clamp_min(orchestrate_seat_kind_judged, 1)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "TOK",
+          "expr": "orchestrate_seat_kind_accepted_tokens / clamp_min(sum by (seat, kind) (orchestrate_seat_kind_accepted), 1)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "SEC",
+          "expr": "orchestrate_seat_kind_accepted_seconds / clamp_min(sum by (seat, kind) (orchestrate_seat_kind_accepted), 1)",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "seat": 0,
+              "kind": 1,
+              "Value #RUNS": 2,
+              "Value #JUDGED": 3,
+              "Value #ACC": 4,
+              "Value #PCT": 5,
+              "Value #TOK": 6,
+              "Value #SEC": 7
+            },
+            "renameByName": {
+              "seat": "Seat",
+              "kind": "Kind",
+              "Value #RUNS": "Runs",
+              "Value #JUDGED": "Judged",
+              "Value #ACC": "Accepted",
+              "Value #PCT": "Accept %",
+              "Value #TOK": "Tokens / accepted run",
+              "Value #SEC": "Seconds / accepted run"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Runs",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seat"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kind"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accept %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 40
+                    },
+                    {
+                      "color": "#199e70",
+                      "value": 70
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens / accepted run"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seconds / accepted run"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Acceptance by verdict source (operator / auto / calibration / unknown)",
+      "description": "Q5: accepted runs per seat × kind split by the process that recorded the verdict — operator, auto (the worker's own review lane), calibration, unknown. A large 'unknown' share means verdicts are not attributable.",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "ALL",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "OP",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"operator\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "AU",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"auto\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "CA",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"calibration\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "UN",
+          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"unknown\"})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "seat": 0,
+              "kind": 1,
+              "Value #ALL": 2,
+              "Value #OP": 3,
+              "Value #AU": 4,
+              "Value #CA": 5,
+              "Value #UN": 6
+            },
+            "renameByName": {
+              "seat": "Seat",
+              "kind": "Kind",
+              "Value #ALL": "Accepted",
+              "Value #OP": "Operator",
+              "Value #AU": "Auto",
+              "Value #CA": "Calibration",
+              "Value #UN": "Unknown"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Accepted",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seat"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kind"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Unknown"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
       "id": 1,
       "type": "table",
       "title": "Items behind the count",
       "gridPos": {
-        "h": 18,
-        "w": 24,
         "x": 0,
-        "y": 0
+        "y": 17,
+        "w": 24,
+        "h": 10
       },
       "targets": [
         {
@@ -242,5 +683,32 @@
         ]
       }
     }
-  ]
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 0,
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "name": "Window resets",
+        "tags": [],
+        "target": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "changes(orchestrate_quota_reset_timestamp[2m]) > 0",
+          "instant": false,
+          "range": true,
+          "refId": "annotation"
+        },
+        "titleFormat": "Window reset — {{plan}} {{window}}"
+      }
+    ]
+  }
 }

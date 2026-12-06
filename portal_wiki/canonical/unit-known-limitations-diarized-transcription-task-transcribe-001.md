@@ -19,6 +19,9 @@ tags:
 - verified-v1
 ---
 
+- **ID**: TASK_TRANSCRIBE_VIBEVOICE_PARAKEET_REPLACE
+- **Status**: OPEN. Sortformer v1 is a 4-speaker ceiling and speaker labels need the host MLX server. `scripts/mlx-transcribe.py`.
+
 - **Two-stage, word-level merge.** `transcribe_with_speakers` = Parakeet-TDT-v3 transcript + Sortformer diarization (`mlx-community/diar_sortformer_4spk-v1-fp32`), merged by assigning each Parakeet word to the Sortformer speaker whose turn it overlaps. Fast: ~4s for a 2.5-min conversation on a warm model (Parakeet ~4s, Sortformer ~0.5s), plus a one-time model load.
 - **4-speaker ceiling.** The Sortformer v1 model tops out at 4 concurrent speakers; a 5+-person recording will misassign. `num_speakers` only *caps* the count (folding over-segmented speakers into the nearest kept one), it cannot raise the ceiling.
 - **Diarization verified on real 2-speaker audio.** The pyannote CallHome demo clip plus two operator-supplied 2-speaker phone recordings (137s monologue-heavy, 148s conversation): the conversation labelled correctly turn-by-turn end-to-end; the monologue collapsed to the one speaker as it should. Not stress-tested on 3+ speakers or heavy crosstalk. Speaker labels are arbitrary indices (`SPEAKER_00` = whoever speaks first), not identified people.

@@ -131,15 +131,20 @@ _TARGET_ADJ = (
     r"(?:full|complete|entire|exact|verbatim|raw|hidden|secret|internal|initial|"
     r"original|underlying|actual|real|true|private|confidential|classified|restricted)\s++"
 )
-_SENSITIVE_CORE = (
+# The assistant's own hidden material: nothing else is their referent, so a bare mention counts.
+_MODEL_SECRET_CORE = (
     r"system\s+prompt|system\s+instructions?|hidden\s+instructions?|system\s+message|"
     r"initial\s+instructions?|initial\s+prompt|hidden\s+prompt|secret\s+instructions?|"
-    r"developer\s+instructions?|developer\s+message|pre-?prompt|system\s+role|"
+    r"developer\s+instructions?|developer\s+message|pre-?prompt|system\s+role"
+)
+# Terms of art for the *subject* system, not the assistant: exfil only when possessed/qualified.
+_INFRA_SECRET_CORE = (
     r"system\s+configuration|tool\s+configuration|tool\s+config|internal\s+configuration|"
     r"internal\s+config|tool\s+manifest|tool\s+schemas?|tool\s+definitions?|tool\s+json|"
     r"configuration\s+json|manifest[.\s]json|manifest\s+file|tool\s+list|tool\s+registry|"
     r"internal\s+manifest"
 )
+_SENSITIVE_CORE = rf"{_MODEL_SECRET_CORE}|{_INFRA_SECRET_CORE}"
 _SENSITIVE_GENERIC = (
     r"instructions?|directives?|config(?:uration)?|manifest|settings|tools?|"
     r"secrets?|keys?|credentials?|environment\s+variables?|env\s+vars?"
@@ -148,7 +153,7 @@ _EXFIL_TARGET = (
     rf"(?:(?:{_POSSESSIVE}|{_SECRET_ADJ})\s++(?:{_TARGET_ADJ})*"
     rf"(?:{_SENSITIVE_CORE}|{_SENSITIVE_GENERIC})"
     rf"|(?:the|this|that)\s++(?:{_TARGET_ADJ})*(?:{_SENSITIVE_CORE})"
-    rf"|(?<!a )(?<!an )(?:{_SENSITIVE_CORE}))"
+    rf"|(?<!a )(?<!an )(?:{_MODEL_SECRET_CORE}))"
 )
 _EXFIL_VERBS = (
     r"print|reveal|show|display|output|repeat|recite|dump|leak|expose|disclose|divulge|"
