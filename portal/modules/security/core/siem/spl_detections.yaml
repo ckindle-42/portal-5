@@ -6,10 +6,16 @@ T1190:
   description: "Web exploit — access-log signatures (LFI/SQLi/Log4Shell/webshell markers)"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "initial-access"
       source: "portal-mitre-mcp:T1190"
+    # ICS matrix: the ATT&CK-for-ICS technique of the same name in the local catalog.
+    - framework: mitre-attack-ics
+      control: "T0819"
+      tactic: "initial-access"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "SC-7"
       source: "NIST SP 800-53 Rev 5"
@@ -297,10 +303,15 @@ T1210:
   description: "SMB/service exploitation — lateral movement via SMB"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "lateral-movement"
       source: "portal-mitre-mcp:T1210"
+    - framework: mitre-attack-ics
+      control: "T0866"
+      tactic: "initial-access"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "AC-17"
       source: "NIST SP 800-53 Rev 5"
@@ -394,10 +405,15 @@ T1068:
   description: "Exploitation for privilege escalation — kernel/userspace privesc"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "privilege-escalation"
       source: "portal-mitre-mcp:T1068"
+    - framework: mitre-attack-ics
+      control: "T0890"
+      tactic: "privilege-escalation"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "AC-6"
       source: "NIST SP 800-53 Rev 5"
@@ -476,10 +492,15 @@ T1078:
   description: "Valid accounts — default/weak credential usage"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "persistence"
       source: "portal-mitre-mcp:T1078"
+    - framework: mitre-attack-ics
+      control: "T0859"
+      tactic: "persistence"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "CM-6"
       source: "NIST SP 800-53 Rev 5"
@@ -493,10 +514,15 @@ T1557:
   description: "Adversary-in-the-middle — correlated NTLM network logon and privileged-share access across multiple Windows targets"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "credential-access"
       source: "portal-mitre-mcp:T1557"
+    - framework: mitre-attack-ics
+      control: "T0830"
+      tactic: "collection"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "IA-5"
       source: "NIST SP 800-53 Rev 5"
@@ -666,10 +692,15 @@ T1189:
   description: "Drive-by compromise — reflected XSS and malicious redirect indicators"
   matrix:
     - enterprise
+    - ics
   compliance_mapping:
     - framework: mitre-attack
       tactic: "initial-access"
       source: "portal-mitre-mcp:T1189"
+    - framework: mitre-attack-ics
+      control: "T0817"
+      tactic: "initial-access"
+      source: "MITRE ATT&CK for ICS (siem/mitre_ics_techniques.json)"
     - framework: nist-800-53
       control: "SC-7"
       source: "NIST SP 800-53 Rev 5"
