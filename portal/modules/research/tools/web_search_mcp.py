@@ -1,13 +1,15 @@
 """Portal 5 Web Search MCP Server.
 
 Tools:
-- web_search: Brave API (or SearXNG) — top N results with title/url/snippet
+- web_search: one-shot results or bounded cited research
 - web_fetch: fetch a URL's text content (size-bounded, blocks private/local)
 - news_search: like web_search, biased toward recent news
+- research_deep: bounded iterative search with fetched-source citations
 
 Port: 8922 (RESEARCH_MCP_PORT env override).
 """
 
+import json
 import logging
 import os
 import re
@@ -445,11 +447,18 @@ async def _fetch_payload(url: str, max_chars: int) -> dict[str, Any]:
 
 
 @mcp.tool()
-async def web_search(query: str, num_results: int = 5, time_range: str = "any") -> dict[str, Any]:
-    """Search the web. Returns title, URL, snippet for top N results.
-
-    Use for current events or factual lookups beyond training data.
-    """
+async def web_search(
+    query: str,
+    num_results: int = 5,
+    time_range: str = "any",
+    deep_research: bool = False,
+    max_rounds: int = 3,
+    max_sources: int = 6,
+    max_tokens: int = 12000,
+) -> dict[str, Any]:
+    """Search the web, or set deep_research=True for a bounded cited report."""
+    if deep_research:
+        return await _run_deep_research(query, max_rounds, max_sources, max_tokens)
     return await _search_payload(query, num_results, time_range, "general")
 
 
@@ -466,6 +475,318 @@ async def web_fetch(url: str, max_chars: int = 50000) -> dict[str, Any]:
     Refuses localhost and private addresses.
     """
     return await _fetch_payload(url, max_chars)
+
+
+_DEEP_RESEARCH_MAX_ROUNDS = 4
+_DEEP_RESEARCH_MAX_SOURCES = 8
+_DEEP_RESEARCH_MAX_TOKENS = 12000
+_DEEP_RESEARCH_STOPWORDS = frozenset(
+    {
+        "about",
+        "after",
+        "all",
+        "also",
+        "and",
+        "are",
+        "but",
+        "can",
+        "for",
+        "from",
+        "how",
+        "into",
+        "its",
+        "not",
+        "of",
+        "on",
+        "or",
+        "than",
+        "that",
+        "the",
+        "their",
+        "then",
+        "this",
+        "through",
+        "to",
+        "was",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "with",
+        "would",
+    }
+)
+_DEEP_RESEARCH_WORD = re.compile(r"[^\W_][\w'-]*", re.UNICODE)
+
+
+def _deep_research_terms(text: str) -> list[str]:
+    return list(
+        dict.fromkeys(
+            word.casefold()
+            for word in _DEEP_RESEARCH_WORD.findall(text)
+            if len(word) > 2 and word.casefold() not in _DEEP_RESEARCH_STOPWORDS
+        )
+    )[:12]
+
+
+def _deep_research_gaps(question: str, sources: list[dict[str, str]]) -> list[str]:
+    corpus_terms = {
+        word.casefold()
+        for source in sources
+        for word in _DEEP_RESEARCH_WORD.findall(source["text"])
+    }
+    return [term for term in _deep_research_terms(question) if term not in corpus_terms][:6]
+
+
+def _deep_research_excerpt(text: str, terms: set[str]) -> str:
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    ranked = sorted(
+        sentences,
+        key=lambda sentence: sum(
+            term in {word.casefold() for word in _DEEP_RESEARCH_WORD.findall(sentence)}
+            for term in terms
+        ),
+        reverse=True,
+    )
+    if not ranked or not any(
+        term in {word.casefold() for word in _DEEP_RESEARCH_WORD.findall(ranked[0])}
+        for term in terms
+    ):
+        return ""
+    return " ".join(ranked[0].split()[:25])
+
+
+def _deep_research_report(
+    question: str, trace: list[dict[str, Any]], sources: list[dict[str, str]], stop_reason: str
+) -> str:
+    display_question = " ".join(question.split())[:200]
+    lines = [
+        "# Deep Research",
+        "",
+        f"Question: {display_question}",
+        "",
+        "## Evidence excerpts",
+        "",
+    ]
+    terms = set(_deep_research_terms(question))
+    findings = 0
+    for source in sources:
+        excerpt = _deep_research_excerpt(source["text"], terms)
+        if not excerpt:
+            continue
+        url = source["url"].replace("<", "%3C").replace(">", "%3E").replace("\n", "")
+        lines.append(f"- “{excerpt}” ([Source {findings + 1}](<{url}>))")
+        findings += 1
+    if not findings:
+        lines.append("No fetched page yielded a directly relevant excerpt.")
+    lines.extend(["", "## Search and reflection", ""])
+    for item in trace:
+        gaps = ", ".join(term[:32] for term in item["gaps"][:4]) or "none detected"
+        lines.append(
+            f"- Round {item['round']}: `{item['query'][:100]}`; "
+            f"{item['new_sources']} new fetched source(s); uncovered terms: {gaps}."
+        )
+    lines.extend(["", f"Stop reason: {stop_reason}."])
+    return "\n".join(lines)
+
+
+def _deep_research_json_bytes(value: dict[str, Any]) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+async def _deep_research_candidates(
+    query: str, remaining: int, seen_urls: set[str]
+) -> list[dict[str, Any]]:
+    search = await _search_payload(query, min(3, remaining), "any", "general")
+    results = search.get("results", [])
+    candidates: list[dict[str, Any]] = []
+    if not isinstance(results, list):
+        return candidates
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        key = url.split("#", 1)[0].rstrip("/").casefold()
+        if url and key not in seen_urls:
+            seen_urls.add(key)
+            candidates.append(item)
+        if len(candidates) >= remaining:
+            break
+    return candidates
+
+
+async def _deep_research_fetch_sources(
+    candidates: list[dict[str, Any]],
+    fetched: list[dict[str, str]],
+    research_used: int,
+    input_limit: int,
+) -> tuple[int, int, str]:
+    new_sources = 0
+    for item in candidates:
+        url = str(item.get("url") or "").strip()
+        metadata = {
+            "title": str(item.get("title") or ""),
+            "url": url,
+            "snippet": str(item.get("snippet") or ""),
+        }
+        metadata_bytes = len(json.dumps(metadata, ensure_ascii=False).encode("utf-8"))
+        if research_used + metadata_bytes > input_limit:
+            return research_used, new_sources, "token_budget"
+        research_used += metadata_bytes
+        available = input_limit - research_used
+        if available < 256:
+            return research_used, new_sources, "token_budget"
+        page = await _fetch_payload(url, min(5000, available // 4))
+        text = page.get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        page_bytes = text.encode("utf-8")[:available]
+        text = page_bytes.decode("utf-8", errors="ignore").strip()
+        if not text:
+            continue
+        research_used += len(text.encode("utf-8"))
+        fetched.append({"url": str(page.get("url") or url), "text": text})
+        new_sources += 1
+    return research_used, new_sources, ""
+
+
+async def _deep_research_step(
+    question: str,
+    query: str,
+    remaining_sources: int,
+    fetched: list[dict[str, str]],
+    seen_urls: set[str],
+    research_used: int,
+    input_limit: int,
+) -> tuple[int, dict[str, Any], str]:
+    query_bytes = len(query.encode("utf-8"))
+    trace_item = {"query": query[:100], "new_sources": 0, "gaps": []}
+    if research_used + query_bytes > input_limit:
+        return research_used, trace_item, "token_budget"
+    candidates = await _deep_research_candidates(query, remaining_sources, seen_urls)
+    research_used += query_bytes
+    if not candidates:
+        return research_used, trace_item, "no_new_sources"
+    research_used, new_sources, stop_reason = await _deep_research_fetch_sources(
+        candidates, fetched, research_used, input_limit
+    )
+    gaps = _deep_research_gaps(question, fetched)
+    trace_item.update({"new_sources": new_sources, "gaps": gaps})
+    if stop_reason:
+        return research_used, trace_item, stop_reason
+    if not new_sources:
+        return research_used, trace_item, "no_new_fetched_sources"
+    return research_used, trace_item, "no_uncovered_question_terms" if not gaps else ""
+
+
+def _deep_research_response(
+    question: str,
+    trace: list[dict[str, Any]],
+    fetched: list[dict[str, str]],
+    stop_reason: str,
+    research_used: int,
+    token_limit: int,
+    round_limit: int,
+    source_limit: int,
+) -> dict[str, Any]:
+    reported_sources = list(fetched)
+    terms = set(_deep_research_terms(question))
+    while True:
+        report = _deep_research_report(question, trace, reported_sources, stop_reason)
+        result: dict[str, Any] = {
+            "report": report,
+            "stats": {
+                "rounds": len(trace),
+                "round_budget": round_limit,
+                "sources_fetched": len(fetched),
+                "sources_cited": sum(
+                    1
+                    for source in reported_sources
+                    if _deep_research_excerpt(source["text"], terms)
+                ),
+                "source_budget": source_limit,
+                "token_budget": token_limit,
+                "token_budget_used": 0,
+                "token_unit": "UTF-8 bytes as a conservative token upper bound",
+                "stop_reason": stop_reason,
+            },
+        }
+        for _ in range(3):
+            response_bytes = _deep_research_json_bytes(result)
+            result["stats"]["token_budget_used"] = research_used + response_bytes + 256
+        if result["stats"]["token_budget_used"] <= token_limit:
+            return result
+        if not reported_sources:
+            result["stats"]["stop_reason"] = "token_budget"
+            result["report"] = _deep_research_report(question, trace, [], "token_budget")
+            for _ in range(3):
+                result["stats"]["token_budget_used"] = (
+                    research_used + _deep_research_json_bytes(result) + 256
+                )
+            return result
+        reported_sources.pop()
+
+
+async def _run_deep_research(
+    question: str, max_rounds: int = 3, max_sources: int = 6, max_tokens: int = 12000
+) -> dict[str, Any]:
+    """Run bounded search, reflection, refinement, and return fetched-source excerpts."""
+    question = question.strip()
+    if not question or len(question.encode("utf-8")) > 512:
+        return {"error": "question must contain 1 to 512 UTF-8 bytes"}
+    try:
+        rounds = min(max(int(max_rounds), 1), _DEEP_RESEARCH_MAX_ROUNDS)
+        source_limit = min(max(int(max_sources), 1), _DEEP_RESEARCH_MAX_SOURCES)
+        requested_token_limit = int(max_tokens)
+    except (TypeError, ValueError):
+        return {"error": "max_rounds, max_sources, and max_tokens must be integers"}
+    if requested_token_limit < 4096:
+        return {"error": "max_tokens must be at least 4096"}
+    token_limit = min(requested_token_limit, _DEEP_RESEARCH_MAX_TOKENS)
+
+    report_reserve = max(2048, token_limit // 3)
+    input_limit = token_limit - report_reserve - 256
+    research_used = len(question.encode("utf-8"))
+    fetched: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    trace: list[dict[str, Any]] = []
+    query = question
+    stop_reason = "round_budget"
+
+    while len(trace) < rounds and len(fetched) < source_limit:
+        research_used, trace_item, step_stop = await _deep_research_step(
+            question,
+            query,
+            source_limit - len(fetched),
+            fetched,
+            seen_urls,
+            research_used,
+            input_limit,
+        )
+        trace_item["round"] = len(trace) + 1
+        trace.append(trace_item)
+        if step_stop:
+            stop_reason = step_stop
+            break
+        if len(fetched) >= source_limit:
+            stop_reason = "source_budget"
+            break
+        query = " ".join(trace_item["gaps"][:5])
+
+    if len(fetched) >= source_limit and stop_reason == "round_budget":
+        stop_reason = "source_budget"
+    return _deep_research_response(
+        question,
+        trace,
+        fetched,
+        stop_reason,
+        research_used,
+        token_limit,
+        rounds,
+        source_limit,
+    )
 
 
 def main() -> None:
