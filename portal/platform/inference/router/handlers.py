@@ -439,12 +439,15 @@ async def _with_stream_deadline(
                 _touch()
             yield item
     finally:
-        _STREAM_ACTIVITY.reset(token_activity)
-        _STREAM_ENGINE.reset(token_engine)
+        # Releasing the engine stream outranks restoring a context we may not own.
         pump.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await pump
         await _close_async_iterator(iterator)
+        with contextlib.suppress(ValueError):
+            _STREAM_ACTIVITY.reset(token_activity)
+        with contextlib.suppress(ValueError):
+            _STREAM_ENGINE.reset(token_engine)
 
 
 async def _pump_stream(
