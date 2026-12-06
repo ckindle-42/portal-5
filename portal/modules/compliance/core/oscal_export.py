@@ -49,7 +49,7 @@ def _epoch_utc(seconds: float) -> str:
 
 
 def _prop(name: str, value: Any) -> dict[str, str]:
-    return {"name": name, "ns": PORTAL_PROP_NS, "value": str(value)}
+    return {"name": name, "ns": PORTAL_PROP_NS, "value": str(value).strip()}
 
 
 def _prop_list(pairs: list[tuple[str, Any]]) -> list[dict[str, str]]:
