@@ -103,6 +103,7 @@ from portal.platform.inference.router.validation import (
     _inject_ollama_options,
     _inject_omlx_options,
     _model_supports_tools,
+    route_headers,
 )
 from portal.platform.inference.router.workspaces import (
     _PERSONA_MAP,
@@ -566,7 +567,7 @@ def _apply_non_stream_response(
     )
     return JSONResponse(
         content=data,
-        headers={"x-portal-route": f"{workspace_id};{backend.id};{target_model}"},
+        headers=route_headers(workspace_id, backend, target_model),
     )
 
 

@@ -441,6 +441,62 @@ def _apply_omlx_thinking_budget(body: dict[str, Any], ws_cfg: dict[str, Any]) ->
         body["thinking_budget"] = ws_cfg["thinking_budget"]
 
 
+def reduced_context_info(workspace_id: str, model: str) -> tuple[int, int] | None:
+    """Return ``(served, declared)`` when a tag's baked window is smaller than declared."""
+    from portal.platform.inference.router.truncation import window_of
+
+    ws_cfg = WORKSPACES.get(workspace_id, {}) if workspace_id else {}
+    declared = ws_cfg.get("context_limit")
+    baked = window_of(model)
+    if declared and baked and baked < int(declared):
+        return baked, int(declared)
+    return None
+
+
+def route_headers(workspace_id: str, backend: Any, target_model: str) -> dict[str, str]:
+    """Response headers for a served turn, noting any reduced Ollama context window."""
+    headers = {"x-portal-route": f"{workspace_id};{backend.id};{target_model}"}
+    if getattr(backend, "type", "") == "ollama":
+        reduced = reduced_context_info(workspace_id, target_model)
+        if reduced is not None:
+            headers["x-portal-context-reduced"] = f"{reduced[0]}/{reduced[1]}"
+    return headers
+
+
+def _apply_ollama_context_cap(
+    body: dict[str, Any], ws_cfg_local: dict[str, Any], workspace_id: str
+) -> None:
+    """Apply ``num_ctx`` and record a warning/trace when the served tag has a smaller window."""
+    ctx_limit = ws_cfg_local.get("context_limit")
+    if not ctx_limit:
+        return
+    model = str(body.get("model") or "")
+    reduced = reduced_context_info(workspace_id, model)
+    body["options"].setdefault("num_ctx", reduced[0] if reduced else ctx_limit)
+    if reduced is None:
+        return
+    logger.warning(
+        "workspace=%s serving reduced fallback %s (%d < declared %d)",
+        workspace_id,
+        model,
+        reduced[0],
+        reduced[1],
+    )
+    try:
+        from portal.platform.inference.router.trace import note as _trace_note
+
+        _trace_note(
+            context_reduced={
+                "workspace": workspace_id,
+                "model": model,
+                "served": reduced[0],
+                "declared": reduced[1],
+            }
+        )
+    except Exception:  # noqa: BLE001 — tracing never changes an outcome
+        pass
+
+
 def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict[str, Any]:
     """Add Ollama-specific tuning to the outgoing request body. Returns a copy.
 
@@ -484,10 +540,7 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
     ws_cfg_local = WORKSPACES.get(workspace_id, {}) if workspace_id else {}
     _inject_stop_sequences(body, ws_cfg_local, body["options"])
 
-    # context cap
-    ctx_limit = ws_cfg_local.get("context_limit")
-    if ctx_limit:
-        body["options"].setdefault("num_ctx", ctx_limit)
+    _apply_ollama_context_cap(body, ws_cfg_local, workspace_id)
 
     # reasoning_effort override wins over the workspace's fixed predict_limit
     _effort = _apply_reasoning_effort(body)

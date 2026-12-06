@@ -135,7 +135,7 @@ from portal.platform.inference.router.trace import (
     span as trace_span,
 )
 from portal.platform.inference.router.truncation import set_estimate as set_prompt_estimate
-from portal.platform.inference.router.validation import empty_prompt_error
+from portal.platform.inference.router.validation import empty_prompt_error, route_headers
 from portal.platform.inference.router.workspaces import (
     _PERSONA_MAP,
     WORKSPACES,
@@ -1699,7 +1699,7 @@ async def chat_completions(
                     timeout_s=_turn_timeout_s(),
                 ),
                 media_type="text/event-stream",
-                headers={"x-portal-route": f"{workspace_id};{backend.id};{target_model}"},
+                headers=route_headers(workspace_id, backend, target_model),
             )
             return _streaming_response
 
@@ -1736,7 +1736,7 @@ async def chat_completions(
                 timeout_s=_turn_timeout_s(),
             ),
             media_type="text/event-stream",
-            headers={"x-portal-route": f"{workspace_id};{backend.id};{target_model}"},
+            headers=route_headers(workspace_id, backend, target_model),
         )
         _record_persona(persona, target_model)
         return _streaming_response

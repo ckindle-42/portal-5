@@ -2852,30 +2852,43 @@ final response, but a single-cap seat serves both from one budget on a 64 GB hos
 
 **Registration.** `config/backends.yaml` registers the checkpoint in `omlx-general` and
 `omlx-reasoning` (the two groups that serve the stock Qwen3.6-35B-A3B MLX build today) with
-`supports_tools: true`, a `keep_reason` for the missing GGUF fallback, and an `omlx_settings:`
-mapping — the repo-side source of truth `scripts/omlx_seat_defaults.py` applies to
-`~/.omlx/model_settings.json`, so re-applying the repo reproduces the live entry. **No alias is
-declared**: the Ollama fallback tag is not pulled yet, so an alias would point at a model oMLX
-serves and Ollama does not. `config/bench_workspaces.yaml` binds it as `bench-qwen4-35b-a3b`
+`supports_tools: true`, a `keep_reason` (since HY's seat check is alias-based on oMLX), and an
+`omlx_settings:` mapping — the repo-side source of truth `scripts/omlx_seat_defaults.py` applies to
+`~/.omlx/model_settings.json`, so re-applying the repo reproduces the live entry.
+`config/bench_workspaces.yaml` binds it as `bench-qwen4-35b-a3b`
 (`module: eval`, `predict_limit: 32768`, card thinking sampling, `emits_reasoning: true`, no
 `context_limit` — the window is oMLX-enforced). Since 2026-12-04 the `security-reviewer` chat
 and its internal `security-investigator` hunt seat share this model, so a person reading a hunt
 does not request a second model. Both use the card's thinking sampling (`1.0 / 0.95 / 20 / 0`);
-chat keeps its existing low reasoning effort and the hunter keeps high. There is no Ollama
-fallback; the investigator checks the served model and will not accept a different model silently.
+chat keeps its existing low reasoning effort and the hunter keeps high. Its Ollama GGUF fallback
+is `qwen4:35b-a3b-q4_K_M-ctx128k` (registered in `ollama-general` and `ollama-reasoning`, reached
+by alias from `Qwen4-35B-A3B-oQ4e-mtp`); the investigator still checks the served model name on
+each turn.
 
-**Ollama fallback (recommended, not pulled).** The library tag `qwen4:35b-a3b-q4_K_M` is 37 GB in
-one blob, with no separable table to leave on SSD. The Unsloth `unsloth/Qwen4-35B-A3B-GGUF`
-quants ship the 11.5 GB n-gram table as their last file (`UD-Q4_K_XL` 36.2 GB / 24.7 GB weights,
-`UD-Q4_K_M` 35.2 / 23.7, `UD-IQ4_XS` 32.0 / 20.5). Recommend
-**`hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS`**: the smallest 4-bit arm, at no measured cost —
-Unsloth scores it 95.2% against 95.0% for UD-Q4_K_XL, 1.000 RULER at 32k/64k/128k — and the
-~4.2 GB it saves is headroom for the KV cache at 128k and the Docker stack beside an oMLX
-20.9 GiB seat on a 64 GB host. Ollama 0.40.21 memory-maps the table by itself: on the P40 host the same `UD-IQ4_XS` pair ran 100%
-on the GPU at 128k with 19.2 GB of weights there and the 11 GB table CPU-mapped (2026-12-04). Not yet
-measured on the Mac, where mapped pages share the 64 GB, so prove the footprint there before seating it.
-When it is pulled, build derived `-ctxNk` tags (Ollama's
-`/v1` drops request-time `num_ctx`) and only then register the tags and add the aliases.
+### `qwen4:35b-a3b-q4_K_M-ctx128k`
+
+Derived Ollama GGUF fallback for `Qwen4-35B-A3B-oQ4e-mtp`, built from the Ollama 0.40.21 library
+tag `qwen4:35b-a3b-q4_K_M` (`config/modelfiles/qwen4-35b-a3b-q4_k_m-ctx128k.Modelfile`) with the
+library build's native `RENDERER qwen4` and `PARSER qwen4`, card thinking sampling (`temperature 1.0`,
+`top_p 0.95`, `top_k 20`, `min_p 0`, `presence_penalty 0`, `repeat_penalty 1.0`), and
+`PARAMETER num_ctx 131072`. Registered in `ollama-general` and `ollama-reasoning` with
+`supports_tools: true` and aliased from `Qwen4-35B-A3B-oQ4e-mtp`.
+
+**Why library + 131,072 on 64 GB:** `hf.co/unsloth/Qwen4-35B-A3B-GGUF` contains sharded GGUF
+files (`00001-of-00002`, `00002-of-00002`) which Hugging Face's OCI endpoint rejects with HTTP 400
+on `ollama pull`. The library `qwen4:35b-a3b-q4_K_M` tag pulls directly as a single model blob
+(`33.60 GiB` + `0.84 GiB` `mmproj` = `34.44 GiB`). Because Qwen4-35B-A3B keeps a growing KV cache
+only on its 10 full-attention layers (`kvh=2`, `head_dim=256`, `10,880 B/token` at `q8_0`),
+`262144` adds `2.66 GiB` (`37.10 GiB` before runtime buffers, colliding with the `~37.6 GiB` live
+stack-up host headroom on this 64 GB Mac), whereas `131072` adds `1.33 GiB` (`35.77 GiB` static).
+Because `131072` is lower than the oMLX seat's `262144`, the Pipeline records `context_reduced` in
+the turn trace (`options_applied.num_ctx: 131072`, `workspace_context_limit: 262144`) and sets
+`x-portal-context-reduced: 131072/262144` on the response.
+
+**Alternative if full 262,144 GGUF is ever needed:** downloading the two Unsloth `UD-IQ4_XS` shards
+(`19.11 GiB` weights + `10.73 GiB` engram = `29.84 GiB`) locally via `huggingface_hub` saves
+`4.60 GiB`, putting `262144` at `32.50 GiB` static; requires local merge/`ollama create` and live
+Mac RSS proof first.
 
 ## Why
 
