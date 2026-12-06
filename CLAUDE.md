@@ -86,6 +86,7 @@ Anything executed natively on the Mac host (binaries, wheels, `.so`) or in Docke
 ## Testing Rules
 
 - **No new tests. We do it live, test and verify** (operator rule). Proof is the running system; test count and test lines never rise; change an existing test only where its contract changed.
+- **Test floor: at most 5% of tracked lines** (operator rule, 2026-12-06). A test stays only if it guards that the base system is operational — boot/import, config and schema validation, service and engine contracts, the merge gates. Feature and module behaviour is proven live, never by a test; reduction lanes delete the rest and report any behaviour left without a live proof.
 - `tests/unit/` must pass with no network, no real Ollama/OWUI/Docker; `tmp_path` for I/O; mock `httpx.AsyncClient`.
 - `pytest portal` (module-tree suite) leaves real write-through artifacts in `portal/modules/security/core/field_journal/` and `results/checkpoints/` — after running it, `git checkout -- portal/modules/security/core/field_journal/_index.json` and `git clean` new dated entries before staging.
 - Pre-commit hooks: gitleaks, ruff lint+format, `config/portal.yaml` validate, the raw-run-output guard, the pytest unit suite. The `validate-system` hook (lettered checks; registry under `scripts/validation/`) runs at **push** time via `scripts/validate_system.py --skip-pytest`. Install: `pip install pre-commit && pre-commit install && pre-commit install --hook-type pre-push`.
