@@ -13,16 +13,20 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from portal.platform.inference.router import safety_guard
+from portal.platform.inference.router.client_tools import merge_client_tools
+from portal.platform.inference.router.eval_gate import filter_bite_client_tools
 from portal.platform.inference.router.metrics import (
     _tool_call_duration,
     _tool_call_errors,
     _tool_calls_total,
+    _tool_repeat_suppressed,
 )
 from portal.platform.inference.router.state import _record_error
+from portal.platform.inference.router.tool_repeat import ToolRepeatGuard
 from portal.platform.inference.router.trace import (
     add_tool_time,
     bounded_tool_result,
@@ -697,3 +701,114 @@ async def _dispatch_tool_call(
         "name": tool_name,
         "content": _guard_tool_result(result),
     }
+
+
+async def dispatch_guarded_tool_calls(
+    calls: list[dict[str, Any]],
+    effective_tools: set[str],
+    workspace_id: str,
+    persona: str,
+    request_id: str | Callable[[], str],
+    guard: ToolRepeatGuard | None,
+    *,
+    dispatch_fn: Callable[
+        [dict[str, Any], set[str], str, str, str], Awaitable[dict[str, Any]]
+    ] = _dispatch_tool_call,
+    on_fresh: Callable[[], None] | None = None,
+    on_repeat: Callable[[dict[str, Any]], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Dispatch calls sequentially, answering cached read-only repeats from ``guard``."""
+    repeats = [guard is not None and guard.seen(tc) for tc in calls]
+    fresh: list[dict[str, Any]] = []
+    for tc, rep in zip(calls, repeats, strict=True):
+        if not rep:
+            rid = request_id() if callable(request_id) else request_id
+            fresh.append(await dispatch_fn(tc, effective_tools, workspace_id, persona, rid))
+            if on_fresh is not None:
+                on_fresh()
+    fresh_iter = iter(fresh)
+    results: list[dict[str, Any]] = []
+    for tc, rep in zip(calls, repeats, strict=True):
+        if rep and guard is not None:
+            results.append(guard.repeat_result(tc))
+            _tool_repeat_suppressed.labels(workspace=workspace_id).inc()
+            if on_repeat is not None:
+                on_repeat(tc)
+        else:
+            result = next(fresh_iter)
+            if guard is not None:
+                guard.remember(tc, result)
+            results.append(result)
+    return results
+
+
+async def attach_workspace_tools(
+    req_body: dict[str, Any],
+    effective_tools: list[str],
+    bite_allowlist: set[str] | None,
+    workspace_id: str,
+    persona: str,
+    default_tool_choice: Any,
+    *,
+    select_required_fn: Callable[[list[dict[str, Any]], set[str]], list[str] | None],
+    log_prefix: str,
+    target_model: str | None = None,
+    allow_client_fallback: bool = False,
+) -> bool:
+    """Resolve, filter, and merge workspace + client tool schemas onto ``req_body``."""
+    from portal.platform.inference.tool_registry import tool_registry  # noqa: PLC0415
+
+    offer_tools, required_tools, keep_client_tools = explicit_required_offer(
+        req_body.get("messages", []),
+        effective_tools,
+        req_body.get("tool_choice"),
+        select_required_fn,
+    )
+    if required_tools:
+        req_body["tool_choice"] = "required"
+        logger.info(
+            "%s: workspace=%s explicit side-effect intent selected required tools=%s",
+            log_prefix,
+            workspace_id,
+            required_tools,
+        )
+    await tool_registry.refresh()
+    filter_bite_client_tools(
+        req_body,
+        bite_allowlist,
+        effective_tools,
+        tool_registry.list_tool_names(),
+    )
+    tools_array = tool_registry.get_openai_tools(offer_tools)
+    client_tools = req_body.get("tools", []) if keep_client_tools else []
+    if allow_client_fallback and not tools_array and bite_allowlist is not None and client_tools:
+        tools_array = list(client_tools)
+    if not tools_array:
+        return False
+    if client_tools:
+        merge_client_tools(
+            tools_array,
+            client_tools,
+            tool_registry.list_tool_names(),
+            drop_portal_mirrors=bite_allowlist is None,
+        )
+    req_body["tools"] = tools_array
+    req_body["tool_choice"] = req_body.get("tool_choice") or default_tool_choice or "auto"
+    if target_model is not None:
+        logger.info(
+            "%s: workspace=%s persona=%s model=%s exposed %d tools (merged)",
+            log_prefix,
+            workspace_id,
+            persona or "(none)",
+            target_model,
+            len(tools_array),
+        )
+    else:
+        logger.info(
+            "%s: workspace=%s persona=%s exposed %d tools (merged)",
+            log_prefix,
+            workspace_id,
+            persona,
+            len(tools_array),
+        )
+    return True

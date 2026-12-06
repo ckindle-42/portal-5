@@ -34,6 +34,7 @@ import logging
 import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -49,7 +50,6 @@ from portal.platform.inference.router.backend_introspect import (
     make_room_for_omlx,
 )
 from portal.platform.inference.router.cad_conversion import _recover_cad_conversion
-from portal.platform.inference.router.client_tools import merge_client_tools
 from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 from portal.platform.inference.router.context_budget import REFUSAL_PREFIX, ContextOverflowError
 from portal.platform.inference.router.context_budget import fit_prompt as fit_context
@@ -71,7 +71,6 @@ from portal.platform.inference.router.download_links import (
 from portal.platform.inference.router.eval_gate import (
     apply_bite_tool_scope,
     apply_eval_scope,
-    filter_bite_client_tools,
     note_tools_exposed,
     offered_tool_names,
     resolve_bite_tool_pool,
@@ -82,7 +81,6 @@ from portal.platform.inference.router.metrics import (
     _record_response_time,
     _tool_calls_recovered,
     _tool_loop_hops,
-    _tool_repeat_suppressed,
 )
 from portal.platform.inference.router.non_streaming import (
     _REQUEST_ERROR_STATUSES,
@@ -114,8 +112,8 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
-    choice_after_documents,
     hold_ungrounded_answer,
+    next_hop_tool_offer,
     next_tool_action,
     no_tool_call_retry,
     owed_document_retry,
@@ -123,12 +121,12 @@ from portal.platform.inference.router.tool_repeat import (
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
-    tools_for_owed_document,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
     _select_explicit_required_tools,
-    explicit_required_offer,
+    attach_workspace_tools,
+    dispatch_guarded_tool_calls,
     format_tool_result_carry,
     partition_tool_calls,
     pending_document_creates,
@@ -1091,6 +1089,16 @@ def _record_tool_loop_turn(
     trace_note(portal_timings=add_model_turn(engine_data, measured))
 
 
+def _append_exec_audit(
+    exec_audit_calls: list[dict[str, Any]],
+    calls: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+) -> None:
+    exec_audit_calls.extend(
+        {**tc, "_output": dr.get("content", "")} for tc, dr in zip(calls, results, strict=True)
+    )
+
+
 async def _dispatch_hop_tool_calls(
     all_tool_calls: list[dict[str, Any]],
     effective_tools: set[str],
@@ -1101,44 +1109,29 @@ async def _dispatch_hop_tool_calls(
     max_hops: int,
     guard: ToolRepeatGuard | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Dispatch one hop's tool calls in the order the model emitted them, one at a time.
+    """Dispatch one hop's tool calls sequentially, answering cached repeats via ``guard``."""
 
-    Sequential on purpose (operator 2026-10-18): a model that batches dependent calls
-    (remember then recall, compute then store) must see each one land before the next
-    runs. In parallel, recall raced remember and came back empty.
+    def _log_repeat(tc: dict[str, Any]) -> None:
+        logger.warning(
+            "Tool loop hop=%d workspace=%s tool=%s repeated with the same arguments; "
+            "answered from the earlier result%s",
+            hop,
+            workspace_id,
+            tc["function"]["name"],
+            " — tools withheld next hop" if guard and guard.force_synthesis else "",
+        )
 
-    Returns (assistant_msg, dispatch_results) where assistant_msg is ready to
-    append to the message list and dispatch_results is the list of tool result
-    messages (one per tool call). With a ``guard``, a call this turn already ran
-    is answered from its earlier result instead of running again.
-    """
-    repeats = [guard is not None and guard.seen(tc) for tc in all_tool_calls]
-    fresh: list[dict[str, Any]] = []
-    for tc, rep in zip(all_tool_calls, repeats, strict=True):
-        if not rep:
-            fresh.append(
-                await _dispatch_tool_call(tc, effective_tools, workspace_id, persona, request_id)
-            )
-            mark_stream_activity()
-    fresh_iter = iter(fresh)
-    dispatch_results: list[dict[str, Any]] = []
-    for tc, rep in zip(all_tool_calls, repeats, strict=True):
-        if rep and guard is not None:
-            dispatch_results.append(guard.repeat_result(tc))
-            _tool_repeat_suppressed.labels(workspace=workspace_id).inc()
-            logger.warning(
-                "Tool loop hop=%d workspace=%s tool=%s repeated with the same arguments; "
-                "answered from the earlier result%s",
-                hop,
-                workspace_id,
-                tc["function"]["name"],
-                " — tools withheld next hop" if guard.force_synthesis else "",
-            )
-        else:
-            result = next(fresh_iter)
-            if guard is not None:
-                guard.remember(tc, result)
-            dispatch_results.append(result)
+    dispatch_results = await dispatch_guarded_tool_calls(
+        all_tool_calls,
+        effective_tools,
+        workspace_id,
+        persona,
+        request_id,
+        guard,
+        dispatch_fn=_dispatch_tool_call,
+        on_fresh=mark_stream_activity,
+        on_repeat=_log_repeat,
+    )
     assistant_msg = {
         "role": "assistant",
         "content": None,
@@ -1151,11 +1144,7 @@ async def _dispatch_hop_tool_calls(
         workspace_id,
         [tc["function"]["name"] for tc in all_tool_calls],
     )
-    # A tool result carrying "error" used to leave only a bare error COUNT in
-    # portal5_tool_call_errors_total — the message itself (§P4.2: e.g. the
-    # router-narrowing residue from an already-dispatched call) was never
-    # logged, so a turn that died at hop 1 was knowable only by re-running it
-    # and guessing. Log the body so the first run is enough.
+    # Log tool-returned {"error": ...} bodies so first runs remain self-diagnosing.
     for result in dispatch_results:
         try:
             content = json.loads(result.get("content") or "{}")
@@ -1212,12 +1201,7 @@ async def _return_client_owned_calls(
         carry_tool_calls.extend(owned_calls)
         carry_results.extend(results)
         if exec_audit:
-            exec_audit_calls.extend(
-                [
-                    {**tc, "_output": dr.get("content", "")}
-                    for tc, dr in zip(owned_calls, results, strict=True)
-                ]
-            )
+            _append_exec_audit(exec_audit_calls, owned_calls, results)
         if not successful_creation and any(successful_file_creation(result) for result in results):
             released = download_lines.mark_successful_creation()
             if released:
@@ -1329,6 +1313,920 @@ async def _tool_loop_frames(
         yield frame
 
 
+@dataclass
+class _StreamToolLoopState:
+    request_id: str
+    backend_url: str
+    engine: str
+    workspace_id: str
+    model: str
+    persona: str
+    effective_tools: set[str]
+    client_tools_only: bool
+    quote_filter: ComplianceQuotes | None
+    start_time: float | None
+    current_body: dict[str, Any]
+    bite_hops_supplied: bool
+    hop_limit: int
+    exec_audit: bool
+    exec_audit_calls: list[dict[str, Any]]
+    carry_tool_calls: list[dict[str, Any]]
+    carry_results: list[dict[str, Any]]
+    repeat_guard: ToolRepeatGuard
+    line_guard: LineRepetitionGuard
+    tool_byte_budget: int
+    call_limit: int | None
+    download_lines: DownloadLineFilter
+    link_guard: PublishedLinkGuard
+    successful_creation: bool
+    require_tool: bool
+    required_choice: bool
+    pending_documents: tuple[str, ...]
+    offered_tools: Any
+    hop: int = 0
+    finalizer_pending: bool = False
+    tool_result_bytes: int = 0
+    calls_dispatched: int = 0
+
+
+@dataclass
+class _StreamHopState:
+    tool_calls_buf: list[dict[str, Any]] = field(default_factory=list)
+    content_buf: str = ""
+    reasoning_buf: str = ""
+    timing_measurement: StreamMeasurement = field(default_factory=StreamMeasurement)
+    finish_reason: str | None = None
+    content_emitted: bool = False
+    reasoning_seen: bool = False
+    think_filter: ThinkTagFilter = field(default_factory=ThinkTagFilter)
+    thinking_allowed: bool = True
+    holdback: TextToolCallHoldback | None = None
+    held_frames: list[bytes] | None = None
+    cad_hop: bool = False
+    terminated: bool = False
+    retry_hop: bool = False
+    hop_output: bool = False
+    freed_for_hop: bool = False
+    connect_retried: bool = False
+
+
+def _init_stream_tool_loop(
+    backend_url: str,
+    body: dict[str, Any],
+    workspace_id: str,
+    model: str,
+    persona: str,
+    effective_tools: set[str],
+    start_time: float | None,
+    *,
+    client_tools_only: bool,
+    quote_filter: ComplianceQuotes | None,
+) -> _StreamToolLoopState:
+    """Initialise per-turn guards, budgets, and hop limits for the streaming tool loop."""
+    current_body = dict(body)
+    bite_hops_supplied = "portal_bite_max_hops" in current_body
+    max_hops = _tool_hop_limit(workspace_id, MAX_TOOL_HOPS)
+    requested_hops = current_body.pop("portal_bite_max_hops", max_hops)
+    if bite_hops_supplied:
+        _validate_bite_max_hops({"portal_bite_max_hops": requested_hops})
+    carry_results: list[dict[str, Any]] = []
+    download_lines = DownloadLineFilter(prior_office_filenames(body.get("messages")))
+    successful_creation = not offers_file_creation(current_body.get("tools"))
+    if successful_creation:
+        download_lines.mark_successful_creation()
+    return _StreamToolLoopState(
+        request_id=_corr_id() or f"chatcmpl-p5-{int(time.time())}",
+        backend_url=backend_url,
+        engine=_backend_type_for_url(backend_url),
+        workspace_id=workspace_id,
+        model=model,
+        persona=persona,
+        effective_tools=effective_tools,
+        client_tools_only=client_tools_only,
+        quote_filter=quote_filter,
+        start_time=start_time,
+        current_body=current_body,
+        bite_hops_supplied=bite_hops_supplied,
+        hop_limit=min(requested_hops, max_hops),
+        exec_audit=bool(body.get("exec_audit")),
+        exec_audit_calls=[],
+        carry_tool_calls=[],
+        carry_results=carry_results,
+        repeat_guard=ToolRepeatGuard(),
+        line_guard=LineRepetitionGuard(),
+        tool_byte_budget=tool_result_byte_budget(workspace_context_limit(workspace_id)),
+        call_limit=_configured_tool_calls(workspace_id),
+        download_lines=download_lines,
+        link_guard=PublishedLinkGuard(lambda: published_url_map(carry_results)),
+        successful_creation=successful_creation,
+        require_tool=bool(WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer")),
+        required_choice=body.get("tool_choice") == "required",
+        pending_documents=pending_document_creates(
+            list(body.get("messages") or []),
+            set(effective_tools),
+            body.get("tool_choice"),
+            _select_explicit_required_tools,
+        ),
+        offered_tools=current_body.get("tools"),
+    )
+
+
+def _new_stream_hop_state(turn: _StreamToolLoopState) -> _StreamHopState:
+    """Create fresh per-hop accumulators, holdback, and grounding hold state."""
+    tools_offered = bool(turn.current_body.get("tools"))
+    holdback = (
+        TextToolCallHoldback() if tools_offered or turn.repeat_guard.force_synthesis else None
+    )
+    held_frames: list[bytes] | None = (
+        []
+        if hold_ungrounded_answer(
+            turn.repeat_guard,
+            turn.require_tool,
+            turn.required_choice,
+            tools_offered,
+            turn.pending_documents,
+        )
+        else None
+    )
+    return _StreamHopState(
+        thinking_allowed=_thinking_enabled(turn.current_body),
+        holdback=holdback,
+        held_frames=held_frames,
+    )
+
+
+def _preamble_frames(turn: _StreamToolLoopState) -> list[bytes]:
+    """Emit the assistant role chunk and optional routing status on hop 1."""
+    if turn.hop != 1:
+        return []
+    ts = int(time.time())
+    role_chunk = {
+        "id": turn.request_id,
+        "object": "chat.completion.chunk",
+        "created": ts,
+        "model": turn.workspace_id,
+        "choices": [
+            {"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}
+        ],
+    }
+    frames = [f"data: {json.dumps(role_chunk)}\n\n".encode()]
+    if _SHOW_ROUTING_STATUS:
+        ws_name = WORKSPACES.get(turn.workspace_id, {}).get("name", turn.workspace_id)
+        frames.append(
+            _content_chunk(turn.request_id, turn.workspace_id, f"`⚡ {ws_name} → {turn.model}`\n\n")
+        )
+    return frames
+
+
+async def _handle_hop_http_error(
+    status_code: int, err: bytes, turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[bool, list[bytes]]:
+    """Retry once after freeing Ollama on oMLX capacity refusal; else return terminal frames."""
+    if not hop_state.freed_for_hop and (
+        freed := await _free_ollama_for_capacity_retry(
+            _backend_type_for_url(turn.backend_url), status_code, err
+        )
+    ):
+        hop_state.freed_for_hop = True
+        logger.info(
+            "oMLX capacity refusal (workspace=%s, hop=%d); freed Ollama %s, retrying oMLX",
+            turn.workspace_id,
+            turn.hop,
+            freed,
+        )
+        return True, []
+    logger.error("Tool-loop backend returned HTTP %d: %s", status_code, err[:200])
+    _record_error(turn.workspace_id, f"backend_http_{status_code}")
+    detail = _format_omlx_prefill_detail(
+        status_code,
+        err,
+        turn.current_body,
+        _backend_type_for_url(turn.backend_url) == "omlx",
+    )
+    frames = await _backend_error_ending(status_code, detail, turn.request_id, turn.workspace_id)
+    return False, frames
+
+
+async def _handle_in_band_error_line(
+    line: str, in_band: str, turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[bool, list[bytes]]:
+    """Handle an in-band SSE error: fall through for tool parse errors, retry oMLX, or abort."""
+    if not hop_state.hop_output and (tool_err := _in_band_tool_call_error(line)):
+        logger.warning(
+            "Tool loop hop %d: backend reported %s before output; "
+            "falling through to hop recovery (workspace=%s model=%s)",
+            turn.hop,
+            tool_err,
+            turn.workspace_id,
+            turn.current_body.get("model", turn.model),
+        )
+        _record_error(turn.workspace_id, "unparsed_tool_call")
+        return True, []
+    if await _retry_after_omlx_abort(
+        turn.backend_url,
+        in_band,
+        already_freed=hop_state.freed_for_hop,
+        output_seen=hop_state.hop_output,
+        where=f"workspace={turn.workspace_id}, hop={turn.hop}",
+    ):
+        hop_state.freed_for_hop = True
+        hop_state.retry_hop = True
+        return True, []
+    return False, _in_band_error_frames(
+        turn.request_id,
+        turn.workspace_id,
+        turn.current_body.get("model", turn.model),
+        in_band,
+    )
+
+
+def _apply_sse_content_filters(
+    line: str,
+    delta: dict[str, Any],
+    choice: dict[str, Any],
+    obj: dict[str, Any],
+    turn: _StreamToolLoopState,
+    hop_state: _StreamHopState,
+) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], bool]:
+    """Run tool-text holdback and download/link guards on a streamed delta."""
+    orig_ct = delta.get("content")
+    if hop_state.holdback is not None and orig_ct and isinstance(orig_ct, str):
+        shown = hop_state.holdback.feed(orig_ct)
+        if shown != orig_ct:
+            if not shown:
+                return line, delta, choice, obj, True
+            delta = dict(delta, content=shown)
+            choice = dict(choice, delta=delta)
+            obj = dict(obj, choices=[choice])
+            line = f"data: {json.dumps(obj)}"
+    if isinstance(orig_ct, str) and orig_ct:
+        shown_dl = turn.link_guard.feed(turn.download_lines.feed(orig_ct))
+        if shown_dl != orig_ct:
+            delta = dict(delta, content=shown_dl)
+            choice = dict(choice, delta=delta)
+            obj = dict(obj, choices=[choice])
+            line = f"data: {json.dumps(obj)}"
+    return line, delta, choice, obj, False
+
+
+def _observe_sse_delta_meta(
+    obj: dict[str, Any],
+    delta: dict[str, Any],
+    turn: _StreamToolLoopState,
+    hop_state: _StreamHopState,
+) -> None:
+    """Record truncation, stream activity, and reasoning buffer state for a parsed SSE chunk."""
+    if isinstance(obj.get("usage"), dict):
+        check_truncation(
+            turn.current_body.get("model", ""),
+            turn.workspace_id,
+            int(obj["usage"].get("prompt_tokens") or 0),
+        )
+    if delta.get("content") or delta.get("tool_calls") or _reasoning_text(delta):
+        mark_stream_activity()
+        hop_state.hop_output = True
+    hop_state.reasoning_seen = hop_state.reasoning_seen or any(
+        delta.get(name) for name in ("reasoning", "reasoning_content", "thinking")
+    )
+    if hop_state.thinking_allowed:
+        hop_state.reasoning_buf += _reasoning_text(delta)
+
+
+def _emit_rewritten_sse(
+    line: str,
+    delta: dict[str, Any],
+    choice: dict[str, Any],
+    obj: dict[str, Any],
+    timing_frame: dict[str, Any],
+    frame_finish: str | None,
+    turn: _StreamToolLoopState,
+    hop_state: _StreamHopState,
+) -> list[bytes]:
+    """Apply reasoning rewrite, repetition guard, timing, and frame routing to a delta."""
+    rewrite, emitted, skip, visible, inline = _apply_reasoning_rewrite(
+        line, delta, choice, obj, hop_state.thinking_allowed, hop_state.think_filter
+    )
+    if isinstance(visible, str):
+        hop_state.content_buf += visible
+    if isinstance(visible, str) and visible and turn.line_guard.feed(visible):
+        hop_state.terminated = True
+        return _repetition_stop_frames(
+            turn.request_id, turn.workspace_id, turn.line_guard, turn.hop
+        )
+    if hop_state.thinking_allowed and inline:
+        hop_state.reasoning_buf += inline
+    raw_content = delta.get("content")
+    hop_state.timing_measurement.observe(
+        timing_frame,
+        visible_content=visible,
+        content_override=isinstance(raw_content, str),
+        inline_reasoning=isinstance(raw_content, str) and visible != raw_content,
+    )
+    out: list[bytes] = []
+    if rewrite is not None:
+        out.extend(_route(hop_state.held_frames, rewrite))
+        hop_state.content_emitted = hop_state.content_emitted or emitted
+    if skip:
+        return out
+    if emitted:
+        hop_state.content_emitted = True
+    if delta or not frame_finish:
+        out.extend(_route(hop_state.held_frames, (line + "\n\n").encode()))
+    return out
+
+
+def _process_sse_choice(
+    obj: dict[str, Any], line: str, turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> list[bytes]:
+    """Process one parsed OpenAI SSE chunk, updating ``hop_state`` and returning frames."""
+    timing_frame = obj
+    choice = (obj.get("choices") or [{}])[0]
+    delta = choice.get("delta", {})
+    _observe_sse_delta_meta(obj, delta, turn, hop_state)
+    if delta.get("tool_calls"):
+        hop_state.timing_measurement.observe(timing_frame)
+        _accumulate_tool_calls(delta["tool_calls"], hop_state.tool_calls_buf)
+        if choice.get("finish_reason"):
+            hop_state.finish_reason = choice["finish_reason"]
+        return []
+    frame_finish = choice.get("finish_reason")
+    if frame_finish:
+        hop_state.finish_reason = frame_finish
+        if frame_finish == "tool_calls":
+            hop_state.timing_measurement.observe(timing_frame)
+            return []
+        choice = dict(choice, finish_reason=None)
+        obj = dict(obj, choices=[choice])
+        line = f"data: {json.dumps(obj)}"
+    line, delta, choice, obj, suppressed = _apply_sse_content_filters(
+        line, delta, choice, obj, turn, hop_state
+    )
+    if suppressed:
+        hop_state.timing_measurement.observe(timing_frame)
+        return []
+    return _emit_rewritten_sse(
+        line, delta, choice, obj, timing_frame, frame_finish, turn, hop_state
+    )
+
+
+async def _timeout_error_frames(
+    turn: _StreamToolLoopState, timeout_exc: httpx.TimeoutException
+) -> list[bytes]:
+    """Probe engine state after a stream timeout and build the client-facing error frames."""
+    logger.warning(
+        "Tool-loop backend %s timed out [%s] (workspace=%s, hop=%d) — probing engine state",
+        turn.backend_url,
+        type(timeout_exc).__name__,
+        turn.workspace_id,
+        turn.hop,
+    )
+    from portal.platform.inference.router.backend_introspect import (
+        model_still_running as _msr,
+    )
+
+    if await _msr(turn.backend_url, timeout_s=5.0):
+        logger.warning(
+            "Backend %s: a model remains loaded after stream timeout (workspace=%s)",
+            turn.backend_url,
+            turn.workspace_id,
+        )
+        return _stream_error_frames(
+            turn.request_id,
+            turn.workspace_id,
+            "Response timed out — model may still be generating. Please retry.",
+        )
+    logger.warning(
+        "Backend %s: no loaded model after timeout — backend may be down (workspace=%s)",
+        turn.backend_url,
+        turn.workspace_id,
+    )
+    _record_error(turn.workspace_id, "stream_timeout")
+    return _stream_error_frames(
+        turn.request_id,
+        turn.workspace_id,
+        "Backend timed out and no model is loaded. Please retry.",
+    )
+
+
+async def _stream_hop_response_lines(
+    resp: httpx.Response, turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> AsyncGenerator[bytes, None]:
+    """Read SSE lines from a 200 backend response, handling in-band errors and JSON chunks."""
+    async for line in resp.aiter_lines():
+        if not line:
+            continue
+        in_band = _in_band_backend_error(line)
+        if in_band is not None:
+            should_break, err_frames = await _handle_in_band_error_line(
+                line, in_band, turn, hop_state
+            )
+            if should_break:
+                return
+            for frame in err_frames:
+                yield frame
+            hop_state.terminated = True
+            return
+        if not line.startswith("data: "):
+            yield (line + "\n\n").encode()
+            continue
+        data_str = line[6:].strip()
+        if data_str == "[DONE]":
+            continue
+        try:
+            obj = json.loads(data_str)
+        except Exception:
+            yield (line + "\n\n").encode()
+            continue
+        for frame in _process_sse_choice(obj, line, turn, hop_state):
+            yield frame
+        if hop_state.terminated:
+            return
+
+
+def _prepare_hop_engine_body(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[dict[str, Any] | None, list[bytes]]:
+    """Fit prompt context and build the per-hop backend request body."""
+    try:
+        fit_context(
+            turn.current_body, workspace_id=turn.workspace_id, model=turn.model, engine=turn.engine
+        )
+    except ContextOverflowError as exc:
+        return None, _context_overflow_frames(turn.workspace_id, exc)
+    hop_state.cad_hop = _single_cad_tool_on_omlx(turn.backend_url, turn.current_body)
+    engine_body = (
+        {**turn.current_body, "tool_choice": "auto"}
+        if hop_state.cad_hop and turn.current_body.get("tool_choice") == "required"
+        else turn.current_body
+    )
+    return engine_body, []
+
+
+async def _open_and_stream_hop(
+    engine_body: dict[str, Any], turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> AsyncGenerator[bytes, None]:
+    """Open one backend HTTP stream for this hop and yield SSE frames."""
+    trace_capture(backend_request=engine_body)
+    note_stream_engine(turn.backend_url, str(engine_body.get("model") or turn.model))
+    async with _http_client.stream(  # type: ignore[union-attr]
+        "POST",
+        turn.backend_url,
+        json=engine_body,
+        **workspace_request_kwargs(_http_client, turn.workspace_id),
+    ) as resp:
+        if resp.status_code != 200:
+            should_retry, err_frames = await _handle_hop_http_error(
+                resp.status_code, await resp.aread(), turn, hop_state
+            )
+            if should_retry:
+                hop_state.retry_hop = True
+                return
+            for frame in err_frames:
+                yield frame
+            hop_state.terminated = True
+            return
+        async for frame in _stream_hop_response_lines(resp, turn, hop_state):
+            yield frame
+        if hop_state.terminated:
+            return
+    clear_stream_engine()
+
+
+async def _stream_hop_from_backend(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> AsyncGenerator[bytes, None]:
+    """Fit context and stream one hop from the backend with capacity/connect retries."""
+    engine_body, overflow_frames = _prepare_hop_engine_body(turn, hop_state)
+    if engine_body is None:
+        for frame in overflow_frames:
+            yield frame
+        hop_state.terminated = True
+        return
+    for _attempt in range(3):
+        hop_state.hop_output = False
+        hop_state.retry_hop = False
+        try:
+            async for frame in _open_and_stream_hop(engine_body, turn, hop_state):
+                yield frame
+            if hop_state.terminated:
+                return
+            if hop_state.retry_hop:
+                continue
+            break
+        except httpx.TimeoutException as timeout_exc:
+            if isinstance(timeout_exc, httpx.ConnectTimeout) and not hop_state.connect_retried:
+                hop_state.connect_retried = True
+                logger.warning(
+                    "Tool-loop backend %s connect timed out (workspace=%s, hop=%d); retrying once",
+                    turn.backend_url,
+                    turn.workspace_id,
+                    turn.hop,
+                )
+                continue
+            for frame in await _timeout_error_frames(turn, timeout_exc):
+                yield frame
+            hop_state.terminated = True
+            return
+        except Exception as exc:
+            logger.error("Tool-loop stream error from %s: %s", turn.backend_url, exc)
+            _record_error(turn.workspace_id, "stream_error")
+            for frame in _stream_error_frames(
+                turn.request_id, turn.workspace_id, "Backend connection error"
+            ):
+                yield frame
+            hop_state.terminated = True
+            return
+
+
+def _flush_holdback_and_think_tail(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> list[bytes]:
+    """Salvage or drop withheld call markup, flush trailing think state, and record turn timing."""
+    out: list[bytes] = []
+    if hop_state.holdback is not None and hop_state.holdback.holding:
+        held = hop_state.holdback.take()
+        _, salvaged = salvage_text_tool_calls(held, turn.current_body.get("tools"))
+        if salvaged:
+            logger.info(
+                "Tool loop hop %d: recovered %d tool call(s) written as text (workspace=%s model=%s)",
+                turn.hop,
+                len(salvaged),
+                turn.workspace_id,
+                turn.current_body.get("model", ""),
+            )
+            _tool_calls_recovered.labels(workspace=turn.workspace_id).inc(len(salvaged))
+            hop_state.tool_calls_buf.extend(salvaged)
+            hop_state.finish_reason = "tool_calls"
+        else:
+            logger.warning(
+                "Tool loop hop %d: unparseable tool-call markup withheld (workspace=%s model=%s): %.200r",
+                turn.hop,
+                turn.workspace_id,
+                turn.current_body.get("model", ""),
+                held,
+            )
+            _record_error(turn.workspace_id, "unparsed_tool_call")
+            visible_held = hop_state.think_filter.feed(drop_unparsed_markup(held))
+            visible_held = turn.link_guard.feed(turn.download_lines.feed(visible_held))
+            if visible_held:
+                out.extend(
+                    _route(
+                        hop_state.held_frames,
+                        _content_chunk(turn.request_id, turn.workspace_id, visible_held),
+                    )
+                )
+                hop_state.content_emitted = hop_state.content_emitted or bool(visible_held.strip())
+    tail = hop_state.think_filter.feed("", final=True)
+    out.extend(
+        _tail_reasoning_frames(
+            hop_state.think_filter,
+            turn.request_id,
+            turn.workspace_id,
+            hop_state.thinking_allowed,
+            hop_state.held_frames,
+        )
+    )
+    if tail:
+        out.extend(
+            _route(hop_state.held_frames, _content_chunk(turn.request_id, turn.workspace_id, tail))
+        )
+        hop_state.content_emitted = hop_state.content_emitted or bool(tail.strip())
+    discarded_answer = (
+        hop_state.held_frames is not None
+        and hop_state.finish_reason != "tool_calls"
+        and not hop_state.tool_calls_buf
+        and hop_state.content_emitted
+    )
+    _record_tool_loop_turn(
+        hop_state.timing_measurement,
+        turn.workspace_id,
+        turn.current_body.get("model", turn.model),
+        tool_turn=hop_state.finish_reason == "tool_calls"
+        or bool(hop_state.tool_calls_buf)
+        or discarded_answer,
+    )
+    return out
+
+
+async def _maybe_rescue_empty_hop(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> list[bytes]:
+    """Re-issue an empty streamed hop non-streamed to recover malformed tool calls."""
+    if (
+        hop_state.content_emitted
+        or hop_state.finish_reason == "tool_calls"
+        or not turn.current_body.get("tools")
+        or hop_state.reasoning_seen
+        or hop_state.think_filter.removed
+    ):
+        return []
+    rtext, rcalls, rreasoning = await _rescue_empty_hop(
+        turn.backend_url,
+        turn.current_body,
+        turn.workspace_id,
+        turn.current_body.get("model", turn.model),
+    )
+    if rcalls:
+        logger.info("Tool loop hop %d: empty stream rescued %d call(s)", turn.hop, len(rcalls))
+        _tool_calls_recovered.labels(workspace=turn.workspace_id).inc(len(rcalls))
+        hop_state.tool_calls_buf.extend(rcalls)
+        hop_state.content_buf += rtext
+        if hop_state.thinking_allowed:
+            hop_state.reasoning_buf += rreasoning
+        hop_state.reasoning_seen = hop_state.reasoning_seen or bool(rreasoning)
+        hop_state.finish_reason = "tool_calls"
+        return []
+    if rtext:
+        shown_rescue = turn.link_guard.feed(turn.download_lines.feed(rtext))
+        if shown_rescue:
+            hop_state.content_emitted = True
+            return _route(
+                hop_state.held_frames,
+                _content_chunk(turn.request_id, turn.workspace_id, shown_rescue),
+            )
+    return []
+
+
+async def _finalize_hop_stream(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> list[bytes]:
+    """Flush buffered filters, run empty-hop rescue if needed, and emit download/empty notices."""
+    out = _flush_holdback_and_think_tail(turn, hop_state)
+    out.extend(await _maybe_rescue_empty_hop(turn, hop_state))
+    if hop_state.finish_reason != "tool_calls":
+        dl_tail = turn.link_guard.feed(turn.download_lines.finish()) + turn.link_guard.finish()
+        if dl_tail:
+            out.extend(
+                _route(
+                    hop_state.held_frames,
+                    _content_chunk(turn.request_id, turn.workspace_id, dl_tail),
+                )
+            )
+            hop_state.content_buf += dl_tail
+            hop_state.content_emitted = True
+        if not hop_state.tool_calls_buf:
+            published = missing_published_suffix(hop_state.content_buf, turn.carry_results)
+            if published:
+                out.extend(
+                    _route(
+                        hop_state.held_frames,
+                        _content_chunk(turn.request_id, turn.workspace_id, published),
+                    )
+                )
+                hop_state.content_buf += published
+                hop_state.content_emitted = True
+    if not hop_state.content_emitted and hop_state.finish_reason != "tool_calls":
+        reasoning_only = hop_state.reasoning_seen or hop_state.think_filter.removed
+        logger.warning(
+            "Streaming hop %d/%d completed without answer content "
+            "(workspace=%s, finish_reason=%s, backend=%s, model=%s, reasoning_only=%s).",
+            turn.hop,
+            turn.hop_limit,
+            turn.workspace_id,
+            hop_state.finish_reason,
+            turn.backend_url,
+            turn.current_body.get("model", ""),
+            reasoning_only,
+        )
+        _record_error(turn.workspace_id, "reasoning_only" if reasoning_only else "empty_completion")
+        out.extend(
+            _route(
+                hop_state.held_frames,
+                _content_chunk(turn.request_id, turn.workspace_id, NO_ANSWER_MESSAGE),
+            )
+        )
+        hop_state.finish_reason = (
+            "length" if reasoning_only or hop_state.finish_reason == "length" else "stop"
+        )
+    return out
+
+
+def _maybe_retry_ungrounded_answer(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[bool, list[bytes]]:
+    """Retry once when an ungrounded or document-owing answer bypassed tool calls."""
+    if hop_state.held_frames is None:
+        return False, []
+    if (
+        hop_state.finish_reason != "tool_calls"
+        and not hop_state.tool_calls_buf
+        and hop_state.content_emitted
+    ):
+        document_stop = bool(turn.pending_documents and turn.repeat_guard.dispatched)
+        ask = (
+            owed_document_retry(
+                turn.repeat_guard,
+                turn.pending_documents,
+                tools_offered=bool(turn.current_body.get("tools")),
+            )
+            if document_stop
+            else no_tool_call_retry(turn.repeat_guard, turn.require_tool)
+        )
+        if ask is not None:
+            _answer_without_tool_retried.labels(workspace=turn.workspace_id).inc()
+            logger.warning(
+                "Tool loop hop %d: workspace=%s answered without a tool call; asking once for a %s",
+                turn.hop,
+                turn.workspace_id,
+                "requested document"
+                if document_stop
+                else "grounded answer"
+                if turn.require_tool
+                else "tool call first",
+            )
+            if document_stop:
+                pin_owed_document(turn.current_body, turn.offered_tools, turn.pending_documents)
+            turn.current_body["messages"] = [*turn.current_body.get("messages", []), ask]
+            return True, []
+    return False, list(hop_state.held_frames)
+
+
+def _apply_dispatched_tool_results(
+    turn: _StreamToolLoopState,
+    hop_state: _StreamHopState,
+    action: Any,
+    assistant_msg: dict[str, Any],
+    dispatch_results: list[dict[str, Any]],
+) -> list[bytes]:
+    """Append tool history, advance document/byte budgets, and arm finalizer if needed."""
+    out: list[bytes] = []
+    turn.carry_tool_calls.extend(action.calls)
+    turn.carry_results.extend(dispatch_results)
+    if turn.quote_filter is not None:
+        turn.quote_filter.add_results(dispatch_results)
+    assistant_msg["content"] = hop_state.content_buf if hop_state.content_buf.strip() else None
+    if hop_state.thinking_allowed and hop_state.reasoning_buf:
+        assistant_msg["reasoning_content"] = hop_state.reasoning_buf
+    if not turn.successful_creation and any(
+        successful_file_creation(result) for result in dispatch_results
+    ):
+        turn.successful_creation = True
+        released = turn.link_guard.feed(turn.download_lines.mark_successful_creation())
+        if released:
+            out.append(_content_chunk(turn.request_id, turn.workspace_id, released))
+    turn.current_body["messages"] = (
+        turn.current_body.get("messages", []) + [assistant_msg] + dispatch_results
+    )
+    turn.current_body["tools"], turn.current_body["tool_choice"], turn.pending_documents = (
+        next_hop_tool_offer(
+            turn.offered_tools,
+            turn.current_body.get("tool_choice"),
+            action.calls,
+            turn.pending_documents,
+        )
+    )
+    turn.tool_result_bytes = apply_tool_byte_budget(
+        turn.tool_result_bytes,
+        dispatch_results,
+        turn.tool_byte_budget,
+        turn.workspace_id,
+    )
+    if action.cited:
+        _arm_final_answer(turn.current_body, turn.repeat_guard, cited=True)
+        turn.finalizer_pending = True
+    elif turn.repeat_guard.force_synthesis:
+        prepare_toolless_finalizer(turn.current_body, turn.repeat_guard)
+        turn.finalizer_pending = True
+    if turn.exec_audit:
+        _append_exec_audit(turn.exec_audit_calls, action.calls, dispatch_results)
+    return out
+
+
+def _resolve_hop_tool_action(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[Any, list[bytes]]:
+    """Extract hop tool calls, guard against parse failure, and return the next action."""
+    all_tool_calls = hop_state.tool_calls_buf
+    if hop_state.cad_hop:
+        all_tool_calls = [
+            call
+            for call in all_tool_calls
+            if (call.get("function") or {}).get("name") == "cad_build"
+        ][:1]
+    if not all_tool_calls:
+        logger.warning(
+            "Tool loop hop %d: finish_reason=tool_calls but no tool_calls extracted "
+            "(backend=%s workspace=%s). Check backend tool parser compatibility.",
+            turn.hop,
+            turn.backend_url,
+            turn.workspace_id,
+        )
+        _record_error(turn.workspace_id, "tool_parse_failure")
+        return None, _stream_error_frames(
+            turn.request_id,
+            turn.workspace_id,
+            "Tool call could not be parsed from the model response — please retry.",
+        )
+    _tool_loop_hops.labels(workspace=turn.workspace_id).observe(turn.hop)
+    client_owned = not all(
+        (tc.get("function") or {}).get("name", "").strip() in turn.effective_tools
+        for tc in all_tool_calls
+    )
+    action = next_tool_action(
+        hop=turn.hop,
+        hop_limit=turn.hop_limit,
+        bite_returns_client=bool(
+            turn.bite_hops_supplied and client_owned and turn.hop >= turn.hop_limit
+        ),
+        synthesis_hop=not turn.current_body.get("tools") and turn.repeat_guard.force_synthesis,
+        calls=all_tool_calls,
+        repeat_flags=[turn.repeat_guard.would_repeat(tc) for tc in all_tool_calls],
+        dispatched=turn.calls_dispatched,
+        call_limit=turn.call_limit,
+        client_owned=client_owned,
+        owned_names=turn.effective_tools,
+        client_tools_only=turn.client_tools_only,
+    )
+    turn.calls_dispatched = action.dispatched
+    return action, []
+
+
+async def _handle_hop_tool_calls(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> AsyncGenerator[bytes, None]:
+    """Evaluate tool-hop policy (stop/synthesize/client/dispatch) and run the chosen action."""
+    action, err_frames = _resolve_hop_tool_action(turn, hop_state)
+    if action is None:
+        for frame in err_frames:
+            yield frame
+        hop_state.terminated = True
+        return
+    if action.kind == "stop":
+        if turn.exec_audit and turn.exec_audit_calls:
+            yield _exec_audit_event(turn.exec_audit_calls)
+        if not hop_state.content_emitted:
+            for frame in _no_answer_frames(turn.request_id, turn.workspace_id, NO_ANSWER_MESSAGE):
+                yield frame
+        else:
+            yield _completion_finish_chunk("stop")
+            yield b"data: [DONE]\n\n"
+        hop_state.terminated = True
+        return
+    if action.kind == "synthesize":
+        _arm_final_answer(turn.current_body, turn.repeat_guard, cited=action.cited)
+        turn.finalizer_pending = True
+        return
+    if action.kind == "client":
+        async for frame in _return_client_owned_calls(
+            action.calls,
+            turn.effective_tools,
+            turn.workspace_id,
+            turn.persona,
+            turn.request_id,
+            turn.hop,
+            turn.hop_limit,
+            turn.repeat_guard,
+            turn.carry_tool_calls,
+            turn.carry_results,
+            turn.exec_audit,
+            turn.exec_audit_calls,
+            turn.download_lines,
+            turn.successful_creation,
+        ):
+            yield frame
+        hop_state.terminated = True
+        return
+    assistant_msg, dispatch_results = await _dispatch_hop_tool_calls(
+        action.calls,
+        turn.effective_tools,
+        turn.workspace_id,
+        turn.persona,
+        turn.request_id,
+        turn.hop,
+        turn.hop_limit,
+        turn.repeat_guard,
+    )
+    for frame in _apply_dispatched_tool_results(
+        turn, hop_state, action, assistant_msg, dispatch_results
+    ):
+        yield frame
+
+
+def _finish_stream_without_tools(
+    turn: _StreamToolLoopState, finish_reason: str | None
+) -> list[bytes]:
+    """Emit terminal notices, carry/audit frames, finish chunk, and response-time metric."""
+    out: list[bytes] = []
+    if (
+        turn.require_tool
+        and turn.current_body.get("tools")
+        and not turn.repeat_guard.grounded
+        and turn.repeat_guard.grounding_retried
+    ):
+        out.append(_content_chunk(turn.request_id, turn.workspace_id, UNGROUNDED_NOTICE))
+    if turn.exec_audit and turn.exec_audit_calls:
+        out.append(_exec_audit_event(turn.exec_audit_calls))
+    if carry := format_tool_result_carry(turn.carry_tool_calls, turn.carry_results):
+        out.append(_content_chunk(turn.request_id, turn.workspace_id, f"\n\n{carry}"))
+    if notice := take_truncation_notice():
+        out.append(_content_chunk(turn.request_id, turn.workspace_id, f"\n\n{notice}"))
+    out.append(_completion_finish_chunk(finish_reason or "stop"))
+    out.append(b"data: [DONE]\n\n")
+    if turn.start_time is not None:
+        _record_response_time(turn.model, turn.workspace_id, time.monotonic() - turn.start_time)
+    return out
+
+
 async def _tool_loop_frames_impl(
     backend_url: str,
     body: dict[str, Any],
@@ -1341,830 +2239,42 @@ async def _tool_loop_frames_impl(
     client_tools_only: bool = False,
     quote_filter: ComplianceQuotes | None = None,
 ) -> AsyncGenerator[bytes, None]:
-    """Stream-and-tool-loop implementation (no semaphore ownership).
-
-    The most complex function in the file. Wrapped by
-    ``_stream_with_tool_loop`` which adds semaphore lifecycle.
-    Spans ~300 lines covering multi-hop tool dispatch, OpenAI SSE,
-    several backend quirks, and a per-chunk reasoning-content rewriter.
-
-    Per-hop algorithm:
-
-    1. **Emit preamble** on hop 1: OpenAI role chunk plus an
-       optional ``⚡ workspace → model`` status when
-       ``_SHOW_ROUTING_STATUS=true``.
-    2. **POST + stream** from ``backend_url`` with ``current_body``.
-    3. **Per-chunk processing** of OpenAI SSE — see "One protocol"
-       below.
-    4. **After stream completes**, if ``finish_reason ==
-       "tool_calls"``:
-       - Collect tool_calls from the OpenAI-format buffer.
-       - At the hop cap or the fresh-call cap, withhold tools and run one
-         synthesis hop instead of returning a partial stub or more calls.
-       - Dispatch the hop's tool calls
-         one at a time, in emitted order (dependent calls must see each other land).
-       - Append assistant turn + tool results to
-         ``current_body.messages`` and loop.
-    5. **Otherwise** (``"stop"`` or similar): record response time
-       and return.
-
-    **One protocol (OpenAI SSE):**
-
-    All backends (Ollama ``/v1/``, vLLM, etc.) speak OpenAI-compatible
-    SSE. ``data: {...}`` lines, OpenAI-spec shape.
-
-    **Pipeline-owned tool dispatch — OWUI never sees ``tool_calls``
-    deltas.** Every ``delta.get("tool_calls")`` chunk from the
-    backend is *suppressed from the OWUI SSE stream*. If OWUI saw
-    a ``tool_calls`` event it would trigger its own dispatch loop,
-    creating duplicate turns with empty tool results that
-    overwrite the pipeline's real answer. The pipeline collects
-    ``tool_calls`` into ``tool_calls_buf``, then dispatches them
-    itself after the stream completes.
-
-    Reasoning fields stay separate from answer content on every hop. If the
-    effective request disables thinking, unexpected reasoning fields are
-    suppressed. Inline protocol think blocks are filtered incrementally.
-
-    Args:
-        backend_url: Full URL to POST to (chat_url on the
-            chosen backend).
-        body: Initial request body; copied via ``dict(body)``
-            and mutated in place across hops (this is OK
-            because the caller already gave us a copy).
-        workspace_id, model, persona: For logging, metrics,
-            and tool dispatch.
-        effective_tools: Tool whitelist from
-            ``_resolve_persona_tools``; passed to
-            ``_dispatch_tool_call`` for per-call authorization.
-        start_time: For elapsed-time metrics; ``None`` skips
-            response-time recording.
-
-    Yields:
-        SSE bytes for OWUI. Tool-call deltas are suppressed;
-        every other delta type is forwarded after applicable
-        rewriting.
-    """
-    request_id = _corr_id() or f"chatcmpl-p5-{int(time.time())}"
-    _engine = _backend_type_for_url(backend_url)
-    hop = 0
-    current_body = dict(body)
-    bite_hops_supplied = "portal_bite_max_hops" in current_body
-    max_hops = _tool_hop_limit(workspace_id, MAX_TOOL_HOPS)
-    requested_hops = current_body.pop("portal_bite_max_hops", max_hops)
-    if bite_hops_supplied:
-        _validate_bite_max_hops({"portal_bite_max_hops": requested_hops})
-    hop_limit = min(requested_hops, max_hops)
-    _exec_audit: bool = bool(body.get("exec_audit"))
-    _exec_audit_calls: list[
-        dict[str, Any]
-    ] = []  # accumulates tool calls across all hops when exec_audit=true
-    carry_tool_calls: list[dict[str, Any]] = []
-    carry_results: list[dict[str, Any]] = []
-    _repeat_guard = ToolRepeatGuard()
-    _line_guard = LineRepetitionGuard()  # per turn, same no-progress rule the QAT grader imports
-    _tool_byte_budget = tool_result_byte_budget(workspace_context_limit(workspace_id))
-    _tool_result_bytes = 0
-    _call_limit = _configured_tool_calls(workspace_id)
-    _calls_dispatched = 0
-    finalizer_pending = False
-    _download_lines = DownloadLineFilter(prior_office_filenames(body.get("messages")))
-    _link_guard = PublishedLinkGuard(lambda: published_url_map(carry_results))
-    _successful_creation = False
-    if not offers_file_creation(current_body.get("tools")):
-        _download_lines.mark_successful_creation()  # no file tools offered: pass through
-        _successful_creation = True
-    _require_tool = bool(WORKSPACES.get(workspace_id, {}).get("require_tool_before_answer"))
-    _required_choice = body.get("tool_choice") == "required"
-    _pending_documents = pending_document_creates(
-        list(body.get("messages") or []),
-        set(effective_tools),
-        body.get("tool_choice"),
-        _select_explicit_required_tools,
+    """Stream-and-tool-loop implementation (no semaphore ownership)."""
+    turn = _init_stream_tool_loop(
+        backend_url,
+        body,
+        workspace_id,
+        model,
+        persona,
+        effective_tools,
+        start_time,
+        client_tools_only=client_tools_only,
+        quote_filter=quote_filter,
     )
-    _offered_tools = current_body.get("tools")
-
-    while hop < hop_limit or finalizer_pending:
-        hop += 1
-        finalizer_pending = False
-
-        # Accumulators for this iteration
-        tool_calls_buf: list[dict[str, Any]] = []
-        _content_buf = ""
-        _reasoning_buf = ""
-        _timing_measurement = StreamMeasurement()
-        finish_reason: str | None = None
-        _content_emitted: bool = False  # substantive answer bytes reached client
-        _reasoning_seen = False
-        _think_filter = ThinkTagFilter()
-        _thinking_allowed = _thinking_enabled(current_body)
-        # Text-written tool calls (P5-OMLX-QWEN3CODER-TOOLTEXT-001): with tools
-        # offered, content from a call marker on is withheld until the stream
-        # ends, then dispatched if it parses or released as text if it doesn't.
-        # A toolless synthesis turn is held back too: a model that still wants a tool writes
-        # the call as text, which is never an answer.
-        _holdback = (
-            TextToolCallHoldback()
-            if current_body.get("tools") or _repeat_guard.force_synthesis
-            else None
-        )
-
-        # A turn that wanted a tool call (required workspace, or tool_choice="required"
-        # which Ollama cannot express) has this hop's output held until a tool has run,
-        # so an answer given from nothing can be replaced by one retry.
-        _held_frames: list[bytes] | None = (
-            []
-            if hold_ungrounded_answer(
-                _repeat_guard,
-                _require_tool,
-                _required_choice,
-                bool(current_body.get("tools")),
-                _pending_documents,
-            )
-            else None
-        )
-
-        # Emit preamble (role chunk) on first hop
-        if hop == 1:
-            ts = int(time.time())
-            role_chunk = {
-                "id": request_id,
-                "object": "chat.completion.chunk",
-                "created": ts,
-                "model": workspace_id,
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"role": "assistant", "content": ""},
-                        "finish_reason": None,
-                    }
-                ],
-            }
-            yield f"data: {json.dumps(role_chunk)}\n\n".encode()
-            if _SHOW_ROUTING_STATUS:
-                ws_name = WORKSPACES.get(workspace_id, {}).get("name", workspace_id)
-                status_chunk = {
-                    "id": request_id,
-                    "object": "chat.completion.chunk",
-                    "created": ts,
-                    "model": workspace_id,
-                    "choices": [
-                        {
-                            "index": 0,
-                            "delta": {"content": f"`⚡ {ws_name} → {model}`\n\n"},
-                            "finish_reason": None,
-                        }
-                    ],
-                }
-                yield f"data: {json.dumps(status_chunk)}\n\n".encode()
-
-        # The hop's tool results grow the prompt; fit it before every engine call.
-        try:
-            fit_context(current_body, workspace_id=workspace_id, model=model, engine=_engine)
-        except ContextOverflowError as _exc:
-            for _f in _context_overflow_frames(workspace_id, _exc):
-                yield _f
+    while turn.hop < turn.hop_limit or turn.finalizer_pending:
+        turn.hop += 1
+        turn.finalizer_pending = False
+        hop_state = _new_stream_hop_state(turn)
+        for frame in _preamble_frames(turn):
+            yield frame
+        async for frame in _stream_hop_from_backend(turn, hop_state):
+            yield frame
+        if hop_state.terminated:
             return
-
-        cad_hop = _single_cad_tool_on_omlx(backend_url, current_body)
-        # Keep the pipeline's required-call check, but let oMLX generate the
-        # entire envelope instead of starting from its forced partial prefix.
-        engine_body = (
-            {**current_body, "tool_choice": "auto"}
-            if cad_hop and current_body.get("tool_choice") == "required"
-            else current_body
-        )
-        _freed_for_hop = False
-        _connect_retried = False
-        _hop_output = False
-        for _attempt in range(3):
-            _hop_output = False
-            _retry_hop = False
-            try:
-                trace_capture(backend_request=engine_body)
-                note_stream_engine(backend_url, str(engine_body.get("model") or model))
-                async with _http_client.stream(  # type: ignore[union-attr]
-                    "POST",
-                    backend_url,
-                    json=engine_body,
-                    **workspace_request_kwargs(_http_client, workspace_id),
-                ) as resp:
-                    if resp.status_code != 200:
-                        err = await resp.aread()
-                        if not _freed_for_hop and (
-                            _freed := await _free_ollama_for_capacity_retry(
-                                _backend_type_for_url(backend_url), resp.status_code, err
-                            )
-                        ):
-                            # oMLX refused the load for memory idle Ollama residents hold.
-                            # Free them once and retry this hop before the error reaches the client.
-                            _freed_for_hop = True
-                            logger.info(
-                                "oMLX capacity refusal (workspace=%s, hop=%d); freed Ollama %s, retrying oMLX",
-                                workspace_id,
-                                hop,
-                                _freed,
-                            )
-                            continue
-                        logger.error(
-                            "Tool-loop backend returned HTTP %d: %s", resp.status_code, err[:200]
-                        )
-                        _record_error(workspace_id, f"backend_http_{resp.status_code}")
-                        err = _format_omlx_prefill_detail(
-                            resp.status_code,
-                            err,
-                            current_body,
-                            _backend_type_for_url(backend_url) == "omlx",
-                        )
-                        for _f in await _backend_error_ending(
-                            resp.status_code, err, request_id, workspace_id
-                        ):
-                            yield _f
-                        return
-
-                    async for line in resp.aiter_lines():
-                        if not line:
-                            continue
-                        _in_band = _in_band_backend_error(line)
-                        if _in_band is not None:
-                            if not _hop_output and (_tool_err := _in_band_tool_call_error(line)):
-                                logger.warning(
-                                    "Tool loop hop %d: backend reported %s before output; "
-                                    "falling through to hop recovery (workspace=%s model=%s)",
-                                    hop,
-                                    _tool_err,
-                                    workspace_id,
-                                    current_body.get("model", model),
-                                )
-                                _record_error(workspace_id, "unparsed_tool_call")
-                                break
-                            if await _retry_after_omlx_abort(
-                                backend_url,
-                                _in_band,
-                                already_freed=_freed_for_hop,
-                                output_seen=_hop_output,
-                                where=f"workspace={workspace_id}, hop={hop}",
-                            ):
-                                _freed_for_hop = True
-                                _retry_hop = True
-                                break
-                            for _f in _in_band_error_frames(
-                                request_id,
-                                workspace_id,
-                                current_body.get("model", model),
-                                _in_band,
-                            ):
-                                yield _f
-                            return
-                        if not line.startswith("data: "):
-                            yield (line + "\n\n").encode()
-                            continue
-                        data_str = line[6:].strip()
-                        if data_str == "[DONE]":
-                            # The router decides whether this was a tool hop or a
-                            # terminal answer before writing the finish/DONE pair.
-                            continue
-                        try:
-                            obj = json.loads(data_str)
-                        except Exception:
-                            yield (line + "\n\n").encode()
-                            continue
-                        timing_frame = obj
-                        if isinstance(obj.get("usage"), dict):
-                            check_truncation(
-                                current_body.get("model", ""),
-                                workspace_id,
-                                int(obj["usage"].get("prompt_tokens") or 0),
-                            )
-                        choice = (obj.get("choices") or [{}])[0]
-                        delta = choice.get("delta", {})
-                        if (
-                            delta.get("content")
-                            or delta.get("tool_calls")
-                            or _reasoning_text(delta)
-                        ):
-                            mark_stream_activity()
-                            _hop_output = True
-                        _reasoning_seen = _reasoning_seen or any(
-                            delta.get(name)
-                            for name in ("reasoning", "reasoning_content", "thinking")
-                        )
-                        if _thinking_allowed:
-                            _reasoning_buf += _reasoning_text(delta)
-
-                        if delta.get("tool_calls"):
-                            _timing_measurement.observe(timing_frame)
-                            _accumulate_tool_calls(delta["tool_calls"], tool_calls_buf)
-                            # Some backends send tool_calls + finish_reason in
-                            # the same final chunk — capture finish_reason here
-                            # so the dispatch gate fires after the stream ends.
-                            if choice.get("finish_reason"):
-                                finish_reason = choice["finish_reason"]
-                            # Suppress tool_call delta — pipeline owns dispatch
-                            continue
-
-                        _frame_finish = choice.get("finish_reason")
-                        if _frame_finish:
-                            finish_reason = _frame_finish
-                            if finish_reason == "tool_calls":
-                                # Suppress finish_reason=tool_calls chunk too
-                                _timing_measurement.observe(timing_frame)
-                                continue
-                            # Emit terminal finish only after final content/error.
-                            choice = dict(choice, finish_reason=None)
-                            obj = dict(obj, choices=[choice])
-                            line = f"data: {json.dumps(obj)}"
-
-                        _ct = delta.get("content")
-                        if _holdback is not None and _ct and isinstance(_ct, str):
-                            _ct = _ct if isinstance(_ct, str) else ""
-                            _shown = _holdback.feed(_ct)
-                            if _shown != _ct:
-                                if not _shown:
-                                    _timing_measurement.observe(timing_frame)
-                                    continue
-                                delta = dict(delta, content=_shown)
-                                choice = dict(choice, delta=delta)
-                                obj = dict(obj, choices=[choice])
-                                line = f"data: {json.dumps(obj)}"
-
-                        if isinstance(_ct, str) and _ct:
-                            _shown_download = _link_guard.feed(_download_lines.feed(_ct))
-                            if _shown_download != _ct:
-                                delta = dict(delta, content=_shown_download)
-                                choice = dict(choice, delta=delta)
-                                obj = dict(obj, choices=[choice])
-                                line = f"data: {json.dumps(obj)}"
-
-                        _rewrite, _emitted, _skip, _visible, _inline = _apply_reasoning_rewrite(
-                            line, delta, choice, obj, _thinking_allowed, _think_filter
-                        )
-                        if isinstance(_visible, str):
-                            _content_buf += _visible
-                        if isinstance(_visible, str) and _visible and _line_guard.feed(_visible):
-                            for _f in _repetition_stop_frames(
-                                request_id, workspace_id, _line_guard, hop
-                            ):
-                                yield _f
-                            return
-                        if _thinking_allowed and _inline:
-                            _reasoning_buf += _inline
-                        _timing_measurement.observe(
-                            timing_frame,
-                            visible_content=_visible,
-                            content_override=isinstance(delta.get("content"), str),
-                            inline_reasoning=(
-                                isinstance(delta.get("content"), str)
-                                and _visible != delta.get("content")
-                            ),
-                        )
-                        if _rewrite is not None:
-                            for _f in _route(_held_frames, _rewrite):
-                                yield _f
-                            _content_emitted = _content_emitted or _emitted
-                        if _skip:
-                            continue
-                        if _emitted:
-                            _content_emitted = True
-                        if delta or not _frame_finish:
-                            for _f in _route(_held_frames, (line + "\n\n").encode()):
-                                yield _f
-                clear_stream_engine()
-                if _retry_hop:
-                    continue
-                break
-            except httpx.TimeoutException as _timeout:
-                if isinstance(_timeout, httpx.ConnectTimeout) and not _connect_retried:
-                    # The connection never opened, so nothing was sent and nothing generated:
-                    # retrying the same backend once is safe and keeps one stalled accept from
-                    # failing the turn over to an engine that cannot hold the model (a Phase C
-                    # granite row: 5.0 s connect timeout -> Ollama fallback -> 507 after 120 s).
-                    _connect_retried = True
-                    logger.warning(
-                        "Tool-loop backend %s connect timed out (workspace=%s, hop=%d); retrying once",
-                        backend_url,
-                        workspace_id,
-                        hop,
-                    )
-                    continue
-                logger.warning(
-                    "Tool-loop backend %s timed out [%s] (workspace=%s, hop=%d) — probing engine state",
-                    backend_url,
-                    type(_timeout).__name__,
-                    workspace_id,
-                    hop,
-                )
-                from portal.platform.inference.router.backend_introspect import (
-                    model_still_running as _msr,
-                )
-
-                _still_running = await _msr(backend_url, timeout_s=5.0)
-                if _still_running:
-                    logger.warning(
-                        "Backend %s: a model remains loaded after stream timeout (workspace=%s)",
-                        backend_url,
-                        workspace_id,
-                    )
-                    _frames = _stream_error_frames(
-                        request_id,
-                        workspace_id,
-                        "Response timed out — model may still be generating. Please retry.",
-                    )
-                else:
-                    logger.warning(
-                        "Backend %s: no loaded model after timeout — backend may be down (workspace=%s)",
-                        backend_url,
-                        workspace_id,
-                    )
-                    _record_error(workspace_id, "stream_timeout")
-                    _frames = _stream_error_frames(
-                        request_id,
-                        workspace_id,
-                        "Backend timed out and no model is loaded. Please retry.",
-                    )
-                for _f in _frames:
-                    yield _f
-                return
-            except Exception as e:
-                logger.error("Tool-loop stream error from %s: %s", backend_url, e)
-                _record_error(workspace_id, "stream_error")
-                for _f in _stream_error_frames(
-                    request_id, workspace_id, "Backend connection error"
-                ):
-                    yield _f
-                return
-
-        if _holdback is not None and _holdback.holding:
-            _held = _holdback.take()
-            _, _salvaged = salvage_text_tool_calls(_held, current_body.get("tools"))
-            if _salvaged:
-                logger.info(
-                    "Tool loop hop %d: recovered %d tool call(s) written as text "
-                    "(workspace=%s model=%s)",
-                    hop,
-                    len(_salvaged),
-                    workspace_id,
-                    current_body.get("model", ""),
-                )
-                _tool_calls_recovered.labels(workspace=workspace_id).inc(len(_salvaged))
-                tool_calls_buf.extend(_salvaged)
-                finish_reason = "tool_calls"
-            else:
-                # Markup that could not be salvaged is never an answer: log it and
-                # let the empty-hop rescue below (then the no-answer notice) handle it.
-                logger.warning(
-                    "Tool loop hop %d: unparseable tool-call markup withheld "
-                    "(workspace=%s model=%s): %.200r",
-                    hop,
-                    workspace_id,
-                    current_body.get("model", ""),
-                    _held,
-                )
-                _record_error(workspace_id, "unparsed_tool_call")
-                _visible_held = _think_filter.feed(drop_unparsed_markup(_held))
-                _visible_held = _link_guard.feed(_download_lines.feed(_visible_held))
-                if _visible_held:
-                    _held_chunk = {
-                        "id": request_id,
-                        "object": "chat.completion.chunk",
-                        "created": int(time.time()),
-                        "model": workspace_id,
-                        "choices": [
-                            {"index": 0, "delta": {"content": _visible_held}, "finish_reason": None}
-                        ],
-                    }
-                    for _f in _route(_held_frames, f"data: {json.dumps(_held_chunk)}\n\n".encode()):
-                        yield _f
-                    _content_emitted = _content_emitted or bool(_visible_held.strip())
-
-        _tail = _think_filter.feed("", final=True)
-        for _f in _tail_reasoning_frames(
-            _think_filter, request_id, workspace_id, _thinking_allowed, _held_frames
-        ):
-            yield _f
-        if _tail:
-            _tail_chunk = {
-                "id": request_id,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": workspace_id,
-                "choices": [{"index": 0, "delta": {"content": _tail}, "finish_reason": None}],
-            }
-            for _f in _route(_held_frames, f"data: {json.dumps(_tail_chunk)}\n\n".encode()):
-                yield _f
-            _content_emitted = _content_emitted or bool(_tail.strip())
-
-        _discarded_answer = (
-            _held_frames is not None
-            and finish_reason != "tool_calls"
-            and not tool_calls_buf
-            and _content_emitted
-        )
-        _record_tool_loop_turn(
-            _timing_measurement,
-            workspace_id,
-            current_body.get("model", model),
-            tool_turn=finish_reason == "tool_calls" or bool(tool_calls_buf) or _discarded_answer,
-        )
-
-        # P-1: an empty hop with tools offered gets one non-streamed retry before the
-        # no-answer placeholder: the streamed parser may have dropped a malformed call.
-        if (
-            not _content_emitted
-            and finish_reason != "tool_calls"
-            and current_body.get("tools")
-            and not (_reasoning_seen or _think_filter.removed)
-        ):
-            _rtext, _rcalls, _rreasoning = await _rescue_empty_hop(
-                backend_url, current_body, workspace_id, current_body.get("model", model)
-            )
-            if _rcalls:
-                logger.info("Tool loop hop %d: empty stream rescued %d call(s)", hop, len(_rcalls))
-                _tool_calls_recovered.labels(workspace=workspace_id).inc(len(_rcalls))
-                tool_calls_buf.extend(_rcalls)
-                _content_buf += _rtext
-                if _thinking_allowed:
-                    _reasoning_buf += _rreasoning
-                _reasoning_seen = _reasoning_seen or bool(_rreasoning)
-                finish_reason = "tool_calls"
-            elif _rtext:
-                _shown_rescue = _link_guard.feed(_download_lines.feed(_rtext))
-                if _shown_rescue:
-                    _rescued = {
-                        "id": request_id,
-                        "object": "chat.completion.chunk",
-                        "created": int(time.time()),
-                        "model": workspace_id,
-                        "choices": [
-                            {
-                                "index": 0,
-                                "delta": {"content": _shown_rescue},
-                                "finish_reason": None,
-                            }
-                        ],
-                    }
-                    for _f in _route(_held_frames, f"data: {json.dumps(_rescued)}\n\n".encode()):
-                        yield _f
-                    _content_emitted = True
-
-        if finish_reason != "tool_calls":
-            _download_tail = _link_guard.feed(_download_lines.finish()) + _link_guard.finish()
-            if _download_tail:
-                for _f in _route(
-                    _held_frames, _content_chunk(request_id, workspace_id, _download_tail)
-                ):
-                    yield _f
-                _content_buf += _download_tail
-                _content_emitted = True
-            if not tool_calls_buf:
-                _published = missing_published_suffix(_content_buf, carry_results)
-                if _published:
-                    for _f in _route(
-                        _held_frames, _content_chunk(request_id, workspace_id, _published)
-                    ):
-                        yield _f
-                    _content_buf += _published
-                    _content_emitted = True
-
-        # Empty and reasoning-only terminals are explicit no-answer outcomes.
-        # Diagnostics contain only the outcome class and route identity; raw
-        # reasoning text is not copied into ordinary logs.
-        if not _content_emitted and finish_reason != "tool_calls":
-            _reasoning_only = _reasoning_seen or _think_filter.removed
-            logger.warning(
-                "Streaming hop %d/%d completed without answer content "
-                "(workspace=%s, finish_reason=%s, backend=%s, model=%s, "
-                "reasoning_only=%s).",
-                hop,
-                hop_limit,
-                workspace_id,
-                finish_reason,
-                backend_url,
-                current_body.get("model", ""),
-                _reasoning_only,
-            )
-            _record_error(workspace_id, "reasoning_only" if _reasoning_only else "empty_completion")
-            _empty_chunk = {
-                "id": request_id,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": workspace_id,
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"content": NO_ANSWER_MESSAGE},
-                        "finish_reason": None,
-                    }
-                ],
-            }
-            for _f in _route(_held_frames, f"data: {json.dumps(_empty_chunk)}\n\n".encode()):
-                yield _f
-            finish_reason = "length" if _reasoning_only or finish_reason == "length" else "stop"
-
-        if _held_frames is not None:
-            if finish_reason != "tool_calls" and not tool_calls_buf and _content_emitted:
-                # Answered with no tool call although one was wanted: drop the held
-                # answer and ask once for a grounded one (tools still offered).
-                if _pending_documents and _repeat_guard.dispatched:
-                    _ask = owed_document_retry(
-                        _repeat_guard,
-                        _pending_documents,
-                        tools_offered=bool(current_body.get("tools")),
-                    )
-                else:
-                    _ask = no_tool_call_retry(_repeat_guard, _require_tool)
-                if _ask is not None:
-                    _answer_without_tool_retried.labels(workspace=workspace_id).inc()
-                    _document_stop = bool(_pending_documents and _repeat_guard.dispatched)
-                    logger.warning(
-                        "Tool loop hop %d: workspace=%s answered without a tool call; asking once "
-                        "for a %s",
-                        hop,
-                        workspace_id,
-                        "requested document"
-                        if _document_stop
-                        else "grounded answer"
-                        if _require_tool
-                        else "tool call first",
-                    )
-                    if _document_stop:
-                        pin_owed_document(current_body, _offered_tools, _pending_documents)
-                    current_body["messages"] = [*current_body.get("messages", []), _ask]
-                    continue
-            for _f in _held_frames:
-                yield _f
-
-        # After stream completes, check if tool calls were emitted
-        if finish_reason == "tool_calls":
-            all_tool_calls = tool_calls_buf
-            if cad_hop:
-                all_tool_calls = [
-                    call
-                    for call in all_tool_calls
-                    if (call.get("function") or {}).get("name") == "cad_build"
-                ][:1]
-
-            if not all_tool_calls:
-                logger.warning(
-                    "Tool loop hop %d: finish_reason=tool_calls but no tool_calls "
-                    "extracted (backend=%s workspace=%s). "
-                    "Check backend tool parser compatibility.",
-                    hop,
-                    backend_url,
-                    workspace_id,
-                )
-                _record_error(workspace_id, "tool_parse_failure")
-                for _f in _stream_error_frames(
-                    request_id,
-                    workspace_id,
-                    "Tool call could not be parsed from the model response — please retry.",
-                ):
-                    yield _f
-                return
-
-            _tool_loop_hops.labels(workspace=workspace_id).observe(hop)
-
-            # Client-owned tools remain returnable on a bite's final hop.
-            client_owned = not all(
-                (tc.get("function") or {}).get("name", "").strip() in effective_tools
-                for tc in all_tool_calls
-            )
-            action = next_tool_action(
-                hop=hop,
-                hop_limit=hop_limit,
-                bite_returns_client=bool(bite_hops_supplied and client_owned and hop >= hop_limit),
-                synthesis_hop=not current_body.get("tools") and _repeat_guard.force_synthesis,
-                calls=all_tool_calls,
-                repeat_flags=[_repeat_guard.would_repeat(tc) for tc in all_tool_calls],
-                dispatched=_calls_dispatched,
-                call_limit=_call_limit,
-                client_owned=client_owned,
-                owned_names=effective_tools,
-                client_tools_only=client_tools_only,
-            )
-            _calls_dispatched = action.dispatched
-            if action.kind == "stop":
-                if _exec_audit and _exec_audit_calls:
-                    yield _exec_audit_event(_exec_audit_calls)
-                if not _content_emitted:
-                    for _f in _no_answer_frames(request_id, workspace_id, NO_ANSWER_MESSAGE):
-                        yield _f
-                    return
-                yield _completion_finish_chunk("stop")
-                yield b"data: [DONE]\n\n"
-                return
-            if action.kind == "synthesize":
-                _arm_final_answer(current_body, _repeat_guard, cited=action.cited)
-                finalizer_pending = True
-                continue
-            if action.kind == "client":
-                async for _frame in _return_client_owned_calls(
-                    action.calls,
-                    effective_tools,
-                    workspace_id,
-                    persona,
-                    request_id,
-                    hop,
-                    hop_limit,
-                    _repeat_guard,
-                    carry_tool_calls,
-                    carry_results,
-                    _exec_audit,
-                    _exec_audit_calls,
-                    _download_lines,
-                    _successful_creation,
-                ):
-                    yield _frame
-                return
-
-            # Dispatch the hop's tool calls in emitted order
-            assistant_msg, dispatch_results = await _dispatch_hop_tool_calls(
-                action.calls,
-                effective_tools,
-                workspace_id,
-                persona,
-                request_id,
-                hop,
-                hop_limit,
-                _repeat_guard,
-            )
-            carry_tool_calls.extend(action.calls)
-            carry_results.extend(dispatch_results)
-            if quote_filter is not None:
-                quote_filter.add_results(dispatch_results)
-            assistant_msg["content"] = _content_buf if _content_buf.strip() else None
-            if _thinking_allowed and _reasoning_buf:
-                # Keep the OpenAI-compatible history field canonical. The
-                # OllamaNativeTransport maps it to /api/chat `thinking` once.
-                assistant_msg["reasoning_content"] = _reasoning_buf
-            if not _successful_creation and any(
-                successful_file_creation(result) for result in dispatch_results
-            ):
-                _successful_creation = True
-                _released_downloads = _link_guard.feed(_download_lines.mark_successful_creation())
-                if _released_downloads:
-                    yield _content_chunk(request_id, workspace_id, _released_downloads)
-            current_body["messages"] = (
-                current_body.get("messages", []) + [assistant_msg] + dispatch_results
-            )
-            current_body["tool_choice"], _pending_documents = choice_after_documents(
-                current_body.get("tool_choice"), action.calls, _pending_documents
-            )
-            current_body["tools"] = (
-                tools_for_owed_document(
-                    _offered_tools, current_body.get("tool_choice"), _pending_documents
-                )
-                if _pending_documents
-                else _offered_tools
-            )
-            _tool_result_bytes = apply_tool_byte_budget(
-                _tool_result_bytes,
-                dispatch_results,
-                _tool_byte_budget,
-                workspace_id,
-            )
-            if action.cited:
-                _arm_final_answer(current_body, _repeat_guard, cited=True)
-                finalizer_pending = True
-            elif _repeat_guard.force_synthesis:
-                prepare_toolless_finalizer(current_body, _repeat_guard)
-                finalizer_pending = True
-            if _exec_audit:
-                _exec_audit_calls.extend(
-                    [
-                        {**tc, "_output": dr.get("content", "")}
-                        for tc, dr in zip(action.calls, dispatch_results, strict=True)
-                    ]
-                )
-            # Continue loop for next iteration
-        else:
-            # Model finished without tool calls — done
-            if (
-                _require_tool
-                and current_body.get("tools")
-                and not _repeat_guard.grounded
-                and _repeat_guard.grounding_retried
-            ):
-                _notice = {
-                    "id": request_id,
-                    "object": "chat.completion.chunk",
-                    "created": int(time.time()),
-                    "model": workspace_id,
-                    "choices": [
-                        {"index": 0, "delta": {"content": UNGROUNDED_NOTICE}, "finish_reason": None}
-                    ],
-                }
-                yield f"data: {json.dumps(_notice)}\n\n".encode()
-            if _exec_audit and _exec_audit_calls:
-                yield _exec_audit_event(_exec_audit_calls)
-            if carry := format_tool_result_carry(carry_tool_calls, carry_results):
-                yield _content_chunk(request_id, workspace_id, f"\n\n{carry}")
-            if notice := take_truncation_notice():
-                yield _content_chunk(request_id, workspace_id, f"\n\n{notice}")
-            yield _completion_finish_chunk(finish_reason or "stop")
-            yield b"data: [DONE]\n\n"
-            if start_time is not None:
-                _record_response_time(model, workspace_id, time.monotonic() - start_time)
+        for frame in await _finalize_hop_stream(turn, hop_state):
+            yield frame
+        should_retry, held_to_yield = _maybe_retry_ungrounded_answer(turn, hop_state)
+        for frame in held_to_yield:
+            yield frame
+        if should_retry:
+            continue
+        if hop_state.finish_reason != "tool_calls":
+            for frame in _finish_stream_without_tools(turn, hop_state.finish_reason):
+                yield frame
+            return
+        async for frame in _handle_hop_tool_calls(turn, hop_state):
+            yield frame
+        if hop_state.terminated:
             return
 
 
@@ -3153,68 +3263,35 @@ def _validate_bite_max_hops(body: dict[str, Any]) -> None:
         )
 
 
-async def _build_streaming_request(
-    body: dict[str, Any],
-    backend: Any,
+def _resolve_streaming_tool_scope(
+    backend_body: dict[str, Any],
     target_model: str,
     workspace_id: str,
     persona: str,
-) -> tuple[dict[str, Any], list[str], bool, bool]:
-    """Assemble the backend request body for the streaming path.
-
-    Injects per-engine options, resolves the effective tool list, strips
-    tools for non-tool models / ``portal_no_tools`` theory mode, and
-    attaches the merged tool schemas. Returns
-    ``(backend_body, effective_tools, _has_tools, _portal_no_tools)``.
-    """
-    _validate_bite_max_hops(body)
-    backend_body = {**body, "model": target_model}
-
-    # Per-engine option injection: keep_alive/num_batch/options for
-    # Ollama; plain-OpenAI max_tokens/stream_options for oMLX.
-    if backend.type == "ollama":
-        backend_body = _inject_ollama_options(backend_body, workspace_id)
-    elif backend.type == "omlx":
-        backend_body = _inject_omlx_options(backend_body, workspace_id)
-
-    # Resolve effective tool list for this request (M2)
-    persona_data: PersonaSpec | dict[str, Any] = _PERSONA_MAP.get(persona, {})
+) -> tuple[list[str], set[str] | None, bool, bool, bool]:
+    """Resolve effective tools, bite allowlist, and whether tools may be offered."""
     effective_tools = resolve_bite_tool_pool(
         backend_body, persona, workspace_id, _PERSONA_MAP, WORKSPACES, _resolve_persona_tools
     )
-    # portal_client_tools_only: a client that brings its own toolset (an
-    # external agent, the WFE harness) is offered exactly those tools. The tool
-    # loop still runs, so a call written as text is recovered and passed back
-    # to the client; the workspace's MCP tools are neither offered nor dispatched.
-    _client_tools_only = bool(backend_body.pop("portal_client_tools_only", False))
-    if _client_tools_only or backend_body.get("tool_choice") == "none":
-        effective_tools = []  # client-only tools, or a turn that asks for no tools
+    client_tools_only = bool(backend_body.pop("portal_client_tools_only", False))
+    if client_tools_only or backend_body.get("tool_choice") == "none":
+        effective_tools = []
     effective_tools = apply_eval_scope(backend_body, effective_tools)
-    effective_tools, _bite_allowlist = apply_bite_tool_scope(backend_body, effective_tools)
-    # Per-model supports_tools lookup for both backend types — see
-    # TASK_TOOL_SUPPORT_AUDIT_V1 §A4. The previous Ollama-default-true
-    # logic caused tool-using workspaces to error when their fallback
-    # chain landed on a non-tool-tagged Ollama model.
+    effective_tools, bite_allowlist = apply_bite_tool_scope(backend_body, effective_tools)
     backend_supports_tools = _model_supports_tools(target_model or "")
-    # Strip any client-injected tools from the request body when the backend
-    # model doesn't support tool calls — without this strip, Ollama returns
-    # HTTP 400 "does not support tools" even for non-tool workspaces.
     if not backend_supports_tools:
         backend_body.pop("tools", None)
         backend_body.pop("tool_choice", None)
-    # portal_no_tools: bench theory-pass flag — skip tool attachment entirely
-    # so the model cannot call tools and must return prose (tool_choice=none
-    # alone leaves tool definitions in the request, causing skeletal responses).
-    _portal_no_tools = backend_body.pop("portal_no_tools", False)
-    if _portal_no_tools:
+    portal_no_tools = bool(backend_body.pop("portal_no_tools", False))
+    if portal_no_tools:
         backend_body.pop("tools", None)
         backend_body.pop("tool_choice", None)
-        _has_tools = False
+        has_tools = False
     else:
-        _has_tools = backend_supports_tools and (
+        has_tools = backend_supports_tools and (
             bool(effective_tools)
-            or (_client_tools_only and bool(backend_body.get("tools")))
-            or (_bite_allowlist is not None and bool(backend_body.get("tools")))
+            or (client_tools_only and bool(backend_body.get("tools")))
+            or (bite_allowlist is not None and bool(backend_body.get("tools")))
         )
     if effective_tools and not backend_supports_tools:
         logger.info(
@@ -3226,64 +3303,44 @@ async def _build_streaming_request(
             persona,
             target_model,
         )
+    return effective_tools, bite_allowlist, has_tools, portal_no_tools, client_tools_only
 
+
+async def _build_streaming_request(
+    body: dict[str, Any],
+    backend: Any,
+    target_model: str,
+    workspace_id: str,
+    persona: str,
+) -> tuple[dict[str, Any], list[str], bool, bool]:
+    """Assemble the backend request body for the streaming path."""
+    _validate_bite_max_hops(body)
+    backend_body = {**body, "model": target_model}
+    if backend.type == "ollama":
+        backend_body = _inject_ollama_options(backend_body, workspace_id)
+    elif backend.type == "omlx":
+        backend_body = _inject_omlx_options(backend_body, workspace_id)
+
+    persona_data: PersonaSpec | dict[str, Any] = _PERSONA_MAP.get(persona, {})
+    effective_tools, _bite_allowlist, _has_tools, _portal_no_tools, _client_tools_only = (
+        _resolve_streaming_tool_scope(backend_body, target_model, workspace_id, persona)
+    )
     if _has_tools and _client_tools_only:
         backend_body["tool_choice"] = backend_body.get("tool_choice") or "auto"
     elif _has_tools:
-        from portal.platform.inference.tool_registry import tool_registry
-
-        # The offer narrows the schema the model sees. effective_tools (returned
-        # below) stays the workspace whitelist used to authorize dispatch.
-        _offer_tools, _required_tools, _keep_client_tools = explicit_required_offer(
-            backend_body.get("messages", []),
-            effective_tools,
-            backend_body.get("tool_choice"),
-            _select_explicit_required_tools,
-        )
-        if _required_tools:
-            backend_body["tool_choice"] = "required"
-            logger.info(
-                "Tool-call: workspace=%s explicit side-effect intent selected required tools=%s",
-                workspace_id,
-                _required_tools,
-            )
-        await tool_registry.refresh()
-        filter_bite_client_tools(
+        # Narrowed schema is passed to the model; effective_tools remains the dispatch whitelist.
+        _has_tools = await attach_workspace_tools(
             backend_body,
-            _bite_allowlist,
             effective_tools,
-            tool_registry.list_tool_names(),
+            _bite_allowlist,
+            workspace_id,
+            persona,
+            _resolve_persona_tool_choice(persona_data)
+            or WORKSPACES.get(workspace_id, {}).get("tool_choice"),
+            select_required_fn=_select_explicit_required_tools,
+            log_prefix="Tool-call",
+            allow_client_fallback=True,
         )
-        tools_array = tool_registry.get_openai_tools(_offer_tools)
-        # Merge client-injected tools with workspace tools — clients
-        # (e.g. bench blue/purple) may inject domain-specific tools
-        # that complement the workspace tools, not replace them.
-        client_tools = backend_body.get("tools", []) if _keep_client_tools else []
-        if not tools_array and _bite_allowlist is not None and client_tools:
-            tools_array = list(client_tools)
-        if tools_array:
-            if client_tools:
-                merge_client_tools(
-                    tools_array,
-                    client_tools,
-                    tool_registry.list_tool_names(),
-                    drop_portal_mirrors=_bite_allowlist is None,
-                )
-            backend_body["tools"] = tools_array
-            backend_body["tool_choice"] = (
-                backend_body.get("tool_choice")
-                or _resolve_persona_tool_choice(persona_data)
-                or WORKSPACES.get(workspace_id, {}).get("tool_choice")
-                or "auto"
-            )
-            logger.info(
-                "Tool-call: workspace=%s persona=%s exposed %d tools (merged)",
-                workspace_id,
-                persona,
-                len(tools_array),
-            )
-        else:
-            _has_tools = False
 
     if not _has_tools:
         backend_body.pop("portal_bite_max_hops", None)

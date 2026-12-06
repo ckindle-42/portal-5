@@ -495,3 +495,19 @@ def apply_tool_byte_budget(
                 size = _content_bytes(msg.get("content"))
             total += size
     return total
+
+
+def next_hop_tool_offer(
+    offered_tools: list[dict[str, Any]] | None,
+    tool_choice: Any,
+    calls: list[dict[str, Any]],
+    pending_documents: tuple[str, ...],
+) -> tuple[list[dict[str, Any]] | None, Any, tuple[str, ...]]:
+    """Return ``(hop_tools, hop_tool_choice, pending_documents)`` after a tool hop."""
+    next_choice, next_pending = choice_after_documents(tool_choice, calls, pending_documents)
+    next_tools = (
+        tools_for_owed_document(offered_tools, next_choice, next_pending)
+        if next_pending
+        else offered_tools
+    )
+    return next_tools, next_choice, next_pending
