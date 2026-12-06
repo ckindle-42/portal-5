@@ -364,17 +364,69 @@ async def _browser_search(query: str, num_results: int) -> list[dict[str, Any]]:
 
 
 _HTML_TAG = re.compile(r"<[^>]+>")
-_WS = re.compile(r"\s+")
-_SCRIPT = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_WS = re.compile(r"[ \t\u00a0]+")
+_SCRIPT = re.compile(r"<(script|style|template)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_MAIN_REGION = re.compile(r"<(main|article)\b[^>]*>(.*?)</\1>", re.IGNORECASE | re.DOTALL)
+_CHROME = re.compile(
+    r"<(nav|header|footer|aside|form|noscript|details)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HIDDEN_OPEN = re.compile(r"<([a-zA-Z][\w:-]*)\b[^>]*\shidden(?:\s|=|/?>)", re.IGNORECASE)
+_BLOCK_END = re.compile(
+    r"</(?:p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|main|pre|blockquote|dt|dd"
+    r"|table|figure|figcaption)>|<br\s*/?>",
+    re.IGNORECASE,
+)
+_DATETIME_ATTR = re.compile(r"\bdatetime\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
+_ISO_DATE = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})(?!\d)")
 
 
-_CHROME = re.compile(r"<(nav|header|footer|aside|form)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+def _strip_hidden(html: str) -> str:
+    """Remove elements carrying the boolean `hidden` attribute, balancing same-tag nesting."""
+    parts: list[str] = []
+    pos = 0
+    for match in _HIDDEN_OPEN.finditer(html):
+        if match.start() < pos:
+            continue
+        tag = re.escape(match.group(1))
+        end = match.end()
+        depth = 1
+        parts.append(html[pos : match.start()])
+        pos = end
+        for candidate in re.finditer(rf"<(/?){tag}\b[^>]*>", html, re.IGNORECASE):
+            if candidate.start() < end:
+                continue
+            depth += -1 if candidate.group(1) else 1
+            if depth == 0:
+                pos = candidate.end()
+                break
+    parts.append(html[pos:])
+    return "".join(parts)
+
+
+def _visible_region(html: str) -> str:
+    region = _SCRIPT.sub(" ", html)
+    main = _MAIN_REGION.search(region)
+    if main and len(main.group(2)) > 500:
+        region = main.group(2)
+    region = _CHROME.sub(" ", region)
+    return _strip_hidden(region)
 
 
 def _html_to_text(html: str) -> str:
-    # Drop scripts/styles, then obvious page chrome, then remaining tags.
-    stripped = _CHROME.sub(" ", _SCRIPT.sub("", html))
-    return _WS.sub(" ", _HTML_TAG.sub(" ", stripped)).strip()
+    # Keep the main region, drop chrome/hidden blocks, and preserve block boundaries.
+    region = _BLOCK_END.sub("\n", _visible_region(html))
+    lines = (_WS.sub(" ", line).strip() for line in _HTML_TAG.sub(" ", region).split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def _page_date(html: str) -> str:
+    region = _visible_region(html)
+    found = _DATETIME_ATTR.findall(region)
+    if not found:
+        return ""
+    iso = _ISO_DATE.search(found[0])
+    return iso.group(0) if iso else found[0].strip()[:24]
 
 
 async def _search_payload(
@@ -440,11 +492,7 @@ async def _fetch_payload(url: str, max_chars: int) -> dict[str, Any]:
                 "status_code": r.status_code,
                 "content_type": r.headers.get("content-type", ""),
                 "last_modified": r.headers.get("last-modified", ""),
-                "page_dates": "; ".join(
-                    dict.fromkeys(
-                        re.findall(r"<[^>]+\bdatetime\s*=\s*['\"]([^'\"]+)['\"]", html, re.I)
-                    )
-                ),
+                "page_date": _page_date(html),
                 "char_count": len(text),
                 "truncated": truncated,
                 "text": text[:max_chars] + ("\n\n[...truncated]" if truncated else ""),
@@ -527,84 +575,340 @@ _DEEP_RESEARCH_STOPWORDS = frozenset(
     }
 )
 _DEEP_RESEARCH_WORD = re.compile(r"[^\W_][\w'-]*", re.UNICODE)
+_DEEP_RESEARCH_VERSION = re.compile(
+    r"\b(?:v\s?\d{1,3}(?:\.\d{1,3})*|\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)\b", re.IGNORECASE
+)
+_DEEP_RESEARCH_MONTH_DATE = re.compile(
+    r"\b(january|february|march|april|may|june|july|august|september|october|november"
+    r"|december|sept|sep|jan|feb|mar|apr|jun|jul|aug|oct|nov|dec)\.?\s+"
+    r"(\d{1,2}),?\s+(20\d{2})\b",
+    re.IGNORECASE,
+)
+_DEEP_RESEARCH_MONTHS = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+
+
+def _deep_research_words(text: str) -> list[str]:
+    return _DEEP_RESEARCH_WORD.findall(text)
+
+
+def _deep_research_stem(word: str) -> str:
+    folded = word.casefold()
+    if len(folded) > 3 and folded.endswith("s") and not folded.endswith(("ss", "us", "is")):
+        return folded[:-1]
+    return folded
+
+
+def _deep_research_folded(text: str) -> set[str]:
+    return {_deep_research_stem(word) for word in _deep_research_words(text)}
 
 
 def _deep_research_terms(text: str) -> list[str]:
     return list(
         dict.fromkeys(
             word.casefold()
-            for word in _DEEP_RESEARCH_WORD.findall(text)
+            for word in _deep_research_words(text)
             if len(word) > 2 and word.casefold() not in _DEEP_RESEARCH_STOPWORDS
         )
     )[:12]
 
 
+def _deep_research_parts(question: str) -> list[str]:
+    parts = [
+        part.strip(" ,")
+        for part in re.split(r"[?!;]|\band\b|\.(?=\s|$)", question, flags=re.IGNORECASE)
+        if _deep_research_terms(part)
+    ]
+    return list(dict.fromkeys(parts)) or ([question.strip()] if question.strip() else [])
+
+
+def _deep_research_haystack(source: dict[str, str]) -> set[str]:
+    return _deep_research_folded(
+        f"{source.get('title', '')} {source.get('url', '')} {source.get('text', '')}"
+    )
+
+
+def _deep_research_subjects(text: str) -> list[str]:
+    terms = set(_deep_research_terms(text))
+    words = _deep_research_words(text)
+    return list(
+        dict.fromkeys(
+            word.casefold()
+            for index, word in enumerate(words)
+            if index > 0 and word.casefold() in terms and any(char.isupper() for char in word)
+        )
+    )
+
+
+def _deep_research_part_support(part: str, sources: list[dict[str, str]]) -> bool:
+    if not sources:
+        return False
+    subjects = _deep_research_subjects(part)
+    if subjects:
+        haystacks = [_deep_research_haystack(source) for source in sources]
+        return all(
+            any(_deep_research_stem(subject) in haystack for haystack in haystacks)
+            for subject in subjects
+        )
+    terms = {_deep_research_stem(term) for term in _deep_research_terms(part)}
+    if len(terms) < 2:
+        return True
+    return any(len(terms & _deep_research_haystack(source)) >= 2 for source in sources)
+
+
 def _deep_research_gaps(question: str, sources: list[dict[str, str]]) -> list[str]:
-    parts = re.split(r"[?!.;]|\band\b", question, flags=re.IGNORECASE)
     gaps: list[str] = []
-    for part in parts:
-        terms = _deep_research_terms(part)
-        if terms and not any(
-            _deep_research_excerpt(source["text"], set(terms)) for source in sources
-        ):
-            gaps.extend(terms)
+    for part in _deep_research_parts(question):
+        if not _deep_research_part_support(part, sources):
+            gaps.extend(_deep_research_terms(part))
     return list(dict.fromkeys(gaps))[:6]
 
 
-def _deep_research_excerpt(text: str, terms: set[str]) -> str:
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    ranked = sorted(
-        sentences,
-        key=lambda sentence: sum(
-            term in {word.casefold() for word in _DEEP_RESEARCH_WORD.findall(sentence)}
-            for term in terms
-        ),
-        reverse=True,
+def _deep_research_blocks(text: str) -> list[str]:
+    blocks: list[str] = []
+    for line in text.split("\n"):
+        line = " ".join(line.split())
+        if not line:
+            continue
+        if len(line) > 400:
+            blocks.extend(part.strip() for part in re.split(r"(?<=[.!?])\s+", line) if part.strip())
+        else:
+            blocks.append(line)
+    return blocks
+
+
+def _deep_research_version_block(block: str) -> bool:
+    return bool(_DEEP_RESEARCH_VERSION.search(block)) and len(_deep_research_words(block)) <= 4
+
+
+def _deep_research_noise_block(block: str) -> bool:
+    return (
+        len(_deep_research_words(block)) <= 1
+        or block.startswith("-->")
+        or _deep_research_version_block(block)
     )
-    if not ranked or not any(
-        term in {word.casefold() for word in _DEEP_RESEARCH_WORD.findall(ranked[0])}
-        for term in terms
-    ):
+
+
+def _deep_research_anchor(blocks: list[str], terms: list[str] | None = None) -> int | None:
+    limit = min(len(blocks), 40)
+    if terms:
+        title = _deep_research_folded(blocks[0]) if blocks else set()
+        wanted = {_deep_research_stem(term) for term in terms} - title
+        best: int | None = None
+        best_hits = 0
+        for index in range(2, limit):
+            block = blocks[index]
+            if len(_deep_research_words(block)) < 3:
+                continue
+            hits = len(wanted & _deep_research_folded(block))
+            if hits > best_hits:
+                best, best_hits = index, hits
+        if best is not None:
+            return best
+    for index, block in enumerate(blocks):
+        if len(_deep_research_words(block)) >= 6:
+            return index
+    return 0 if blocks else None
+
+
+def _deep_research_start_block(blocks: list[str], anchor: int) -> int:
+    start = anchor
+    index = anchor - 1
+    steps = 0
+    while index >= 0 and steps < 3:
+        block = blocks[index]
+        if len(_deep_research_words(block)) >= 6:
+            break
+        if not _deep_research_noise_block(block):
+            start = index
+        index -= 1
+        steps += 1
+    return start
+
+
+def _deep_research_span(blocks: list[str], anchor: int, max_words: int = 60) -> tuple[int, int]:
+    start = _deep_research_start_block(blocks, anchor)
+    end = start
+    total = 0
+    for index in range(start, min(len(blocks), start + 16)):
+        block = blocks[index]
+        if index > start and block.startswith("-->"):
+            break
+        count = len(_deep_research_words(block))
+        if index > start and total + count > max_words:
+            break
+        end = index + 1
+        total += count
+    return start, end
+
+
+def _deep_research_label_index(blocks: list[str]) -> int | None:
+    for index, block in enumerate(blocks[:40]):
+        if _deep_research_version_block(block):
+            return index
+    return None
+
+
+def _deep_research_excerpt(text: str, terms: list[str] | None = None) -> str:
+    blocks = _deep_research_blocks(text)
+    anchor = _deep_research_anchor(blocks, terms)
+    if anchor is None or not blocks:
         return ""
-    return " ".join(ranked[0].split()[:25])
+    start, end = _deep_research_span(blocks, anchor)
+    passage = " ".join(blocks[start:end])
+    label = _deep_research_label_index(blocks)
+    if label is not None and not start <= label < end:
+        passage = f"{blocks[label]} — {passage}"
+    return passage[:600]
+
+
+def _deep_research_condense(text: str, terms: list[str], limit: int) -> str:
+    blocks = _deep_research_blocks(text)
+    anchor = _deep_research_anchor(blocks, terms)
+    if anchor is None or limit <= 0:
+        return ""
+    start, end = _deep_research_span(blocks, anchor)
+    chosen = list(range(start, end))
+    label = _deep_research_label_index(blocks)
+    if label is not None and label not in chosen:
+        chosen.append(label)
+    lines: list[str] = []
+    used = 0
+    for index in sorted(chosen):
+        block = blocks[index]
+        if used + len(block) + 1 > limit:
+            break
+        lines.append(block)
+        used += len(block) + 1
+    return "\n".join(lines)
+
+
+def _deep_research_date_in(text: str) -> str:
+    iso = _ISO_DATE.search(text)
+    if iso:
+        return iso.group(0)
+    month = _DEEP_RESEARCH_MONTH_DATE.search(text)
+    if not month:
+        return ""
+    number = _DEEP_RESEARCH_MONTHS.get(month.group(1).casefold().rstrip("."))
+    if not number:
+        return ""
+    return f"{int(month.group(3)):04d}-{number:02d}-{int(month.group(2)):02d}"
+
+
+def _deep_research_short_date(value: str) -> str:
+    if not value:
+        return ""
+    iso = _ISO_DATE.search(value)
+    return iso.group(0) if iso else value.strip()[:24]
+
+
+def _deep_research_source_date(source: dict[str, str], excerpt: str) -> str:
+    as_of = (
+        _deep_research_date_in(excerpt)
+        or _deep_research_short_date(source.get("page_date", ""))
+        or _deep_research_short_date(source.get("published", ""))
+        or _deep_research_short_date(source.get("last_modified", ""))
+    )
+    updated = _deep_research_short_date(source.get("page_date", "")) or _deep_research_short_date(
+        source.get("last_modified", "")
+    )
+    if as_of and updated and updated != as_of:
+        return f"as of {as_of}; source updated {updated}"
+    if as_of:
+        return f"as of {as_of}"
+    if updated:
+        return f"source updated {updated}"
+    return "date not stated"
+
+
+def _deep_research_source_match(terms: set[str], source: dict[str, str]) -> int:
+    return len({_deep_research_stem(term) for term in terms} & _deep_research_haystack(source))
+
+
+def _deep_research_answer(
+    question: str, numbered: list[tuple[int, dict[str, str], str]]
+) -> list[str]:
+    if not numbered:
+        return ["No fetched source supported an answer."]
+    question_subjects = set(_deep_research_subjects(question))
+    question_terms = set(_deep_research_terms(question))
+    lines: list[str] = []
+    for part in _deep_research_parts(question)[:4]:
+        label = " ".join(part.split())[:90]
+        subjects = set(_deep_research_subjects(part))
+        wanted = subjects or question_subjects
+        terms = set(_deep_research_terms(part)) if subjects else question_terms
+        ranked = sorted(
+            (
+                (
+                    _deep_research_source_match(wanted, source),
+                    _deep_research_source_match(terms, source),
+                    number,
+                    source,
+                    excerpt,
+                )
+                for number, source, excerpt in numbered
+            ),
+            key=lambda item: (item[0], item[1], item[2]),
+            reverse=True,
+        )
+        if (subjects or question_subjects) and ranked[0][0] == 0:
+            lines.append(f"- {label}: not found in the fetched sources.")
+            continue
+        if not (subjects or question_subjects) and ranked[0][1] == 0:
+            lines.append(f"- {label}: not found in the fetched sources.")
+            continue
+        _subject_hits, _term_hits, number, source, excerpt = ranked[0]
+        date_meta = _deep_research_source_date(source, excerpt)
+        lines.append(f"- {label}: “{excerpt[:240]}” ([Source {number}], {date_meta}).")
+    return lines
 
 
 def _deep_research_report(
     question: str, trace: list[dict[str, Any]], sources: list[dict[str, str]], stop_reason: str
 ) -> str:
     display_question = " ".join(question.split())[:200]
-    lines = [
-        "# Deep Research",
-        "",
-        f"Question: {display_question}",
-        "",
-        "## Evidence excerpts",
-        "",
-    ]
-    terms = set(_deep_research_terms(question))
-    findings = 0
+    terms = _deep_research_terms(question)
+    lines = ["# Deep Research", "", f"Question: {display_question}", "", "## Evidence excerpts", ""]
+    numbered: list[tuple[int, dict[str, str], str]] = []
     for source in sources:
-        excerpt = _deep_research_excerpt(source["text"], terms)
+        excerpt = _deep_research_excerpt(source.get("text", ""), terms)
         if not excerpt:
             continue
+        number = len(numbered) + 1
         url = source["url"].replace("<", "%3C").replace(">", "%3E").replace("\n", "")
-        date_signals = []
-        if source.get("published"):
-            date_signals.append(f"search published {source['published']}")
-        if source.get("last_modified"):
-            date_signals.append(f"page updated {source['last_modified']}")
-        if source.get("page_dates"):
-            date_signals.append(f"page dates {source['page_dates']}")
-        if not date_signals:
-            date_signals.append("no page date surfaced")
-        date_signals.append(f"fetched {source.get('fetched_at', 'unknown')}")
         lines.append(
-            f"- “{excerpt}” (as-of evidence: {'; '.join(date_signals)}; "
-            f"[Source {findings + 1}](<{url}>))"
+            f"- “{excerpt}” ({_deep_research_source_date(source, excerpt)}; "
+            f"[Source {number}](<{url}>))"
         )
-        findings += 1
-    if not findings:
-        lines.append("No fetched page yielded a directly relevant excerpt.")
+        numbered.append((number, source, excerpt))
+    if not numbered:
+        lines.append("No fetched page yielded a relevant excerpt.")
     lines.extend(["", "## Search and reflection", ""])
     for item in trace:
         gaps = ", ".join(term[:32] for term in item["gaps"][:4]) or "none detected"
@@ -612,7 +916,8 @@ def _deep_research_report(
             f"- Round {item['round']}: `{item['query'][:100]}`; "
             f"{item['new_sources']} new fetched source(s); uncovered terms: {gaps}."
         )
-    lines.extend(["", f"Stop reason: {stop_reason}."])
+    lines.extend(["", f"Stop reason: {stop_reason}.", "", "## Answer", ""])
+    lines.extend(_deep_research_answer(question, numbered))
     return "\n".join(lines)
 
 
@@ -624,7 +929,7 @@ async def _deep_research_candidates(
     query: str, remaining: int, seen_urls: set[str]
 ) -> list[dict[str, Any]]:
     search = await _search_payload(
-        query, min(remaining, _DEEP_RESEARCH_MAX_SOURCES), "any", "general"
+        query, min(max(remaining, _DEEP_RESEARCH_MAX_SOURCES), 10), "any", "general"
     )
     results = search.get("results", [])
     candidates: list[dict[str, Any]] = []
@@ -636,7 +941,6 @@ async def _deep_research_candidates(
         url = str(item.get("url") or "").strip()
         key = url.split("#", 1)[0].rstrip("/").casefold()
         if url and key not in seen_urls:
-            seen_urls.add(key)
             candidates.append(item)
         if len(candidates) >= remaining:
             break
@@ -648,10 +952,16 @@ async def _deep_research_fetch_sources(
     fetched: list[dict[str, str]],
     research_used: int,
     input_limit: int,
+    fetch_cap: int,
+    seen_urls: set[str],
+    terms: list[str],
 ) -> tuple[int, int, str]:
     new_sources = 0
     for item in candidates:
+        if new_sources >= fetch_cap:
+            break
         url = str(item.get("url") or "").strip()
+        seen_urls.add(url.split("#", 1)[0].rstrip("/").casefold())
         metadata = {
             "title": str(item.get("title") or ""),
             "url": url,
@@ -664,27 +974,28 @@ async def _deep_research_fetch_sources(
         available = input_limit - research_used
         if available < 256:
             return research_used, new_sources, "token_budget"
+        per_source = min(1400, max(400, available // 2))
         page: dict[str, Any] = {}
         for _ in range(2):
-            page = await _fetch_payload(url, min(5000, available // 4))
-            text = page.get("text")
-            if isinstance(text, str) and text.strip():
+            page = await _fetch_payload(url, min(20000, WEB_FETCH_MAX_BYTES))
+            raw = page.get("text")
+            if isinstance(raw, str) and raw.strip():
                 break
-        text = page.get("text")
-        if not isinstance(text, str) or not text.strip():
+        raw = page.get("text")
+        if not isinstance(raw, str) or not raw.strip():
             continue
-        page_bytes = text.encode("utf-8")[:available]
-        text = page_bytes.decode("utf-8", errors="ignore").strip()
-        if not text:
+        text = _deep_research_condense(raw, terms, per_source)
+        if len(text) < 120:
             continue
         research_used += len(text.encode("utf-8"))
         fetched.append(
             {
+                "title": str(item.get("title") or ""),
                 "url": str(page.get("url") or url),
                 "text": text,
                 "published": str(item.get("published") or ""),
                 "last_modified": str(page.get("last_modified") or ""),
-                "page_dates": str(page.get("page_dates") or ""),
+                "page_date": str(page.get("page_date") or ""),
                 "fetched_at": datetime.now(UTC).date().isoformat(),
             }
         )
@@ -700,6 +1011,7 @@ async def _deep_research_step(
     seen_urls: set[str],
     research_used: int,
     input_limit: int,
+    fetch_cap: int,
 ) -> tuple[int, dict[str, Any], str]:
     query_bytes = len(query.encode("utf-8"))
     trace_item = {"query": query[:100], "new_sources": 0, "gaps": []}
@@ -708,9 +1020,16 @@ async def _deep_research_step(
     candidates = await _deep_research_candidates(query, remaining_sources, seen_urls)
     research_used += query_bytes
     if not candidates:
+        trace_item["gaps"] = _deep_research_gaps(question, fetched)
         return research_used, trace_item, "no_new_sources"
     research_used, new_sources, stop_reason = await _deep_research_fetch_sources(
-        candidates, fetched, research_used, input_limit
+        candidates,
+        fetched,
+        research_used,
+        input_limit,
+        fetch_cap,
+        seen_urls,
+        _deep_research_terms(question),
     )
     gaps = _deep_research_gaps(question, fetched)
     trace_item.update({"new_sources": new_sources, "gaps": gaps})
@@ -732,7 +1051,7 @@ def _deep_research_response(
     source_limit: int,
 ) -> dict[str, Any]:
     reported_sources = list(fetched)
-    terms = set(_deep_research_terms(question))
+    terms = _deep_research_terms(question)
     while True:
         report = _deep_research_report(question, trace, reported_sources, stop_reason)
         result: dict[str, Any] = {
@@ -796,6 +1115,15 @@ async def _run_deep_research(
     stop_reason = "round_budget"
 
     while len(trace) < rounds and len(fetched) < source_limit:
+        remaining_rounds = max(rounds - len(trace), 1)
+        remaining_input = input_limit - research_used
+        if remaining_input <= 256:
+            stop_reason = "token_budget"
+            break
+        round_ceiling = min(
+            input_limit, research_used + max(1024, remaining_input // remaining_rounds)
+        )
+        fetch_cap = max(1, (source_limit - len(fetched)) // remaining_rounds)
         research_used, trace_item, step_stop = await _deep_research_step(
             question,
             query,
@@ -803,7 +1131,8 @@ async def _run_deep_research(
             fetched,
             seen_urls,
             research_used,
-            input_limit,
+            round_ceiling,
+            fetch_cap,
         )
         trace_item["round"] = len(trace) + 1
         trace.append(trace_item)
@@ -814,6 +1143,9 @@ async def _run_deep_research(
             stop_reason = "source_budget"
             break
         query = " ".join(trace_item["gaps"][:5])
+        if not query:
+            stop_reason = "no_uncovered_question_parts"
+            break
 
     if len(fetched) >= source_limit and stop_reason == "round_budget":
         stop_reason = "source_budget"
