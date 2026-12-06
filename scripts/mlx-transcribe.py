@@ -255,6 +255,10 @@ def _audio_seconds(audio_path: str) -> float:
         with wave.open(audio_path, "rb") as w:
             return w.getnframes() / float(w.getframerate())
     except Exception:  # noqa: BLE001
+        pass
+    try:
+        return float(_probe_audio_file(Path(audio_path)).duration)
+    except Exception:  # noqa: BLE001
         return 0.0
 
 
@@ -366,6 +370,76 @@ def _parakeet_words(audio_path: str) -> tuple[str, list[dict], float]:
             words.append({"start": float(tok.start), "end": float(tok.end), "text": tok.text})
     duration = words[-1]["end"] if words else 0.0
     return result.text.strip(), words, round(duration, 2)
+
+
+def _parakeet_words_by_turn(audio_path: str, diar: list[dict]) -> tuple[str, list[dict], float]:
+    """Decode Sortformer turns separately and restore their file-relative timestamps."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("ffmpeg is unavailable for speech-turn segmentation")
+
+    duration = _audio_seconds(audio_path)
+    turns = [
+        (max(0.0, float(turn["start"])), min(duration, float(turn["end"])))
+        for turn in diar
+        if float(turn["end"]) > float(turn["start"])
+    ]
+    turns = [(start, end) for start, end in turns if end > start]
+    if not turns:
+        return _parakeet_words(audio_path)
+
+    words: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="portal-speech-turns-") as temp_dir:
+        for index, (start, end) in enumerate(turns):
+            segment_path = Path(temp_dir) / f"turn-{index:05d}.wav"
+            command = [
+                ffmpeg,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                f"{start:.3f}",
+                "-i",
+                audio_path,
+                "-t",
+                f"{end - start:.3f}",
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "wav",
+                str(segment_path),
+            ]
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=1800, check=False
+            )
+            if result.returncode:
+                detail = result.stderr.strip() or f"ffmpeg exited with status {result.returncode}"
+                raise RuntimeError(f"could not extract speech turn {index + 1}: {detail}")
+
+            transcript = _parakeet_generate(str(segment_path))
+            for sentence in getattr(transcript, "sentences", []):
+                for token in getattr(sentence, "tokens", []):
+                    words.append(
+                        {
+                            "start": start + float(token.start),
+                            "end": start + float(token.end),
+                            "text": token.text,
+                        }
+                    )
+
+    words.sort(key=lambda word: word["start"])
+    text = "".join(word["text"] for word in words).strip()
+    transcript_duration = words[-1]["end"] if words else 0.0
+    return text, words, round(transcript_duration, 2)
 
 
 def _transcribe(audio_path: str, language: str | None) -> dict:
@@ -562,18 +636,24 @@ def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: st
     fails, everything is returned as a single speaker with a ``warning``.
     Returns {text, language, duration, speaker_count, segments, diarize_s, warning?}.
     """
-    text, words, duration = _parakeet_words(audio_path)
-
+    audio_duration = _audio_seconds(audio_path)
+    segment_asr = PARAKEET_CHUNK_S < audio_duration <= DIARIZE_MAX_S
+    text = ""
+    words: list[dict] = []
+    duration = 0.0
     diar: list[dict] = []
     diarize_s = 0.0
     warning: str | None = None
-    if duration > DIARIZE_MAX_S:
+    if audio_duration > DIARIZE_MAX_S:
+        text, words, duration = _parakeet_words(audio_path)
         warning = (
-            f"audio is {duration / 60:.0f} min — past the {DIARIZE_MAX_S / 60:.0f} min "
+            f"audio is {audio_duration / 60:.0f} min — past the {DIARIZE_MAX_S / 60:.0f} min "
             f"single-pass diarization ceiling; transcript returned without speaker labels"
         )
         logger.warning("diarization skipped: %s", warning)
     else:
+        if not segment_asr:
+            text, words, duration = _parakeet_words(audio_path)
         t0 = time.time()
         try:
             diar = _diarize(audio_path)
@@ -583,6 +663,17 @@ def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: st
                 f"speaker diarization failed ({e}); transcript returned without speaker labels"
             )
             logger.warning("diarization failed: %s", e, exc_info=True)
+
+        if segment_asr:
+            if diar:
+                try:
+                    text, words, duration = _parakeet_words_by_turn(audio_path, diar)
+                except Exception as e:  # noqa: BLE001 — keep the complete transcript fallback
+                    warning = f"speech-turn segmentation failed ({e}); full-file transcript used"
+                    logger.warning("speech-turn segmentation failed: %s", e, exc_info=True)
+                    text, words, duration = _parakeet_words(audio_path)
+            else:
+                text, words, duration = _parakeet_words(audio_path)
 
     segments, speaker_count = _merge_words_and_speakers(words, diar, num_speakers)
     if not diar and segments:
