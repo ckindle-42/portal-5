@@ -19,10 +19,19 @@ WORKSPACE_ID: ContextVar[str] = ContextVar("portal_workspace_id", default="")
 #: cannot widen this list: it comes from the authenticated OWUI request, never tool arguments.
 ATTACHED_UPLOADS: ContextVar[tuple[str, ...]] = ContextVar("portal_attached_uploads", default=())
 MAX_ATTACHED_UPLOADS = 32
+#: Prior user turns of the current request (body["messages"]), forwarded by the pipeline so
+#: kb_search can rewrite a follow-up question. Like ATTACHED_UPLOADS, the model cannot supply
+#: this: it comes from the request body, never tool arguments, and it dies with the request.
+CONVERSATION_TURNS: ContextVar[tuple[str, ...]] = ContextVar(
+    "portal_conversation_turns", default=()
+)
+MAX_CONVERSATION_TURNS = 4
+_TURN_MAX_CHARS = 400
 EVAL_META_KEY = "portal5/eval"
 REQUEST_ID_META_KEY = "portal5/request_id"
 WORKSPACE_ID_META_KEY = "portal5/workspace"
 UPLOADS_META_KEY = "portal5/uploads"
+HISTORY_META_KEY = "portal5/history"
 TOOL_TIMEOUT_META_KEY = "portal5/timeout_s"
 
 
@@ -48,9 +57,11 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
         workspace_id = meta.get(WORKSPACE_ID_META_KEY)
         workspace_token = WORKSPACE_ID.set(workspace_id if isinstance(workspace_id, str) else "")
         uploads_token = ATTACHED_UPLOADS.set(upload_ids(meta.get(UPLOADS_META_KEY)))
+        turns_token = CONVERSATION_TURNS.set(conversation_turns(meta.get(HISTORY_META_KEY)))
         try:
             return await call_tool(name, arguments, context)
         finally:
+            CONVERSATION_TURNS.reset(turns_token)
             ATTACHED_UPLOADS.reset(uploads_token)
             WORKSPACE_ID.reset(workspace_token)
             REQUEST_ID.reset(request_token)
@@ -68,6 +79,16 @@ def upload_ids(raw: Any) -> tuple[str, ...]:
         if isinstance(item, str) and item.strip() and item not in ids:
             ids.append(item.strip())
     return tuple(ids[:MAX_ATTACHED_UPLOADS])
+
+
+def conversation_turns(raw: Any) -> tuple[str, ...]:
+    """Prior user turns from forwarded metadata: non-empty strings, each capped, last N kept."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    turns = [
+        item.strip()[:_TURN_MAX_CHARS] for item in raw if isinstance(item, str) and item.strip()
+    ]
+    return tuple(turns[-MAX_CONVERSATION_TURNS:])
 
 
 def parse(raw: Any) -> dict[str, Any] | None:

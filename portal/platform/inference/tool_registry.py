@@ -37,8 +37,10 @@ from portal.platform.inference.config import get_pipeline_mcp_servers, load_port
 from portal.platform.inference.mcp_http import MCPHTTPError, call_tool, list_tools, map_tool_result
 from portal.platform.mcp_host.eval_scope import (
     ATTACHED_UPLOADS,
+    CONVERSATION_TURNS,
     EVAL_META_KEY,
     EVAL_SCOPE,
+    HISTORY_META_KEY,
     REQUEST_ID_META_KEY,
     TOOL_TIMEOUT_META_KEY,
     UPLOADS_META_KEY,
@@ -675,6 +677,8 @@ class ToolRegistry:
             metadata[WORKSPACE_ID_META_KEY] = workspace_id
         if uploads := ATTACHED_UPLOADS.get():
             metadata[UPLOADS_META_KEY] = list(uploads)
+        if turns := CONVERSATION_TURNS.get():
+            metadata[HISTORY_META_KEY] = list(turns)
         if not server_url:
             return {
                 "error": "no compliance evaluation instance is configured "

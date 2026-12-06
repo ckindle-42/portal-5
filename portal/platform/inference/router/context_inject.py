@@ -33,6 +33,7 @@ from portal.platform.inference.router.trace import note_routing_memory_chars
 from portal.platform.inference.router.user_text import is_owui_task_prompt, own_user_text
 from portal.platform.inference.router.workspaces import WORKSPACES
 from portal.platform.inference.tool_registry import tool_registry
+from portal.platform.mcp_host import eval_scope
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +229,13 @@ async def inject_retrieved_context(
     args = {"query": query, "top_k": _TOP_K}
     if kb_id:
         args["kb_id"] = kb_id
-    result = await _dispatch_bounded("kb_search", args, cid)
+    # The injector's query is built from the current turn — a single-shot search,
+    # never rewritten (the request's conversation history stays out of it).
+    turns_token = eval_scope.CONVERSATION_TURNS.set(())
+    try:
+        result = await _dispatch_bounded("kb_search", args, cid)
+    finally:
+        eval_scope.CONVERSATION_TURNS.reset(turns_token)
     snippets = _extract_snippets(result)
     trace_note(kb_injected=len(snippets))
     _auto_context_latency_seconds.labels(source="rag").observe(asyncio.get_event_loop().time() - t0)

@@ -23,6 +23,7 @@ migration — see `unit-platform-retrieval`.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
 import re
 import shutil
@@ -40,6 +41,8 @@ from portal.platform.retrieval import fusion as _fusion
 from portal.platform.retrieval import pages as _pages
 from portal.platform.retrieval import pipeline as _pipeline
 from portal.platform.retrieval import store as _store
+
+logger = logging.getLogger(__name__)
 
 
 class _JsonRequest(Protocol):
@@ -73,6 +76,18 @@ FTS_INDEX = os.environ.get("RAG_FTS", "0") not in ("0", "false", "")
 TRANSCRIBE_MODEL = os.environ.get("RAG_TRANSCRIBE_MODEL", "qwen3-vl:4b-instruct-q4_K_M")
 RAG_OLLAMA_URL = os.environ.get("RAG_OLLAMA_URL", "http://portal-pipeline:9099/ollama").rstrip("/")
 PIPELINE_API_KEY = os.environ.get("PIPELINE_API_KEY", "")
+# Conversational kb_search (IMPROVEMENT_20261205 A1): a follow-up question is rewritten into
+# a standalone query against the request's prior user turns (metadata portal5/history). The
+# rewrite seat mirrors the pipeline's router classifier (LLM_ROUTER_MODEL in
+# router/routing.py — this MCP module cannot import it, so the default is repeated here).
+REWRITE_MODEL = os.environ.get(
+    "RAG_REWRITE_MODEL", "hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k"
+)
+_REWRITE_PROMPT = (
+    "Rewrite the user's question as a standalone search query, resolving pronouns and "
+    "references using the conversation. Keep it short — a search query, not a sentence. "
+    "If the question is already standalone, return it unchanged. Output only the query."
+)
 _TRANSCRIBE_PROMPT = (
     "This is a page from an engineering / compliance document. Transcribe every "
     "piece of information visible in any figure, diagram, table, or screenshot on "
@@ -81,6 +96,39 @@ _TRANSCRIBE_PROMPT = (
     "plain prose and lists — reproduce the exact identifiers and values. If the "
     "page is only body text, reply with the single word NONE."
 )
+
+
+async def _standalone_query(query: str, turns: tuple[str, ...]) -> str:
+    """A1: the query rewritten against the request's prior user turns, or the query itself
+    when the rewrite fails length sanity (3 chars to 4x the question) or is unreachable —
+    a broken rewrite must never replace the user's words."""
+    history = "\n".join(f"user: {turn}" for turn in turns[-eval_scope.MAX_CONVERSATION_TURNS :])
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post(
+                f"{RAG_OLLAMA_URL}/api/generate",
+                headers={"Authorization": f"Bearer {PIPELINE_API_KEY}"},
+                json={
+                    "model": REWRITE_MODEL,
+                    "prompt": (
+                        f"{_REWRITE_PROMPT}\n\nConversation:\n{history}\n\n"
+                        f"Question: {query}\n\nStandalone query:"
+                    ),
+                    "stream": False,
+                    "options": {"temperature": 0, "num_predict": 100},
+                },
+            )
+            r.raise_for_status()
+            rewritten = (r.json().get("response") or "").strip().strip('"')
+    except httpx.HTTPError:
+        return query
+    if not 3 <= len(rewritten) <= len(query) * 4 or "\n" in rewritten:
+        return query
+    if rewritten != query:
+        logger.info(
+            "kb_search rewrite applied: query_len=%d rewritten_len=%d", len(query), len(rewritten)
+        )
+    return rewritten
 
 
 async def _transcribe_page(img_path: str) -> str:
@@ -325,6 +373,12 @@ async def _search_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
     top_k = min(int(args.get("top_k", 5)), 20)
     if not kb_id or not query:
         return {"error": "kb_id and query required"}, 400
+    # A follow-up question searches rewritten against the request's prior user turns
+    # (metadata portal5/history); callers without history — REST, eval harnesses — are
+    # unchanged single-shot searches.
+    turns = eval_scope.CONVERSATION_TURNS.get()
+    if turns:
+        query = await _standalone_query(query, turns)
     try:
         result = await _pipeline.search(_scoped_composition(), kb_id, query, top_k)
         return result, 200

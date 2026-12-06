@@ -887,6 +887,22 @@ backends:
   - id: Inkling-2-Mini-oQ4e-mtp
     supports_tools: true
     keep_reason: "Ollama fallback inkling-2-mini:ctx256k is registered in ollama-general (same family) but deliberately NOT aliased here, so bench-inkling-2-mini-ollama stays Ollama-pinned for the head-to-head; HY's seat check is alias-based, so this exemption stays."
+    # 2026-12-05 live A/B on one 183K-token real document (KNOWN_LIMITATIONS +
+    # CHANGELOG + MODEL_CATALOG), oMLX 0.8.5: KV off 28.7 GB peak / 743 s, affine8
+    # 26.6 GB / 721 s, all three long-range answers identical and correct
+    # (experiments/inkling_kv_ab.py). affine8 converts the 7 full-attention cache
+    # layers; the vendor's -28% figure is for four concurrent ~245K sessions.
+    omlx_settings:
+      mtp_enabled: true
+      max_context_window: 262144
+      max_tokens: 32768
+      temperature: 1.0
+      top_p: 0.95
+      chat_template_kwargs:
+        reasoning_effort: high
+      turboquant_kv_enabled: true
+      turboquant_kv_scheme: affine8
+      turboquant_kv_bits: 8.0
   - id: Inkling-2-Mini-abliterated-oQ4e-mtp
     supports_tools: true
     keep_reason: "Matching abliterated GGUF fallback is registered in ollama-general and reached by its alias; this checkpoint must retain its uncensored identity on failover."

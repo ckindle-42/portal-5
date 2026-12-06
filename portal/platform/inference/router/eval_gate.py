@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from portal.platform.inference.router.trace import note as trace_note
+from portal.platform.inference.router.user_text import own_user_text
 from portal.platform.mcp_host import eval_scope
 
 
@@ -37,6 +38,25 @@ def bind_attached_uploads(body: Mapping[str, Any]) -> None:
         if isinstance(items, list):
             ids.extend(f.get("id") for f in items if isinstance(f, Mapping))
     eval_scope.ATTACHED_UPLOADS.set(eval_scope.upload_ids(ids))
+
+
+def bind_conversation_turns(body: Mapping[str, Any]) -> None:
+    """Bind this request's prior user turns for MCP forwarding, so kb_search can rewrite a
+    follow-up question into a standalone query. The request body is the only source and the
+    binding dies with the request — the Pipeline stores no conversation state."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        eval_scope.CONVERSATION_TURNS.set(())
+        return
+    users = [
+        index
+        for index, message in enumerate(messages)
+        if isinstance(message, dict) and message.get("role") == "user"
+    ]
+    # The latest user turn is the question itself; the rewrite reads the turns before it.
+    prior = users[:-1][-eval_scope.MAX_CONVERSATION_TURNS :]
+    turns = [text for text in (own_user_text(messages[: i + 1]) for i in prior) if text]
+    eval_scope.CONVERSATION_TURNS.set(eval_scope.conversation_turns(turns))
 
 
 def apply_eval_scope(body: dict[str, Any], tools: list[str]) -> list[str]:
