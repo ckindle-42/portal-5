@@ -68,16 +68,21 @@ TOOL_DISPATCH_MAX_TIMEOUT_S = float(
 # turn deadline (router/handlers) extends while a dispatch for the request is
 # in flight: a tool call is the pipeline working, not a stalled stream — a
 # single chained CAD call can run minutes on an engine that holds nothing.
-_dispatches_in_flight: dict[str, float] = {}
+# Count, not a timestamp: one request may dispatch several tools at once.
+_dispatches_in_flight: dict[str, int] = {}
 
 
 def note_dispatch_started(request_id: str) -> None:
     if request_id:
-        _dispatches_in_flight[request_id] = time.monotonic()
+        _dispatches_in_flight[request_id] = _dispatches_in_flight.get(request_id, 0) + 1
 
 
 def note_dispatch_finished(request_id: str) -> None:
-    _dispatches_in_flight.pop(request_id, None)
+    remaining = _dispatches_in_flight.get(request_id, 0) - 1
+    if remaining > 0:
+        _dispatches_in_flight[request_id] = remaining
+    else:
+        _dispatches_in_flight.pop(request_id, None)
 
 
 def dispatch_in_flight(request_id: str) -> bool:

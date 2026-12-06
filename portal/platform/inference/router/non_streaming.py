@@ -681,7 +681,7 @@ async def _dispatch_owned_for_carry(
     persona: str,
     guard: ToolRepeatGuard,
 ) -> list[dict[str, Any]]:
-    """Run pipeline-owned calls sequentially, answering cached repeats via ``guard``."""
+    """Run one hop's owned calls, overlapping independent ones, repeats from ``guard``."""
     return await dispatch_guarded_tool_calls(
         calls,
         tools,

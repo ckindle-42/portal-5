@@ -1109,7 +1109,7 @@ async def _dispatch_hop_tool_calls(
     max_hops: int,
     guard: ToolRepeatGuard | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Dispatch one hop's tool calls sequentially, answering cached repeats via ``guard``."""
+    """Dispatch one hop. Independent calls overlap; results stay in call order."""
 
     def _log_repeat(tc: dict[str, Any]) -> None:
         logger.warning(
