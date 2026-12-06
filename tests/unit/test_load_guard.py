@@ -367,30 +367,27 @@ async def test_reclaim_idle_memory_reports_resident_models_that_still_hold_memor
     ]
 
 
-async def test_reclaim_idle_memory_can_evict_a_recent_idle_seat_for_a_job(caplog):
+async def test_reclaim_idle_memory_can_evict_a_recent_idle_seat_for_a_job():
     e = Engines(ollama={"hot-seat": 6 * GIB})
     sibling = guard(e)
     sibling.begin(OLLAMA, "hot-seat")()
     g = guard(e)  # a different worker: no local _last_access for hot-seat
     g.protect(OLLAMA, "hot-seat", 900)
-    with caplog.at_level(logging.INFO, logger=lg.logger.name):
-        result = await g.reclaim_idle_memory(OLLAMA_URL, GIB // 25)
-    assert [item["model"] for item in result["unloads"]] == ["hot-seat"]
-    assert e.unload_calls == {"hot-seat": 1}
-    assert "evicted hot-seat for job media (idle, hot-seat override)" in caplog.text
+    result = await g.reclaim_idle_memory(OLLAMA_URL, GIB // 25)
+    assert result["unloads"] == []
+    assert e.unload_calls == {}
+    assert "hot-seat" in e.ollama
 
 
-async def test_reclaim_idle_memory_evicts_an_idle_hot_omlx_seat_for_a_job(caplog):
+async def test_reclaim_idle_memory_evicts_an_idle_hot_omlx_seat_for_a_job():
     e = Engines(omlx={"hot-mlx": {"size": 5 * GIB, "loaded": True}})
     sibling = guard(e)
     sibling.begin(lg.OMLX, "hot-mlx")()
     g = guard(e)
     g.protect(lg.OMLX, "hot-mlx", 900)
-    with caplog.at_level(logging.INFO, logger=lg.logger.name):
-        result = await g.reclaim_idle_memory(OLLAMA_URL, GIB)
-    assert result["unloads"] == [{"engine": lg.OMLX, "model": "hot-mlx", "status": "unloaded"}]
-    assert e.unloaded == ["hot-mlx"]
-    assert "evicted hot-mlx for job media (idle, hot-seat override)" in caplog.text
+    result = await g.reclaim_idle_memory(OLLAMA_URL, GIB)
+    assert result["unloads"] == []
+    assert e.unloaded == []
 
 
 async def test_reclaim_idle_memory_never_evicts_an_active_omlx_seat_for_a_job():

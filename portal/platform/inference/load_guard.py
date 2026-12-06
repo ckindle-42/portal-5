@@ -131,6 +131,8 @@ _FREE_SETTLE_EXPECTED_S = 4.6
 #: 0.8.3's slower async Metal reclaim.
 _OMLX_SETTLE_S = float(os.environ.get("LOAD_GUARD_OMLX_SETTLE_S", "12"))
 _OMLX_SETTLE_STEP_S = float(os.environ.get("LOAD_GUARD_OMLX_SETTLE_STEP_S", "0.5"))
+# Keep a recently served seat warm during asynchronous job memory reclamation.
+_JOB_RECLAIM_RECENT_S = 120.0
 _CTX_TAG = re.compile(r"(?:^|[-_])ctx(\d+)([km]?)", re.IGNORECASE)
 #: The engine settings file as mounted into portal5-pipeline (docker-compose.yml);
 #: the container-side fallback when the env vars launch.sh exports are absent.
@@ -2073,6 +2075,7 @@ class LoadGuard:
                 0.0,
                 ollama_requested,
                 last_models={model} if model else None,
+                recent_shield_s=recent_shield_s,
             )
             covered += sum(
                 free.size for name, free in ollama_requested.items() if name not in before
@@ -2656,6 +2659,7 @@ class LoadGuard:
         pending: dict[str, _Free],
         carry: _YieldCarry | None = None,
         last_models: set[str] | None = None,
+        recent_shield_s: float = 0.0,
     ) -> list[str]:
         """Last resort before refusal: idle protected residents yield, but only when
         their bytes can cover the gap — protection is spent only when it buys the
@@ -2690,6 +2694,7 @@ class LoadGuard:
                 include_protected=True,
                 last_models=last_models,
                 want=remaining,
+                recent_shield_s=recent_shield_s,
             )
             attempted.append(name)
             pending.update(requested)
@@ -3677,7 +3682,12 @@ class LoadGuard:
                 capacity = await self._headroom(client)
                 idle = self._ollama_idle(resident)
                 if capacity is None:
-                    requested = await self._free_ollama(client, ollama_base, resident)
+                    requested = await self._free_ollama(
+                        client,
+                        ollama_base,
+                        resident,
+                        recent_shield_s=_JOB_RECLAIM_RECENT_S,
+                    )
                     unloads = [
                         {"engine": OLLAMA, "model": name, "status": "requested"}
                         for name in requested
@@ -3691,6 +3701,7 @@ class LoadGuard:
                         idle,
                         used,
                         need,
+                        recent_shield_s=_JOB_RECLAIM_RECENT_S,
                     )
                 return {
                     "unloads": unloads,
