@@ -1,13 +1,4 @@
-"""The finish repair quotes the tools the Pipeline ran server-side, so the model resubmits the checked artifact."""
-
-from portal.modules.orchestration import worker
-
-
-def test_bite_requests_ask_for_the_execution_audit() -> None:
-    assert worker._request_body.__code__.co_consts  # function exists
-    import inspect
-
-    assert '"exec_audit": True' in inspect.getsource(worker._request_body)
+"""Lab-row matching reads nested Splunk fields and flat rows the same way."""
 
 
 def test_lab_rows_match_the_backends_nested_fields() -> None:

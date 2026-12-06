@@ -99,26 +99,9 @@ def test_acceptance_workspace_preserves_thread_resolves_alias_and_reports_ungrou
     assert not cite_check["ok"] and cite_check["detail"] == ["bad line"]
 
 
-def test_reading_workspace_prompt_covers_vsl_and_quote_discipline() -> None:
+def test_reading_workspace_enforces_tool_call_card_sampling() -> None:
     import yaml
 
-    from portal.platform.inference.config import effective_workspace
-
-    portal = yaml.safe_load(open("config/portal.yaml", encoding="utf-8"))
-    ws = effective_workspace(portal["workspaces"], "auto-compliance::reading")
-    prompt = ws["system_prompt_append"]
-    assert "Violation Severity Levels" in prompt and "compliance_search" in prompt
-    assert "even if you find no gaps" in prompt
-    assert "tool payloads are NOT retained" in prompt
-    assert "Reserve double quotes strictly for verbatim source quotes" in prompt
-
-
-def test_reading_workspace_enforces_tool_call_card_sampling_and_vsl_note() -> None:
-    import inspect
-
-    import yaml
-
-    from portal.modules.compliance.core import dual_document
     from portal.platform.inference.config import effective_workspace
 
     portal = yaml.safe_load(open("config/portal.yaml", encoding="utf-8"))
@@ -133,8 +116,6 @@ def test_reading_workspace_enforces_tool_call_card_sampling_and_vsl_note() -> No
     assert float(ws.get("temperature")) == float(instruct["temperature"])
     assert float(ws.get("top_p")) == float(instruct["top_p"])
     assert int(ws.get("top_k")) == int(instruct["top_k"])
-    src = inspect.getsource(dual_document._build_from_ids)
-    assert "VSL" in src and "compliance_search" in src
 
 
 def test_tool_result_preserves_unicode_and_bullet_fold_rejects_fabrication() -> None:

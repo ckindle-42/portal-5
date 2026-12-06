@@ -116,10 +116,10 @@ def test_scrape_counter_no_match_is_zero():
     assert uat._scrape_counter("", "portal5_router_layer_total", layer="x", workspace="y") == 0.0
 
 
-def test_shot_ok_for_enabled_requires_200_and_nonempty():
+def test_shot_ok_for_enabled_requires_answer_and_valid_trace():
     assert uat.Shot(id="x", enabled=True, status=200, non_empty=True).ok
     assert not uat.Shot(id="x", enabled=True, status=200, non_empty=False).ok
-    assert not uat.Shot(id="x", enabled=True, status=404, non_empty=True).ok
+    assert not uat.Shot(id="x", enabled=True, status=200, non_empty=True, trace_error="x").ok
 
 
 def test_shot_ok_for_disabled_requires_404_with_disabled_message():

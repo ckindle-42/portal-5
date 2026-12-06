@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,7 +41,7 @@ import httpx
 
 from portal.platform.inference.config import PortalConfig, load_portal_config, variant_module
 from portal.platform.wiki.adapters.modules import is_workspace_disabled
-from scripts import host_quiet
+from scripts import host_quiet, prodpath
 
 PIPELINE_URL = os.environ.get("PIPELINE_URL", "http://localhost:9099")
 PIPELINE_API_KEY = os.environ.get("PIPELINE_API_KEY", "portal-pipeline")
@@ -66,13 +67,14 @@ class Shot:
     route_workspace: str = ""
     seconds: float = 0.0
     non_empty: bool = False
+    trace_error: str = ""
     error: str = ""
 
     @property
     def ok(self) -> bool:
         if not self.enabled:
             return self.status == 404 and "disabled" in self.error.lower()
-        return self.status == 200 and self.non_empty
+        return self.status == 200 and self.non_empty and not self.trace_error
 
 
 @dataclass
@@ -137,17 +139,20 @@ async def _request(
     prompt: str,
     variant: str | None = None,
     timeout: float = TIMEOUT,
-) -> tuple[int | None, dict[str, str], float, str, str]:
-    """POST one non-streaming chat completion. Returns (status, headers,
-    seconds, content, error) — never raises on a non-2xx response, since a
-    404 is an expected, checked outcome for a disabled id."""
+) -> tuple[int | None, dict[str, str], float, str, str, str]:
+    """POST one non-streaming chat completion and return its correlation id."""
+    correlation_id = str(uuid.uuid4())
     payload = {
         "model": workspace,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
     }
     params = {"variant": variant} if variant else None
-    headers = {"Authorization": f"Bearer {PIPELINE_API_KEY}", "Content-Type": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {PIPELINE_API_KEY}",
+        "Content-Type": "application/json",
+        "X-Correlation-ID": correlation_id,
+    }
     started = time.monotonic()
     try:
         resp = await client.post(
@@ -163,14 +168,22 @@ async def _request(
             if isinstance(exc, httpx.TimeoutException)
             else f"{type(exc).__name__}: {exc}"
         )
-        return None, {}, time.monotonic() - started, "", error
+        return None, {}, time.monotonic() - started, "", error, correlation_id
     elapsed = time.monotonic() - started
+    correlation_id = resp.headers.get("x-correlation-id", correlation_id)
     content = ""
     error = ""
     try:
         data = resp.json()
     except Exception as exc:  # noqa: BLE001 - a non-JSON body is evidence, not a crash
-        return resp.status_code, dict(resp.headers), elapsed, "", f"body parse error: {exc}"
+        return (
+            resp.status_code,
+            dict(resp.headers),
+            elapsed,
+            "",
+            f"body parse error: {exc}",
+            correlation_id,
+        )
     if resp.status_code == 200:
         try:
             content = str(data["choices"][0]["message"]["content"])
@@ -178,7 +191,32 @@ async def _request(
             error = f"unexpected response shape: {exc}"
     else:
         error = str(data.get("detail", ""))
-    return resp.status_code, dict(resp.headers), elapsed, content, error
+    return resp.status_code, dict(resp.headers), elapsed, content, error, correlation_id
+
+
+async def _trace_failures(
+    client: httpx.AsyncClient, target: prodpath.SeatTarget, correlation_id: str
+) -> list[str]:
+    if not correlation_id:
+        return ["Pipeline response omitted its correlation id"]
+    try:
+        response = await client.get(
+            f"{PIPELINE_URL}/v1/trace/{correlation_id}",
+            headers={"Authorization": f"Bearer {PIPELINE_API_KEY}"},
+            timeout=10,
+        )
+        if response.status_code != 200:
+            return [f"Pipeline trace lookup returned HTTP {response.status_code}"]
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return [f"Pipeline trace lookup failed: {type(exc).__name__}: {exc}"]
+    trace = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(trace, dict):
+        trace = payload if isinstance(payload, dict) else None
+    failures = prodpath.trace_failures(target, trace)
+    if trace and trace.get("outcome") == "safety_refusal":
+        failures.append("the availability prompt was refused before a model served it")
+    return failures
 
 
 def _shot_timeout(config: PortalConfig, workspace_id: str) -> float:
@@ -201,10 +239,18 @@ async def run_shots(
         if only is not None and wid != only:
             continue
         base, variant = _split_id(wid)
-        status, headers, seconds, content, error = await _request(
+        status, headers, seconds, content, error, correlation_id = await _request(
             client, base, SHOT_PROMPT, variant, timeout=_shot_timeout(config, wid)
         )
         route = headers.get("x-portal-route", "")
+        trace_error = ""
+        if enabled and status == 200:
+            try:
+                target = prodpath.configured_target(wid)
+                failures = await _trace_failures(client, target, correlation_id)
+            except (KeyError, ValueError) as exc:
+                failures = [f"configured seat could not be resolved: {exc}"]
+            trace_error = "; ".join(failures)
         shots.append(
             Shot(
                 id=wid,
@@ -214,6 +260,7 @@ async def run_shots(
                 route_workspace=route.split(";")[0] if route else "",
                 seconds=seconds,
                 non_empty=bool(content.strip()),
+                trace_error=trace_error,
                 error=error,
             )
         )
@@ -249,7 +296,9 @@ async def run_design_checks(
         before = ""
         checks.append(Check("scrape /metrics before the handoff probe", False, str(exc)))
 
-    status, headers, _seconds, content, _error = await _request(client, "auto", HANDOFF_PROMPT)
+    status, headers, _seconds, content, _error, _cid = await _request(
+        client, "auto", HANDOFF_PROMPT
+    )
     route = headers.get("x-portal-route", "")
     route_workspace = route.split(";")[0] if route else ""
     checks.append(
@@ -296,8 +345,12 @@ async def run_design_checks(
     for alias_id, target_id in aliases:
         abase, avariant = _split_id(alias_id)
         tbase, tvariant = _split_id(target_id)
-        a_status, a_headers, _a_s, _a_c, _a_e = await _request(client, abase, SHOT_PROMPT, avariant)
-        t_status, t_headers, _t_s, _t_c, _t_e = await _request(client, tbase, SHOT_PROMPT, tvariant)
+        a_status, a_headers, _a_s, _a_c, _a_e, _a_cid = await _request(
+            client, abase, SHOT_PROMPT, avariant
+        )
+        t_status, t_headers, _t_s, _t_c, _t_e, _t_cid = await _request(
+            client, tbase, SHOT_PROMPT, tvariant
+        )
         a_route = a_headers.get("x-portal-route", "")
         t_route = t_headers.get("x-portal-route", "")
         checks.append(
