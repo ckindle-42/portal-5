@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import httpx
 
+from portal.platform.mcp_host.logging_config import log_user_content
 from portal.platform.mcp_host.owui_files import publish_file
 from portal.platform.mcp_host.workspace import audio_beside, get_generated_dir, resolve_upload_path
 
@@ -221,7 +222,11 @@ async def transcribe_audio(
                 "error": "Audio file not found in workspace uploads. Please provide audio_path."
             }
         file_path = str(max(candidates, key=lambda p: p.stat().st_mtime))
-        logger.info("transcribe_audio: auto-detected latest upload: %s", file_path)
+        logger.info(
+            "transcribe_audio: auto-detected latest upload (ext=%s)",
+            Path(file_path).suffix or "none",
+        )
+        log_user_content(logger, "whisper auto-detected upload", file_path=file_path)
 
     path = _resolve_local_audio(file_path)
     if path is None:

@@ -35,6 +35,7 @@ from portal.platform.inference.router.power import (
 )
 from portal.platform.inference.router.user_text import own_user_text as _last_user_text
 from portal.platform.inference.router.workspaces import WORKSPACES
+from portal.platform.mcp_host.logging_config import log_user_content
 
 
 def _load_data(name: str) -> Any:
@@ -1236,11 +1237,16 @@ async def _route_with_llm(messages: list[dict[str, Any]]) -> str | None:
         # workspace it belongs to.
         if posture == "harmful":
             logger.warning(
-                "LLM router: posture=harmful for %r — routing to standard-posture "
+                "LLM router: posture=harmful — routing to standard-posture "
                 "lane '%s' instead of '%s'.",
-                last_user_content[:80],
                 _HARMFUL_INTENT_LANE,
                 workspace or "auto",
+            )
+            log_user_content(
+                logger,
+                "LLM router harmful posture",
+                prompt=last_user_content[:80],
+                workspace=workspace or "auto",
             )
             _router_latency_seconds.labels(outcome="harmful_posture").observe(
                 time.monotonic() - _t0
@@ -1275,11 +1281,13 @@ async def _route_with_llm(messages: list[dict[str, Any]]) -> str | None:
             return None
 
         resolved = _infer_variant(workspace, last_user_content)
-        logger.info(
-            "LLM router: '%s' → workspace='%s' confidence=%.2f",
-            last_user_content[:60],
-            resolved,
-            confidence,
+        logger.info("LLM router: workspace='%s' confidence=%.2f", resolved, confidence)
+        log_user_content(
+            logger,
+            "LLM router decision",
+            prompt=last_user_content[:60],
+            workspace=resolved,
+            confidence=confidence,
         )
         _router_latency_seconds.labels(outcome="confident").observe(time.monotonic() - _t0)
         return resolved

@@ -10,8 +10,11 @@ _launch_lab_up() {
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
     fi
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
-    docker compose -f docker-compose.yml -f docker-compose.lab.yml --profile lab up -d
+    local -a _compose_files=(-f docker-compose.yml -f docker-compose.lab.yml)
+    [ -n "${_PORTAL_LOGGING_OVERRIDE:-}" ] && _compose_files+=(-f "$_PORTAL_LOGGING_OVERRIDE")
+    docker compose "${_compose_files[@]}" --profile lab up -d
     echo "[portal-5] Lab services started:"
     echo "  Incalmo C2  → http://localhost:${INCALMO_PORT:-8930}"
     echo "  Talon SOC   → http://localhost:${TALON_PORT:-8931}"
@@ -34,8 +37,11 @@ _launch_lab_up_wazuh() {
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
     fi
+    _setup_compose_logging_override
     cd "$COMPOSE_DIR"
-    docker compose -f docker-compose.yml -f docker-compose.lab.yml \
+    local -a _compose_files=(-f docker-compose.yml -f docker-compose.lab.yml)
+    [ -n "${_PORTAL_LOGGING_OVERRIDE:-}" ] && _compose_files+=(-f "$_PORTAL_LOGGING_OVERRIDE")
+    docker compose "${_compose_files[@]}" \
         --profile lab --profile lab-wazuh up -d
     echo "[portal-5] Lab + Wazuh started:"
     echo "  Incalmo C2       → http://localhost:${INCALMO_PORT:-8930}"

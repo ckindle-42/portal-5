@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.logging_config import log_user_content
 
 logger = logging.getLogger(__name__)
 mcp = MCPServer("research")
@@ -286,7 +287,7 @@ async def _search_with_fallback(
     key: _CacheKey = (query.strip().lower(), num_results, time_range, category)
     cached = _cache_get(key)
     if cached is not None:
-        logger.debug("web_search cache hit for %r", query)
+        log_user_content(logger, "web_search cache hit", query=query)
         return cached
 
     brave_first = WEB_SEARCH_PRIMARY == "brave" and BRAVE_API_KEY
@@ -303,8 +304,12 @@ async def _search_with_fallback(
         if candidate and not results:
             results = candidate  # keep the best weak set as a last resort
         logger.info(
-            "web_search: %s gave %d weak/empty results for %r", backend, len(candidate), query
+            "web_search: %s gave %d weak/empty results (query_len=%d)",
+            backend,
+            len(candidate),
+            len(query),
         )
+        log_user_content(logger, "web_search weak results", backend=backend, query=query)
 
     # A3: final tier — both API backends returned weak/empty. Render a real SERP
     # through the Obscura browser (stealth) and scrape it. Only for general search.
@@ -402,7 +407,8 @@ async def _fetch_payload(url: str, max_chars: int) -> dict[str, Any]:
         if not md:
             return None
         truncated = len(md) > max_chars
-        logger.info("web_fetch browser fallback used for %s (%s)", url, reason)
+        logger.info("web_fetch browser fallback used (url_len=%d, %s)", len(url), reason)
+        log_user_content(logger, "web_fetch browser fallback", url=url, reason=reason)
         return {
             "url": url,
             "status_code": 200,

@@ -51,7 +51,7 @@ _rewrite_container_urls() {
 
 # Export only the keys this service's code reads, then rewrite container URLs.
 _host_dotenv() {
-    portal_export_dotenv_keys "$ENV_FILE" "$@"
+    portal_export_dotenv_keys "$ENV_FILE" LOG_LEVEL PORTAL_DEBUG_LOGS "$@"
     _rewrite_container_urls
 }
 

@@ -318,7 +318,9 @@ def main(argv: list[str] | None = None) -> int:
         print(build(a.root))
         return 0
     from portal.modules.compliance.tools import compliance_mcp
+    from portal.platform.mcp_host.logging_config import configure_service_logging
 
+    configure_service_logging(mcp=compliance_mcp.mcp)
     compliance_mcp.mcp.run(transport="streamable-http", host="0.0.0.0", port=a.port)
     return 0
 

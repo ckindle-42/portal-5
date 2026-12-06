@@ -141,6 +141,7 @@ from portal.platform.inference.router.workspaces import (
     WORKSPACES,
     _configured_tool_hops,
 )
+from portal.platform.mcp_host.logging_config import log_user_content
 
 logger = logging.getLogger(__name__)
 
@@ -1331,6 +1332,14 @@ async def _resolve_request_route(
     )
     trace_note(requested=_original_model_id, workspace=workspace_id, persona=persona)
     trace_capture(messages=body.get("messages", []))
+    log_user_content(
+        logger,
+        "Pipeline chat request",
+        workspace=workspace_id,
+        requested=_original_model_id,
+        stream=bool(stream),
+        prompt=current_turn_text,
+    )
 
     return workspace_id, body, stream, persona, candidates
 

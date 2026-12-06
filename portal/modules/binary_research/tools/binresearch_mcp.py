@@ -223,6 +223,8 @@ async def re_tools_endpoint(request: Request) -> JSONResponse:
 
 
 if __name__ == "__main__":
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
     port = int(os.getenv("BINRESEARCH_MCP_PORT", "8930"))
-    logging.basicConfig(level=logging.INFO)
+    configure_service_logging(mcp=mcp)
     mcp.run(transport="streamable-http", host="0.0.0.0", port=port)

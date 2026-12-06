@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
+
+from portal.platform.mcp_host.logging_config import (
+    configure_service_logging,
+    is_debug_logs_enabled,
+    log_user_content,
+)
+
+_mcp_logger = logging.getLogger(__name__)
 
 TOKEN = re.compile(r"^wfe_[0-9a-f]{16,40}$")
 EVAL_SCOPE: ContextVar[dict[str, Any] | None] = ContextVar("portal_eval_scope", default=None)
@@ -41,6 +50,7 @@ class ScopeError(ValueError):
 
 def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = None) -> None:
     """Bind native MCP metadata to the evaluation, request, and workspace contextvars."""
+    configure_service_logging(mcp=mcp)
     call_tool = mcp.call_tool
 
     async def dispatch(name: str, arguments: dict[str, Any], context: Any) -> Any:
@@ -59,7 +69,12 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
         uploads_token = ATTACHED_UPLOADS.set(upload_ids(meta.get(UPLOADS_META_KEY)))
         turns_token = CONVERSATION_TURNS.set(conversation_turns(meta.get(HISTORY_META_KEY)))
         try:
-            return await call_tool(name, arguments, context)
+            if is_debug_logs_enabled():
+                log_user_content(_mcp_logger, "MCP call", tool=name, arguments=arguments)
+            result = await call_tool(name, arguments, context)
+            if is_debug_logs_enabled():
+                log_user_content(_mcp_logger, "MCP result", tool=name, result=result)
+            return result
         finally:
             CONVERSATION_TURNS.reset(turns_token)
             ATTACHED_UPLOADS.reset(uploads_token)

@@ -142,6 +142,8 @@ def build_app():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
+    configure_service_logging()
     _, handler = build_app()
     handler.start()

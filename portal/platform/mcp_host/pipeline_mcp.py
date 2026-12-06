@@ -899,7 +899,9 @@ bind_native_context(mcp)
 if __name__ == "__main__":
     import uvicorn
 
-    logging.basicConfig(level=logging.INFO)
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
+    level = configure_service_logging(mcp=mcp).lower()
     logger.info("Pipeline MCP server starting on port %d", PORT)
     logger.info("Proxying pipeline at %s", PIPELINE_URL)
-    uvicorn.run(mcp.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=PORT)
+    uvicorn.run(mcp.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=PORT, log_level=level)

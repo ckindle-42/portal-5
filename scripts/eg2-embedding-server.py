@@ -36,6 +36,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+import logging
 import math
 import os
 import sys
@@ -54,6 +55,12 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from portal.platform.embedding import contract as ec  # noqa: E402
+from portal.platform.mcp_host.logging_config import (  # noqa: E402
+    configure_service_logging,
+    log_user_content,
+)
+
+logger = logging.getLogger("eg2-embedding")
 
 MODEL_ID = os.environ.get("EG2_MODEL", "google/embeddinggemma-2")
 MODEL_ALIASES = {
@@ -539,6 +546,12 @@ async def vl_embed_batch(req: dict[str, Any]) -> Any:
 
 @app.post("/vl/rerank")
 async def vl_rerank(req: dict[str, Any]) -> Any:
+    log_user_content(
+        logger,
+        "eg2 vl_rerank",
+        query=req.get("query", ""),
+        docs=len(req.get("documents") or []),
+    )
     try:
         return {
             "results": await _vl_rerank(
@@ -550,11 +563,12 @@ async def vl_rerank(req: dict[str, Any]) -> Any:
 
 
 def main() -> None:
+    level = configure_service_logging().lower()
     ap = argparse.ArgumentParser(description="Portal 5 EmbeddingGemma 2 service")
     ap.add_argument("--host", default=os.environ.get("EG2_HOST", "0.0.0.0"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("EG2_PORT", "8946")))
     a = ap.parse_args()
-    uvicorn.run(app, host=a.host, port=a.port, log_level="info")
+    uvicorn.run(app, host=a.host, port=a.port, log_level=level)
 
 
 if __name__ == "__main__":

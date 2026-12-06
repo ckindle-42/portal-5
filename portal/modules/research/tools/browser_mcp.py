@@ -56,9 +56,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from portal.platform.data_loader import load_data
+from portal.platform.mcp_host.logging_config import configure_service_logging, log_user_content
 
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+configure_service_logging()
 
 PROFILES_DIR = Path(os.environ.get("PROFILES_DIR", "/profiles"))
 AUDIT_LOG_PATH = Path(os.environ.get("AUDIT_LOG_PATH", "/audit/audit.log"))
@@ -397,7 +398,8 @@ async def obscura_fetch_markdown(
         text = out.decode("utf-8", errors="replace").strip()
         return text or None
     except (TimeoutError, FileNotFoundError, OSError) as e:
-        logger.warning("obscura markdown fetch failed for %s: %s", url, e)
+        logger.warning("obscura markdown fetch failed (url_len=%d): %s", len(url), type(e).__name__)
+        log_user_content(logger, "obscura markdown fetch failed", url=url, error=str(e))
         return None
 
 
@@ -761,4 +763,5 @@ async def browser_list_profiles() -> dict[str, Any]:
 # ── Entrypoint ───────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    configure_service_logging(mcp=mcp)
     mcp.run(transport="streamable-http", host="0.0.0.0", port=_port)

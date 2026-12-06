@@ -29,6 +29,7 @@ from portal.platform.data_loader import load_data
 from portal.platform.mcp_host import eval_scope
 from portal.platform.mcp_host.build_info import build_info
 from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.logging_config import log_user_content
 from portal.platform.mcp_host.tool_support import align_native_tools
 from portal.platform.retrieval import store as _store
 
@@ -140,9 +141,13 @@ async def _read_file(path: Path) -> str:
             text = await asyncio.to_thread(_docling_convert, path)
             if text and len(text.strip()) > 20:
                 return text
-            logger.warning("Docling returned no usable text for %s, falling back", path)
+            logger.warning("Docling returned no usable text (ext=%s), falling back", suffix)
+            log_user_content(logger, "Docling empty text", path=str(path))
         except Exception as e:
-            logger.warning("Docling read failed for %s, falling back: %s", path, e)
+            logger.warning(
+                "Docling read failed (ext=%s), falling back: %s", suffix, type(e).__name__
+            )
+            log_user_content(logger, "Docling read failed", path=str(path), error=str(e))
 
     if suffix == ".pdf":
         # pymupdf first: it is already a hard dep (research extra, used by
@@ -157,7 +162,8 @@ async def _read_file(path: Path) -> str:
             if text.strip():
                 return text
         except Exception as e:
-            logger.warning("pymupdf PDF read failed for %s: %s", path, e)
+            logger.warning("pymupdf PDF read failed: %s", type(e).__name__)
+            log_user_content(logger, "pymupdf PDF read failed", path=str(path), error=str(e))
         try:
             from pypdf import (  # type: ignore[import-not-found]  # Docker-only dep
                 PdfReader,
@@ -166,7 +172,8 @@ async def _read_file(path: Path) -> str:
             r = PdfReader(str(path))
             return "\n\n".join(p.extract_text() or "" for p in r.pages)
         except Exception as e:
-            logger.warning("PDF fallback read failed for %s: %s", path, e)
+            logger.warning("PDF fallback read failed: %s", type(e).__name__)
+            log_user_content(logger, "PDF fallback read failed", path=str(path), error=str(e))
             return ""
     if suffix == ".docx":
         try:
@@ -175,7 +182,8 @@ async def _read_file(path: Path) -> str:
             d = Document(str(path))
             return "\n\n".join(p.text for p in d.paragraphs)
         except Exception as e:
-            logger.warning("DOCX fallback read failed for %s: %s", path, e)
+            logger.warning("DOCX fallback read failed: %s", type(e).__name__)
+            log_user_content(logger, "DOCX fallback read failed", path=str(path), error=str(e))
             return ""
     return ""
 

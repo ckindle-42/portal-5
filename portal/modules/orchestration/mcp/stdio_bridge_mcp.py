@@ -118,7 +118,10 @@ class StdioChild:
             try:
                 message = json.loads(line)
             except ValueError:
-                logger.warning("bridge child emitted a non-JSON line: %r", line[:120])
+                logger.warning("bridge child emitted a non-JSON line (bytes=%d)", len(line))
+                from portal.platform.mcp_host.logging_config import log_user_content
+
+                log_user_content(logger, "bridge child non-JSON", line=line[:120])
                 continue
             if not isinstance(message, dict):
                 continue
@@ -275,13 +278,15 @@ def build_app(fleet_id: str, argv: list[str] | None = None) -> Starlette:
 
 
 def main() -> None:
+    from portal.platform.mcp_host.logging_config import configure_service_logging
+
     fleet_id = os.environ.get("STDIO_MCP_BRIDGE_ID", "")
     if not fleet_id:
         raise SystemExit("STDIO_MCP_BRIDGE_ID is required (the fleet id to bridge)")
     argv, port = fleet_entry(fleet_id)
-    logging.basicConfig(level=logging.INFO)
+    level = configure_service_logging().lower()
     logger.info("stdio bridge %s on :%d spawning %s", fleet_id, port, " ".join(argv))
-    uvicorn.run(build_app(fleet_id, argv), host="0.0.0.0", port=port, log_level="info")
+    uvicorn.run(build_app(fleet_id, argv), host="0.0.0.0", port=port, log_level=level)
 
 
 if __name__ == "__main__":

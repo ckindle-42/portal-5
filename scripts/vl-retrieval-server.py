@@ -49,6 +49,7 @@ import binascii
 import concurrent.futures
 import contextlib
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -58,6 +59,14 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from portal.platform.mcp_host.logging_config import (  # noqa: E402
+    configure_service_logging,
+    uvicorn_log_level,
+)
 
 EMBED_MODEL = os.environ.get("VL_EMBED_MODEL", "mlx-community/Qwen3-VL-Embedding-2B-mxfp8")
 RERANK_MODEL = os.environ.get("VL_RERANK_MODEL", "mlx-community/Qwen3-VL-Reranker-2B-mxfp8")
@@ -471,6 +480,7 @@ async def rerank(req: RerankReq):
 
 
 if __name__ == "__main__":
+    configure_service_logging()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=int(os.environ.get("VL_PORT", "8942")))
     ap.add_argument("--host", default="0.0.0.0")
@@ -482,4 +492,4 @@ if __name__ == "__main__":
             mx.set_cache_limit(MX_CACHE_LIMIT_MB * 1024 * 1024)
     if IDLE_EXIT_S > 0:
         threading.Thread(target=_idle_exit_watch, daemon=True, name="vl-idle-exit").start()
-    uvicorn.run(app, host=a.host, port=a.port)
+    uvicorn.run(app, host=a.host, port=a.port, log_level=uvicorn_log_level())

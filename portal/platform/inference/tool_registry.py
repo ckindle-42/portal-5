@@ -46,6 +46,7 @@ from portal.platform.mcp_host.eval_scope import (
     UPLOADS_META_KEY,
     WORKSPACE_ID_META_KEY,
 )
+from portal.platform.mcp_host.logging_config import log_user_content
 
 logger = logging.getLogger(__name__)
 
@@ -690,6 +691,13 @@ class ToolRegistry:
                 "(MCP_COMPLIANCE_EVAL_URL); a scoped call never reaches the operator's store"
             }
         try:
+            log_user_content(
+                logger,
+                "Pipeline MCP call",
+                server=tool.server_id,
+                tool=tool.name,
+                arguments=arguments,
+            )
             result = await call_tool(
                 await self._client(),
                 server_url,
@@ -699,6 +707,13 @@ class ToolRegistry:
                 metadata=metadata,
             )
             mapped = map_tool_result(result, tool.output_schema)
+            log_user_content(
+                logger,
+                "Pipeline MCP result",
+                server=tool.server_id,
+                tool=tool.name,
+                result=mapped,
+            )
             if result.get("isError") is True:
                 return _finish_tool_error(tool, mapped, now)
             tool.healthy = True
