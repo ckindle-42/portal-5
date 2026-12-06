@@ -608,6 +608,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         hot_seat_protect_s=registry.hot_seat_protect_s,
     )
     _load_guard_mod.GUARD = _guard
+    try:
+        await asyncio.wait_for(_guard.refresh_ceiling_metric(), timeout=2.0)
+    except Exception as exc:
+        logger.debug("load_guard: startup ceiling read failed: %s", type(exc).__name__)
     # Ollama backends are served from native /api/chat behind the unchanged
     # OpenAI surface: /v1 drops most sampling and `think` (ollama_native.py).
     # The limits live on the transport, which is what enforces them once a
