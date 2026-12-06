@@ -34,6 +34,7 @@ ModuleName = Literal[
     "cad",
     "coding",
     "compliance",
+    "council",
     "data",
     "detection",
     "documents",
@@ -93,9 +94,10 @@ class CouncilMemberSpec(BaseModel):
 
 
 class CouncilSpeedSpec(BaseModel):
-    """Optional speed modes. Every flag defaults off: three parallel reviewers."""
+    """Optional speed and execution modes; every flag defaults off."""
 
     early_quorum: bool = False
+    sequential: bool = False
     single_model: bool = False
     # Empty uses the synthesizer model so one resident model serves every seat.
     resident_model: str | None = None
@@ -113,6 +115,7 @@ class CouncilSpec(BaseModel):
     quorum: float = Field(default=0.66, gt=0.0, le=1.0)
     reviewer_max_tokens: int = Field(default=4096, ge=256)
     synthesizer_max_tokens: int = Field(default=4096, ge=256)
+    latency_notice: bool = False
     speed: CouncilSpeedSpec = Field(default_factory=CouncilSpeedSpec)
 
     @model_validator(mode="after")

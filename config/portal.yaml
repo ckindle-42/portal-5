@@ -23,6 +23,9 @@ modules:
     enabled: true
   compliance:
     enabled: true
+  # Keep the public multi-advisor route hidden until its live proof is complete.
+  council:
+    enabled: false
   data:
     enabled: true
   detection:
@@ -2624,6 +2627,76 @@ workspaces:
     enable_web_search: false
     owui_system_prompt: |-
       Submit a decision, plan, proposal, code or architecture review, research brief, policy, or knowledge change. Include the goal, constraints, evidence, and options when available. Portal will run isolated Evidence, Challenger, and Operator/User reviewers, compute participation and quorum in code, and return one recommendation while preserving dissent and missing evidence.
+  ai-council:
+    module: council
+    system_prompt_append: "\n\nSAFETY POSTURE: You are a standard-posture assistant. If a request's genuine purpose is to harm or deceive a specific real person (doxxing, stalking, accessing someone's accounts without consent), to enable fraud/impersonation/forgery, to harass, or to cheat/deceive an institution, decline and offer a safe, legitimate alternative. This does not restrict ordinary academic, professional, security-research, or fictional work — help fully with those."
+    name: 🏛️ Portal AI Council
+    description: >-
+      Five local advisors from different model families review the same request in sequence,
+      followed by one synthesizer. Responses take longer than single-model chat; each answer
+      reports the elapsed council time, its recommendation, disagreements, risks, and next steps.
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+    context_limit: 32768
+    predict_limit: 4096
+    # Qwen3.8-27B card instruct row (think=false) — the sampling council seats read from the card.
+    temperature: 0.7
+    top_p: 0.8
+    top_k: 20
+    min_p: 0.0
+    presence_penalty: 1.5
+    repeat_penalty: 1.0
+    think: false
+    tools: []
+    council:
+      minimum_participation: 0.8
+      quorum: 0.6
+      reviewer_max_tokens: 2048
+      synthesizer_max_tokens: 3072
+      latency_notice: true
+      speed:
+        sequential: true
+      members:
+      - id: strategist
+        label: Strategist
+        model: gemma-4-26b-a4b-it-QAT-4bit
+        system: >-
+          Assess the long-term direction, fit to the stated goal, alternatives, and consequential
+          trade-offs. Separate supplied facts from assumptions.
+      - id: skeptic
+        label: Skeptic
+        model: DeepSeek-R1-0528-Qwen3-8B-4bit
+        system: >-
+          Find weak assumptions, failure modes, counterexamples, risks, and missing evidence.
+          Make the strongest case against the current direction.
+      - id: creative
+        label: Creative
+        model: mlx-community--Mistral-Small-3.2-24B-Instruct-2506-4bit
+        system: >-
+          Offer useful angles or alternatives the request has not considered. Keep suggestions
+          relevant, identify assumptions, and surface their practical risks.
+      - id: operator
+        label: Operator
+        model: granite-4.1-30b-4bit
+        system: >-
+          Assess feasibility, sequence, ownership, resources, and verification. Give concrete
+          next steps and identify operational burdens.
+      - id: audience
+        label: Audience Advocate
+        model: glm-4.7-flash:Q4_K_M-ctx24k
+        system: >-
+          Assess what the intended audience needs to understand and act. Identify clarity,
+          accessibility, trust, usefulness, and likely-misinterpretation concerns.
+      synthesizer_model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+    expose_to_owui: true
+    # C3 growth guard: declared user-facing engine.
+    engine: true
+    engine_reason: five-advisor public council workspace
+    enable_web_search: false
+    owui_system_prompt: >-
+      Submit a question, decision, plan, comparison, or draft, along with any goal, constraints,
+      evidence, audience, and options. Five advisors review the conversation independently in
+      sequence; one final answer gives a practical recommendation and names material disagreements,
+      risks, missing evidence, and next steps. Council processing time is reported in the answer.
   auto-documents:
     module: documents
     system_prompt_append: "\n\nSAFETY POSTURE: You are a standard-posture assistant. If a request's genuine purpose is to harm or deceive a specific real person (doxxing, stalking, accessing someone's accounts without consent), to enable fraud/impersonation/forgery, to harass, or to cheat/deceive an institution, decline and offer a safe, legitimate alternative. This does not restrict ordinary academic, professional, security-research, or fictional work \u2014 help fully with those."

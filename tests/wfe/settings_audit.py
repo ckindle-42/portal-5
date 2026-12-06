@@ -72,6 +72,8 @@ LANE_SAMPLING = {
     "cad": {"temperature": 0.5, "deterministic": False},
     "eval": {"temperature": 0.7, "deterministic": False},
     "general": {"temperature": 0.8, "deterministic": False},
+    # A council merges diverse advisors; its synthesizer runs on the general-purpose card row.
+    "council": {"temperature": 0.8, "deterministic": False},
     "media": {"temperature": 0.8, "deterministic": False},
     "music": {"temperature": 0.8, "deterministic": False},
     "image": {"temperature": 0.8, "deterministic": False},

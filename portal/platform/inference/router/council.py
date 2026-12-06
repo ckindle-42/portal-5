@@ -316,6 +316,7 @@ def _speed_flags(council: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "early_quorum": bool(raw.get("early_quorum", False)),
+        "sequential": bool(raw.get("sequential", False)),
         "single_model": bool(raw.get("single_model", False)),
         "resident_model": str(raw.get("resident_model") or ""),
         "progress": bool(raw.get("progress", False)),
@@ -908,6 +909,7 @@ def _recorded_speed(speed: dict[str, Any], council: dict[str, Any]) -> dict[str,
         resident = speed["resident_model"] or str(council.get("synthesizer_model") or "")
     return {
         "early_quorum": speed["early_quorum"],
+        "sequential": speed["sequential"],
         "single_model": speed["single_model"],
         "resident_model": resident,
         "progress": speed["progress"],
@@ -1109,9 +1111,16 @@ async def _collect_parallel(
     review_one: Callable[
         [dict[str, Any]], Coroutine[Any, Any, tuple[CouncilOpinion, dict[str, Any]]]
     ],
+    sequential: bool = False,
 ) -> list[CouncilOpinion]:
-    """Today's path: gather, unless progress needs a line as each seat finishes."""
-    if on_seat is None:
+    """Collect the reviewer roster concurrently or in configured order."""
+    if sequential:
+        pairs = []
+        for member in members:
+            pair = await review_one(member)
+            pairs.append(pair)
+            await _notify_seat(on_seat, pair[0])
+    elif on_seat is None:
         pairs = list(await asyncio.gather(*[review_one(member) for member in members]))
     else:
         tasks: list[asyncio.Task[tuple[CouncilOpinion, dict[str, Any]]]] = [
@@ -1186,7 +1195,7 @@ async def _collect_opinions(
         )
 
     if not speed["early_quorum"]:
-        return await _collect_parallel(members, stages, on_seat, _one)
+        return await _collect_parallel(members, stages, on_seat, _one, speed["sequential"])
     return await _collect_until_locked(
         members,
         stages,
@@ -1201,7 +1210,7 @@ class CouncilConfigError(ValueError):
     """``portal_council_config`` is present and not a legal per-request override."""
 
 
-_SPEED_BOOLS = ("early_quorum", "single_model", "progress", "decompose")
+_SPEED_BOOLS = ("early_quorum", "sequential", "single_model", "progress", "decompose")
 _SPEED_STRINGS = ("single_model_model", "decompose_model")
 _OVERRIDE_TOP_LEVEL = frozenset((*_SPEED_BOOLS, *_SPEED_STRINGS, "synthesizer_model", "members"))
 _MEMBER_FIELDS = frozenset({"model", "max_tokens", "reasoning_max_tokens", "think"})
@@ -1288,6 +1297,7 @@ def _applied_view(
     speed = _speed_flags(council)
     applied: dict[str, Any] = {
         "early_quorum": speed["early_quorum"],
+        "sequential": speed["sequential"],
         "single_model": speed["single_model"],
         "single_model_model": speed["resident_model"],
         "progress": speed["progress"],
@@ -1308,7 +1318,7 @@ def prepare_council_request(council: dict[str, Any], body: dict[str, Any]) -> di
     metadata. The chat handler is the only caller, and it already required the
     pipeline API key.
 
-    Request keys: ``early_quorum``, ``single_model``, ``single_model_model``,
+    Request keys: ``early_quorum``, ``sequential``, ``single_model``, ``single_model_model``,
     ``progress``, ``decompose``, ``decompose_model``, ``synthesizer_model``,
     and ``members`` keyed by seat id (``model``, ``max_tokens``,
     ``reasoning_max_tokens``, ``think``). ``single_model_model`` is the
@@ -1337,6 +1347,23 @@ def prepare_council_request(council: dict[str, Any], body: dict[str, Any]) -> di
             by_id[seat_id].update(patch)
     merged["_applied_config"] = _applied_view(merged, member_override)
     return merged
+
+
+def _latency_notice(
+    content: str,
+    council: dict[str, Any],
+    speed: dict[str, Any],
+    reviewer_count: int,
+    elapsed: float,
+) -> str:
+    if not council.get("latency_notice"):
+        return content
+    order = "sequential " if speed["sequential"] else ""
+    notice = (
+        f"_Council review took {elapsed:.1f} seconds for {reviewer_count} {order}advisor reviews "
+        "and final synthesis._"
+    )
+    return f"{notice}\n\n{content}"
 
 
 async def run_council_review(
@@ -1453,7 +1480,12 @@ async def run_council_review(
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": content},
+                "message": {
+                    "role": "assistant",
+                    "content": _latency_notice(
+                        content, council, speed, len(members), cast(float, timings["wall_s"])
+                    ),
+                },
                 "finish_reason": "stop",
             }
         ],
