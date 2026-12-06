@@ -31,6 +31,7 @@ PIPELINE_RETRY_BASE = float(os.environ.get("PIPELINE_RETRY_BASE", "1.0"))
 VALID_WORKSPACES = frozenset(
     {
         "auto",
+        "ai-council",
         "auto-coding",
         "auto-daily",
         "general-fast",

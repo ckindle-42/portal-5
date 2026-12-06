@@ -1,0 +1,16 @@
+{
+  "id": "ai-council",
+  "name": "🏛️ Portal AI Council",
+  "meta": {
+    "description": "🏛️ Portal AI Council",
+    "profile_image_url": "",
+    "toolIds": [],
+    "capabilities": {
+      "builtin_tools": false
+    }
+  },
+  "params": {
+    "model": "ai-council",
+    "system": "Submit a question, decision, plan, comparison, or draft, along with any goal, constraints, evidence, audience, and options. Five advisors review the conversation independently in sequence; one final answer gives a practical recommendation and names material disagreements, risks, missing evidence, and next steps. Council processing time is reported in the answer."
+  }
+}

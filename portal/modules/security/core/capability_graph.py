@@ -480,12 +480,10 @@ def generate_navigator_layer(
 def generate_navigator_layers(graph: CapabilityGraph) -> dict[str, dict[str, Any]]:
     """Generate BOTH domain layers — {"enterprise-attack": ..., "ics-attack": ...}.
 
-    The ICS layer is legitimately empty today (0/30 detections currently carry
-    matrix: ics — Phase 4 populated NIST/tactic/NERC-CIP mappings but did not
-    fabricate ATT&CK-for-ICS technique IDs without an authoritative offline
-    source; see TASK-SEC-DESIGN-GAP-DELIVERY-V1 report). An empty ICS layer is
-    the honest state, not a bug — the dimension exists and is wired, waiting
-    for real ICS-tagged techniques.
+    Techniques whose enterprise ATT&CK name is identical to an ATT&CK-for-ICS
+    technique in the local catalog (siem/mitre_ics_techniques.json) carry
+    `matrix: [enterprise, ics]`, so the ICS layer is populated from real tags —
+    never from a guessed cross-matrix mapping.
     """
     return {
         "enterprise-attack": generate_navigator_layer(graph, domain="enterprise-attack"),
