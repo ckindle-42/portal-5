@@ -779,11 +779,7 @@ backends:
     # 2026-11-24: persona-roster ctx32k twin of the ctx8k alias above.
     huihui_ai/Qwen3.6-abliterated:27b-ctx32k: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
     hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M: Qwen3.8-27B-oQ4e-mtp
-    # 2026-11-27: auto-coding restored to this oMLX MTP seat — P5-OMLX-QWEN38-MTP-001's
-    # root cause (chat-template reasoning_effort=xhigh default) is fixed by the
-    # per-model parity tier. The GGUF tag stays registered in ollama-coding as the
-    # seat's automatic Ollama fallback (same 96k window).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    # Keep ctx96k on Ollama; qwen38coder uses the bare-tag alias above.
   type: omlx
   url: ${OMLX_URL:-http://host.docker.internal:8085}
 # oMLX shadow-shift extended to the rest of the daily fleet

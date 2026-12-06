@@ -191,7 +191,7 @@ async def _omlx_model_loaded(base_url: str, timeout_s: float) -> bool:
 
 
 def _freeable(names: list[str], router_model: str) -> list[str]:
-    """Idle Ollama residents that may be unloaded for oMLX: not the router, not busy with a
+    """Idle Ollama residents that may be unloaded for oMLX, bench/eval lanes first: not the router, not busy with a
     request in any worker, and not keeper-protected — a failover shield only orders
     eviction last, it never holds memory a request needs (2026-11-26). Protection is
     keyed by engine, so an oMLX failover protection never shields an Ollama model."""
@@ -203,12 +203,21 @@ def _freeable(names: list[str], router_model: str) -> list[str]:
         if model_key(name) == model_key(router_model):
             continue
         if guard is not None and (
-            guard.active(load_guard.OLLAMA, name)
+            model_key(name) in guard.resident_tags()
+            or guard.active(load_guard.OLLAMA, name)
             or model_key(name) in guard.keeper_protected(load_guard.OLLAMA)
         ):
             continue
         out.append(name)
-    return out
+    if guard is None:
+        return out
+    return sorted(
+        out,
+        key=lambda name: (
+            guard.eviction_class(load_guard.OLLAMA, name),
+            guard.last_served(load_guard.OLLAMA, name),
+        ),
+    )
 
 
 async def free_ollama_for_omlx(wait_s: float = 15.0) -> list[str]:
@@ -220,7 +229,9 @@ async def free_ollama_for_omlx(wait_s: float = 15.0) -> list[str]:
     request then cascades to the slower engine. Called only after such a
     rejection, so the cost (a reload if the user returns to that model) is paid
     only when the alternative is the fallback. The router model stays: it is
-    small, pinned on purpose and evicting it breaks auto-routing.
+    small, pinned on purpose and evicting it breaks auto-routing, and so does the
+    platform embedder's tag; a router Ollama dropped on its own for a big load is
+    re-pinned by that load (``load_guard._repin_resident_tags``).
     """
     from portal.platform.inference.router import validation
     from portal.platform.inference.router.routing import _LLM_ROUTER_MODEL
@@ -244,9 +255,21 @@ async def free_ollama_for_omlx(wait_s: float = 15.0) -> list[str]:
                         break
                     await asyncio.sleep(0.5)
                 freed.extend(names)
+                if names:
+                    _note_cross_engine_free(url, names)
             except Exception as exc:
                 logger.warning("Could not free Ollama memory at %s: %s", url, exc)
     return freed
+
+
+def _note_cross_engine_free(url: str, names: list[str]) -> None:
+    """Record in this turn's trace that oMLX's room came out of Ollama's residents."""
+    try:
+        from portal.platform.inference.router.trace import note as trace_note
+
+        trace_note(cross_engine_free={"engine": "ollama", "url": url, "models": list(names)})
+    except Exception:  # noqa: BLE001 — tracing never changes an outcome
+        pass
 
 
 #: Prompts at or above this size free Ollama's idle models before an oMLX

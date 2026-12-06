@@ -8,7 +8,7 @@ and the hardware watchdog reset the Mac
 ``MEMORY_GATE_PCT`` reads ``vm_stat``, which its container lacks, so it saw 0 %.
 
 Every pipeline request to either engine passes ``OllamaNativeTransport``, which
-reports it here. The guard keeps four things true:
+reports it here. The guard keeps five things true:
 
 1. **What is busy is known.** In-flight requests are counted per (engine, model).
    Only idle models count as evictable (Ollama) or freeable (oMLX), so concurrent
@@ -36,6 +36,11 @@ reports it here. The guard keeps four things true:
 4. **Fit can be asked in advance.** ``plan()`` (route ``POST /admin/load-plan``)
    says whether a set of models fits together right now, so batch work can run
    in fit-sized waves instead of discovering the answer as refusals.
+
+5. **Idle memory is spent in a fixed order.** A bench/eval lane's resident is given up
+   before a production seat's, and least recently used first inside each class; the router
+   and embedder tags are never eviction candidates, and a load that made Ollama drop the
+   router tag re-warms it so classification never cold-starts (2026-12-05).
 
 Headroom is oMLX's ``final_ceiling`` minus its resident model memory (oMLX derives
 the ceiling from host free + inactive memory), plus idle Ollama residents, minus
@@ -255,6 +260,38 @@ def _configured_job_workspace(workspace_id: str) -> str:
     from portal.platform.inference.config import is_job_workspace
 
     return workspace_id if workspace_id and is_job_workspace(workspace_id) else ""
+
+
+#: Workspace module whose seats are bench/eval lanes; their idle residents are evicted first.
+_EVAL_MODULE = "eval"
+
+
+#: Cache for :func:`resident_tag_keys`, keyed on the env value it reads.
+_RESIDENT_TAGS: tuple[str, frozenset[str]] | None = None
+
+
+def resident_tag_keys() -> frozenset[str]:
+    """Names that must never be evicted: the intent router and the platform embedder."""
+    global _RESIDENT_TAGS
+    raw = os.environ.get("LLM_ROUTER_MODEL", "")
+    if _RESIDENT_TAGS is not None and _RESIDENT_TAGS[0] == raw:
+        return _RESIDENT_TAGS[1]
+    keys = {model_key(raw)}
+    try:
+        from portal.platform.inference.router.embeddings import load_embedder_config
+
+        embedder = load_embedder_config()
+        if embedder is not None:
+            keys |= {model_key(name) for name in embedder.accepted_models}
+    except Exception as e:  # noqa: BLE001 — an unreadable embedder must not undo the router
+        logger.warning("load_guard: platform embedder names unreadable: %s", e)
+    _RESIDENT_TAGS = (raw, frozenset(key for key in keys if key))
+    return _RESIDENT_TAGS[1]
+
+
+def _evict_reason(bench_eval: bool, clauses: tuple[tuple[bool, str], ...]) -> str:
+    """Why this resident was the next one given up: the first matching clause, else LRU."""
+    return f"{'bench/eval ' if bench_eval else ''}{next((label for hit, label in clauses if hit), 'idle LRU')}"
 
 
 def _log_eviction(
@@ -807,11 +844,103 @@ class LoadGuard:
         self._last_access: dict[tuple[str, str], float] = {}
         self._host_free_reading: float | None = None
         self._host_free_read_at = 0.0
+        self._eval_keys: frozenset[str] | None = None
         _log_startup_summary()
 
     @staticmethod
     def enabled() -> bool:
         return os.environ.get("LOAD_GUARD", "1") != "0"
+
+    # ── memory classes ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _workspace_hints() -> tuple[set[str], set[str]]:
+        """(eval-seated, production-seated) model names, bench file included, per variant."""
+        from portal.platform.inference.config import (
+            load_bench_workspaces_raw,
+            load_portal_config,
+            variant_module,
+        )
+
+        entries: list[tuple[str, dict[str, Any], list[Any]]] = [
+            (str(spec.module), spec.variants, [spec.model_hint])
+            for spec in load_portal_config().workspaces.values()
+        ]
+        for raw in load_bench_workspaces_raw().values():
+            if isinstance(raw, dict):
+                variants = raw.get("variants")
+                entries.append(
+                    (
+                        str(raw.get("module") or ""),
+                        variants if isinstance(variants, dict) else {},
+                        [raw.get("model_hint")],
+                    )
+                )
+        eval_names: set[str] = set()
+        prod_names: set[str] = set()
+        for module, variants, hints in entries:
+            for variant in variants.values():
+                hint = variant.get("model_hint") if isinstance(variant, dict) else None
+                if not hint:
+                    continue
+                target = (
+                    eval_names if variant_module(module, variant) == _EVAL_MODULE else prod_names
+                )
+                target.add(str(hint))
+            for name in hints:
+                if name:
+                    target = eval_names if module == _EVAL_MODULE else prod_names
+                    target.add(str(name))
+        return eval_names, prod_names
+
+    def eval_keys(self) -> frozenset[str]:
+        """Names only bench/eval lanes seat (alias copies included); a shared name is production."""
+        if self._eval_keys is None:
+            try:
+                eval_names, prod_names = self._workspace_hints()
+            except Exception as e:  # noqa: BLE001 — no config, no preference: LRU alone
+                logger.warning("load_guard: workspace memory classes unreadable: %s", e)
+                eval_names, prod_names = set(), set()
+            spendable = {model_key(name) for name in eval_names | self._ollama_copies(eval_names)}
+            held = {model_key(name) for name in prod_names | self._ollama_copies(prod_names)}
+            self._eval_keys = frozenset(spendable - held - resident_tag_keys())
+        return self._eval_keys
+
+    def _ollama_copies(self, names: set[str]) -> set[str]:
+        """The Ollama tag each of these names resolves to, through the registry."""
+        try:
+            from portal.platform.inference.router import validation
+
+            registry = validation.registry
+        except Exception:  # pragma: no cover - import-time only
+            return set()
+        if registry is None:
+            return set()
+        copies = set()
+        for name in names:
+            for backend in registry.list_backends():
+                if getattr(backend, "type", "") != OLLAMA:
+                    continue
+                try:
+                    copy = backend.resolve_model(name)
+                except Exception:
+                    copy = None
+                if copy:
+                    copies.add(str(copy))
+        return copies
+
+    def last_served(self, engine: str, model: str) -> float:
+        """Newest use of this model across workers; 0.0 when this host never served it."""
+        return self._shared_last_access(engine, model)
+
+    def eviction_class(self, engine: str, model: str) -> int:
+        """0 for a bench/eval resident, 1 for a production one: eviction's first key."""
+        key = model_key(model) if engine == OLLAMA else model
+        return 0 if model_key(key) in self.eval_keys() else 1
+
+    def resident_tags(self) -> frozenset[str]:
+        """Names no eviction may touch, whatever else is short (router, embedder)."""
+        return resident_tag_keys()
 
     def _counterpart_models(self, engine: str, model: str) -> set[str]:
         counterpart = self._counterpart(engine, model)
@@ -1264,6 +1393,7 @@ class LoadGuard:
         models = status.get("models")
         if not isinstance(models, list):
             return 0.0
+        resident_tags = resident_tag_keys()
         failover_protected = self.failover_protected(OMLX)
         idle = 0.0
         for m in models:
@@ -1275,7 +1405,7 @@ class LoadGuard:
             ):
                 continue
             mid = str(m.get("id") or "")
-            if not mid or mid in exclude:
+            if not mid or mid in exclude or model_key(mid) in resident_tags:
                 continue
             if mid in failover_protected and not failover:
                 continue
@@ -1312,6 +1442,8 @@ class LoadGuard:
         key = model_key(name)
         if key == model_key(self._pinned()):
             return "pinned"
+        if key in resident_tag_keys():
+            return "resident tag"
         if self.busy(OLLAMA, name):
             return "busy"
         if self._active_elsewhere(OLLAMA, name):
@@ -1421,6 +1553,7 @@ class LoadGuard:
         models = models.get("models", models) if isinstance(models, dict) else models
         protected = self.protected(OMLX)
         failover_protected = self.failover_protected(OMLX)
+        resident_tags = resident_tag_keys()
         idle = [
             m
             for m in models
@@ -1428,12 +1561,18 @@ class LoadGuard:
             and not m.get("pinned")
             and not m.get("is_loading")
             and m["id"] not in exclude
+            and model_key(str(m["id"])) not in resident_tags
             and (last_resort or m["id"] not in failover_protected)
             and not self.busy(OMLX, m["id"])
             and not self._active_elsewhere(OMLX, m["id"])
         ]
         return url, sorted(
-            idle, key=lambda m: (m["id"] in protected, float(m.get("last_access") or 0))
+            idle,
+            key=lambda m: (
+                self.eviction_class(OMLX, str(m["id"])),
+                m["id"] in protected,
+                float(m.get("last_access") or 0),
+            ),
         )
 
     @staticmethod
@@ -1544,6 +1683,7 @@ class LoadGuard:
             idle.sort(
                 key=lambda m: (
                     str(m["id"]) not in failed,
+                    self.eviction_class(OMLX, str(m["id"])),
                     str(m["id"]) in last_models,
                     str(m["id"]) in protected,
                     str(m["id"]) in failover,
@@ -1562,14 +1702,13 @@ class LoadGuard:
                 r = await client.post(f"{url}/admin/api/models/{quote(m['id'], safe='')}/unload")
                 any_post = True
                 size = _omlx_admin_bytes(m)
-                reason = (
-                    "requested seat copy"
-                    if str(m["id"]) in last_models
-                    else "failover shield"
-                    if str(m["id"]) in failover
-                    else "preferred resident"
-                    if str(m["id"]) in protected
-                    else "idle LRU"
+                reason = _evict_reason(
+                    self.eviction_class(OMLX, str(m["id"])) == 0,
+                    (
+                        (str(m["id"]) in last_models, "requested seat copy"),
+                        (str(m["id"]) in failover, "failover shield"),
+                        (str(m["id"]) in protected, "preferred resident"),
+                    ),
                 )
                 if r.status_code == 200:
                     posted += size
@@ -1637,6 +1776,7 @@ class LoadGuard:
         idle.sort(
             key=lambda name: (
                 model_key(name) not in failed,
+                self.eviction_class(OLLAMA, name),
                 model_key(name) in last_keys,
                 model_key(name) in protected,
                 self._shared_last_access(OLLAMA, name),
@@ -1675,12 +1815,12 @@ class LoadGuard:
             requested[name] = _Free(float(self._ollama_size(name, resident[name])), baseline)
             covered += requested[name].size
             _record_unload(OLLAMA, "idle_ollama")
-            reason = (
-                "requested seat copy"
-                if model_key(name) in last_keys
-                else "protected idle"
-                if model_key(name) in protected
-                else "idle LRU"
+            reason = _evict_reason(
+                self.eviction_class(OLLAMA, name) == 0,
+                (
+                    (model_key(name) in last_keys, "requested seat copy"),
+                    (model_key(name) in protected, "protected idle"),
+                ),
             )
             job_workspace = _ADMIT_JOB_WORKSPACE.get()
             _log_eviction(
@@ -2299,6 +2439,37 @@ class LoadGuard:
             if process_wait_started is not None:
                 _record_wait(engine, "in_flight", time.monotonic() - process_wait_started)
 
+    async def _repin_resident_tags(self, resident: dict[str, int]) -> None:
+        """Re-warm the router tag Ollama evicted on its own to make room for this load."""
+        pinned = str(self._pinned() or "")
+        if not pinned or lookup_model(resident, pinned) is not None:
+            return
+        logger.warning(
+            "load_guard: Ollama dropped the resident router tag %s; re-pinning it", pinned
+        )
+        from portal.platform.inference.router.routing import _schedule_router_reload
+
+        _schedule_router_reload()
+
+    def _note_prefill_short(
+        self, model: str, status: dict[str, Any], used: float, gap: float
+    ) -> None:
+        """Name the room a resident seat is short of for its next prefill."""
+        try:
+            from portal.platform.inference.router.trace import note as trace_note
+
+            trace_note(
+                prefill_room_short={
+                    "model": model,
+                    "ceiling_gib": round(_budget_bytes(status) / _GIB, 2),
+                    "used_gib": round(used / _GIB, 2),
+                    "short_gib": round(gap / _GIB, 2),
+                    "prefill_zone": _OMLX_PREFILL_ZONE,
+                }
+            )
+        except Exception:  # noqa: BLE001 — tracing never changes an outcome
+            pass
+
     async def _release_when_resident(
         self, engine: str, base: str, model: str, release: _Release
     ) -> None:
@@ -2315,6 +2486,7 @@ class LoadGuard:
                             if size is not None:
                                 key = (OLLAMA, model_key(model))
                                 self._observed[key] = max(size, self._observed.get(key, 0))
+                                await self._repin_resident_tags(resident)
                                 return
                         else:
                             st = await self._omlx_status(client)
@@ -2879,6 +3051,7 @@ class LoadGuard:
         idle.sort(
             key=lambda name: (
                 model_key(name) not in failed,
+                self.eviction_class(OLLAMA, name),
                 model_key(name) in last_keys,
                 self._last_access.get((OLLAMA, model_key(name)), 0.0),
             )
@@ -3257,6 +3430,8 @@ class LoadGuard:
                 if status is None or used is None:
                     return
                 shortage = -_omlx_prefill_reserve(status, float(used))
+                if shortage > 0 and first:
+                    self._note_prefill_short(model, status, float(used), shortage)
                 if shortage <= 0 or (not first and time.monotonic() >= settle):
                     return
                 first = False

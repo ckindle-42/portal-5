@@ -11,6 +11,7 @@ _OPEN = "<think>"
 _CLOSE = "</think>"
 _MAX_LITERAL_TAG_EXAMPLE = 8192
 NO_ANSWER_MESSAGE = "⚠️ The model did not produce an answer. Please retry."
+TOKEN_LIMIT_NOTICE = "⚠️ Answer cut off by the token limit (finish_reason='length')."
 
 
 def _thinking_enabled(body: dict[str, Any]) -> bool:

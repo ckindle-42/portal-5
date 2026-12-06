@@ -25,7 +25,7 @@ source "$PORTAL_ROOT/scripts/lib/users.sh"
 # allowed anywhere; everything else, including any future command, is refused
 # from a lane worktree. A bare invocation resolves to `up`, so it is refused too.
 case "${1:-up}" in
-  help|-h|--help|status|logs|list-users|workspace-show|workspace-status) ;;
+  help|-h|--help|status|logs|list-users|workspace-show|workspace-status|workspace-clean) ;;
   *) _portal_refuse_lane_worktree "${1:-up}" "$PORTAL_ROOT" ;;
 esac
 
@@ -563,6 +563,10 @@ case "${1:-up}" in
     exec "$PORTAL_ROOT/.venv/bin/python" -m portal.platform.inference.cli workspace status "${@:2}"
     ;;
 
+  workspace-clean)
+    exec "$PORTAL_ROOT/.venv/bin/python" -m portal.platform.inference.cli workspace clean "${@:2}"
+    ;;
+
   workspace-show)
     exec "$PORTAL_ROOT/.venv/bin/python" -m portal.platform.inference.cli workspace show "${@:2}"
     ;;
@@ -613,7 +617,7 @@ case "${1:-up}" in
         echo "[portal-5] Unknown command: '$1' (command list below; run './launch.sh help' any time)" >&2
         _portal_unknown_cmd=1
     fi
-    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
+    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-clean|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
     echo ""
     echo "  help                  Show this command list (touches nothing; safe from a worktree)"
     echo "  up                    Start all services (first run auto-generates secrets)"
@@ -638,6 +642,7 @@ case "${1:-up}" in
     echo ""
     echo "  workspace-init        Create shared workspace directory structure (uploads, generated/*)"
     echo "  workspace-status      Show file counts and disk usage per category"
+    echo "  workspace-clean       Dry-run (default) or --apply per-category retention over generated/*"
     echo "  workspace-show        Print resolved paths for the current configuration"
     echo "  install-powermetrics        Install powermetrics daemon (sudo) — power telemetry for cost tracking"
     echo "  uninstall-powermetrics      Remove powermetrics daemon (sudo)"

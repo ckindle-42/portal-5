@@ -1,39 +1,53 @@
 ---
 id: unit-p5-roadmap-workspace-clean-utility-low-priority
 kind: what
-title: "P5_ROADMAP \u2014 workspace-clean Utility (LOW priority)"
+title: "P5_ROADMAP \u2014 workspace-clean Utility (implemented 2026-12-05)"
 sources:
-- type: code
-  path: launch.sh
 - type: code
   path: portal/platform/mcp_host/workspace.py
 - type: code
-  path: scripts/mlx-speech.py
+  path: portal/platform/inference/cli/workspace.py
+- type: code
+  path: config/workspace_retention.yaml
+- type: code
+  path: launch.sh
 claims:
 - probe: repo.path.exists
-  path: launch.sh
+  path: config/workspace_retention.yaml
+  equals: true
+- probe: repo.path.exists
+  path: portal/platform/mcp_host/workspace.py
   equals: true
 confidence: high
 tags:
 - docs
 - verified-v1
+
 ---
 
-A `workspace-clean` command is planned but does not exist: `launch.sh` has no such
-subcommand. What the code does determine is the layout the utility would operate
-on. `portal/platform/mcp_host/workspace.py` resolves the shared workspace root
-from `WORKSPACE_DIR` or `AI_OUTPUT_DIR` (default `~/AI_Output` on the host) and
-creates per-category `generated/` subdirectories on demand, so the generated tree
-grows without any age-based purge. The only time-based cleanup in the repo is the
-speech janitor `_cleanup_stale_audio` in `scripts/mlx-speech.py`, which deletes
-stale audio older than a bounded max age. A general workspace cleaner therefore
-remains open roadmap work with no code footprint yet.
+The workspace cleaner is implemented (roadmap item 14 / candidate W1). Core:
+`plan_workspace_clean` and `apply_workspace_clean` in
+`portal/platform/mcp_host/workspace.py` walk `generated/<category>/` under the
+shared workspace root (`WORKSPACE_DIR` → `AI_OUTPUT_DIR` → `/workspace` →
+`~/AI_Output`) and return, or unlink, the regular files older than each
+category's retention. The per-category policy lives in
+`config/workspace_retention.yaml` — a retention age (`<int><s|m|h|d|w>`) or
+`never` per category; only categories with an age are eligible, and a key
+outside the canonical category set is rejected. The operator surface is
+`portal workspace clean` / `./launch.sh workspace-clean`: the default mode is
+a dry run listing per-category stale counts, sizes and the candidate files;
+`--apply` (optionally `--category <name>`, repeatable) deletes. `uploads/` and
+anything outside `generated/<category>/` is never scanned. The one-time
+janitor this generalizes — `_cleanup_stale_audio` in `scripts/mlx-speech.py` —
+is deliberately unchanged: it still serves the legacy flat-root `tts_*.wav` /
+`clone_*.wav` / `speech_*.wav` files the host speech service writes.
 
 ## Why
 
-The shared output directory grows unbounded because nothing prunes old generated
-artifacts, and the unit records both the gap and why it stays low priority. The
-only expiry-driven janitor that exists is scoped to one category (`mlx-speech.py`),
-generalizing it to the full workspace is planned but unimplemented, so the body
-asserts the layout the planned command would target and the absence of the command
-in `launch.sh`.
+`${AI_OUTPUT_DIR}` used to grow without any age-based purge; the only
+expiry-driven cleanup was the speech janitor, scoped to one category and the
+flat layout. Generalizing its pattern over the `generated/` tree with a
+config-declared per-category policy bounds that growth on operator command
+(there is no scheduler — the tree still grows between explicit runs), while
+keeping the deletion default-off (dry run) and the user-file path (`uploads/`)
+structurally out of reach.

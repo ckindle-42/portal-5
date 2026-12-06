@@ -15,7 +15,12 @@ mounting at a different container path) requires no code changes.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 # Container default; on host, callers can pass a path or set AI_OUTPUT_DIR.
@@ -193,3 +198,71 @@ def audio_beside(path: Path) -> Path | None:
     if wavs:
         return wavs[0]
     return max(siblings, key=lambda item: item.stat().st_mtime) if siblings else None
+
+
+# ── Workspace cleaner (generalized from scripts/mlx-speech.py _cleanup_stale_audio) ──
+
+_AGE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def parse_retention_age(value: str) -> int | None:
+    """Parse a retention age (``90m``, ``7d``) to seconds; ``never`` means exempt."""
+    text = str(value).strip().lower()
+    if text in {"", "never"}:
+        return None
+    match = re.fullmatch(r"(\d+)\s*([smhdw])", text)
+    if match is None:
+        raise ValueError(f"bad retention age {value!r}: use <int><s|m|h|d|w> or 'never'")
+    return int(match.group(1)) * _AGE_UNITS[match.group(2)]
+
+
+@dataclass(frozen=True)
+class CleanCandidate:
+    """A generated file older than its category's retention."""
+
+    category: str
+    path: Path
+    age_seconds: float
+    size_bytes: int
+
+
+def plan_workspace_clean(retention: Mapping[str, int | None]) -> dict[str, list[CleanCandidate]]:
+    """Stale generated files per category; regular files under generated/<category>/ only."""
+    now = time.time()
+    plan: dict[str, list[CleanCandidate]] = {}
+    for category, max_age in retention.items():
+        if category not in _VALID_CATEGORIES:
+            raise ValueError(f"Unknown category {category!r}. Valid: {sorted(_VALID_CATEGORIES)}")
+        stale: list[CleanCandidate] = []
+        if max_age is not None:
+            cdir = get_workspace_root() / "generated" / category
+            cutoff = now - max_age
+            if cdir.is_dir():
+                stale = _stale_files(category, cdir, cutoff, now)
+        plan[category] = stale
+    return plan
+
+
+def _stale_files(category: str, cdir: Path, cutoff: float, now: float) -> list[CleanCandidate]:
+    stale: list[CleanCandidate] = []
+    for f in sorted(cdir.rglob("*")):
+        if not f.is_file():
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if st.st_mtime < cutoff:
+            stale.append(CleanCandidate(category, f, now - st.st_mtime, st.st_size))
+    return stale
+
+
+def apply_workspace_clean(plan: Mapping[str, list[CleanCandidate]]) -> int:
+    """Unlink every planned candidate; returns how many were removed."""
+    removed = 0
+    for candidates in plan.values():
+        for candidate in candidates:
+            with contextlib.suppress(OSError):
+                candidate.path.unlink()
+                removed += 1
+    return removed

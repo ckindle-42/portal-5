@@ -9,7 +9,7 @@ import pytest
 
 import portal.platform.inference.router.streaming as streaming
 from portal.platform.inference.router.thinking import (
-    NO_ANSWER_MESSAGE,
+    TOKEN_LIMIT_NOTICE,
     ThinkTagFilter,
     normalize_think_message,
 )
@@ -118,7 +118,7 @@ def test_json_to_sse_fallback_does_not_promote_thoughts():
         )
         if b"[DONE]" not in frame
     ]
-    assert _content(payloads) == NO_ANSWER_MESSAGE
+    assert _content(payloads) == TOKEN_LIMIT_NOTICE
     assert _reasoning(payloads, "reasoning_content") == "SECRET"
     assert payloads[-1]["choices"][0]["finish_reason"] == "length"
 
@@ -196,6 +196,6 @@ def test_json_to_sse_fallback_carries_inline_think_as_reasoning():
         )
         if b"[DONE]" not in frame
     ]
-    assert _content(payloads) == NO_ANSWER_MESSAGE
+    assert _content(payloads) == TOKEN_LIMIT_NOTICE
     assert _reasoning(payloads, "reasoning_content") == "private plan"
     assert payloads[-1]["choices"][0]["finish_reason"] == "length"

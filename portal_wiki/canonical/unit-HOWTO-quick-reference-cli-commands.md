@@ -69,6 +69,7 @@ All commands below are the actual `case` branches in `launch.sh` (or dispatch in
 ./launch.sh workspace-init     # Create shared workspace tree (uploads, generated/*)
 ./launch.sh workspace-status   # File counts and sizes per category
 ./launch.sh workspace-show     # Resolved paths (host vs container)
+./launch.sh workspace-clean    # Dry-run (default) or --apply retention cleanup of generated/*
 
 ## Why
 

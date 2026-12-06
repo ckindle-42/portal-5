@@ -38,6 +38,7 @@ from portal.platform.inference.router.capacity_fallback import try_capacity_fall
 from portal.platform.inference.router.concurrency import (
     RequestSlot,
 )
+from portal.platform.inference.router.context_budget import note_capacity_refusal
 from portal.platform.inference.router.context_inject import (
     _is_owui_task_prompt,
     inject_recalled_memory,
@@ -1518,6 +1519,7 @@ async def _dispatch_non_streaming(
                 # An oMLX capacity refusal is curable by the next candidate's engine;
                 # remember it and report it only if no candidate can serve the request.
                 capacity_exc = exc
+                note_capacity_refusal(backend, workspace_id, body)
                 trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
                 continue
             _record_error(workspace_id, f"backend_http_{exc.status_code}")
