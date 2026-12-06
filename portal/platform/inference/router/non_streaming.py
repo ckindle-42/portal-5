@@ -167,6 +167,11 @@ _CAPACITY_ERROR_MARKERS = (
     "cannot load",
     "does not fit",
     "dynamic memory ceiling",
+    # oMLX 0.9's live preflight wording (docs/findings/QAT2_GROUP_ROOT_20261127.md) matched none.
+    "preflight rejected",
+    "prefill would require",
+    "prefill limit",
+    "dynamic ceiling",
     "metal_cap",
     "wired_limit",
 )
@@ -179,10 +184,19 @@ def is_omlx_capacity_refusal(status: int, detail: bytes | str) -> bool:
     return status in (400, 507) and _is_capacity_error(backend_error_detail(detail))
 
 
+#: The shapes oMLX's prompt-specific prefill refusal takes, including the 0.9 wording.
+_PREFILL_REFUSAL_TERMS = (
+    "prefill memory guard",
+    "preflight rejected",
+    "prefill would require",
+    "prefill limit",
+)
+
+
 def is_omlx_prefill_refusal(status: int, detail: bytes | str) -> bool:
     """Identify oMLX's prompt-specific prefill guard response."""
     low = backend_error_detail(detail).lower().replace("_", " ")
-    return status == 400 and "prefill" in low and "memory" in low
+    return status == 400 and any(term in low for term in _PREFILL_REFUSAL_TERMS)
 
 
 def format_omlx_prefill_error(detail: str, body: dict[str, Any]) -> str:

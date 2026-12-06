@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 # Env-overridable Ollama request defaults
 _OLLAMA_KEEP_ALIVE: str = os.environ.get("OLLAMA_KEEP_ALIVE_REQUEST", "-1")
+#: Bench/eval lanes expire instead of holding memory until the next eviction (2026-12-05).
+_EVAL_OLLAMA_KEEP_ALIVE: str = os.environ.get("EVAL_OLLAMA_KEEP_ALIVE", "5m")
 _OLLAMA_NUM_BATCH: int = int(os.environ.get("OLLAMA_NUM_BATCH", "2048"))
 
 # Mutable reference set by lifespan
@@ -441,6 +443,18 @@ def _apply_omlx_thinking_budget(body: dict[str, Any], ws_cfg: dict[str, Any]) ->
         body["thinking_budget"] = ws_cfg["thinking_budget"]
 
 
+def _ollama_keep_alive(workspace_id: str, model: str) -> str:
+    """Short expiry for a bench/eval lane, the platform default for everything else."""
+    if WORKSPACES.get(workspace_id, {}).get("module") != "eval":
+        return _OLLAMA_KEEP_ALIVE
+    from portal.platform.inference.load_guard import resident_tag_keys
+    from portal.platform.inference.model_names import model_key
+
+    if model_key(model or "") in resident_tag_keys():
+        return _OLLAMA_KEEP_ALIVE  # classification and retrieval must not cold-start
+    return _EVAL_OLLAMA_KEEP_ALIVE
+
+
 def reduced_context_info(workspace_id: str, model: str) -> tuple[int, int] | None:
     """Return ``(served, declared)`` when a tag's baked window is smaller than declared."""
     from portal.platform.inference.router.truncation import window_of
@@ -453,6 +467,21 @@ def reduced_context_info(workspace_id: str, model: str) -> tuple[int, int] | Non
     return None
 
 
+def memory_context_reduction(
+    workspace_id: str, backend: Any, target_model: str
+) -> tuple[int, int, str] | None:
+    """``(served, refused, refused_model)`` when memory pressure narrowed this turn's seat."""
+    from portal.platform.inference.router.context_budget import context_window, memory_refusal
+
+    refused = memory_refusal()
+    if refused is None:
+        return None
+    served = context_window(workspace_id, target_model, str(getattr(backend, "type", "") or ""))
+    if served is None or served >= refused[1]:
+        return None
+    return served, refused[1], refused[0]
+
+
 def route_headers(workspace_id: str, backend: Any, target_model: str) -> dict[str, str]:
     """Response headers for a served turn, noting any reduced Ollama context window."""
     headers = {"x-portal-route": f"{workspace_id};{backend.id};{target_model}"}
@@ -460,6 +489,33 @@ def route_headers(workspace_id: str, backend: Any, target_model: str) -> dict[st
         reduced = reduced_context_info(workspace_id, target_model)
         if reduced is not None:
             headers["x-portal-context-reduced"] = f"{reduced[0]}/{reduced[1]}"
+    memory = memory_context_reduction(workspace_id, backend, target_model)
+    if memory is not None:
+        logger.warning(
+            "workspace=%s serving %s after memory refused the wider %s (%d < %d tokens)",
+            workspace_id,
+            target_model,
+            memory[2],
+            memory[0],
+            memory[1],
+        )
+        headers["x-portal-context-reduced"] = f"{memory[0]}/{memory[1]}"
+        headers["x-portal-context-memory"] = memory[2]
+        try:
+            from portal.platform.inference.router.trace import note as _trace_note
+
+            _trace_note(
+                context_reduced={
+                    "workspace": workspace_id,
+                    "model": target_model,
+                    "served": memory[0],
+                    "refused": memory[2],
+                    "refused_window": memory[1],
+                    "reason": "memory",
+                }
+            )
+        except Exception:  # noqa: BLE001 — tracing never changes an outcome
+            pass
     return headers
 
 
@@ -554,7 +610,9 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
     if ws_keep_alive is not None:
         body["keep_alive"] = ws_keep_alive
     else:
-        body.setdefault("keep_alive", _OLLAMA_KEEP_ALIVE)
+        body.setdefault(
+            "keep_alive", _ollama_keep_alive(workspace_id, str(body.get("model") or ""))
+        )
 
     # global prefill speedup
     body["options"].setdefault("num_batch", _OLLAMA_NUM_BATCH)

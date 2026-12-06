@@ -15,9 +15,11 @@ of being sent for the engine to truncate.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -85,6 +87,45 @@ class FitReport:
     def fitted(self) -> bool:
         """True when at least one piece of the prompt was cut."""
         return bool(self.shrunk)
+
+
+#: The seat this turn was refused for memory, with the window it could have served.
+_memory_refusal: ContextVar[tuple[str, int] | None] = ContextVar(
+    "portal_memory_refusal", default=None
+)
+
+
+def memory_refusal() -> tuple[str, int] | None:
+    """``(refused_model, its window)`` when a memory refusal narrowed this turn."""
+    return _memory_refusal.get()
+
+
+def note_capacity_refusal(
+    backend: Any, workspace_id: str, body: dict[str, Any] | None = None
+) -> None:
+    """Record the seat and window a memory refusal cost this turn, for the reduced-context notice."""
+    from portal.platform.inference.router import trace
+    from portal.platform.inference.router.no_answer import workspace_model
+
+    hint = workspace_model(workspace_id, body)
+    try:
+        model = str(backend.resolve_model(hint) or hint)
+    except Exception:  # noqa: BLE001 — an unresolvable hint still names the window below
+        model = hint
+    window = context_window(workspace_id, model, str(getattr(backend, "type", "") or ""))
+    if not model or not window:
+        return
+    current = _memory_refusal.get()
+    if current is None or window > current[1]:
+        _memory_refusal.set((model, int(window)))
+    with contextlib.suppress(Exception):
+        trace.note(
+            context_memory_refused={
+                "workspace": workspace_id,
+                "model": model,
+                "window": int(window),
+            }
+        )
 
 
 def context_window(workspace_id: str, model: str, engine: str) -> int | None:

@@ -51,7 +51,11 @@ from portal.platform.inference.router.backend_introspect import (
 )
 from portal.platform.inference.router.cad_conversion import _recover_cad_conversion
 from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
-from portal.platform.inference.router.context_budget import REFUSAL_PREFIX, ContextOverflowError
+from portal.platform.inference.router.context_budget import (
+    REFUSAL_PREFIX,
+    ContextOverflowError,
+    note_capacity_refusal,
+)
 from portal.platform.inference.router.context_budget import fit_prompt as fit_context
 from portal.platform.inference.router.correlation import (
     get_correlation_id as _corr_id,
@@ -3710,6 +3714,7 @@ async def _stream_with_fallback(
                     if not fb_last and is_omlx_capacity_refusal(exc.status_code, exc.detail):
                         # An oMLX capacity refusal is curable on another engine's memory
                         # profile; keep falling back and report it only if none can serve.
+                        note_capacity_refusal(fb, workspace_id, fallback_body)
                         continue
                     break
                 if result is not None:
