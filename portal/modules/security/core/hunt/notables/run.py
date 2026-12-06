@@ -536,14 +536,19 @@ def _completed_behaviours_resume(
     out: Path,
 ) -> tuple[list[Behaviour], dict[str, Any]] | None:
     cards = load_cards(out)
+    sources = read_json(out / SOURCES_FILE)
     expected = behaviour_source_ids(cards)
     inventory = load_inventory(out / INVENTORY_FILE)
     checkpoint = read_json(out / BEHAVIOURS_CHECKPOINT_FILE)
     progress = read_json(out / "progress.json")
     stages = progress.get("stages")
     receipt = stages.get("behaviours") if isinstance(stages, Mapping) else None
+    index = str(sources.get("index") or "")
+    start = float(sources.get("start") or 0.0)
+    end = float(sources.get("end") or 0.0)
     if (
         inventory.get("coverage_complete")
+        and inventory_scope_matches(inventory, index, start, end)
         and checkpoint.get("coverage_complete")
         and checkpoint.get("expected_sources") == expected
         and isinstance(receipt, Mapping)
@@ -860,7 +865,9 @@ def judge_stage(
     )
     remaining = max(0.0, deadline_seconds - float(case_judge.get("seconds") or 0.0))
     notable_budget = (
-        request_budget if request_budget is not None else (None if remaining > 0 else 0)
+        max(0, request_budget - int(case_judge.get("requests") or 0))
+        if request_budget is not None
+        else (None if remaining > 0 else 0)
     )
     judged, receipt = judge_all(
         candidates,
