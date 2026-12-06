@@ -18,11 +18,7 @@ tags:
 ### VL_TEXT_GATE — τ was fitted to an index the ingest doubled
 
 - **ID**: T2-RAG-TAU-001
-- **Status**: OPEN (documented). The figure-scoped visual arm
-  (`RAG_VISUAL_SCOPE=figures`) removes the collision. On a docling KB the shipped
-  τ = 0.72 still holds the **prose** lane; its *range* does not transfer (raising
-  it to help the diagram lane collapses prose). Ship τ = 0.72 + BM25 on a docling
-  KB; re-measure τ from scratch for any other corpus.
+- **Status**: OPEN. Absolute τ is still the shipped mode (`VL_TEXT_GATE_MODE` default `absolute` in `portal/platform/retrieval/fusion.py`). The default value is **0.88**, not 0.72: EG2 text cosines sit higher, and the comment above the constant records that every τ at or above 0.88 scored the same on the EG2 sweep. 0.72 was the Qwen3-VL knee on the doubled index and does not transfer. Re-measure τ after any embedder, chunker, or figure-policy change. `P5-VL-RETR-002` was the older copy of this entry and is removed as a duplicate.
 - **Description**: Before SUBSTRATE_MIGRATION_V1, `kb_ingest` VL-embedded **every**
   rendered PDF page into the visual arm (O7). On the compliance eval corpus that
   was **435 page images, of which 419 (96%) were prose pages already covered by

@@ -20,6 +20,9 @@ tags:
 
 #### Ollama 0.40 `/api/ps` under-reports llamacpp-runner residents — the load guard unloads to measure (2026-10-21)
 
+- **Status**: OPEN. `LoadGuard._free_ollama` in `portal/platform/inference/load_guard.py` unloads idle residents because `/api/ps` size is not the child RSS. Whether 0.40 still under-reports by the 2026-10-21 ratio needs a live `/api/ps` versus process RSS read.
+
+
 - **ID**: P5-LOADGUARD-PS-001
 - **Description**: Ollama 0.40's llamacpp runner reports a resident model's `/api/ps` size from less than its `llama-server` child actually holds: `devstral-small-2` (24B Q4) reported **1.8 GB** while the child process held **~15 GB** RSS (measured 2026-10-21). The load guard builds host headroom as oMLX's ceiling minus its residents, plus idle Ollama residents at their reported size, so an idle resident that under-reports is credited with a fraction of the memory it would release.
 - **Impact**: A cold load could wait out its full deadline (120 s) and then refuse with HTTP 507 for memory Ollama frees on load. On 2026-10-21, 9 of 54 engine-UAT shots did exactly that.

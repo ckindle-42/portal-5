@@ -17,6 +17,8 @@ tags:
 - verified-v1
 ---
 
+- **Status**: OPEN. `deploy/portal-5/docker-compose.yml` still sets `privileged: true` on `dind`.
+
 - **ID**: P5-ROAD-SEC-001
 - **Description**: The `dind` (Docker-in-Docker) service in `deploy/portal-5/docker-compose.yml` runs with `privileged: true`. Docker-in-Docker cannot function without host kernel capabilities; the compose comment documents that `docker:dind-rootless` needs kernel user-namespace support unavailable in Docker Desktop's LinuxKit VM, so privileged DinD is accepted there. `mcp-sandbox` (port 8914) dispatches code execution through this DinD engine.
 - **Impact**: In hardened environments, a compromised sandbox container could potentially escape to the host.

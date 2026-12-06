@@ -2,7 +2,7 @@
 
 # Portal 5 Architecture Map
 
-*Deterministic projection of 607 canonical units.*
+*Deterministic projection of 592 canonical units.*
 
 ## Knowledge Layer
 
@@ -215,7 +215,7 @@
 | `unit-capability-proxmox` | mixed | 3 |
 | `unit-capability-rag` | mixed | 7 |
 | `unit-capability-research` | mixed | 2 |
-| `unit-capability-review` | mixed | 8 |
+| `unit-capability-review` | mixed | 9 |
 | `unit-capability-security` | mixed | 2 |
 | `unit-capability-tts` | mixed | 2 |
 | `unit-capability-turn-trace` | mixed | 8 |
@@ -304,14 +304,11 @@
 | `unit-known-limitations-cad-brep-kernel-gaps` | what | 2 |
 | `unit-known-limitations-cip-register-behind-published-versions` | what | 3 |
 | `unit-known-limitations-code-sandbox-requires-privileged-container` | what | 2 |
-| `unit-known-limitations-compliance-engine-had-no-route` | what | 3 |
 | `unit-known-limitations-compliance-implicit-change-recall` | what | 3 |
 | `unit-known-limitations-compliance-mcp-protocol-calls-not-cancelled` | what | 3 |
-| `unit-known-limitations-compliance-review-queue-not-a-gate` | what | 2 |
 | `unit-known-limitations-diarized-transcription-task-transcribe-001` | what | 3 |
 | `unit-known-limitations-engine-core-stack-holds` | what | 1 |
 | `unit-known-limitations-engine-update-data01-approval` | what | 4 |
-| `unit-known-limitations-granite-8b-mxfp8-tool-garbling` | what | 3 |
 | `unit-known-limitations-higgs-voice-cloning` | mixed | 1 |
 | `unit-known-limitations-host-measurement-contention` | what | 8 |
 | `unit-known-limitations-known-limitations` | what | 1 |
@@ -321,24 +318,16 @@
 | `unit-known-limitations-npx-cache-transitives` | what | 1 |
 | `unit-known-limitations-ollama-api-ps-under-reports-llamacpp-residents` | what | 1 |
 | `unit-known-limitations-ollama-tool-call-parser-aborts-a-started-stream` | what | 3 |
-| `unit-known-limitations-ollama-v1-ignores-options-num-ctx-and-options-num-batch` | what | 6 |
+| `unit-known-limitations-ollama-v1-ignores-options-num-ctx-and-options-num-batch` | what | 5 |
 | `unit-known-limitations-ollama-v1-sampling-drop` | what | 4 |
 | `unit-known-limitations-ollama40-model-store` | what | 3 |
 | `unit-known-limitations-omlx-balanced-ceiling` | what | 2 |
 | `unit-known-limitations-omlx-prefix-cache-accounting` | what | 3 |
-| `unit-known-limitations-omlx-qwen38-oq4e-mtp-runaway-reasoning` | what | 4 |
-| `unit-known-limitations-omlx-qwen3coder-tool-text` | what | 3 |
 | `unit-known-limitations-owui-audio-drop-ux-task-owui-audio-drop-001` | what | 2 |
-| `unit-known-limitations-p5-mlx-eval-001-gguf-fleet-regressed-slightly-on-0-31-1-mtp-is-mlx-engine-only` | what | 2 |
-| `unit-known-limitations-p5-mlx-eval-002-ollama-s-official-gemma4-mlx-tags-are-not-drop-in-swaps` | what | 2 |
-| `unit-known-limitations-p5-mlx-eval-003-hf-hosted-mlx-models-are-currently-unreachable-by-the-pipeline` | what | 2 |
 | `unit-known-limitations-p5-mlx-eval-004-large-single-blob-mlx-downloads-hang-intermittently` | what | 3 |
-| `unit-known-limitations-p5-mlx-eval-005-two-security-tier-fine-tunes-have-no-working-mlx-conversion` | what | 3 |
-| `unit-known-limitations-pipeline-hardening-20260925` | what | 9 |
 | `unit-known-limitations-security-hf-cache-volume` | what | 1 |
 | `unit-known-limitations-shared-workspace-auto-stt-disabled-task-workspace-001` | what | 4 |
 | `unit-known-limitations-transitive-dependency-cves` | what | 2 |
-| `unit-known-limitations-unregistered-hint-fallback` | what | 2 |
 | `unit-known-limitations-vl-text-gate-tuned-against-manufactured-collision` | what | 1 |
 | `unit-lab-setup-all-these-should-succeed-after-setup` | what | 4 |
 | `unit-lab-setup-full-setup-downloads-vulhub-challenge-composes-base-images-model-pulls` | what | 2 |
@@ -498,7 +487,7 @@
 | `unit-portal5-bench-sec-execute-v3-0b-lab-readiness-gate-do-not-bench-a-cold-or-unreachable-lab` | what | 4 |
 | `unit-portal5-bench-sec-execute-v3-autonomous-monitoring-loop-required-default` | what | 2 |
 | `unit-portal5-bench-sec-execute-v3-candidate-qualification-report` | what | 4 |
-| `unit-portal5-bench-sec-execute-v3-dry-run-the-full-expanded-plan-first-each-step-no-ops-if-its-module-is-absent` | what | 2 |
+| `unit-portal5-bench-sec-execute-v3-dry-run-the-full-expanded-plan-first-each-step-no-ops-if-its-module-is-absent` | what | 1 |
 | `unit-portal5-bench-sec-execute-v3-failure-playbook` | what | 4 |
 | `unit-portal5-bench-sec-execute-v3-full-expanded-with-live-lab-execution-needs-green-lab-ready` | what | 3 |
 | `unit-portal5-bench-sec-execute-v3-non-negotiables` | what | 5 |
@@ -543,17 +532,13 @@
 | `unit-scripts-openwebui_init` | mixed | 1 |
 | `unit-scripts-portal5-powermetrics` | mixed | 1 |
 | `unit-scripts-spine_census` | mixed | 1 |
-| `unit-sec-core-cloud_bench` | mixed | 1 |
-| `unit-sec-core-cred_bench` | mixed | 1 |
 | `unit-sec-core-decision_engine` | mixed | 1 |
 | `unit-sec-tests-test_security_mcp` | mixed | 1 |
 | `unit-security-capability-index` | mixed | 1 |
 | `unit-security-cli-pass-through` | mixed | 3 |
-| `unit-security-combined-corpus-validation` | why | 9 |
+| `unit-security-combined-corpus-validation` | why | 7 |
 | `unit-security-commands-namespace` | mixed | 1 |
 | `unit-security-commands-run` | mixed | 1 |
-| `unit-security-config-reserved` | mixed | 1 |
-| `unit-security-knowledge-surface` | mixed | 2 |
 | `unit-security-tools-mcp-surface` | mixed | 1 |
 | `unit-surface-benchmarks` | mixed | 3 |
 | `unit-surface-binary-research` | mixed | 1 |
@@ -616,14 +601,14 @@
 | `unit-wiki-tests-render` | mixed | 1 |
 | `unit-wiki-writeback` | mixed | 1 |
 
-**Total:** 607 units
+**Total:** 592 units
 
 ## Source Distribution
 
-- **code**: 1711 references
+- **code**: 1669 references
 - **config**: 2 references
 - **data**: 1 references
-- **doc**: 7 references
+- **doc**: 6 references
 - **mitre**: 40 references
 - **scenario**: 54 references
 - **spl**: 40 references

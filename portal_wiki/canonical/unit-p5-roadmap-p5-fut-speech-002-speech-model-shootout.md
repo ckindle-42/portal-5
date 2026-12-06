@@ -21,6 +21,8 @@ tags:
 - verified-v1
 ---
 
+- **Status**: OPEN. Still wanted. Production speech is `scripts/mlx-transcribe.py` and `scripts/mlx-speech.py`. The shootout has not been run, and the V7 speech candidates are not in `config/portal.yaml`.
+
 P5-FUT-SPEECH-002 is planned work. The current production speech stack is
 `scripts/mlx-transcribe.py` — Parakeet-TDT-v3 for the transcript plus Sortformer
 (`mlx-community/diar_sortformer_4spk-v1-fp32`) speaker diarization merged at the
