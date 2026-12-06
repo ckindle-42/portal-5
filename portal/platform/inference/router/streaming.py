@@ -103,6 +103,7 @@ from portal.platform.inference.router.text_tool_calls import (
 )
 from portal.platform.inference.router.thinking import (
     NO_ANSWER_MESSAGE,
+    TOKEN_LIMIT_NOTICE,
     ThinkTagFilter,
     _reasoning_text,
     _thinking_enabled,
@@ -823,7 +824,10 @@ def _json_completion_to_sse(
     if tool_calls:
         yield f"data: {json.dumps({'choices': [{'delta': {'tool_calls': _indexed_tool_calls(tool_calls)}}]})}\n\n".encode()
     finish_reason = choice.get("finish_reason", "stop")
-    if not visible.strip() and not tool_calls:
+    if finish_reason == "length" and TOKEN_LIMIT_NOTICE not in visible:
+        notice = f"\n\n{TOKEN_LIMIT_NOTICE}" if visible.strip() else TOKEN_LIMIT_NOTICE
+        yield _content_chunk(str(data.get("id", "chatcmpl")), workspace_id, notice)
+    elif not visible.strip() and not tool_calls:
         yield _content_chunk(str(data.get("id", "chatcmpl")), workspace_id, NO_ANSWER_MESSAGE)
         finish_reason = (
             "length"
@@ -1930,6 +1934,7 @@ async def _maybe_rescue_empty_hop(
     if (
         hop_state.content_emitted
         or hop_state.finish_reason == "tool_calls"
+        or hop_state.finish_reason == "length"
         or not turn.current_body.get("tools")
         or hop_state.reasoning_seen
         or hop_state.think_filter.removed
@@ -1966,6 +1971,7 @@ async def _finalize_hop_stream(
     turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> list[bytes]:
     """Flush buffered filters, run empty-hop rescue if needed, and emit download/empty notices."""
+    token_limited = hop_state.finish_reason == "length"
     out = _flush_holdback_and_think_tail(turn, hop_state)
     out.extend(await _maybe_rescue_empty_hop(turn, hop_state))
     if hop_state.finish_reason != "tool_calls":
@@ -1990,7 +1996,7 @@ async def _finalize_hop_stream(
                 )
                 hop_state.content_buf += published
                 hop_state.content_emitted = True
-    if not hop_state.content_emitted and hop_state.finish_reason != "tool_calls":
+    if not hop_state.content_emitted and hop_state.finish_reason not in ("tool_calls", "length"):
         reasoning_only = hop_state.reasoning_seen or hop_state.think_filter.removed
         logger.warning(
             "Streaming hop %d/%d completed without answer content "
@@ -2013,6 +2019,13 @@ async def _finalize_hop_stream(
         hop_state.finish_reason = (
             "length" if reasoning_only or hop_state.finish_reason == "length" else "stop"
         )
+    if token_limited:
+        out.extend(
+            _route(
+                hop_state.held_frames,
+                _content_chunk(turn.request_id, turn.workspace_id, f"\n\n{TOKEN_LIMIT_NOTICE}"),
+            )
+        )
     return out
 
 
@@ -2024,6 +2037,7 @@ def _maybe_retry_ungrounded_answer(
         return False, []
     if (
         hop_state.finish_reason != "tool_calls"
+        and hop_state.finish_reason != "length"
         and not hop_state.tool_calls_buf
         and hop_state.content_emitted
     ):
@@ -2713,7 +2727,8 @@ async def _stream_from_backend_guarded_impl(
             if tail:
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, tail)
                 _answer_emitted = _answer_emitted or bool(tail.strip())
-            if not _answer_emitted and not _tool_calls_emitted:
+            token_limited = _finish_reason == "length"
+            if not _answer_emitted and not _tool_calls_emitted and not token_limited:
                 reasoning_only = _reasoning_seen or _think_filter.removed
                 _record_error(
                     workspace_id, "reasoning_only" if reasoning_only else "empty_completion"
@@ -2729,9 +2744,10 @@ async def _stream_from_backend_guarded_impl(
                     _finish_reason,
                 )
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, NO_ANSWER_MESSAGE)
-                _finish_reason = (
-                    "length" if reasoning_only or _finish_reason == "length" else "stop"
-                )
+                _finish_reason = "length" if reasoning_only else "stop"
+            if token_limited:
+                notice = f"\n\n{TOKEN_LIMIT_NOTICE}" if _answer_emitted else TOKEN_LIMIT_NOTICE
+                yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, notice)
             if notice := take_truncation_notice():
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, f"\n\n{notice}")
             yield _completion_finish_chunk(

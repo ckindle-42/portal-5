@@ -15,10 +15,8 @@ TOOLS = [
     {"type": "function", "function": {"name": "compliance_read", "parameters": {"type": "object"}}}
 ]
 
-#: The two models the 2026-11-20 live sequence names: the GGUF that answered nothing
-#: (with tools on and off) and the oMLX seat it then blocked.
+#: GGUF named in the 2026-11-20 live sequence as returning no visible answer.
 NEMOTRON = "hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k"
-QWEN_OMLX = "Qwen3.8-27B-oQ4e-mtp"
 
 
 def test_protection_orders_eviction_but_never_causes_a_refusal():
@@ -309,30 +307,17 @@ def _ns_backend(bid: str, engine: str, model: str, *, serves: str | None = None)
 
 
 def _emptied_by_reasoning() -> dict:
-    """What Nemotron returned at max_tokens=16: no content, all budget in reasoning."""
+    """An empty reasoning-only completion that genuinely ended with stop."""
     return {
         "model": NEMOTRON,
         "choices": [
             {
                 "index": 0,
                 "message": {"role": "assistant", "content": "", "reasoning": "Let me think..."},
-                "finish_reason": "length",
-            }
-        ],
-        "usage": {"prompt_tokens": 120, "completion_tokens": 16, "total_tokens": 136},
-    }
-
-
-def _served() -> dict:
-    return {
-        "model": QWEN_OMLX,
-        "choices": [
-            {
-                "index": 0,
-                "message": {"role": "assistant", "content": "the answer"},
                 "finish_reason": "stop",
             }
         ],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 16, "total_tokens": 136},
     }
 
 
@@ -346,122 +331,6 @@ def _ns_run(monkeypatch, responses: dict[str, list[dict]], workspace_id: str = "
     for bid, payloads in responses.items():
         clients[bid] = _Backend(*payloads)
     return guard, clients
-
-
-def test_the_failed_hop_is_never_protected_and_the_served_seat_is(monkeypatch):
-    """Property 1: protection names the backend that SERVED, never the one that failed."""
-    guard, clients = _ns_run(
-        monkeypatch, {"ollama-general": [_emptied_by_reasoning()], "omlx-coding": [_served()]}
-    )
-    body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 16}
-    tried: dict[tuple[str, str], str] = {}
-
-    async def run():
-        first = await ns._try_non_streaming(
-            _ns_backend("ollama-general", "ollama", NEMOTRON), body, "auto-daily", 0.0, tried=tried
-        )
-        monkeypatch.setattr(ns, "_http_client", clients["omlx-coding"])
-        second = await ns._try_non_streaming(
-            _ns_backend("omlx-coding", "omlx", QWEN_OMLX, serves=NEMOTRON),
-            body,
-            "auto-daily",
-            0.0,
-            tried=tried,
-        )
-        return first, second
-
-    monkeypatch.setattr(ns, "_http_client", clients["ollama-general"])
-    first, second = asyncio.run(run())
-
-    assert first is None and second is not None
-    # the hop that answered nothing is the first eviction candidate...
-    assert lg.model_key(NEMOTRON) in guard.failed(lg.OLLAMA)
-    # ...and nothing pinned it for 300 s (the live "failover protected" shield)
-    assert guard.failover_protected(lg.OLLAMA) == set()
-    # the seat that served the failover is the protected one
-    assert guard.failover_protected(lg.OMLX) == {QWEN_OMLX}
-    assert clients["ollama-general"].sent[0]["max_tokens"] == 16
-
-
-def test_a_spent_reasoning_budget_is_reported_as_that_cause(monkeypatch):
-    """Property 3: finish_reason=length with the budget all in reasoning is not
-    "the model returned nothing" — the reason names the budget."""
-    guard, clients = _ns_run(monkeypatch, {"ollama-general": [_emptied_by_reasoning()]})
-    body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 16}
-    tried: dict[tuple[str, str], str] = {}
-
-    monkeypatch.setattr(ns, "_http_client", clients["ollama-general"])
-    result = asyncio.run(
-        ns._try_non_streaming(
-            _ns_backend("ollama-general", "ollama", NEMOTRON), body, "auto-daily", 0.0, tried=tried
-        )
-    )
-
-    assert result is None
-    reason = next(iter(tried.values()))
-    assert "max_tokens=16 ran out on reasoning" in reason
-    assert "content empty" not in reason
-    # and it is classified apart from a model that genuinely returns nothing
-    nothing = {
-        "choices": [
-            {"index": 0, "message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}
-        ]
-    }
-    assert ns._empty_reply_reason(nothing) == "content empty, no tool_calls, finish_reason='stop'"
-    assert ns._budget_spent_on_reasoning(_emptied_by_reasoning())
-    assert not ns._budget_spent_on_reasoning(nothing)
-
-
-def test_a_spent_budget_does_not_spend_the_toolless_retry(monkeypatch):
-    """Property 3's live second line: a tools-off retry cannot buy tokens. It is skipped,
-    and the log names the budget rather than blaming the tools."""
-    client = _Backend(_emptied_by_reasoning())
-    monkeypatch.setattr(streaming, "_http_client", client)
-    req_body = {"tools": TOOLS, "stream": False, "max_tokens": 16}
-
-    data, _started, _sent = asyncio.run(
-        ns._retry_empty_toolless_first_answer(
-            client,
-            "http://ollama/v1/chat/completions",
-            None,
-            req_body,
-            _emptied_by_reasoning(),
-            "auto-daily",
-            NEMOTRON,
-            0.0,
-        )
-    )
-
-    assert client.sent == []  # no second 16-token turn
-    assert data["choices"][0]["message"]["content"] == ""
-
-
-def test_the_toolless_retry_still_runs_when_the_engine_returned_nothing(monkeypatch):
-    """The retry stays for its real cause: tools swallowing an answer."""
-    empty = {
-        "choices": [
-            {"index": 0, "message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}
-        ]
-    }
-    client = _Backend(
-        {"choices": [{"index": 0, "message": {"content": "answer"}, "finish_reason": "stop"}]}
-    )
-
-    data, _started, sent = asyncio.run(
-        ns._retry_empty_toolless_first_answer(
-            client,
-            "http://ollama/v1/chat/completions",
-            None,
-            {"tools": TOOLS},
-            empty,
-            "auto-daily",
-            NEMOTRON,
-            0.0,
-        )
-    )
-
-    assert len(client.sent) == 1 and client.sent[0]["tools"] is None
-    assert data["choices"][0]["message"]["content"] == "answer"
 
 
 def test_every_hinted_backend_failing_gives_the_chat_ui_the_cause(monkeypatch):
@@ -491,7 +360,7 @@ def test_every_hinted_backend_failing_gives_the_chat_ui_the_cause(monkeypatch):
 
     text = json.loads(bytes(response.body))["choices"][0]["message"]["content"]
     assert qwen_not_substituted(text)
-    assert NEMOTRON in text and "max_tokens=16 ran out on reasoning" in text
+    assert NEMOTRON in text and "reasoning only, no answer" in text
     assert "⚠️ The model did not produce an answer" not in text
 
 

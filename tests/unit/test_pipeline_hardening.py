@@ -1062,7 +1062,7 @@ def _set_client(monkeypatch, *responses: httpx.Response) -> _NSClient:
 
 @pytest.mark.anyio
 async def test_empty_null_content_reply_is_a_failed_hop(monkeypatch, ns_env) -> None:
-    """2026-11-20: an empty 200 was logged "succeeded" and the empty seat stayed hot."""
+    """A length completion returns a cutoff notice without treating the seat as failed."""
     client = _set_client(
         monkeypatch,
         httpx.Response(
@@ -1078,7 +1078,10 @@ async def test_empty_null_content_reply_is_a_failed_hop(monkeypatch, ns_env) -> 
         ),
     )
     result = await ns._try_non_streaming(_backend("b"), {"messages": []}, ns_env, 0.0)
-    assert result is None
+    assert result is not None
+    assert (
+        "cut off by the token limit" in json.loads(result.body)["choices"][0]["message"]["content"]
+    )
     assert len(client.posts) == 1
 
 
@@ -1721,7 +1724,7 @@ def _empty_synthesis(
         message["tool_calls"] = [
             {"id": "c2", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
         ]
-    return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": message}]})
+    return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": message}]})
 
 
 @pytest.fixture

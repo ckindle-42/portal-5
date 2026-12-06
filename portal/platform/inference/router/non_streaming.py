@@ -61,6 +61,7 @@ from portal.platform.inference.router.text_tool_calls import (
 )
 from portal.platform.inference.router.thinking import (
     NO_ANSWER_MESSAGE,
+    TOKEN_LIMIT_NOTICE,
     _reasoning_text,
     _thinking_enabled,
     split_think,
@@ -506,6 +507,14 @@ def _apply_non_stream_response(
                 thinking_allowed=thinking_allowed,
             )
             empty_answer = not str(msg.get("content") or "").strip()
+            if choice.get("finish_reason") == "length" and not msg.get("tool_calls"):
+                content = msg.get("content") or ""
+                msg["content"] = (
+                    f"{content.rstrip()}\n\n{TOKEN_LIMIT_NOTICE}"
+                    if isinstance(content, str) and content.strip()
+                    else TOKEN_LIMIT_NOTICE
+                )
+                continue
             if (reasoning_only or empty_answer) and not msg.get("tool_calls"):
                 # Keep a concise, non-verdict failure visible to ordinary
                 # clients. The finish reason gives machine callers a stable
@@ -957,14 +966,9 @@ def _reasoning_present(message: dict[str, Any]) -> bool:
     )
 
 
-def _budget_spent_on_reasoning(data: dict[str, Any]) -> bool:
-    """An empty reply whose whole completion budget went to the reasoning channel."""
-    if not _empty_completion(data):
-        return False
-    choice = (data.get("choices") or [{}])[0] or {}
-    return choice.get("finish_reason") == "length" and _reasoning_present(
-        choice.get("message") or {}
-    )
+def _completion_hit_token_limit(data: dict[str, Any]) -> bool:
+    """Whether any choice ended because its completion token budget ran out."""
+    return any(choice.get("finish_reason") == "length" for choice in data.get("choices") or [])
 
 
 def _empty_reply_reason(data: dict[str, Any], max_tokens: Any = None) -> str:
@@ -1021,14 +1025,12 @@ async def _retry_empty_toolless_first_answer(
     """One toolless retry when tools swallowed the answer; returns the body actually sent."""
     if not _needs_toolless_first_answer(req_body, data, workspace_id):
         return data, model_started, req_body
-    if _budget_spent_on_reasoning(data):
-        # The budget, not the tools, swallowed the answer: another 16-token turn cannot help.
+    if _completion_hit_token_limit(data):
         logger.warning(
-            "Non-stream: workspace=%s model=%s answered nothing because %s; asking with "
-            "tools off cannot help, treating it as a failed hop",
+            "Non-stream: workspace=%s model=%s reached its completion token limit; "
+            "preserving the partial response",
             workspace_id,
             target_model,
-            _empty_reply_reason(data, req_body.get("max_tokens")),
         )
         return data, model_started, req_body
     _record_intermediate_model(data, target_model, workspace_id, model_started)
@@ -1410,12 +1412,11 @@ async def _post_first_ns_hop(
     log_user_content(
         logger, "NON-STREAM response", backend=backend.chat_url, content=resp_content[:200]
     )
+    if _completion_hit_token_limit(data):
+        return data, model_started
     if not resp_tc and _empty_completion(data):
         reason = _empty_reply_reason(data, req_body.get("max_tokens"))
-        _record_error(
-            workspace_id,
-            "empty_completion_budget" if _budget_spent_on_reasoning(data) else "empty_completion",
-        )
+        _record_error(workspace_id, "empty_completion")
         if tried is not None:
             tried[(backend.chat_url, target_model)] = f"{target_model}: empty completion ({reason})"
         logger.warning(
@@ -1556,6 +1557,11 @@ async def _post_ns_synthesis_hop(
     _recover_or_withhold_markup(
         data, synth_body.get("tools"), req_body.get("model", ""), workspace_id
     )
+    if _completion_hit_token_limit(data):
+        _strip_tool_calls(data)
+        loop.tool_calls = []
+        loop.dispatchable = False
+        return data, model_started
     if last_hop:
         data, model_started, retry_body = await _retry_empty_toolless_synthesis(
             _http_client,
@@ -1850,34 +1856,44 @@ async def _run_ns_pipeline(
     )
     if data is None:
         return None
+    token_limited = _completion_hit_token_limit(data)
+    if token_limited:
+        _strip_tool_calls(data)
     loop = _init_ns_loop_state(req_body, data, ns_tools, workspace_id)
-    data, model_started = await _maybe_retry_ungrounded_ns(
-        backend,
-        req_body,
-        data,
-        loop,
-        workspace_id,
-        target_model,
-        model_started,
-        timeout_obj,
-        ns_tools,
-        attempt,
-    )
-    data, model_started = await _run_ns_tool_loop(
-        backend,
-        req_body,
-        data,
-        loop,
-        workspace_id,
-        target_model,
-        persona,
-        model_started,
-        timeout_obj,
-        ns_tools,
-        thinking_allowed,
-        max_hops,
-        attempt,
-    )
+    if not token_limited:
+        data, model_started = await _maybe_retry_ungrounded_ns(
+            backend,
+            req_body,
+            data,
+            loop,
+            workspace_id,
+            target_model,
+            model_started,
+            timeout_obj,
+            ns_tools,
+            attempt,
+        )
+        token_limited = _completion_hit_token_limit(data)
+        if token_limited:
+            _strip_tool_calls(data)
+            loop.tool_calls = []
+            loop.dispatchable = False
+        else:
+            data, model_started = await _run_ns_tool_loop(
+                backend,
+                req_body,
+                data,
+                loop,
+                workspace_id,
+                target_model,
+                persona,
+                model_started,
+                timeout_obj,
+                ns_tools,
+                thinking_allowed,
+                max_hops,
+                attempt,
+            )
     return await _finalize_ns_response(
         backend,
         body,
