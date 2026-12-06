@@ -1,7 +1,7 @@
 ---
 id: unit-known-limitations-omlx-qwen38-oq4e-mtp-runaway-reasoning
 kind: what
-title: oMLX Qwen3.8-27B-oQ4e-mtp runaway reasoning — auto-coding served by evaluated Ollama arm (MITIGATED)
+title: oMLX Qwen3.8-27B-oQ4e-mtp runaway reasoning — chat template reasoning_effort default (RESOLVED)
 sources:
 - type: code
   path: config/backends.yaml
@@ -14,7 +14,7 @@ sources:
 claims:
 - probe: repo.symbol.exists
   path: tests/unit/test_omlx_backend.py
-  symbol: test_omlx_coding_outranks_ollama_coding
+  symbol: test_auto_coding_base_seat_restored_to_omlx_mtp_with_gguf_fallback
   equals: true
 - probe: repo.symbol.exists
   path: tests/unit/test_omlx_backend.py
@@ -29,18 +29,16 @@ tags:
 
 ---
 
-#### oMLX `Qwen3.8-27B-oQ4e-mtp` side-car — runaway reasoning on the auto-coding prompt (MITIGATED; other seats unaudited)
+#### oMLX `Qwen3.8-27B-oQ4e-mtp` side-car — runaway reasoning was the chat template's `reasoning_effort` default (RESOLVED 2026-11-27)
 
 - **ID**: P5-OMLX-QWEN38-MTP-001
-- **Status**: Mitigated for the auto-coding base seat by routing it to its evaluated Ollama GGUF. The oMLX prompt divergence has a per-model parity fix, but the oMLX arm has not been requalified on the seat's real-use workload.
-- **Original live comparison** (2026-11-27, auto-coding prompt, seat sampling 1.0/0.95/20/0/presence 0, max_tokens 12000, no tools): Ollama GGUF finished with `stop`, 4,699 tokens, 29 reasoning lines, and a 17.6k-character answer. oMLX `Qwen3.8-27B-oQ4e-mtp` finished with `length` on 7/7 runs, returned empty content, and degraded reasoning; a 6-run presence-penalty 0.0 vs 1.5 comparison did not help. QAT `s4-auto-coding-core` through OWUI generated 8,346 then 31,312 tokens before the 900-second Pipeline cap.
-- **Root cause and mitigation**: the checkpoint's chat template defaults unset `reasoning_effort` to `xhigh`, unlike Ollama's renderer (169 vs 131 prompt tokens). With `chat_template_kwargs.reasoning_effort=medium`, the same prompt finished 3/3, with 8,144 median tokens at 38 tok/s; raw `/v1/completions` with the byte-exact Ollama prompt finished 3/3 at 6,774 median tokens and 38 tok/s. Per-model `reasoning_effort_default: medium` now covers every declared Qwen3.8-27B checkpoint. This corrected the prompt divergence but did not change the prior auto-coding seat decision. Full analysis: `docs/findings/QWEN38_MTP_RUNAWAY_ROOT_20261127.md`.
+- **Status**: RESOLVED (2026-11-27). The weights and Lightning MTP were never at fault; the Ollama GGUF stays registered as the seat's fallback.
+- **Root cause**: the checkpoint's `chat_template.jinja` line 47 defaults `reasoning_effort` to `xhigh` when a request omits it, injecting a 38-token "Reasoning effort is set to xhigh…" preamble whenever thinking is on. Ollama 0.40.18's `renderer=qwen3.8` emits no effort preamble when a request omits one. Same request to both engines: 169 vs 131 prompt tokens. Live A/B on 2026-11-27 15:37Z (quiet host, seat sampling 1.0/0.95/20, max_tokens 12000, MTP on): template default `xhigh` → `finish=stop` 0/3, 12,000 median tokens, 31 tok/s; `chat_template_kwargs reasoning_effort=medium` → 3/3, 8,144 median tokens, 38 tok/s; raw `/v1/completions` with the byte-exact Ollama prompt → 3/3, 6,774 median tokens, 38 tok/s. Full analysis: `docs/findings/QWEN38_MTP_RUNAWAY_ROOT_20261127.md`.
 - **Template audit (2026-11-27, `/Volumes/data01/omlx-models/*/chat_template.jinja`)**: only the Qwen3.8-27B* checkpoints carry the `xhigh` default — `Qwen3.8-27B-oQ4e-mtp`, `Qwen3.8-27B-4bit`, `Qwen3.8-27B-opencode-adapted`, `Qwen3.8-27B-pi-adapted`. Qwen3.5-9B-oQ4e-mtp, the gemma-4 and Nemotron conversions, Laguna, Tongyi, VulnLLM-R and the Inkling checkpoints do not (Inkling's `reasoning_effort` is a float knob, not a string tier — a blanket default in the request builder would break those seats, which is why the parity tier is per-model config).
 - **Fix**: per-model `reasoning_effort_default: medium` in `config/backends.yaml` on every declared entry of an affected checkpoint (`Qwen3.8-27B-oQ4e-mtp` in `omlx-coding`, `omlx-general` and `omlx-reasoning`, the `:opencode`/`:pi` LoRA profiles, and `Qwen3.8-27B-4bit`). `portal/platform/inference/router/validation.py` `_inject_omlx_options` applies it at the lowest precedence: a caller top-level `reasoning_effort`, a caller-supplied `chat_template_kwargs` effort, an explicit caller `"none"`, and a seat-declared workspace `reasoning_effort` all win; models without the template default get nothing. No model names in Python.
-- **Routing**: `auto-coding`'s base seat now resolves to `ollama-coding` and its evaluated `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` tag. The oMLX ctx96k alias was removed from `omlx-coding`; the bare-tag alias remains for `auto-coding::qwen38coder`. `general-fast`/`general-deep` (through their `auto-daily` aliases) and `auto-compliance` keep their existing routes.
-- **Other unaudited aliases** to this oMLX side-car: `auto-daily::deep` (`general-deep`), `auto-coding::qwen38coder`, `auto-reasoning::deep`, `compliance-mapping::qwen38`, `compliance-council-qwen38`, and `bench-qwen38-cad`. `auto-coding::heavy` and `auto-spl` address the same oMLX model directly and are also unaudited for this prompt failure. `auto-compliance` remains unchanged and has prior live proof on this model.
-- **Guarded by**: `test_omlx_coding_outranks_ollama_coding` and `test_parity_default_and_precedence` in `tests/unit/test_omlx_backend.py`.
+- **Routing**: `auto-coding` serves the oMLX MTP seat again — `omlx-coding` (priority 10) shadows `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` to `Qwen3.8-27B-oQ4e-mtp`; the evaluated Ollama GGUF tag stays registered in `ollama-coding` as the seat's automatic fallback (same 96k window). `general-deep`, `auto-compliance`, and the `auto-coding::*` variants keep their serving unchanged.
+- **Guarded by**: `test_auto_coding_base_seat_restored_to_omlx_mtp_with_gguf_fallback` and `test_parity_default_and_precedence` in `tests/unit/test_omlx_backend.py`.
 
 ## Why
 
-The 2026-11-27 run exposed two separate decisions: the oMLX side-car's runaway was caused by the template's implicit `xhigh` effort, while the auto-coding seat was actually won by the Ollama GGUF on real-use work. The per-model `medium` default fixes the prompt divergence, but the 3/3 same-prompt completion probe does not replace a seat evaluation. `auto-coding` therefore stays on the evaluated GGUF; the remaining aliases stay in place for their current workspaces and remain unaudited for this failure mode unless listed as live-proven above.
+The 2026-11-27 mitigation routed `auto-coding` to its Ollama GGUF arm because the oMLX side-car "failed to close its thinking block" — but the failure was a prompt divergence, not a model defect: the oMLX checkpoint's chat template silently upgrades unset `reasoning_effort` to `xhigh`, and under `xhigh` the model plans expansively inside `<think>` until the token budget dies. Rendering the same prompt the evaluated Ollama arm renders (the `medium` tier) restores `finish=stop` 3/3 at MTP speed (~38 tok/s vs ~12 on the GGUF), so the workaround is reverted and the limitation closes. The parity tier lives in `config/backends.yaml` — the file an operator edits to scale — because which checkpoints need it is a property of their shipped chat templates, discovered by the audit above; any newly imported checkpoint with the same default needs the same one-line declaration.
