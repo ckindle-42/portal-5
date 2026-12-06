@@ -8,6 +8,8 @@ modules:
     enabled: true
   compliance:
     enabled: true
+  council:
+    enabled: false
   data:
     enabled: true
   detection:

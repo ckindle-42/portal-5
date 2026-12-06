@@ -32,7 +32,7 @@ DEFAULT_ENABLED_MODULES: frozenset[str] = frozenset(
 # (redteam / redteam-deep / purpleteam-exec); it is enabled for a lab
 # generation run, not for everyday traffic.
 DEFAULT_DISABLED_MODULES: frozenset[str] = frozenset(
-    {"eval", "music", "orchestration", "security_redteam", "video"}
+    {"council", "eval", "music", "orchestration", "security_redteam", "video"}
 )
 
 ALL_MODULES: frozenset[str] = DEFAULT_ENABLED_MODULES | DEFAULT_DISABLED_MODULES

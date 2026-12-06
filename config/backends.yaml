@@ -1252,6 +1252,8 @@ workspace_routing:
   - general
   auto-council:
   - general
+  ai-council:
+  - general
   auto-documents:
   - general
   - coding
