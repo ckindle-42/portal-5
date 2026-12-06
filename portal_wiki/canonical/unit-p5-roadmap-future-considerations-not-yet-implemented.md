@@ -24,7 +24,7 @@ tags:
 ---
 
 
-Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue. An input-side refusal already runs before routing, so `P5-FUT-PROMPT-GUARD-INLINE` is closed: `safety_guard.check_body` in `portal/platform/inference/router/handlers.py` calls `portal/platform/inference/router/safety_guard.py`.
+Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue. An input-side refusal already runs before routing, so `P5-FUT-PROMPT-GUARD-INLINE` is PARKED (2026-12-06): `portal/platform/inference/router/handlers.py` calls `safety_guard.check_body`, and unit `unit-p5-roadmap-p5-fut-prompt-guard-inline` carries its decision, evidence and reopen triggers.
 
 1. `P5-FUT-RBP-MCP-SECURITY` — `config/challenge_classes.yaml` still marks classes `status: aspirational`.
 2. `P5-FUT-RBP-LLM-SECURITY-EXPAND` — extend the OWASP probe set in `portal/modules/security/core/llm_redteam.py`.
