@@ -26,6 +26,7 @@ Runs from launchd (``deploy/launchd/com.portal5.weekly-rebuild.plist``).
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -62,6 +63,34 @@ def _run(cmd: list[str], timeout: int, input_: str | None = None) -> subprocess.
 
 def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
     return _run([DOCKER, "compose", "-f", str(COMPOSE), *args], timeout)
+
+
+def _failure_details(result: subprocess.CompletedProcess, fallback: str) -> str:
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    errors = [
+        line for line in lines if re.search(r"error|failed|denied|invalid|not found", line, re.I)
+    ]
+    target = fallback
+    for line in errors:
+        match = re.search(
+            r"\bERROR\s+\[([a-z0-9][a-z0-9_-]*)\s+(?:internal|stage|[0-9])", line, re.I
+        )
+        if match:
+            target = match.group(1)
+    if target == fallback and errors:
+        last_error = lines.index(errors[-1])
+        for line in reversed(lines[: last_error + 1]):
+            match = re.search(r"\[([a-z0-9][a-z0-9_-]*)\s+(?:internal|stage|[0-9])", line, re.I)
+            if match:
+                target = match.group(1)
+                break
+    detail = (
+        errors[-1]
+        if errors
+        else (lines[-1] if lines else f"exit {result.returncode} without error output")
+    )
+    return f"target {target}; last error: {detail[:240]}"
 
 
 def _build_args() -> list[str]:
@@ -157,15 +186,23 @@ def main(argv: list[str]) -> int:
         return 0
 
     t0 = time.monotonic()
-    if _compose("build", "--pull", "--no-cache", *_build_args(), timeout=7200).returncode != 0:
+    build = _compose("build", "--pull", "--no-cache", *_build_args(), timeout=7200)
+    if build.returncode != 0:
+        detail = _failure_details(build, "compose build")
         _pushover(
-            "Weekly rebuild FAILED", "image build failed — stack left running untouched", high=True
+            "Weekly rebuild FAILED", f"image build failed — {detail}; stack left running", high=True
         )
         return 1
     services = _pull_services()
-    if not services or _compose("pull", "--ignore-buildable", *services, timeout=3600).returncode:
+    pull = _compose("pull", "--ignore-buildable", *services, timeout=3600) if services else None
+    if pull is None or pull.returncode:
+        detail = (
+            _failure_details(pull, "compose pull")
+            if pull
+            else "target compose pull; no services resolved"
+        )
         _pushover(
-            "Weekly rebuild FAILED", "image pull failed — stack left running untouched", high=True
+            "Weekly rebuild FAILED", f"image pull failed — {detail}; stack left running", high=True
         )
         return 1
 

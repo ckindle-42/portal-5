@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Check Portal 5's hand-pinned external components against upstream.
 
-Covers the Obscura browser ref (``ARG OBSCURA_REF`` in
-``deploy/browser-mcp/Dockerfile``), Ollama (``~/ollama-current`` symlink), oMLX
-GitHub releases (with the Homebrew formula as a service fallback), catalog
-models whose pinned file or registry manifest moved (``models``), and the worker
-harnesses (``opencode``, ``codex``, ``grok`` — see ``harnesses``). Reports how far behind each pin is
-and — the point of it — flags gaps that include a security fix or a published
-GitHub advisory, so a "review later" bump can be promoted to "do this now".
+Covers stable Ollama/oMLX/Splash releases, stable arm64 Compose and Dockerfile
+image tags, Homebrew packages, Python locks, catalog model pins, worker harnesses
+and the Obscura browser ref. It is the single report for what is behind and why.
 
 Report, not a gate; exit 0 always. Sends a Pushover push (high-priority when
 security-flagged) when a component is behind and ``PUSHOVER_API_TOKEN`` +
@@ -49,7 +45,16 @@ _IMAGE_REPOS = {
     "prom/prometheus": "prometheus/prometheus",
     "wazuh/wazuh-manager": "wazuh/wazuh",
 }
-_FLOATING_TAGS = {"latest", "main", "master", "stable"}
+_FLOATING_TAGS = {
+    "dev",
+    "edge",
+    "latest",
+    "main",
+    "master",
+    "nightly",
+    "rolling",
+    "stable",
+}
 
 # Substrings that mark a changelog / release-notes line as security-relevant.
 _SECURITY_RE = re.compile(
@@ -366,6 +371,27 @@ def check_omlx() -> Report:
     return rep
 
 
+def check_splash() -> Report:
+    rep = Report("splash")
+    executable = shutil.which("splash") or "/opt/homebrew/bin/splash"
+    try:
+        result = subprocess.run(
+            [executable, "--version"], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        rep.lines.append(f"could not determine installed version: {exc}")
+        return rep
+    match = re.search(r"\d+\.\d+\.\d+", (result.stdout or "") + (result.stderr or ""))
+    if result.returncode or not match:
+        rep.lines.append("splash is not installed or would not report a version")
+        return rep
+    rep.current = match.group(0)
+    _release_gap("incoai/splash", _semver(rep.current), rep)
+    if rep.status == "behind":
+        rep.lines.append("  bump: scripts/engine_autoupdate.py (Homebrew, stable release only)")
+    return rep
+
+
 _WATCHED_DEPS = (
     "mlx",
     "mlx-embeddings",
@@ -603,6 +629,173 @@ def _image_refs() -> dict[str, str]:
     return refs
 
 
+def _split_image_ref(ref: str) -> tuple[str, str]:
+    boundary = ref.rfind(":")
+    if boundary > ref.rfind("/"):
+        return ref[:boundary], ref[boundary + 1 :]
+    return ref, "latest"
+
+
+def _versioned_image_tag(tag: str) -> tuple[tuple[int, ...], str] | None:
+    match = re.fullmatch(r"(v?\d+(?:\.\d+){0,2})(.*)", tag)
+    if not match or re.search(r"(rc|alpha|beta|dev|pre|nightly|a\d|b\d)", match.group(2), re.I):
+        return None
+    return _semver(match.group(1)), match.group(2).casefold()
+
+
+def _stable_image_version(repo: str, tag: str) -> tuple[tuple[int, ...], str] | None:
+    version = _versioned_image_tag(tag)
+    if version and repo in {"ubuntu", "library/ubuntu"}:
+        release = re.fullmatch(r"(\d{2})\.04", tag)
+        if not release:
+            return None
+        year, month = 2000 + int(release.group(1)), 4
+        now = time.gmtime()
+        # Ubuntu LTS pins move only to an even-year April release.
+        if (year, month) > (now.tm_year, now.tm_mon) or (
+            (year, month) == (now.tm_year, now.tm_mon) and now.tm_mday < 25
+        ):
+            return None
+    return version
+
+
+def _dockerhub_latest_tag(repo: str, current: str) -> tuple[str, str]:
+    if current.casefold() in _FLOATING_TAGS:
+        return "", "existing floating tag"
+    current_version = _versioned_image_tag(current)
+    if not current_version:
+        return "", "tag is not a stable version tag"
+    desired_flavor = current_version[1]
+    if repo.count("/") == 0:
+        repo = "library/" + repo
+    url = f"https://hub.docker.com/v2/repositories/{repo}/tags/?page_size=100&ordering=last_updated"
+    candidates: list[tuple[tuple[int, ...], str]] = []
+    for _ in range(8):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - fixed Docker Hub host
+                data = json.loads(response.read().decode())
+        except (OSError, ValueError, urllib.error.URLError):
+            return ""
+        for result in data.get("results", []):
+            name = str(result.get("name", ""))
+            version = _stable_image_version(repo, name)
+            arm64 = any(
+                image.get("os") == "linux" and image.get("architecture") == "arm64"
+                for image in result.get("images", [])
+            )
+            if version and version[1] == desired_flavor and arm64:
+                candidates.append((version[0], name))
+        url = str(data.get("next") or "")
+        if not url:
+            break
+    hold = ""
+    if repo in {"python", "library/python"}:
+        current_minor = current_version[0][:2]
+        newer_minors = [row for row in candidates if row[0][:2] > current_minor]
+        if newer_minors:
+            latest_minor = max(newer_minors)[0][:2]
+            hold = f"python {latest_minor[0]}.{latest_minor[1]} available; minor bumps are a platform decision"
+        candidates = [row for row in candidates if row[0][:2] == current_minor]
+    return (max(candidates)[1] if candidates else ""), hold
+
+
+def _ghcr_arm64(repo: str, tag: str) -> bool:
+    name = repo.removeprefix("ghcr.io/")
+    try:
+        token_req = urllib.request.Request(
+            f"https://ghcr.io/token?{urllib.parse.urlencode({'scope': f'repository:{name}:pull'})}"
+        )
+        with urllib.request.urlopen(token_req, timeout=20) as response:  # noqa: S310 - fixed GHCR host
+            token = str(json.loads(response.read().decode()).get("token", ""))
+        request = urllib.request.Request(
+            f"https://ghcr.io/v2/{name}/manifests/{tag}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 - fixed GHCR host
+            manifest = json.loads(response.read().decode())
+        return any(
+            row.get("platform", {}).get("architecture") == "arm64"
+            and row.get("platform", {}).get("os") == "linux"
+            for row in manifest.get("manifests", [])
+        )
+    except (OSError, ValueError, urllib.error.URLError, KeyError):
+        return False
+
+
+def latest_stable_image_tag(repo: str, current: str) -> tuple[str, str]:
+    """Return the newest arm64 stable tag for a pinned image, or an explicit hold reason."""
+    if current.casefold() in _FLOATING_TAGS:
+        return "", "existing floating tag"
+    if repo.startswith("ghcr.io/"):
+        releases = _get("https://api.github.com/repos/open-webui/open-webui/releases?per_page=100")
+        for release in releases:
+            tag = str(release.get("tag_name", ""))
+            if (
+                not release.get("draft")
+                and not release.get("prerelease")
+                and _versioned_image_tag(tag)
+                and _ghcr_arm64(repo, tag)
+            ):
+                return (
+                    (tag, "") if _semver(tag) > _semver(current) else ("", "already latest stable")
+                )
+        return "", "no stable arm64 image tag verified"
+    latest, hold = _dockerhub_latest_tag(repo.removeprefix("docker.io/"), current)
+    if not latest:
+        if hold:
+            return "", hold
+        if not _versioned_image_tag(current):
+            return "", "tag is not a stable version tag"
+        return "", "Docker Hub returned no stable arm64 candidate"
+    if _semver(latest) > _semver(current):
+        return latest, hold
+    if repo.removeprefix("docker.io/") in {"ubuntu", "library/ubuntu"}:
+        return "", "already latest LTS"
+    return "", hold or "already latest stable"
+
+
+def _all_image_pins() -> list[tuple[str, str]]:
+    refs: set[tuple[str, str]] = set()
+    for compose in COMPOSE_FILES:
+        try:
+            text = compose.read_text()
+        except OSError:
+            continue
+        refs.update(
+            (repo, tag)
+            for ref in re.findall(r"^\s*image:\s*(\S+)", text, re.M)
+            if (repo := _split_image_ref(ref)[0])
+            and (tag := _split_image_ref(ref)[1])
+            and not repo.rsplit("/", 1)[-1].startswith("portal5-")
+            and tag not in _FLOATING_TAGS
+        )
+    files = [*REPO_ROOT.glob("Dockerfile*")]
+    deploy = REPO_ROOT / "deploy"
+    files.extend(deploy.rglob("Dockerfile*"))
+    for path in files:
+        try:
+            text = path.read_text()
+        except OSError:
+            continue
+        args = dict(re.findall(r"(?m)^ARG\s+(\w+)=([^\s]+)", text))
+        for raw in re.findall(r"(?m)^FROM\s+(?:--platform=\S+\s+)?(\S+)", text):
+            ref = re.sub(
+                r"\$\{?(\w+)\}?", lambda match, args=args: args.get(match.group(1), ""), raw
+            )
+            repo, tag = _split_image_ref(ref)
+            if (
+                repo
+                and tag
+                and not repo.rsplit("/", 1)[-1].startswith("portal5-")
+                and tag not in _FLOATING_TAGS
+            ):
+                refs.add((repo, tag))
+    return sorted(refs)
+
+
 def _local_image_created(ref: str) -> str:
     docker = shutil.which("docker") or "/usr/local/bin/docker"
     try:
@@ -734,64 +927,77 @@ def check_harnesses() -> Report:
     return rep
 
 
+def _append_image_pin_status(rep: Report, repo: str, tag: str) -> None:
+    latest, reason = latest_stable_image_tag(repo, tag)
+    if latest:
+        rep.status = "behind"
+        line = f"{repo}:{tag} -> {latest}; stable arm64 image available"
+        if reason:
+            line += f"; held: {reason}"
+        rep.lines.append(line)
+    elif reason.startswith("python "):
+        rep.status = "behind"
+        rep.lines.append(f"{repo}:{tag} held: {reason}")
+    elif reason in {"already latest stable", "already latest LTS", "existing floating tag"}:
+        state = "floating track" if reason == "existing floating tag" else "latest stable arm64 tag"
+        if reason == "already latest LTS":
+            state = "latest Ubuntu LTS line"
+        rep.lines.append(f"{repo}:{tag} up to date ({state})")
+    else:
+        rep.status = "error"
+        rep.lines.append(f"{repo}:{tag} could not be updated: {reason}")
+
+
 def check_images() -> Report:
-    """Compose images: pinned tags vs upstream releases; floating tags vs advisories
-    published after the local image was built."""
+    """Report stable arm64 image pins and floating images with new advisories."""
     rep = Report("images")
     refs = _image_refs()
-    if not refs:
+    pins = _all_image_pins()
+    if not refs and not pins:
         rep.status = "error"
-        rep.lines.append("no mapped images found in compose files")
+        rep.lines.append("no compose or Dockerfile image references found")
         return rep
-    rep.current = f"{len(refs)} images"
+    rep.current = f"{len(pins)} pinned images"
     rep.status = "current"
     for repo, tag in sorted(refs.items()):
+        if tag not in _FLOATING_TAGS:
+            continue
         gh = _IMAGE_REPOS[repo]
         sub = Report(repo)
-        if tag in _FLOATING_TAGS:
-            built = _local_image_created(
-                f"{repo if '/' in repo else repo}:{tag}"
-            ) or _local_image_created(f"ghcr.io/{repo}:{tag}")
-            _advisories(gh, sub)
-            newer = []
-            if built:
-                try:
-                    adv = _get(f"{_API}/repos/{gh}/security-advisories")
-                    newer = [
-                        a
-                        for a in adv
-                        if a.get("state") == "published"
-                        and str(a.get("published_at", ""))[:10] > built
-                    ]
-                except (urllib.error.URLError, json.JSONDecodeError):
-                    pass
-            if newer:
-                rep.status = "behind"
-                rep.security = True
-                rep.stale_images.append(repo)
-                rep.lines.append(
-                    f"{repo}:{tag} built {built}: {len(newer)} advisory(ies) published since — "
-                    "pull + `./launch.sh rebuild`"
-                )
-                rep.lines.extend(
-                    f"  - {a.get('ghsa_id')}: {a.get('summary', '')[:100]}" for a in newer[:3]
-                )
-            else:
-                rep.lines.append(
-                    f"{repo}:{tag} (floating) built {built or 'unknown'}: no advisories since"
-                )
+        built = _local_image_created(f"{repo}:{tag}") or _local_image_created(
+            f"ghcr.io/{repo}:{tag}"
+        )
+        _advisories(gh, sub)
+        newer = []
+        if built:
+            try:
+                advisories = _get(f"{_API}/repos/{gh}/security-advisories")
+                newer = [
+                    advisory
+                    for advisory in advisories
+                    if advisory.get("state") == "published"
+                    and str(advisory.get("published_at", ""))[:10] > built
+                ]
+            except (urllib.error.URLError, json.JSONDecodeError):
+                pass
+        if newer:
+            rep.status = "behind"
+            rep.security = True
+            rep.stale_images.append(repo)
+            rep.lines.append(
+                f"{repo}:{tag} built {built}: {len(newer)} advisory(ies) published since — "
+                "pull + `./launch.sh rebuild`"
+            )
+            rep.lines.extend(
+                f"  - {advisory.get('ghsa_id')}: {advisory.get('summary', '')[:100]}"
+                for advisory in newer[:3]
+            )
         else:
-            _release_gap(gh, _semver(tag), sub)
-            if sub.status == "behind":
-                rep.status = "behind"
-                rep.security |= sub.security_in_gap
-                rep.lines.append(
-                    f"{repo}:{tag} -> {sub.latest}"
-                    + ("  [SECURITY]" if sub.security_in_gap else "")
-                )
-                rep.lines.extend(ln for ln in sub.lines[1:4])
-            else:
-                rep.lines.append(f"{repo}:{tag} up to date ({sub.latest})")
+            rep.lines.append(
+                f"{repo}:{tag} (floating) built {built or 'unknown'}: no advisories since"
+            )
+    for repo, tag in pins:
+        _append_image_pin_status(rep, repo, tag)
     return rep
 
 
@@ -1979,16 +2185,66 @@ def check_storage() -> Report:
     )
 
 
+def check_brew() -> Report:
+    rep = Report("brew")
+    brew = shutil.which("brew")
+    if not brew:
+        rep.status = "error"
+        rep.lines.append("Homebrew is unavailable")
+        return rep
+    result = subprocess.run(
+        [brew, "outdated", "--json=v2"], capture_output=True, text=True, timeout=300
+    )
+    if result.returncode:
+        rep.status = "error"
+        rep.lines.append("brew outdated failed: " + (result.stderr or result.stdout).strip()[-300:])
+        return rep
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        rep.status = "error"
+        rep.lines.append(f"brew outdated returned invalid JSON: {exc}")
+        return rep
+    outdated = []
+    engines = {"ollama", "omlx", "splash"}
+    for kind in ("formulae", "casks"):
+        for row in data.get(kind, []):
+            name = str(row.get("name") or row.get("token") or "")
+            if name.rsplit("/", 1)[-1].casefold() in engines:
+                continue
+            installed = row.get("installed_versions") or row.get("installed") or []
+            current = str(
+                installed[0].get("version", "?")
+                if installed and isinstance(installed[0], dict)
+                else installed[0]
+                if installed
+                else "?"
+            )
+            latest = str(row.get("current_version") or "?")
+            outdated.append((name, current, latest))
+    rep.current = f"{len(outdated)} packages behind"
+    rep.latest = "latest stable"
+    rep.status = "behind" if outdated else "current"
+    rep.lines.extend(
+        f"{name} {current} -> {latest}; weekly brew upgrade"
+        for name, current, latest in sorted(outdated)
+    )
+    rep.lines.append("engine-managed formulae excluded here: ollama, omlx, splash")
+    return rep
+
+
 CHECKERS = {
     "obscura": check_obscura,
     "ollama": check_ollama,
     "omlx": check_omlx,
+    "splash": check_splash,
     "storage": check_storage,
     "python-deps": check_python_deps,
     "python-vulns": check_python_vulns,
     "images": check_images,
     "harnesses": check_harnesses,
     "models": check_models,
+    "brew": check_brew,
 }
 
 
@@ -2011,6 +2267,7 @@ def _pushover(title: str, message: str, high: bool) -> None:
 
 
 def main(argv: list[str]) -> int:
+    dry_run = "--dry-run" in argv
     wanted = [a for a in argv if not a.startswith("-")] or list(CHECKERS)
     unknown = [w for w in wanted if w not in CHECKERS]
     if unknown:
@@ -2026,7 +2283,7 @@ def main(argv: list[str]) -> int:
     print(out)
 
     behind = [r for r in reports if r.actionable]
-    if behind:
+    if behind and not dry_run:
         sec = any(r.security for r in behind)
         critical = any(r.high_priority for r in behind)
         title = (
