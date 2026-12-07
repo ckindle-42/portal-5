@@ -8,10 +8,10 @@ Ollama (that would be Tier 2 — explicitly out of scope, see the task's
 media bring-up: loading a large generation model when too little memory is free
 already crashes the box.
 
-These estimates are measured peak working sets and mirrored from
-`unit-fact-media-memory-budget` (computed by portal/platform/wiki/adapters/seed_facts.py)
-as a separate copy here rather than imported, matching Rule 3 (MCP modules are
-independent services, zero cross-imports from platform internals).
+These estimates are measured peak working sets, mirrored here as a separate
+copy rather than imported from the platform backend config (`config/backends.yaml`
+budgets), matching Rule 3 (MCP modules are independent services, zero
+cross-imports from platform internals).
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """portal.platform.agent — discipline-agnostic agent loop (platform core).
 
-The reusable goal/decide/rank/loop/writeback machinery promoted out of the
+The reusable goal/decide/rank/loop machinery promoted out of the
 security module (TASK_AGENT_LOOP_PLATFORM_V1). This package is CORE: it is
 always present and MUST NOT import from portal.modules.* — modules implement
 its contracts (CapabilityProvider, Executor) and plug in. Enforced by

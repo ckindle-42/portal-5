@@ -636,7 +636,7 @@ def deploy(
         data={"deployment_id": deployment_id, "spl_commit_ref": spl_commit_ref},
     )
     try:
-        from portal.platform.wiki.provenance_ledger import append_entry
+        from portal.platform.provenance_ledger import append_entry
 
         append_entry(
             episode_id=proposal["candidate_id"],

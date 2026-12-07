@@ -54,7 +54,7 @@ if sys.prefix == sys.base_prefix:
 
 @pytest.fixture(autouse=True)
 def _scratch_provenance_ledger(tmp_path: Path) -> Iterator[None]:
-    from portal.platform.wiki import provenance_ledger
+    from portal.platform import provenance_ledger
 
     provenance_ledger.set_ledger_path(tmp_path / "provenance_ledger.jsonl")
     yield

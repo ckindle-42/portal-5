@@ -26,7 +26,7 @@ _LEDGER_PATH: Path | None = None
 def _get_ledger_path() -> Path:
     if _LEDGER_PATH is not None:
         return _LEDGER_PATH
-    return Path(__file__).resolve().parents[3] / "portal_wiki" / "provenance_ledger.jsonl"
+    return Path(__file__).resolve().parents[2] / "portal_wiki" / "provenance_ledger.jsonl"
 
 
 def set_ledger_path(path: Path) -> None:
@@ -107,7 +107,7 @@ def _project_version() -> str:
     can't be determined (e.g. pyproject.toml moved or is unreadable).
     """
     try:
-        pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
+        pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
         for line in pyproject.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line.startswith("version"):

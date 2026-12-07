@@ -1,6 +1,6 @@
 # Security Bench Real-Execution Runbook
 
-The current target list is derived from `auto-security.variants` in `config/portal.yaml`. Query `unit-fact-security-variants` through the wiki MCP.
+The current target list is derived from `auto-security.variants` in `config/portal.yaml`.
 
 General code and package installation always use `--network none`. With
 `SANDBOX_LAB_EXEC=true`, only calls made by a workspace variant ending in

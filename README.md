@@ -57,7 +57,7 @@ and why, `CLAUDE.md` for the ground rules if you want to change the code.
 Capabilities are modules you can toggle (`portal module enable <name>`). The table is
 generated from `config/portal.yaml` (`modules:` and `mcp_fleet:`) — ports, the server
 list, and which modules are on right now live there, not here (`portal config show`, or
-the wiki's `unit-fact-module-states`).
+`docs/generated/REFERENCE.md`).
 
 | Module | What it gives a chat | Pipeline-facing tool servers |
 |---|---|---|

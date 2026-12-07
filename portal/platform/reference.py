@@ -31,11 +31,9 @@ CURRENT_DOCS: tuple[str, ...] = (
     "docs/LAB_SETUP.md",
     "docs/PERSONA_MATRIX_CI.md",
     "docs/AGENT_LOOP.md",
-    "docs/DESIGN_WIKI_GENERATION_LOOP_V1.md",
     "docs/security/corpus_injection.md",
     "config/MODEL_CATALOG.md",
     "tests/PORTAL5_BENCH_EXECUTE_V4.md",
-    "tests/PORTAL5_BENCH_EXECUTE_V3.md",
 )
 
 _PATH_ROOTS = (

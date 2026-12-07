@@ -2,74 +2,17 @@
 
 # Portal 5 Architecture Map
 
-*Deterministic projection of 592 canonical units.*
+*Deterministic projection of 492 canonical units.*
 
 ## Knowledge Layer
 
 | Unit ID | Kind | Sources |
 |---------|------|---------|
-| `unit-ADMIN_GUIDE-add-a-cluster-node` | why | 2 |
-| `unit-ADMIN_GUIDE-alternative-lan-reverse-proxy-caddy-nginx` | why | 4 |
-| `unit-ADMIN_GUIDE-approve-pending-users` | why | 2 |
-| `unit-ADMIN_GUIDE-backup` | why | 2 |
-| `unit-ADMIN_GUIDE-changing-the-router-model` | why | 3 |
-| `unit-ADMIN_GUIDE-check-pipeline-logs-for-router-decisions` | why | 3 |
-| `unit-ADMIN_GUIDE-check-which-models-ollama-currently-has-loaded` | why | 2 |
-| `unit-ADMIN_GUIDE-create-users-via-cli` | why | 3 |
-| `unit-ADMIN_GUIDE-debugging-crashes` | what | 3 |
-| `unit-ADMIN_GUIDE-first-login` | why | 3 |
-| `unit-ADMIN_GUIDE-how-the-llm-router-works` | why | 3 |
-| `unit-ADMIN_GUIDE-inference-health-monitoring` | why | 3 |
-| `unit-ADMIN_GUIDE-load-guard-model-memory` | why | 5 |
-| `unit-ADMIN_GUIDE-network-exposure` | why | 4 |
-| `unit-ADMIN_GUIDE-ollama-is-native-plist-is-the-source-of-truth` | why | 8 |
-| `unit-ADMIN_GUIDE-ollama-max-loaded-models-3` | why | 4 |
-| `unit-ADMIN_GUIDE-ollama-memory-limit-deferred` | why | 2 |
-| `unit-ADMIN_GUIDE-pull-additional-models` | what | 3 |
-| `unit-ADMIN_GUIDE-pull-router-model-if-not-yet-downloaded` | why | 3 |
-| `unit-ADMIN_GUIDE-read-a-turn-trace` | mixed | 2 |
-| `unit-ADMIN_GUIDE-recommended-remote-access-cloudflare-tunnel` | why | 3 |
-| `unit-ADMIN_GUIDE-router-benchmarks` | why | 3 |
-| `unit-ADMIN_GUIDE-routine-operations` | why | 2 |
-| `unit-ADMIN_GUIDE-runtime-vram-vs-file-size-gap` | why | 4 |
-| `unit-ADMIN_GUIDE-security-notes` | why | 3 |
-| `unit-ADMIN_GUIDE-three-tier-router-models` | why | 3 |
-| `unit-ADMIN_GUIDE-user-roles` | why | 2 |
 | `unit-DESIGN_WIKI-discovery-termination` | why | 2 |
 | `unit-DESIGN_WIKI-fence-contract` | why | 2 |
 | `unit-DESIGN_WIKI-migration-procedure` | what | 3 |
 | `unit-DESIGN_WIKI-section-granularity` | why | 1 |
 | `unit-DESIGN_WIKI-spine-write-point` | why | 3 |
-| `unit-HOWTO-1-quick-start` | why | 2 |
-| `unit-HOWTO-10-music-generation` | why | 2 |
-| `unit-HOWTO-11-text-to-speech` | why | 3 |
-| `unit-HOWTO-12-speech-to-text-asr` | why | 2 |
-| `unit-HOWTO-13-web-search` | why | 2 |
-| `unit-HOWTO-14-document-rag-knowledge-base` | why | 2 |
-| `unit-HOWTO-16-telegram-bot` | what | 2 |
-| `unit-HOWTO-17-slack-bot` | what | 2 |
-| `unit-HOWTO-18-notifications-alerts` | why | 2 |
-| `unit-HOWTO-19-backup-restore` | what | 1 |
-| `unit-HOWTO-2-chat-with-ai` | why | 3 |
-| `unit-HOWTO-20-cluster-scaling` | why | 2 |
-| `unit-HOWTO-21-remote-api-access-pipeline-at-9099` | why | 2 |
-| `unit-HOWTO-22-mlx-acceleration-apple-silicon-retired` | why | 1 |
-| `unit-HOWTO-23-metrics-monitoring` | why | 3 |
-| `unit-HOWTO-3-workspaces` | why | 7 |
-| `unit-HOWTO-4-personas` | why | 3 |
-| `unit-HOWTO-5-code-generation-execution` | why | 2 |
-| `unit-HOWTO-6-security-analysis` | why | 2 |
-| `unit-HOWTO-7-document-generation` | why | 1 |
-| `unit-HOWTO-8-image-generation` | why | 1 |
-| `unit-HOWTO-9-video-generation` | why | 1 |
-| `unit-HOWTO-adding-new-capabilities` | why | 6 |
-| `unit-HOWTO-diarized-transcription-speaker-labeled-transcripts` | why | 2 |
-| `unit-HOWTO-discovery-with-fact-units` | why | 3 |
-| `unit-HOWTO-embed-media-in-documents` | why | 1 |
-| `unit-HOWTO-media-memory-and-launch-order` | why | 2 |
-| `unit-HOWTO-quick-reference-cli-commands` | what | 1 |
-| `unit-HOWTO-shared-workspace` | why | 1 |
-| `unit-HOWTO-user-management` | why | 3 |
 | `unit-SEC_BENCH-architecture-invariant` | why | 3 |
 | `unit-SEC_BENCH-blue-orchestration` | what | 2 |
 | `unit-SEC_BENCH-coding-agent-reentry` | what | 6 |
@@ -211,6 +154,7 @@
 | `unit-capability-mlx-transcribe` | mixed | 3 |
 | `unit-capability-music` | mixed | 3 |
 | `unit-capability-netforensics` | mixed | 4 |
+| `unit-capability-ocr` | mixed | 3 |
 | `unit-capability-pipeline` | mixed | 3 |
 | `unit-capability-proxmox` | mixed | 3 |
 | `unit-capability-rag` | mixed | 7 |
@@ -295,40 +239,6 @@
 | `unit-host-log-rotation` | what | 4 |
 | `unit-inference-router-pipe` | mixed | 1 |
 | `unit-known-issues-known-issues` | what | 2 |
-| `unit-known-limitations-acestep15-mlx-backend` | mixed | 1 |
-| `unit-known-limitations-asteroids-bench-score-variance-is-the-benchmark-s-purpose` | what | 3 |
-| `unit-known-limitations-auto-rag-silent-miss` | what | 2 |
-| `unit-known-limitations-botsv2-notables-recall` | what | 5 |
-| `unit-known-limitations-bully-discovery-truth-leak` | what | 4 |
-| `unit-known-limitations-cad-b3d-session` | what | 2 |
-| `unit-known-limitations-cad-brep-kernel-gaps` | what | 2 |
-| `unit-known-limitations-cip-register-behind-published-versions` | what | 3 |
-| `unit-known-limitations-code-sandbox-requires-privileged-container` | what | 2 |
-| `unit-known-limitations-compliance-implicit-change-recall` | what | 3 |
-| `unit-known-limitations-compliance-mcp-protocol-calls-not-cancelled` | what | 3 |
-| `unit-known-limitations-diarized-transcription-task-transcribe-001` | what | 3 |
-| `unit-known-limitations-engine-core-stack-holds` | what | 1 |
-| `unit-known-limitations-engine-update-data01-approval` | what | 4 |
-| `unit-known-limitations-higgs-voice-cloning` | mixed | 1 |
-| `unit-known-limitations-host-measurement-contention` | what | 8 |
-| `unit-known-limitations-known-limitations` | what | 1 |
-| `unit-known-limitations-load-guard-omlx-swap` | what | 3 |
-| `unit-known-limitations-minimax-music3-mlx` | mixed | 1 |
-| `unit-known-limitations-no-built-in-multi-user-rate-limiting` | what | 2 |
-| `unit-known-limitations-npx-cache-transitives` | what | 1 |
-| `unit-known-limitations-ollama-api-ps-under-reports-llamacpp-residents` | what | 1 |
-| `unit-known-limitations-ollama-tool-call-parser-aborts-a-started-stream` | what | 3 |
-| `unit-known-limitations-ollama-v1-ignores-options-num-ctx-and-options-num-batch` | what | 5 |
-| `unit-known-limitations-ollama-v1-sampling-drop` | what | 4 |
-| `unit-known-limitations-ollama40-model-store` | what | 3 |
-| `unit-known-limitations-omlx-balanced-ceiling` | what | 2 |
-| `unit-known-limitations-omlx-prefix-cache-accounting` | what | 3 |
-| `unit-known-limitations-owui-audio-drop-ux-task-owui-audio-drop-001` | what | 2 |
-| `unit-known-limitations-p5-mlx-eval-004-large-single-blob-mlx-downloads-hang-intermittently` | what | 3 |
-| `unit-known-limitations-security-hf-cache-volume` | what | 1 |
-| `unit-known-limitations-shared-workspace-auto-stt-disabled-task-workspace-001` | what | 4 |
-| `unit-known-limitations-transitive-dependency-cves` | what | 2 |
-| `unit-known-limitations-vl-text-gate-tuned-against-manufactured-collision` | what | 1 |
 | `unit-lab-setup-all-these-should-succeed-after-setup` | what | 4 |
 | `unit-lab-setup-full-setup-downloads-vulhub-challenge-composes-base-images-model-pulls` | what | 2 |
 | `unit-lab-setup-lab-setup-cold-start-runbook` | what | 3 |
@@ -428,6 +338,7 @@
 | `unit-module-cad` | mixed | 10 |
 | `unit-module-coding` | mixed | 5 |
 | `unit-module-compliance` | mixed | 5 |
+| `unit-module-council` | mixed | 3 |
 | `unit-module-data` | mixed | 3 |
 | `unit-module-detection` | mixed | 4 |
 | `unit-module-documents` | mixed | 4 |
@@ -438,6 +349,7 @@
 | `unit-module-media` | mixed | 5 |
 | `unit-module-music` | mixed | 3 |
 | `unit-module-netforensics` | mixed | 4 |
+| `unit-module-ocr` | mixed | 3 |
 | `unit-module-orchestration` | mixed | 20 |
 | `unit-module-research` | mixed | 5 |
 | `unit-module-security` | mixed | 5 |
@@ -446,9 +358,7 @@
 | `unit-module-vulnintel` | mixed | 3 |
 | `unit-ollama-native-passthrough` | mixed | 19 |
 | `unit-orchestrate-worker-dispatch` | why | 3 |
-| `unit-p5-roadmap-future-considerations-not-yet-implemented` | what | 5 |
-| `unit-p5-roadmap-p5-fut-speech-002-speech-model-shootout` | what | 4 |
-| `unit-p5-roadmap-workspace-clean-utility-low-priority` | what | 3 |
+| `unit-p5-roadmap-p5-fut-prompt-guard-inline` | what | 10 |
 | `unit-performance-backend-candidate-cache` | what | 1 |
 | `unit-performance-benchmark-client-reuse` | what | 2 |
 | `unit-performance-benchmarking` | what | 2 |
@@ -553,7 +463,7 @@
 | `unit-surface-omlx-tool-parsers` | mixed | 2 |
 | `unit-surface-persona-matrix` | mixed | 1 |
 | `unit-surface-portal-wiki` | mixed | 1 |
-| `unit-surface-router` | mixed | 2 |
+| `unit-surface-router` | mixed | 3 |
 | `unit-surface-scripts` | mixed | 3 |
 | `unit-surface-sec-bully` | mixed | 1 |
 | `unit-surface-sec-core` | mixed | 2 |
@@ -576,16 +486,6 @@
 | `unit-tests-memory-guard` | mixed | 1 |
 | `unit-tests-unit-test-security-corpus-contract` | what | 1 |
 | `unit-tests-unit-test-wiki-search-ranking` | what | 1 |
-| `unit-user-guide-cross-session-memory` | what | 4 |
-| `unit-user-guide-getting-access` | what | 2 |
-| `unit-user-guide-how-it-works` | what | 2 |
-| `unit-user-guide-knowledge-base-document-rag` | what | 2 |
-| `unit-user-guide-personas` | what | 2 |
-| `unit-user-guide-supported-formats` | what | 3 |
-| `unit-user-guide-tips` | what | 2 |
-| `unit-user-guide-tools-mcp-servers` | what | 7 |
-| `unit-user-guide-uploading-documents` | what | 2 |
-| `unit-user-guide-workspaces` | what | 3 |
 | `unit-wfe-loop-attribution-protocol` | mixed | 3 |
 | `unit-wfe-workspace-fitness` | mixed | 15 |
 | `unit-wiki-adapter-modules` | mixed | 1 |
@@ -601,12 +501,12 @@
 | `unit-wiki-tests-render` | mixed | 1 |
 | `unit-wiki-writeback` | mixed | 1 |
 
-**Total:** 592 units
+**Total:** 492 units
 
 ## Source Distribution
 
-- **code**: 1669 references
-- **config**: 2 references
+- **code**: 1405 references
+- **config**: 5 references
 - **data**: 1 references
 - **doc**: 6 references
 - **mitre**: 40 references

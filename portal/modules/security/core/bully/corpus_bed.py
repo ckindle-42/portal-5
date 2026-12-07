@@ -2,8 +2,8 @@
 what the answer key says is already in it.
 
 The gap this closes is the largest one in the project, and it is a wiring gap,
-not a missing capability. `portal_wiki/canonical/unit-corpus-injection-*`
-documents a fully-implemented three-lane test bed:
+not a missing capability. `docs/_archive/units/unit-corpus-injection-*`
+records a fully-implemented three-lane test bed:
 
     Lane A  BOTS v1/v2/v3      indexes botsv1/botsv2/botsv3   published answer keys
     Lane B  ATT&CK corpora     index portal5_lab              technique-tagged

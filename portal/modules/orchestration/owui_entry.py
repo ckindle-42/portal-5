@@ -40,7 +40,7 @@ def resolve_source_dir(source_dir: Path | None) -> Path:
 
 def jarvis_submit(text: str, user_id: str) -> dict[str, str]:
     """Queue one personal task for the allowlisted Telegram identity. Reply is ``queued <id>``."""
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     if "orchestration" not in enabled_modules():
         return {"error": "the orchestration module is disabled"}
@@ -85,7 +85,7 @@ def arm_queue_task(
     source_dir: Path | None = None,
 ) -> dict[str, str | bool]:
     """Enqueue one stored template and return the receipt path the runner will write."""
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     if "orchestration" not in enabled_modules():
         return {"error": "the orchestration module is disabled"}

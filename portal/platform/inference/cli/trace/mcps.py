@@ -213,24 +213,22 @@ def rag(ctx: TraceContext, _portal: dict[str, Any]) -> list[Hop]:
 
 
 def wiki(ctx: TraceContext, _portal: dict[str, Any]) -> list[Hop]:
-    """No workspace whitelists a wiki tool, so the hop calls the tool the Pipeline would."""
+    """No workspace whitelists a docs tool, so the hop calls the tool the Pipeline would."""
     found = mcp_call(servers()["wiki"], "wiki_search", {"query": "workspace routing", "top_k": 3})
     rows = found.get("results") or []
-    unit = str(rows[0].get("unit_id") or "") if rows else ""
-    path = Path(ctx.repo_root) / "portal_wiki" / "canonical" / f"{unit}.md"
-    body = path.read_text(encoding="utf-8") if path.is_file() else ""
+    doc = str(rows[0].get("path") or "") if rows else ""
+    path = Path(ctx.repo_root) / doc if doc else None
+    body = path.read_text(encoding="utf-8") if path is not None and path.is_file() else ""
     preview = str(rows[0].get("preview") or "") if rows else ""
-    # The unit ranked first must be the canonical file it serves, and a design unit
-    # must outrank a `-s0*` acceptance section on this query (TASK_WIKI_ZERO_DEBT_V1 P7).
-    real = bool(unit) and bool(body) and bool(preview) and preview[:60] in body
-    done = real and "-s0" not in unit
+    # The doc ranked first must be the file the search says it read.
+    real = bool(doc) and bool(body) and bool(preview) and preview[:60] in body
     return [
         Hop(
             "wiki search",
-            Status.PASS if done else Status.FAIL,
-            f"unit={unit or 'none'} bytes={len(body)}",
-            "a canonical design unit whose body matches the returned preview",
-            "" if done else short(found.get("error") or preview or "no result", 70),
+            Status.PASS if real else Status.FAIL,
+            f"doc={doc or 'none'} bytes={len(body)}",
+            "a repo doc whose text contains the returned preview",
+            "" if real else short(found.get("error") or preview or "no result", 70),
         )
     ]
 

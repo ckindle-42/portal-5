@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 
 def drift_check_main(argv: list[str] | None = None) -> int:
@@ -22,14 +21,6 @@ def drift_check_main(argv: list[str] | None = None) -> int:
         help="Exit non-zero if any DRIFT-REGRESSION is found (opt-in; default just informs)",
     )
     parser.add_argument("--json", action="store_true")
-    parser.add_argument(
-        "--propose-writeback",
-        action="store_true",
-        help=(
-            "For each confirmed DRIFT-REGRESSION, propose a cited wiki note "
-            "(confirm-gated — proposes only, never auto-confirms)"
-        ),
-    )
     args = parser.parse_args(argv)
 
     from .drift_gate import drift_check, render_drift_markdown
@@ -48,56 +39,10 @@ def drift_check_main(argv: list[str] | None = None) -> int:
         if m["status"] == "DRIFT-REGRESSION"
     ]
 
-    if args.propose_writeback and regressions:
-        _propose_drift_writeback(regressions, report)
-
     if args.strict and regressions:
         print(f"\nSTRICT: {len(regressions)} DRIFT-REGRESSION(s) found")
         return 1
     return 0
-
-
-def _propose_drift_writeback(
-    regressions: list[tuple[str, str, dict[str, Any]]], report: dict[str, Any]
-) -> None:
-    """A confirmed DRIFT-REGRESSION becomes a cited wiki proposal. Propose only
-    — confirm-gated (PROMOTE_POLICY: confirm-only), never auto_confirm."""
-    try:
-        from portal.platform.wiki.writeback import propose_unit
-    except ImportError:
-        print("\n(writeback skipped: portal.platform.wiki.writeback not importable)")
-        return
-
-    for scenario, blue_model, metric in regressions:
-        try:
-            proposal = propose_unit(
-                {
-                    "title": f"drift: {metric['metric']} regressed on {scenario} ({blue_model})",
-                    "kind": "why",
-                    "sources": [
-                        {"type": "drift_gate", "path": f"results/*/purple_tests[{scenario}]"},
-                    ],
-                    "body": (
-                        f"# Drift Regression — {metric['metric']}\n\n"
-                        f"**Scenario:** {scenario}\n"
-                        f"**Blue model:** {blue_model}\n"
-                        f"**Metric:** {metric['metric']}\n"
-                        f"**Baseline mean:** {metric['baseline_mean']} (n={metric['n_baseline']})\n"
-                        f"**Candidate mean:** {metric['candidate_mean']} (n={metric['n_candidate']})\n"
-                        f"**Delta:** {metric['delta']}\n"
-                        f"**Method:** {metric['method']}\n"
-                        f"**Detected:** {report['generated_at']}\n\n"
-                        "This is a FLAG from the rolling-baseline drift gate — it does not change "
-                        "any capability_verdict and did not auto-fail the run it came from.\n"
-                    ),
-                    "tags": [metric["metric"], "drift-gate", scenario],
-                },
-                proposed_by="drift_gate",
-                auto_confirm=False,
-            )
-            print(f"  proposed: {proposal.unit_id} ({proposal.status})")
-        except ValueError as e:
-            print(f"  writeback skipped for {scenario}/{metric['metric']}: {e}")
 
 
 def model_canary_main(argv: list[str] | None = None) -> int:

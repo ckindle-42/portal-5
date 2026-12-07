@@ -933,7 +933,7 @@ def _exposed_variant_models(
 ) -> list[dict[str, Any]]:
     """One entry per OWUI-exposed variant of ``base_id``, module-gated like the serving path."""
     from portal.platform.inference.config import load_portal_config, merge_workspace_variant
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     spec = load_portal_config().workspaces.get(base_id)
     if spec is None:
@@ -1154,7 +1154,7 @@ async def _prefer_warm_ollama_if_omlx_busy(
 
 def _reject_disabled_workspace(workspace_id: str) -> None:
     """Same 404 a disabled workspace gets today, for a workspace or ``engine::variant``."""
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     if is_workspace_disabled(workspace_id):
         raise HTTPException(

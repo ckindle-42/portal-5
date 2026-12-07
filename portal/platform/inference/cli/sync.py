@@ -56,20 +56,9 @@ def sync_config(
 
 
 def docs_build() -> None:
-    """Build generated docs separately from runtime config artifacts."""
+    """Build the generated reference (the only generated doc left)."""
     root = Path(__file__).resolve().parents[4]
-    from portal.platform.wiki.render import (
-        render_admin_guide,
-        render_all_generated_blocks,
-        render_architecture_map,
-    )
-
-    updated = render_all_generated_blocks(root)
-    output_dir = root / "docs" / "generated"
-    render_admin_guide(output_dir)
-    render_architecture_map(output_dir)
     _write_reference(root)
-    typer.echo(f"docs build: {len(updated)} managed doc(s) updated; 2 generated views rendered")
 
 
 def _write_reference(root: Path) -> None:

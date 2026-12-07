@@ -1,7 +1,8 @@
-"""Portal 5 — Wiki MCP Tool Server.
+"""Portal 5 — Docs MCP Tool Server.
 
-Agent-native retrieval from the canonical knowledge layer.
-All answers RETURN their citations (grounded, not hallucinated).
+Agent-native retrieval over the repository docs. The knowledge-unit store is
+retired; search runs over `docs/` and the generated reference. All answers
+RETURN the doc paths they came from (grounded, not hallucinated).
 
 Port: 8931 (configurable via WIKI_MCP_PORT env var)
 """
@@ -10,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
@@ -25,20 +25,10 @@ _port = int(os.environ.get("WIKI_MCP_PORT") or os.environ.get("MCP_PORT", "8931"
 
 mcp = MCPServer(
     "Portal Wiki Tools",
-    instructions="Canonical knowledge layer — search, get_unit, explain. "
-    "Every answer cites its source. Use for architecture questions, "
-    "technique signatures, design rationale lookup.",
+    instructions="Repository docs — search, get_unit, explain. "
+    "Every answer cites the doc path. Use for architecture questions, "
+    "operator how-tos and design rationale lookup.",
 )
-
-# ── Ensure canonical dir is set ──────────────────────────────────────────────
-_CANONICAL_DIR = Path(__file__).resolve().parent.parent / "portal_wiki" / "canonical"
-
-
-def _ensure_canonical():
-    from portal.platform.wiki.store import set_canonical_dir
-
-    set_canonical_dir(_CANONICAL_DIR)
-
 
 # ── Tool Manifest ────────────────────────────────────────────────────────────
 
@@ -55,49 +45,45 @@ async def health_check(request):
 
 @mcp.tool()
 def wiki_search(query: str, top_k: int = 10) -> dict[str, Any]:
-    """Search the canonical knowledge layer by keyword.
+    """Search the repository docs by keyword.
 
     Args:
         query: search query (keyword or phrase)
         top_k: max results (default 10)
 
     Returns:
-        dict with matching units and their citations.
+        dict with matching doc paths and a matching line from each.
     """
-    _ensure_canonical()
     from portal_wiki.mcp import wiki_search as _search
 
     return _search(query, top_k)
 
 
 @mcp.tool()
-def wiki_get_unit(unit_id: str) -> dict[str, Any]:
-    """Get a specific knowledge unit by ID.
+def wiki_get_unit(path: str) -> dict[str, Any]:
+    """Read one doc by its repo-relative path.
 
     Args:
-        unit_id: the unit ID (e.g. "unit-T1190-signature")
+        path: repo-relative doc path (e.g. "docs/HOWTO.md")
 
     Returns:
-        dict with full unit content and citations.
+        dict with the doc path, title, body and its citation.
     """
-    _ensure_canonical()
     from portal_wiki.mcp import wiki_get_unit as _get
 
-    return _get(unit_id)
+    return _get(path)
 
 
 @mcp.tool()
 def wiki_explain(query: str) -> dict[str, Any]:
-    """Explain something by searching the canonical layer and returning
-    a cited answer.
+    """Explain something by searching the docs and citing what was read.
 
     Args:
-        query: what to explain (e.g. "T1003.006 windows telemetry signature")
+        query: what to explain (e.g. "workspace routing")
 
     Returns:
-        dict with answer text and source citations.
+        dict with answer text and the doc paths it cites.
     """
-    _ensure_canonical()
     from portal_wiki.mcp import wiki_explain as _explain
 
     return _explain(query)

@@ -124,7 +124,7 @@ def _arm_keyboard(request_id: str) -> InlineKeyboardMarkup:
 
 
 def _orchestration_enabled() -> bool:
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     return "orchestration" in enabled_modules()
 

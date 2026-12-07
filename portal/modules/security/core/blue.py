@@ -1354,27 +1354,18 @@ def run_blue_chain_tests(
 # ── Unknown-defense grounding (U1-U6) ─────────────────────────────────────────
 
 
-def _load_wiki_technique_descriptions() -> dict[str, str]:
-    """Load technique-signature descriptions from the wiki store for U1 similarity
-    grounding (Phase 1 of TASK-SEC-DESIGN-GAP-DELIVERY-V1 seeds these into the
-    store). Returns {} if the wiki hasn't been seeded — compute_similarity then
-    honestly returns NONE rather than faking a match against nothing.
+def _load_technique_descriptions() -> dict[str, str]:
+    """Technique descriptions from the module's own SPL catalog for U1 similarity
+    grounding. These are the descriptions the retired wiki seed copied into units,
+    read from their source. Returns {} if the catalog can't be read — compute_similarity
+    then honestly returns NONE rather than faking a match against nothing.
     """
     try:
-        from portal.platform.wiki.store import load_all
+        from .siem.spl_detections import technique_reference
+
+        return technique_reference()
     except Exception:
         return {}
-    descriptions: dict[str, str] = {}
-    try:
-        for unit in load_all():
-            if " — " not in unit.title:
-                continue
-            tid, _, desc = unit.title.partition(" — ")
-            if tid.startswith("T") and len(tid) > 1 and tid[1].isdigit():
-                descriptions[tid] = desc
-    except Exception:
-        return {}
-    return descriptions
 
 
 _MITRE_ATTACK_CATALOG_PATH = Path(__file__).parent / "siem" / "mitre_attack_techniques.json"
@@ -1386,11 +1377,10 @@ def _load_mitre_attack_catalog() -> dict[str, str]:
     STIX bundle — name + first-paragraph description, citation/markdown-link
     noise stripped).
 
-    Why this exists as a SEPARATE loader from `_load_wiki_technique_descriptions`
-    (found live 2026-07-22, GATE-D ablation Part II-A): the wiki's 30 seeded
-    technique descriptions are auto-generated FROM this project's own
-    `siem/spl_detections.yaml` + `exec_chain.py#SCENARIOS` — confirmed by each
-    unit's own `sources` frontmatter and generator footer. That set covers
+    Why this exists as a SEPARATE loader from `_load_technique_descriptions`
+    (found live 2026-07-22, GATE-D ablation Part II-A): this project's 30
+    seeded technique descriptions are generated FROM its own
+    `siem/spl_detections.yaml` + `exec_chain.py#SCENARIOS`. That set covers
     27 of the ablation corpus's 29 ground-truth techniques almost exactly,
     which makes the U1 similarity engine's NOVELTY/SIMILAR grounding close to
     circular for this corpus: it isn't testing whether a model can recognize a
@@ -1410,14 +1400,14 @@ def _load_mitre_attack_catalog() -> dict[str, str]:
 def _load_similarity_reference_descriptions() -> dict[str, str]:
     """The reference set U1 similarity grounding actually uses: the full,
     independent MITRE catalog as the base (so novelty detection isn't limited
-    to this project's own answer-key subset), with this project's own wiki
+    to this project's own answer-key subset), with this project's own SPL
     descriptions overlaid where they exist — those carry richer, SIEM-specific
     distinguishing detail (e.g. exact EventCode/field discriminators between
     sibling sub-techniques) that's genuinely useful when we do have detection
     content for a technique, without narrowing coverage for the ones we don't.
     """
     merged = dict(_load_mitre_attack_catalog())
-    merged.update(_load_wiki_technique_descriptions())
+    merged.update(_load_technique_descriptions())
     return merged
 
 
@@ -2124,7 +2114,7 @@ def run_purple_tests(
             results.append(rec)
 
             with contextlib.suppress(Exception):
-                from portal.platform.wiki.provenance_ledger import append_entry
+                from portal.platform.provenance_ledger import append_entry
 
                 append_entry(
                     episode_id=run["episode_id"],

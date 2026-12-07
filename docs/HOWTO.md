@@ -4,7 +4,6 @@
 
 ## 1. Quick Start
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-1-quick-start -->
 Complete working examples for every feature. Each section shows: what it does, how to activate it, a working example, and how to verify.
 
 **What:** Launch the entire platform with one command.
@@ -34,13 +33,11 @@ When the stack is ready `launch.sh` prints the service URLs:
 ### Why
 
 First-run bootstrapping lives inside the `up` case rather than in a manual checklist so every post-clone dependency — env file, secrets, workspace tree, Docker images, model weights — is generated or fetched by one command and a fresh checkout converges to the same running stack as an old install. The secret-repair loop also makes an interrupted first run self-healing: re-running `up` regenerates whatever placeholder value is left over.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 2. Chat with AI
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-2-chat-with-ai -->
 **What:** Open WebUI connects to Portal Pipeline, which routes each request to the best-fit model.
 
 **How:** Open `http://localhost:8080` and sign in with the admin credentials from `.env` — `OPENWEBUI_ADMIN_EMAIL` / `OPENWEBUI_ADMIN_PASSWORD`, the latter auto-generated on first run and printed by `launch.sh`. Open WebUI's `OPENAI_API_BASE_URL` points at the pipeline's `http://portal-pipeline:9099/v1` in `deploy/portal-5/docker-compose.yml`, so every chat flows through the router.
@@ -57,20 +54,18 @@ The `auto` workspace is special: when no explicit model is chosen, the LLM inten
 ### Why
 
 Routing is deliberately split from serving: Open WebUI only knows one OpenAI-compatible endpoint, and the pipeline decides which workspace and model answer. Keeping the chat UI that thin means model selection, persona overrides, and tool grants can all evolve inside `config/portal.yaml` and `routing.py` without any Open WebUI change, and the layered classifier makes the router both fast (embeddings, keywords) and accurate (LLM) without blocking the request on the classifier.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 3. Workspaces
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-3-workspaces -->
 **What:** Each workspace routes to a specialized model and activates the relevant tools.
 
 **How:** Workspaces are defined in `config/portal.yaml` under the `workspaces:` block — each entry declares `module`, `name`, `model_hint`, `tools`, and `expose_to_owui`. Select one from the model dropdown; the exposed ones are exactly those with `expose_to_owui: true`. `./launch.sh sync-config` regenerates the derived artifacts (`workspace_routing` in `config/backends.yaml`, `.mcp.json`, and the Open WebUI workspace presets under `imports/openwebui/workspaces/`) so `config/portal.yaml` stays the single source of truth.
 
 `thinking_budget` is an optional positive integer on a workspace or a variant (`dab8ff79`). Streaming and non-streaming chat completions, and every chain hop, pass it through `_inject_omlx_options` or `_inject_ollama_options`. On oMLX it is forwarded as the top-level field `thinking_budget`. A value already present on the request is kept; the seat value is filled in only when the field is absent. Ollama does not receive the integer: `to_native_request` omits it from `/api/chat`. `card_thinking_level` maps it to the nearest name in that model's card `thinking_budget_levels`, and that name is sent as `think` only when the request has no `think` yet and the seat's `think` is not false. With no documented levels the integer is left unused and a debug line records that it was ignored. The OpenAI-shaped body keeps the integer so a later hop still sees the caller's value. Council payloads are built beside those injectors and do not receive this field. `settings_audit` treats a positive `thinking_budget` as a bound for `thinking_unbounded`, the same way it treats `predict_limit`.
 
-For the full live roster (production + eval workspaces, module, model hint) use `unit-fact-workspace-roster` — do not maintain a second handwritten table here. A few flagship examples verified against `config/portal.yaml`:
+For the full live roster (production + eval workspaces, module, model hint) use `docs/generated/REFERENCE.md` (workspaces table) — do not maintain a second handwritten table here. A few flagship examples verified against `config/portal.yaml`:
 
 | Workspace | model_hint (Ollama) | Key tools |
 |---|---|---|
@@ -84,25 +79,23 @@ For the full live roster (production + eval workspaces, module, model hint) use 
 
 The `auto-daily` seat is now the Nemotron 3.5 Lightning 30B-A3B text-only lane (no vision tower); image turns on that seat reroute to the `auto-vision` workspace at the router.
 
-`auto-video` is the alias of `auto-audio::video`, exposed with `video_start` / `video_status` (gated by the `video` module — see `unit-fact-module-states` and the Video Generation unit). Eval workspaces (the `bench-*` set) additionally require `PORTAL_ENABLE_EVAL=1` at pipeline startup.
+`auto-video` is the alias of `auto-audio::video`, exposed with `video_start` / `video_status` (gated by the `video` module — see `portal config show` and Video Generation below). Eval workspaces (the `bench-*` set) additionally require `PORTAL_ENABLE_EVAL=1` at pipeline startup.
 
 **Example — coding:** select `Portal Code Expert` and ask a coding question; `auto-coding` answers with Qwen3.8-27B and its sandbox tools (`execute_bash`, `execute_python`, `sandbox_status`) run code on request.
 
 ### Why
 
 Workspaces are pure configuration, not code. Putting name, model hint, tool grants, and OWUI exposure in one YAML block means adding or tuning a lane never requires a pipeline code change, and the module-toggle layer can hide an entire workspace family at sync time. Mechanically deriving the presets keeps the dropdown and routing in lockstep, which is why `sync-config` idempotence is enforced by the test suite.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 4. Personas
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-4-personas -->
 **What:** Pre-configured specialist prompts that shape the AI's behavior.
 
 **How:** Personas live as one YAML file each under `config/personas/`. During seeding, `scripts/openwebui_init.py` publishes each persona by its `delivery`: a `persona` (the default) becomes an Open WebUI model preset bound to its `workspace_model` and optional `variant`, while a `role` becomes a `/slug` prompt in Open WebUI's prompt library and applies its variant only when the role's `workspace_model` is the routed engine. A chat request whose `model` is a persona slug also gets that prompt from the pipeline (`preinject._inject_persona_system_prompt`): the loaded `system_prompt` (inline, or the `prompt_template` body), skipped when the request's system message already equals it, and placed ahead of a different caller system message. Workspace `system_prompt_append` still follows. Select a persona from the model dropdown alongside workspaces, or type `/slug` in a chat to apply a role.
 
-**Available personas:** query `unit-fact-persona-roster` for the computed live count, module ownership, workspace binding, and model pins. Do not maintain a second handwritten roster here.
+**Available personas:** query `docs/generated/REFERENCE.md` (personas table) for the computed live count, module ownership, workspace binding, and model pins. Do not maintain a second handwritten roster here.
 
 To inspect the live module breakdown:
 
@@ -129,13 +122,11 @@ curl -s http://localhost:9099/v1/models \
 ### Why
 
 Personas are data, not code: one YAML per persona means adding a specialist never touches the pipeline, and the workspace-model binding guarantees a persona is always served by the model family it was written for. Routing a persona through a workspace variant rather than a standalone workspace keeps model, prompt, tool grants, and guardrail posture in one place instead of duplicating them across near-identical workspaces.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 5. Code Generation & Execution
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-5-code-generation-execution -->
 **What:** Generate code with AI and execute it in an isolated Docker-in-Docker sandbox.
 
 **Activate:** Select `Portal Code Expert` (`auto-coding`) from the model dropdown. Its `tools` list in `config/portal.yaml` grants `execute_python`, `execute_nodejs`, `execute_bash`, and `sandbox_status`; the sandbox MCP's full surface also includes `execute_powershell` and the session tools `list_sessions` / `reset_session` (manifest: `config/inference/tools_manifest_code_sandbox_mcp.json`). Sessions persist an interpreter between calls, so long tasks keep state instead of re-seeding a throwaway container each time.
@@ -147,14 +138,12 @@ Environment knobs live in `.env`: `SANDBOX_TIMEOUT`, `SANDBOX_ALLOW_NETWORK`, an
 ### Why
 
 Code execution must never touch the host directly, so the sandbox MCP shells out to a Docker-in-Docker daemon with throwaway containers, a strict default timeout, and networking disabled by default. Because the isolation posture is expressed as env flags rather than hardcoded, the same tool surface serves both the locked-down default lane and the authorized lab-exec lane without duplicating handlers.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 6. Security Analysis
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-6-security-analysis -->
-**What:** One base workspace (`auto-security`) covering research, simulation, and execution tiers. The former sibling workspaces collapsed into `?variant=` query params (or a persona's `variant:` field) are resolved by `_resolve_workspace_variant` in `portal/platform/inference/router/preinject.py` instead of separate workspace ids. The complete variant catalog — including the newer `blueteam-orchestrated` and `blueteam-council` — is defined under `auto-security.variants` in `config/portal.yaml`; `unit-fact-security-variants` is the live index.
+**What:** One base workspace (`auto-security`) covering research, simulation, and execution tiers. The former sibling workspaces collapsed into `?variant=` query params (or a persona's `variant:` field) are resolved by `_resolve_workspace_variant` in `portal/platform/inference/router/preinject.py` instead of separate workspace ids. The complete variant catalog — including the newer `blueteam-orchestrated` and `blueteam-council` — is defined under `auto-security.variants` in `config/portal.yaml`; `config/portal.yaml` (`auto-security.variants`) is the live index.
 
 Verified variant summary from `config/portal.yaml`:
 
@@ -175,7 +164,6 @@ The `pentest` variant runs inside the `portal5-attack` Kali image with `$LAB_TAR
 ### Why
 
 Collapsing the sibling workspaces into one base plus variants removed duplicate model registrations, prompt text, and tool grants that had drifted apart. The variant mechanism is a pure config transform applied at request time, so a tier change (an extra hop, a guardrail flip) is an edit to `config/portal.yaml`, not pipeline code, and the same resolution path serves both `?variant=` query params and persona `variant:` fields.
-<!-- /WIKI:GENERATED -->
 
 ### Estate investigations
 
@@ -192,7 +180,6 @@ coverage, or a session turn.
 
 ## 7. Document Generation
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-7-document-generation -->
 **What:** Generate Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat.
 
 **Activate:** Select `Portal Document Builder` (`auto-documents`) from the model dropdown. Its `tools` list in `config/portal.yaml` grants `create_word_document`, `create_excel`, `create_powerpoint`, the matching `read_*` tools, and `transcribe_with_speakers`, so the Documents tool is available automatically in that workspace.
@@ -202,13 +189,11 @@ coverage, or a session turn.
 ### Why
 
 Document output is a two-part contract: the MCP server owns the byte-level format work while the workspace prompt owns the chat behavior (always returning a download link). Keeping generation in a dedicated MCP means the same file-producing tools are available to any workspace that lists them, and writing into the shared workspace means files are immediately reachable by other services and by the host.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 8. Image Generation
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-8-image-generation -->
 **What:** Generate and edit images with MLX-native MFLUX — `flux2-klein` (fast 4-step default, Apache 2.0), `flux3-klein` (16-step quality / multi-reference), `qwen-2.1` (2.1-turbo, best for legible text and instruction edits), `z-image` (permissive photoreal fallback).
 
 **Activate:** `./launch.sh install-mflux` installs the MFLUX MCP as a host-native launchd service on port 8933 (Apple Silicon only — a Docker container cannot reach the Metal GPU; pinned `mflux==0.24.0` on Python >=3.11). `./launch.sh pull-mflux-models` pre-pulls the weights through each family binary. The `auto-audio::image` workspace (`Portal Image Creator`) grants `generate_image` / `edit_image` / `image_start` / `image_status`; `auto-vision` grants the same image tools.
@@ -218,47 +203,41 @@ Document output is a two-part contract: the MCP server owns the byte-level forma
 ### Why
 
 Image generation runs on the host MLX layer alongside speech/transcription/embeddings — one accelerator path, no Docker-to-Metal bridge, clean per-module removability. It replaced a ComfyUI-based path that could not run on this hardware (Metal has no FP8). The async start/status surface keeps multi-minute jobs alive across chat turns (the 60s dispatch kill and 20-hop cap no longer bite), and the admission check refuses an oversized job before it OOMs the 64 GB box.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 9. Video Generation
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-9-video-generation -->
 **What:** Generate short clips (with synchronized audio) from a text prompt or animate a still image, via MLX-native LTX-2.5 — or the opt-in Wan2.2-TI2V-5B fallback.
 
-**Module-gated:** `config/portal.yaml` owns the `video` toggle (`unit-fact-module-states`); when disabled, `sync-config` drops the `auto-audio::video` workspace from the presets and the `video_mlx` fleet entry (port 8935) from `launched_mcp_ids` until `portal module enable video` flips it. What stays off even after that is the engine: LTX-2.5 is a host-native MLX install (Apple Silicon only, no Docker-to-Metal bridge) that a fresh box lacks until `./launch.sh install-video-mlx` (clones `dgrauet/ltx-2-mlx`, `uv sync`) and `./launch.sh start-video-mlx` are run. It runs an 18–26GB MLX working set, is thermally punishing on a 64 GB box, and produces preview-grade clips practically capped at ~4–6 s.
+**Module-gated:** `config/portal.yaml` owns the `video` toggle (`portal config show`); when disabled, `sync-config` drops the `auto-audio::video` workspace from the presets and the `video_mlx` fleet entry (port 8935) from `launched_mcp_ids` until `portal module enable video` flips it. What stays off even after that is the engine: LTX-2.5 is a host-native MLX install (Apple Silicon only, no Docker-to-Metal bridge) that a fresh box lacks until `./launch.sh install-video-mlx` (clones `dgrauet/ltx-2-mlx`, `uv sync`) and `./launch.sh start-video-mlx` are run. It runs an 18–26GB MLX working set, is thermally punishing on a 64 GB box, and produces preview-grade clips practically capped at ~4–6 s.
 
 **How:** `video_start(prompt, model, width, height, frames, seed, fps, image_url, quality)` returns a job id immediately; end that chat turn while the render continues. In a later turn, `video_status(job_id, wait_s=20)` returns progress or the finished download URL; poll again in another turn if it is still running. `video_models()` lists the roster. Frames snap to the LTX `8k+1` grid. `quality='fast'` runs `--distilled`, `quality='hq'` runs the two-stage pass (TeaCache is upstream-2.3-only and is not exposed). Default pack `ltx-2.5-q4` (int4; replaced LTX-2.3 after the 2026-10-28 A/B); `wan2.2-5b` (mlx-video, silent MP4) is the opt-in Apache-2.0 fallback installed by `./launch.sh install-video-mlx wan`. Jobs run several minutes; a size-aware `video_mlx:ltx-2.5-q4-512|-704` admission key gates each one, and the Tier-1 check asks the Pipeline to evict idle LLM residents before refusing. The renderer is a subprocess per job, so Metal memory returns to macOS when it exits. Output is an mp4 under `${AI_OUTPUT_DIR}/generated/videos/` published through Open WebUI's files API.
 
 ### Why
 
-Video is the heaviest media surface, so the engine stays a separate host install a fresh box opts into, and enablement is a config toggle (`unit-fact-module-states`), not a code path. Keeping it a real module rather than deleted code means enabling or disabling is a one-command toggle, not a rebuild.
-<!-- /WIKI:GENERATED -->
+Video is the heaviest media surface, so the engine stays a separate host install a fresh box opts into, and enablement is a config toggle (`portal config show`), not a code path. Keeping it a real module rather than deleted code means enabling or disabling is a one-command toggle, not a rebuild.
 
 ---
 
 ## 10. Music Generation
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-10-music-generation -->
 **What:** Generate full songs — lyrics/vocals or instrumental — from text. The primary engine is ACE-Step 1.5 XL-Turbo. MiniMax-Music3 8-bit is the selectable fallback.
 
 **Activate:** `./launch.sh install-music`, then `portal module enable music` and `./launch.sh sync-config`. Select `auto-audio::music` (alias `auto-music` through 2026-12-31). Tools: `music_start`, `music_status`, `music_models`, plus speech and transcription.
 
 **How:** `music_mcp.py` (port 8912) does not hold weights. `music_start` admits memory, then spawns `music_worker` and returns a job id immediately. End that chat turn; in a later turn, poll `music_status(job_id, wait_s=20)`. A poll returns progress or the completed `download_url`, so a long render never has to outlive one chat request. Default engine `acestep` is 8 steps and up to 600 seconds. `engine=minimax` is 30 steps and up to 300 seconds. Lyrics use `[Verse]`/`[Chorus]` or `[Instrumental]`. `task_type` is `text2music`, `repaint`, `cover`, or `extend`. Edits need `source`. Output is a wav in `generated/music`.
 
-**What changed:** The PocketAiHub MiniMax in-process server and the ACE-Step proxy plus `acestep-api` pair are gone. One host-native MCP remains; query `unit-fact-module-states` for its live enable state. The 2026-08-27 dual-daemon comparison (2B sft, two launchd jobs, ~23–40 GB) does not describe this path. The 2026-11-19 media trace generated a wav end-to-end on this host (system free memory fell to ~22% at the peak); speed and AudioBox scores for XL-Turbo remain unmeasured.
+**What changed:** The PocketAiHub MiniMax in-process server and the ACE-Step proxy plus `acestep-api` pair are gone. One host-native MCP remains; query `portal config show` for its live enable state. The 2026-08-27 dual-daemon comparison (2B sft, two launchd jobs, ~23–40 GB) does not describe this path. The 2026-11-19 media trace generated a wav end-to-end on this host (system free memory fell to ~22% at the peak); speed and AudioBox scores for XL-Turbo remain unmeasured.
 
 ### Why
 
-A subprocess per job is how idle RAM returns: the child exits and the MCP stays small. Polling in later turns keeps a song independent of the chat request deadline. The engine is a separate host install (`./launch.sh install-music`), and enablement is an operator's config toggle (`unit-fact-module-states`), not a code path.
-<!-- /WIKI:GENERATED -->
+A subprocess per job is how idle RAM returns: the child exits and the MCP stays small. Polling in later turns keeps a song independent of the chat request deadline. The engine is a separate host install (`./launch.sh install-music`), and enablement is an operator's config toggle (`portal config show`), not a code path.
 
 ---
 
 ## 11. Text-to-Speech
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-11-text-to-speech -->
 **What:** Convert text to spoken audio using MLX-native speech (Kokoro narration + Higgs Audio v2 voice cloning).
 
 **Activate:** Select `Music Producer` (`auto-music`) from the model dropdown. The TTS tools (`speak`, `clone_voice`, `register_voice`, `list_voices`) are granted by `auto-music`'s `tools` list in `config/portal.yaml` — they are not available in every workspace.
@@ -280,13 +259,11 @@ Re-registering the same name overwrites the profile; `DELETE /v1/voices/<name>` 
 ### Why
 
 Speech is an audio runtime, not part of the chat inference tier, so it runs outside Ollama entirely: a native server on Apple Silicon uses the Metal GPU for fast synthesis while the MCP tool layer keeps the model-facing call uniform. Lazy model loading keeps `start-speech` cheap to bring up — the first utterance pays the load cost, not the startup command. Cloning is a separate model (Higgs Audio v2) rather than Qwen3-TTS, whose Chinese-accented English was wrong for an American-English trainer voice; the operator picked Higgs over Chatterbox in the fidelity gate.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 12. Speech-to-Text (ASR)
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-12-speech-to-text-asr -->
 **What:** Transcribe audio files to text — MLX-native ASR, with a Docker Whisper fallback for non-Apple-Silicon nodes.
 
 **Activate:** Pick the **🎙️ Portal Audio Analyst** workspace (`auto-audio`) — it is the transcription home and grants both `transcribe_audio` (plain) and `transcribe_with_speakers` (speaker-labelled). `transcribe_audio` is also granted in `auto-music`, `auto-daily`, and `auto-vision` for lanes that occasionally need a quick transcript (`config/portal.yaml`); it is not enabled everywhere.
@@ -302,11 +279,9 @@ Speech is an audio runtime, not part of the chat inference tier, so it runs outs
 ### Why
 
 The server emits the Markdown and `.docx` alongside the canonical JSON in the same step as the transcription itself, rather than leaving the Word document to a second model-driven `create_word_document` call. That makes the artifacts deterministic — they exist whether or not the model completes the chat turn — and collapses what used to be a two-workspace, persona-chained flow into one tool call. Transcription stays workspace-scoped because ASR is not free — each engine loads a model and takes GPU time — so the capability rides audio-heavy lanes while general chat stays lean.
-<!-- /WIKI:GENERATED -->
 
 ### Diarized Transcription (Speaker-Labeled Transcripts)
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-diarized-transcription-speaker-labeled-transcripts -->
 **What:** Pick the **🎙️ Portal Audio Analyst** workspace (`auto-audio`), drop an audio file, ask "who said what", and get back a transcript with speaker labels (`SPEAKER_00`, `SPEAKER_01`, …). A single-speaker recording simply comes back as one speaker — you don't have to know in advance. Outputs JSON + Markdown + Word (`.docx`) to the shared workspace at `~/AI_Output/generated/transcripts/`, served as download URLs on port 8924.
 
 **Pre-flight:** none. No HuggingFace token, no gated models.
@@ -322,13 +297,11 @@ The server emits the Markdown and `.docx` alongside the canonical JSON in the sa
 #### Why
 
 Two models, not one. If the diarizer is skipped (file past `MLX_DIARIZE_MAX_S`) or fails, you still get the complete Parakeet transcript as one speaker with a `warning` — a joint transcribe-and-diarize model that stops early loses the text too. Word-level assignment keeps a speaker change on a word boundary instead of mid-word. Outputting canonical JSON plus Markdown and Word (`.docx`) sidecars in the same step as the transcription — rather than leaving the `.docx` to a second model-driven tool call — means every transcript yields the same three artifacts deterministically, available to any other service and not just the chat thread that requested it.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 13. Web Search
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-13-web-search -->
 **What:** Web search via a self-hosted SearXNG instance.
 
 **Activate:** Workspaces opt in with `enable_web_search: true` in `config/portal.yaml` (for example `auto-daily`, `auto-research`, `auto-compliance`); the model then sees `web_search` / `news_search` in its tool grant. `auto-research` even forces `tool_choice: required` because it once narrated a search without completing it.
@@ -338,13 +311,11 @@ Two models, not one. If the diarizer is skipped (file past `MLX_DIARIZE_MAX_S`) 
 ### Why
 
 Self-hosting the aggregator keeps the search control plane (which engine, what formatting, what rate limits) under Portal's config rather than inside a model call, while the workspace-level `enable_web_search` flag keeps the capability out of lanes that do not need it. The privacy claim is accurate only about AI providers, which is why the engine list is the grounding for what actually leaves the host.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 14. Document RAG (Knowledge Base)
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-14-document-rag-knowledge-base -->
 **What:** Upload documents in Open WebUI and have conversations grounded in their content.
 
 **How:** Two layers provide this. Open WebUI owns the knowledge base itself — chat uploads become a searchable collection through its native RAG, which is out of Portal 5's scope by design. On the pipeline side, workspaces with `auto_rag: true` in `config/portal.yaml` (e.g. `auto-daily`) get automatic knowledge-base context: before answering, the router dispatches a `kb_search` against the `portal-rag` MCP (port 8921) and injects the top snippets into the prompt (`inject_retrieved_context` in `portal/platform/inference/router/context_inject.py`). Workspaces can also grant the explicit `kb_search` / `kb_list` tools for the model to call on demand.
@@ -352,13 +323,11 @@ Self-hosting the aggregator keeps the search control plane (which engine, what f
 ### Why
 
 Document grounding is deliberately split: Open WebUI keeps the uploaded corpus and search index — the durable knowledge store — while the pipeline only reads it at request time through tool dispatch. That separation means a knowledge base works without Portal touching Open WebUI internals, and auto-injection is an opt-in workspace flag so RAG latency only affects lanes that opt into it.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 15. User Management
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-user-management -->
 **What:** Control who can sign into Open WebUI: self-registration, an approval gate, and operator-provisioned accounts.
 
 **How:** Self-registration arrives with the `pending` role because `DEFAULT_USER_ROLE=pending` in `.env.example` is the shipped default, and a pending account has no access until an admin promotes it. Two promotion paths exist. The web path is Open WebUI's Admin Panel > Users: locate the pending account and change its role to `user`. The CLI path is `./launch.sh add-user <email> [name] [role]` with an explicit `pending` role, whose role values `scripts/lib/users.sh` documents as `user | admin | pending`. `ENABLE_SIGNUP=true` toggles whether self-registration exists at all.
@@ -366,13 +335,11 @@ Document grounding is deliberately split: Open WebUI keeps the uploaded corpus a
 ### Why
 
 Pending-by-default is the deliberate team-deployment posture: nobody gains access silently on a shared box, and every account is either approved or created by an operator. Both registration paths share the same role vocabulary, so the approval gate stays consistent whether a user self-signs or is provisioned from the shell.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 16. Telegram Bot
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-16-telegram-bot -->
 1. Message **@BotFather** on Telegram -> `/newbot` -> copy the token
 2. Get your Telegram user ID from **@userinfobot**
 3. Add to `.env`:
@@ -388,13 +355,11 @@ The bot container (`portal-telegram` in `deploy/portal-5/docker-compose.yml`) is
 ### Why
 
 A messaging bot is just a thin channel adapter: all the intelligence stays in the pipeline, so the bot container only relays text between Telegram and the OpenAI-compatible router. Making it a compose profile rather than a default service keeps the token-less install clean, and the token auto-detection in `up` means turning the channel on is a one-line `.env` change with no extra command.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 17. Slack Bot
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-17-slack-bot -->
 1. Go to https://api.slack.com/apps -> **Create New App** -> **From scratch**
 2. Under **OAuth & Permissions** -> add bot scopes:
    `app_mentions:read`, `chat:write`, `channels:history`, `im:history`, `im:read`, `im:write` (Slack-side app configuration)
@@ -414,13 +379,11 @@ The bot container (`portal-slack` in the compose file) receives the three tokens
 ### Why
 
 Slack integration uses Socket Mode precisely because it needs no public endpoint: the app-level token establishes an outbound WebSocket from the bot container, which keeps the whole deployment firewalled. The two-token requirement (bot token for the app, app token for the socket) is why `up-slack` validates both before starting — a half-configured bot fails loudly instead of silently ignoring mentions.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 18. Notifications & Alerts
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-18-notifications-alerts -->
 **What:** Get operational alerts and daily usage summaries via Slack, Telegram, Email, Pushover, or a generic webhook.
 
 **How:** The pipeline's notification dispatcher (`portal/platform/inference/notifications/`) fires `AlertEvent` and `SummaryEvent` messages to every configured channel. Enable it with `NOTIFICATIONS_ENABLED=true` in `.env` (default `false`). Each channel is configured by its env var in `.env.example`:
@@ -438,13 +401,11 @@ The daily summary is scheduled by `ALERT_SUMMARY_ENABLED` (default true), `ALERT
 ### Why
 
 Alerting lives in the pipeline process rather than a separate daemon so it shares the request telemetry it reports on — the daily summary needs live counters, so it reads them from the same memory the router writes. Channel configuration is pure env plumbing, which keeps notification support out of Open WebUI and lets an operator add a channel without a rebuild.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## Shared Workspace
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-shared-workspace -->
 **What:** A single host directory that all Portal 5 services read from and write to. Files dropped in OWUI chat, MCP-generated outputs, and host-native script outputs all live here, eliminating cross-service file-bridging friction.
 
 **Where:** `AI_OUTPUT_DIR` in `.env` (default `~/AI_Output`). Containers see it mounted at `/workspace` with `WORKSPACE_DIR=/workspace` (docker-compose volumes), and Open WebUI's uploads bind-mount `${AI_OUTPUT_DIR}/uploads` to `/app/backend/data/uploads`. Path resolution lives in `portal/platform/mcp_host/workspace.py`: `WORKSPACE_DIR` → `AI_OUTPUT_DIR` → `/workspace` → `~/AI_Output`.
@@ -490,13 +451,11 @@ from portal.platform.mcp_host import get_uploads_dir, get_generated_dir, resolve
 ### Why
 
 A single shared root with category subdirectories is the interface contract between services that otherwise have no shared filesystem understanding: a document MCP writes `generated/documents/`, the host user finds it in `~/AI_Output/`, and OWUI uploads land in `uploads/` for every service to read. Centralizing the paths in `mcp_host/workspace.py` means a future remap — a different mount point or drive — is one configuration change instead of a repo-wide search-and-replace.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 19. Backup & Restore
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-19-backup-restore -->
 Backup and restore are implemented in `scripts/lib/backup.sh`.
 
 ```bash
@@ -509,13 +468,11 @@ Backup and restore are implemented in `scripts/lib/backup.sh`.
 ### Why
 
 Backup is scoped to small, generated state — OWUI data, Grafana, env, config — and deliberately excludes the large, reproducible Ollama weights that `pull-models` can always rebuild. A timestamped directory instead of a single tarball makes restores auditable and safe, and the confirmation prompt plus stack teardown in `_launch_restore` prevents restoring onto a live database.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 20. Cluster Scaling
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-20-cluster-scaling -->
 **What:** Add more machines to increase throughput — no pipeline code changes needed.
 
 **How:** Cluster scaling is a `config/backends.yaml` edit (CLAUDE.md Rule 1). The file's `backends:` block lists backend groups (general, coding, security, reasoning, vision, creative); each backend declares a `type` (ollama) and a `url` — e.g. `http://192.168.1.102:11434` for a second Mac Studio running Ollama. `BackendRegistry` in `portal/platform/inference/cluster_backends.py` loads this file at startup (resolving the path across container `/app/config/backends.yaml`, local dev, and CI), expands `${OLLAMA_URL}`-style env refs, and health-checks each backend. After editing, restart the pipeline container so the registry re-reads the file. Never edit the generated `workspace_routing` block — `sync-config` owns it.
@@ -525,13 +482,11 @@ The full scale-out walkthrough is `docs/CLUSTER_SCALE.md` (single Mac through a 
 ### Why
 
 Capacity is treated as data, not architecture: because the router only knows backends through the registry, adding a node is a YAML edit plus a restart. Keeping `workspace_routing` generated while `backends:` stays hand-edited preserves the two jobs — routing intent belongs to the workspaces, hardware topology belongs to the operator — so the scaling surface is exactly the file the operator already owns.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 21. Remote API Access (Pipeline at :9099)
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-21-remote-api-access-pipeline-at-9099 -->
 **What:** The Portal Pipeline exposes an OpenAI-compatible HTTP API on port 9099. Any tool that accepts a custom OpenAI base URL can connect directly — no Open WebUI required.
 
 **Endpoints** (`portal/platform/inference/router/app.py`):
@@ -560,13 +515,11 @@ curl http://localhost:9099/v1/models -H "Authorization: Bearer ${PIPELINE_API_KE
 ### Why
 
 Exposing the same router as a plain HTTP API is what lets Open WebUI, the Telegram and Slack bots, IDE pickers, and arbitrary scripts all share one routing brain. Because auth is a single shared bearer key rather than per-client state, any consumer can point its OpenAI client at the pipeline and inherit workspace routing, persona handling, and tool dispatch without knowing any of it.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 22. MLX Acceleration (Apple Silicon) — RETIRED
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-22-mlx-acceleration-apple-silicon-retired -->
 **Retired (commit 75c24a9).** The MLX inference proxy was removed; all chat inference now runs through Ollama (port 11434) with its native MLX Metal backend on Apple Silicon. This is a standing decision, not a gap: Ollama 0.32.4+ carries the Metal-residency fix that keeps pinned router and inference models loaded together, reaching parity with standalone `mlx_lm` throughput while removing the dual-stack operational overhead. The Ollama-only inference tier is recorded in `config/backends.yaml` (every backend is `type: ollama`) and enforced as a project rule; see the MLX notes in `KNOWN_LIMITATIONS.md`.
 
 The MLX speech (port 8918), transcription (port 8924), and VL reranking (port 8942) servers documented elsewhere in this guide are unaffected and remain in use — MLX is not gone from the project, only from chat inference. `COMPUTE_BACKEND=mps` in `.env.example` records the Apple Silicon Metal target.
@@ -574,13 +527,11 @@ The MLX speech (port 8918), transcription (port 8924), and VL reranking (port 89
 ### Why
 
 Retiring the proxy kept one inference tier instead of two, which removed a whole class of admission-control and thread-patch maintenance at the cost of a hardware-accelerated fallback that no longer outperformed the native path. The distinction matters for future work: a regression in Ollama Metal performance is a reason to revisit, not evidence that the retired proxy should return, and the audio and retrieval runtimes legitimately keep using MLX.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## 23. Metrics & Monitoring
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-23-metrics-monitoring -->
 **What:** Prometheus metrics collection and Grafana dashboards for the pipeline.
 
 **How:** The pipeline exposes Prometheus-compatible metrics at `GET /metrics` (`metrics` in `portal/platform/inference/router/handlers.py` — intentionally unauthenticated so Prometheus can scrape it). The `prometheus` service scrapes on port 9090 using `config/prometheus/prometheus.yml`, and the `grafana` service serves on port 3000 with dashboards and datasources provisioned from `config/grafana/dashboards` and `config/grafana/datasources` (both defined in `deploy/portal-5/docker-compose.yml`). Grafana login is `admin` / `GRAFANA_PASSWORD` from `.env`. Both are part of the default `./launch.sh up` stack.
@@ -601,13 +552,11 @@ The speed panels read token-weighted counters. `portal_decode_tokens_total` and 
 ### Why
 
 Observability is kept out of Open WebUI and out of the pipeline's code: the router only emits Prometheus text, and dashboards live as provisioned files under `config/grafana/`. That makes metrics reproducible from git — there are no click-configured panels to lose — and lets an operator point any Prometheus-compatible stack at the pipeline without changing Portal itself.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## Quick Reference: All CLI Commands
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-quick-reference-cli-commands -->
 All commands below are the actual `case` branches in `launch.sh` (or dispatch into `python3 -m portal.platform.inference.cli`).
 
 ### Start / stop
@@ -665,13 +614,11 @@ All commands below are the actual `case` branches in `launch.sh` (or dispatch in
 #### Why
 
 This surface is deliberately a thin shell over `launch.sh` cases and the typed CLI, so every command has one implementation and the usage text in the `*)` branch stays the reference. Commands that need real logic — `pull-models`, `update`, `test`, workspace — delegate to `portal.platform.inference.cli`, keeping the shell file declarative and testable instead of growing bespoke logic in bash.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## Generate and Embed Media in Documents
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-embed-media-in-documents -->
 **What:** Embed a generated image into a Word or PowerPoint document.
 
 **How:** Generate an image with the enabled media tool and use its published Open WebUI URL as `image_url` in `prepare_embed_image`. Pass the returned object in `create_word_document(images=[...])` or in a PowerPoint slide's `images` list. Remote images must use public HTTPS URLs; private and local network addresses are rejected. Local images may be referenced only from the configured document output directory. Use `also_pdf=true` for a second PDF result when LibreOffice is installed on the MCP host.
@@ -679,13 +626,11 @@ This surface is deliberately a thin shell over `launch.sh` cases and the typed C
 ### Why
 
 Images are passed by reference rather than embedded as raw bytes so the document MCP never depends on the image engine that produced them: a model can generate with whatever media tool a workspace grants and hand the published URL to the document tool without the two sharing a filesystem contract. Enforcing public HTTPS for remote sources keeps the embed path free of SSRF, and `also_pdf` makes the PDF variant a second rendering of the same object rather than a separate pipeline.
-<!-- /WIKI:GENERATED -->
 
 ---
 
 ## Adding New Capabilities
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-adding-new-capabilities -->
 ### Adding new capabilities
 
 Checklists for extending Portal 5 with a new MCP tool server, persona, workspace routing tier, or cluster node.
@@ -701,31 +646,25 @@ Checklists for extending Portal 5 with a new MCP tool server, persona, workspace
    `config/owui_tool_servers.yaml` maps registered tool names to Open WebUI server ids.
 5. Add tool JSON to `imports/openwebui/tools/portal_<name>.json`.
 6. `openwebui_init.py` registers tool servers from the fleet-derived `.mcp.json` automatically.
-7. Query current derived facts through the wiki MCP. Edit authored units
-   directly; run `uv run portal docs build` separately when generated docs
-   need to be refreshed for a release.
+7. Run `uv run portal docs build` when the generated reference needs a refresh for a release.
 
 #### New Persona
 1. Create `config/personas/<slug>.yaml` with: `name`, `slug`, `module`, `workspace_model`, `category`, and one of `system_prompt`/`prompt_template`.
 2. `openwebui_init.py` creates the Open WebUI model preset on next seed.
 3. No other changes needed.
-4. Query `unit-fact-persona-roster` through the wiki MCP when a current derived
-   view is needed; it is computed from the live persona files on demand.
+4. Current persona details are live in `docs/generated/REFERENCE.md` (personas table).
 
 #### New Workspace Routing Tier
 1. Add the workspace entry to `config/portal.yaml` under `workspaces:`.
 2. Run `./launch.sh sync-config` — regenerates `backends.yaml workspace_routing`, OWUI preset JSON, and `.mcp.json`.
 3. Verify: `python3 -m pytest tests/unit/test_generated_artifacts_fresh.py -q`.
 4. Do NOT hand-edit `backends.yaml workspace_routing` or `imports/openwebui/workspaces/` — those are generated.
-5. Query the relevant `unit-fact-*` through the wiki MCP when a current derived
-   view is needed.
+5. Current routing is listed in `docs/generated/REFERENCE.md` (workspaces table).
 
 #### New Cluster Node
 1. Edit `config/backends.yaml` — add backend entry, assign to group.
 2. `docker compose restart portal-pipeline`.
 3. Done. No code changes.
-4. Query the relevant `unit-fact-*` through the wiki MCP when a current derived
-   view is needed.
 
 #### Why
 
@@ -734,63 +673,39 @@ edit plus a regeneration step, never as scattered hand-edits to derived
 files. `config/portal.yaml` is the single source for workspaces and the
 MCP fleet, `config/backends.yaml` is the single source for backends and
 groups, and `sync-config` mechanically rewrites `workspace_routing`,
-`.mcp.json`, and the OWUI presets from them. Fact units are computed on demand
-by the wiki MCP, and docs are built separately with `portal docs build` when
-needed. The cluster-node checklist is intentionally the shortest because a
+`.mcp.json`, and the OWUI presets from them. `docs/generated/REFERENCE.md`
+reads those same files at build time, and `portal docs build` refreshes it. The cluster-node checklist is intentionally the shortest because a
 backend entry is just data under Rule 1.
-<!-- /WIKI:GENERATED -->
 
 ---
 
-## Discovery with Fact-Units
+## Discovery
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-discovery-with-fact-units -->
-### Discovery with fact-units
-
-Authored knowledge units under `portal_wiki/canonical/` are the source of
-truth for durable guidance. Fact units (`unit-fact-*`) are computed on demand
-by the wiki MCP from live config, code, and probes; their content is not stored
-in the canonical directory. `sync-config` writes runtime artifacts only.
-Generated docs are refreshed separately with `portal docs build` when needed.
+`docs/` is the source of truth for durable guidance, and `docs/generated/REFERENCE.md`
+is the live inventory — modules, workspaces, personas, MCP servers, host jobs,
+backends, operator commands, config files and Dockerfiles, all read from the
+file that owns each fact.
 
 #### Order of operations
-1. Use `wiki_search` / `wiki_explain` to find the relevant canonical unit.
-2. Edit that unit for authored knowledge, or edit the governing config or code
-   that supplies a computed fact.
-3. Query `unit-fact-*` through `wiki_get_unit` or `wiki_search` for current
-   computed values. Run `portal docs build` separately when generated docs need
-   to be refreshed.
-4. Treat `sources:` as provenance and navigation. They must resolve, but they do
-   not reverse authority from the canonical unit back into a rendered document.
-
-#### Trust tiers
-- **Fact-units** (`unit-fact-*`) — computed from governing config, code, and
-  probes on each wiki MCP request; not persisted in the canonical store.
-- **WHY / HOWTO units** — authored canonical intent and operating guidance.
-- **Rendered documents** — projections only; direct edits are reserved for
-  bounded human-owned fences and marker placement.
-
-#### The tool-reachability pair
-- `unit-fact-tool-authorizations` — what each workspace exposes (the `tools:` whitelist).
-- `unit-fact-tool-registry` — what each MCP server registers (`@mcp.tool()` defs).
-A tool present in the registry but absent from a workspace's authorizations is a reachability gap;
-a `!` in the authorizations unit is an authorized tool with no registry match (a bug).
+1. Search `docs/` (the `wiki` MCP's `wiki_search` / `wiki_explain` do this).
+2. For an inventory fact, read `docs/generated/REFERENCE.md` or run
+   `portal config show`; edit the governing config or code, never the reference.
+3. Run `uv run portal docs build` when the reference needs to change, and
+   `uv run portal docs check` to prove a doc names only paths that exist.
 
 #### Why
 
-Discovery is routed through fact units because their content is computed
-from live config and code by `seed_facts.py` when `wiki_get_unit` or
-`wiki_search` is called. The MCP overlays those computed units over authored
-canonical units; no persisted fact snapshot or `sync-config` freshness gate is
-involved. Start with the wiki tools to get the current derived view and its
-sources, then inspect the governing files when implementation detail matters.
-<!-- /WIKI:GENERATED -->
+Discovery goes to the docs and the generated reference because both are read
+from the files that own each fact: the reference is rendered from
+`config/portal.yaml`, `config/backends.yaml`, `config/personas/`, `launch.sh`
+and `.env.example`, and `docs check` verifies that a current doc's repo paths,
+`launch.sh` subcommands and version banner still exist. Start there, then
+inspect the governing file when implementation detail matters.
 
 ---
 
 ## Media Memory and Launch Order
 
-<!-- WIKI:GENERATED unit=unit-HOWTO-media-memory-and-launch-order -->
 ### Media memory and launch order
 
 The MLX media generators (MFLUX image :8933, video-mlx :8935, music
@@ -798,7 +713,7 @@ The MLX media generators (MFLUX image :8933, video-mlx :8935, music
 with **no cross-engine backpressure**: Ollama's `OLLAMA_MAX_LOADED_MODELS` /
 `OLLAMA_MEMORY_LIMIT` do not govern the MLX generators, and the retired
 MLX-proxy admission gate (`75c24a9`) never covered media backends either. See
-`unit-fact-media-memory-budget` for per-backend GB estimates.
+`config/backends.yaml` for per-backend GB estimates.
 
 #### The guard
 
@@ -819,12 +734,12 @@ open when free memory can't be measured.
 |---|---|---|
 | Ollama small/medium model (<20GB) + MFLUX flux2-klein (~18GB) | Usually | Admission still checks current free memory plus headroom, and asks the Pipeline to evict idle residents first |
 | Ollama large model (30GB+) + MFLUX qwen-2.1 (~26GB) | Marginal or refused | Unload the Ollama model first (`ollama stop <model>`) |
-| Any Ollama model + video-mlx (LTX-2.5, 18–25GB by resolution; Wan2.2-5B ~23GB) | Marginal | Video is thermally heavy (`unit-fact-module-states`); run it with the box otherwise quiet |
+| Any Ollama model + video-mlx (LTX-2.5, 18–25GB by resolution; Wan2.2-5B ~23GB) | Marginal | Video is thermally heavy (`portal config show`); run it with the box otherwise quiet |
 
 #### Launch order (until a Tier 2 cross-engine broker exists)
 
 1. Before a large media job, check what's loaded: `curl localhost:11434/api/ps`
-   (Ollama) and the target backend's estimated GB (`unit-fact-media-memory-budget`).
+   (Ollama) and the target backend's estimated GB (`config/backends.yaml`).
 2. If a large Ollama model is loaded and the media job is also large, unload the
    Ollama model first (`ollama stop <model>`) or wait for `KEEP_ALIVE` to expire.
 3. The MLX generation servers release memory between jobs — if a job is refused,
@@ -839,7 +754,6 @@ unified-memory pool with no cross-engine broker, so a large media job can OOM a
 system that looks idle to either stack alone. The co-residency matrix and
 launch-order steps are grounded in the per-backend peak estimates in
 `portal/modules/media/tools/_admission.py` (mirrored from
-`unit-fact-media-memory-budget`) and the remediation strings that check returns
+`config/backends.yaml`) and the remediation strings that check returns
 in its structured refusal — verifiable against the admission code rather than
 operator folklore, and due for revisiting the day a Tier 2 broker exists.
-<!-- /WIKI:GENERATED -->

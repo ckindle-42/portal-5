@@ -26,7 +26,6 @@ from . import (  # noqa: F401  (imports populate the check registry)
     security_bench,
     telemetry,
     test_hygiene,
-    wiki,
 )
 from .registry import all_checks, register
 

@@ -1,7 +1,7 @@
 # Agent Loop (platform core)
 
 `portal/platform/agent/` is the discipline-agnostic agent loop: a bounded,
-grounded, writeback-capable engine that any module drives with its own action
+grounded engine that any module drives with its own action
 space. It is **platform core** — always present, never a toggleable module;
 validate check `AO` imports the package and enforces the inversion guard that
 no file under it may import `portal.modules.*`.
@@ -15,7 +15,6 @@ no file under it may import `portal.modules.*`.
   `rank.py` supplies the deterministic tool and parameter fallback.
 - `loop.py` enforces budgets, stop conditions, confidence gates, and honest
   blocked outcomes while folding each executor result into observations.
-- `writeback.py` can propose a cited wiki unit, but never confirms or merges it.
 - `portal/platform/agent/tests/test_agent_core.py` exercises those contracts
   hermetically without a live pipeline or network.
 
@@ -39,15 +38,13 @@ goal --> [validate_goal bounds] --> loop:
            decide (grounded via provider.query)  ->  execute (module Executor)
              ^                                         ->  fold observation_delta
              +----------- iterate until stop_when / budget -----------+
-         record (optional, via record_outcome)  ->  portal_wiki/proposed/
-             (CI gate: confirm_unit / reject_unit)
+           -> LoopResult (what was tried, observed, and why it stopped)
 ```
 
 `run_loop` validates the goal first (`invalid_goal` short-circuits), then
 cycles decide → execute → fold until `stop_when` is satisfied, a budget is
-exhausted, or the loop blocks or flags for a human. `record_outcome` is
-optional and runs outside the iteration body, so writing never affects the
-loop's trajectory.
+exhausted, or the loop blocks or flags for a human. The loop returns a
+`LoopResult`; recording anything durable is the calling module's business.
 
 ## Why
 
@@ -110,24 +107,21 @@ exit surfaces a bad spec instead of burning its budget on nothing.
 
 ---
 
-## Record path (writing enabled, CI-gated)
+## Record path
 
-`agent.writeback.record_outcome(...)` is the loop's write path: it distills an
-outcome into a cited unit and proposes it via
-`portal.platform.wiki.writeback.propose_unit`, landing in
-`portal_wiki/proposed/` with status `proposed`. Promotion is the gate —
-`confirm_unit` / `reject_unit` in the same module decide whether a proposal
-reaches canon. Nothing the agent loop proposes auto-merges:
-`record_outcome` never passes `auto_confirm`, and a failed writeback returns
-`None` rather than blocking the loop.
+The loop's only output is its `LoopResult`: what it tried, what it observed,
+and why it stopped. Recording an outcome is the calling module's business —
+the loop no longer proposes knowledge units, because the unit store it wrote
+into was retired (the docs build a generated reference instead). A module that
+wants a durable record writes it through its own store; nothing the loop
+returns auto-merges anywhere.
 
 ## Why
 
-The record path is separated from the loop so that learning is confirm-gated
-and provenance-required. A loop that could write straight into the canonical
-wiki would certify its own outcomes; staging proposals first means every unit
-passes through a human gate, and the `sources` requirement in `propose_unit`
-forces a loop to cite real evidence before its learning can be recorded.
+The record path is separated from the loop so that learning stays
+confirm-gated and provenance-required. An engine that certified its own
+outcomes would make "completed" meaningless; returning a result and letting a
+module decide what to keep keeps that judgement outside the loop.
 
 ---
 
@@ -139,9 +133,6 @@ operator surface for the loop:
 - `portal agent explain <goal.yaml>` — one dry decide-turn: loads the goal
   spec, validates it, and reports a missing module `provider` rather than
   faking a decide-turn.
-- `portal agent proposed [--status ...]` — lists pending loop writebacks via
-  `wiki.writeback.list_proposed`; this is the CI-gate view over `proposed` /
-  `confirmed` / `rejected`.
 
 There is intentionally no `run` command that fakes an engagement: a full loop
 needs a module-supplied `provider` and `executor`, so `explain` is the honest

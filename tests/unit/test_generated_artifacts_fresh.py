@@ -87,7 +87,7 @@ def test_mcp_json_matches_fleet() -> None:
     portal_raw = yaml.safe_load(portal_yaml_path.read_text()) or {}
     mcp_raw = json.loads(mcp_json_path.read_text())
 
-    from portal.platform.wiki.adapters.modules import launched_mcp_ids
+    from portal.platform.modules import launched_mcp_ids
 
     fleet = portal_raw.get("mcp_fleet", [])
     launched = set(launched_mcp_ids())
@@ -108,7 +108,7 @@ def test_owui_presets_cover_all_exposed_workspaces() -> None:
     workspace_*.json preset file (Gate 1: disabled-module workspaces are
     correctly excluded, same as any other expose_to_owui=False workspace —
     see sync_config.emit_owui_presets)."""
-    from portal.platform.wiki.adapters.modules import owui_workspaces
+    from portal.platform.modules import owui_workspaces
 
     portal_yaml_path = REPO / "config" / "portal.yaml"
     ws_dir = REPO / "imports" / "openwebui" / "workspaces"
@@ -117,7 +117,7 @@ def test_owui_presets_cover_all_exposed_workspaces() -> None:
     workspaces = portal_raw.get("workspaces", {})
 
     hidden_by_module = set(owui_workspaces() or ())
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     exposed = set()
     for ws_id, spec in workspaces.items():

@@ -2,7 +2,6 @@
 
 This file lists work that is still wanted. Completed milestones stay in `CHANGELOG.md`. Each block below is rendered from its roadmap unit, so the queue and the wiki say the same thing. A now-doable row is a limitation whose pieces already exist.
 
-<!-- WIKI:GENERATED unit=unit-p5-roadmap-future-considerations-not-yet-implemented -->
 Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue. An input-side refusal already runs before routing, so `P5-FUT-PROMPT-GUARD-INLINE` is PARKED (2026-12-06): `portal/platform/inference/router/handlers.py` calls `safety_guard.check_body`, and unit `unit-p5-roadmap-p5-fut-prompt-guard-inline` carries its decision, evidence and reopen triggers.
 
 1. `P5-FUT-RBP-MCP-SECURITY` — `config/challenge_classes.yaml` still marks classes `status: aspirational`.
@@ -18,9 +17,7 @@ Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue
 ## Why
 
 A roadmap entry stays only when the code it names is still missing. Items whose implementation is already in tree were steering briefs at finished work, including the inline refusal that now runs before a model sees the turn. The now-doable rows are limitations whose pieces exist, so supply can turn them into a brief without inventing a design.
-<!-- /WIKI:GENERATED -->
 
-<!-- WIKI:GENERATED unit=unit-p5-roadmap-p5-fut-speech-002-speech-model-shootout -->
 - **Status**: OPEN. Still wanted. Production speech is `scripts/mlx-transcribe.py` and `scripts/mlx-speech.py`. The shootout has not been run, and the V7 speech candidates are not in `config/portal.yaml`.
 
 P5-FUT-SPEECH-002 is planned work. The current production speech stack is
@@ -45,4 +42,3 @@ chunk rather than first token, and TTS has no transcript to score. The bench
 candidates are kept out of the serving fleet until the shootout runs, so
 `config/portal.yaml`, which defines the fleet, registers only the production
 speech servers and the roadmap keeps the candidates out of routing.
-<!-- /WIKI:GENERATED -->

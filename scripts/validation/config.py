@@ -1,4 +1,4 @@
-"""Config-family checks: portal.yaml load + Rule 6 single-source-of-truth."""
+"""Config-family checks: portal.yaml load, Rule 6, launch usage and env comments."""
 
 from __future__ import annotations
 
@@ -150,7 +150,7 @@ def check_rule_6() -> tuple[str, str, list[dict]]:
         load_portal_config,
     )
     from portal.platform.inference.router.workspaces import WORKSPACES
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     cfg = load_portal_config()
     # Check routing against the full catalog regardless of eval state.
@@ -230,3 +230,93 @@ def check_pending_verdicts_backlog() -> tuple[str, str, list[dict]]:
         ),
         [],
     )
+
+
+@register(
+    "launch_usage_complete",
+    "GT. launch usage completeness (every case-arm subcommand in usage)",
+    order=74,
+)
+def check_launch_usage_complete() -> tuple[str, str, list[dict]]:
+    """GT. Every launch.sh case-arm subcommand is named in the usage string."""
+    import re
+
+    src = (REPO_ROOT / "launch.sh").read_text(encoding="utf-8")
+    cmds = set(re.findall(r"^\s+([a-z][a-z0-9-]+)\)", src, re.M))
+    m = re.search(r"Usage:.*?\]\"", src, re.S)
+    usage = m.group(0) if m else ""
+    missing = sorted(c for c in cmds if c not in usage)
+    if missing:
+        return (
+            "FAIL",
+            f"{len(missing)} launch.sh subcommand(s) missing from usage: {', '.join(missing)}",
+            [
+                {
+                    "name": "every case-arm subcommand appears in usage",
+                    "status": "FAIL",
+                    "detail": ", ".join(missing),
+                }
+            ],
+        )
+    return (
+        "PASS",
+        f"all {len(cmds)} launch.sh subcommands are in the usage string",
+        [
+            {
+                "name": "every case-arm subcommand appears in usage",
+                "status": "PASS",
+                "detail": f"{len(cmds)} documented",
+            }
+        ],
+    )
+
+
+@register(
+    "env_comment_complete",
+    "GU. env-var comment completeness (every var in .env.example is commented)",
+    order=75,
+)
+def check_env_comment_complete() -> tuple[str, str, list[dict]]:
+    """GU. Every .env.example var carries an inline or section comment."""
+    import re
+
+    env = (REPO_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    undoc: list[str] = []
+    for i, line in enumerate(env):
+        m = re.match(r"^#?\s*([A-Z][A-Z0-9_]{2,})=", line)
+        if not m:
+            continue
+        same = "#" in line.split("=", 1)[1] if "=" in line else False
+        prev = env[i - 1].strip() if i else ""
+        if not (same or (prev.startswith("#") and len(prev) > 3)):
+            undoc.append(m.group(1))
+    if undoc:
+        return (
+            "FAIL",
+            f"{len(undoc)} uncommented env var(s): {', '.join(undoc)}",
+            [
+                {
+                    "name": "every env var is annotated",
+                    "status": "FAIL",
+                    "detail": ", ".join(undoc),
+                }
+            ],
+        )
+    return (
+        "PASS",
+        f"all {_env_var_count(env)} env vars annotated",
+        [
+            {
+                "name": "every env var is annotated",
+                "status": "PASS",
+                "detail": "all commented",
+            }
+        ],
+    )
+
+
+def _env_var_count(env: list[str]) -> int:
+    """Count env-var lines in a .env.example-style file (allowing commented-out)."""
+    import re
+
+    return sum(1 for line in env if re.match(r"^#?\s*[A-Z][A-Z0-9_]{2,}=", line))

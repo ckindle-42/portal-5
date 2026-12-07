@@ -40,28 +40,6 @@ def register_cli(app: Any) -> None:
             hook(app)
 
 
-def wiki_probes() -> dict[str, Callable[[Path], Any]]:
-    merged: dict[str, Callable[[Path], Any]] = {}
-    for plugin in plugins():
-        hook = getattr(plugin, "wiki_probes", None)
-        if hook is None:
-            continue
-        for name, fn in hook().items():
-            if name in merged:
-                raise ValueError(f"wiki probe {name!r} is contributed by two module plugins")
-            merged[name] = fn
-    return merged
-
-
-def wiki_seeders() -> list[Callable[[bool], list[Any]]]:
-    seeders: list[Callable[[bool], list[Any]]] = []
-    for plugin in plugins():
-        hook = getattr(plugin, "wiki_seeders", None)
-        if hook is not None:
-            seeders.extend(hook())
-    return seeders
-
-
 def owui_tools() -> dict[str, Callable[..., dict[str, Any]]]:
     """Merge each module's Open WebUI tool handlers by tool name.
 

@@ -329,7 +329,7 @@ def disabled_seat(seat_id: str, served: set[str]) -> Hop | None:
     """A seat the stack does not advertise *and* config disables is skipped, not failed."""
     if seat_id in served:
         return None
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     if not is_workspace_disabled(seat_id):
         return None

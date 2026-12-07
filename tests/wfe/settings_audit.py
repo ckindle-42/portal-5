@@ -1958,7 +1958,7 @@ def audit_config_seats(
         workspaces.update(load_bench_workspaces_raw(repo))
     enabled = None
     if workspace_ids is None:
-        from portal.platform.wiki.adapters.modules import enabled_modules
+        from portal.platform.modules import enabled_modules
 
         enabled = set(enabled_modules())
     seats, not_tested = classify_seats({"workspaces": workspaces}, enabled)
@@ -2008,7 +2008,7 @@ def run_audit(behavioral: bool = False) -> dict:
     violations: list[dict] = []
     unverifiable = _note_omlx_reachability(backends, omlx_reason, violations)
     checked = 0
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     served_seats, not_tested = classify_seats(portal, set(enabled_modules()))
     _audit_routable(served_seats, backends, violations)

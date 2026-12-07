@@ -72,7 +72,7 @@ def iter_services(cfg: PortalConfig) -> tuple[ServiceRef, ...]:
 
 def active_modules(enabled: list[str] | None = None) -> set[str]:
     """Enabled discipline modules plus platform, which is always on."""
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     mods = set(enabled_modules() if enabled is None else enabled)
     mods.add("platform")
