@@ -657,7 +657,7 @@ def run_similarity(
 def _parse_hunter_json(stripped: str) -> dict[str, Any] | None:
     for obj in reversed(_find_balanced_json_objects(stripped)):
         if "request_more" in obj or "technique_ids" in obj or "evidence" in obj:
-            return obj
+            return cast(dict[str, Any], obj)
     return None
 
 

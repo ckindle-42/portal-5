@@ -1334,7 +1334,7 @@ def _record_case(record: Record, session: Record, args: Record) -> str:
             "[case not recorded] name the findings it covers, or cite the result numbers this "
             "session was shown that returned rows (R1, R2 and so on)."
         )
-    facts = {key: args[key] for key in ("where", "who", "when") if key in args}
+    facts: dict[str, Any] = {key: args[key] for key in ("where", "who", "when") if key in args}
     case: Record = {
         "number": len(cases) + 1,
         "says": args["says"],
@@ -1402,7 +1402,9 @@ def _finding_values(
     record: Record, finding: Record, numbers: list[int], slots: set[int] | None = None
 ) -> Record:
     """The value checks and the names a finding's own cited rows do not show."""
-    facts = {key: finding[key] for key in ("where", "who", "when") if key in finding}
+    facts: dict[str, Any] = {
+        key: finding[key] for key in ("where", "who", "when") if key in finding
+    }
     shape = {"claim": finding["claim"], **facts}
     cited = [entry for entry in record["results"] if entry["number"] in numbers]
     checks = check_values(" ".join([finding["claim"], *facts.values()]), cited)
@@ -1422,7 +1424,7 @@ def _record_finding(record: Record, session: Record, args: Record) -> str:
             "[finding not recorded] cite the result numbers this session was shown that returned "
             "rows, as they appear beside the rows (R1, R2 and so on)."
         )
-    facts = {key: args[key] for key in ("where", "who", "when") if key in args}
+    facts: dict[str, Any] = {key: args[key] for key in ("where", "who", "when") if key in args}
     # another parallel session's rows may or may not be recorded yet: decide from this one's own
     mine = {session["slot"]}
     same = _same_activity(record, session, {"claim": args["claim"], **facts}, numbers, args["says"])

@@ -78,7 +78,7 @@ Open WebUI uses that same queue. The pipeline MCP tool `arm_queue_task(task_id, 
 The offline rig uses no live stack or model. Run it with:
 
 ```bash
-uv run python live/wfe/e2e/rig_orchestration_arm.py
+uv run python tests/wfe/e2e/rig_orchestration_arm.py
 ```
 
 The rig prints its `receipt.json` path. Block notices go to a stub interface in this phase; no Telegram message is sent.

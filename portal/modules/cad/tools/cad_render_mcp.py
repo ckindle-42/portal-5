@@ -419,7 +419,7 @@ async def convert_cad(input_path: str, to_format: str) -> dict[str, Any]:
 
             shape = import_step(str(src))
             mesh = shape.tessellate(0.1)
-            geom = trimesh.Trimesh(vertices=[v.to_tuple() for v in mesh[0]], faces=mesh[1])
+            geom = trimesh.Trimesh(vertices=[tuple(v) for v in mesh[0]], faces=mesh[1])
         except Exception as e:  # noqa: BLE001
             return {
                 "error": f"STEP read requires build123d/OCP and failed: {e}. Export STL from the sandbox instead."

@@ -213,18 +213,17 @@ def _find_balanced_json_objects(text: str) -> list[dict[str, Any]]:
             if depth == 0:
                 start = i
             depth += 1
-        elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0 and start is not None:
-                    try:
-                        obj = json.loads(text[start : i + 1])
-                    except json.JSONDecodeError:
-                        pass
-                    else:
-                        if isinstance(obj, dict):
-                            objs.append(obj)
-                    start = None
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start is not None:
+                try:
+                    obj = json.loads(text[start : i + 1])
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    if isinstance(obj, dict):
+                        objs.append(obj)
+                start = None
     return objs
 
 

@@ -71,8 +71,13 @@ wins**. The scheme is chosen out of fold; the baked vector is then fitted on all
 families, as averaged rates × 100:
 
 ```python
-DEFAULT_WEIGHTS = {"similar_to_known": 31, "deviation": 26, "misfit": 6,
-                   "alerts": 0, "peer_rare": 0}
+DEFAULT_WEIGHTS = {
+    "similar_to_known": 31,
+    "deviation": 26,
+    "misfit": 6,
+    "alerts": 0,
+    "peer_rare": 0,
+}
 ```
 
 Predicted recall of the shipped code (stored receipts replayed through the new ranking):

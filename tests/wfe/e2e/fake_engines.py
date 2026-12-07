@@ -1,4 +1,4 @@
-"""Fake Ollama and oMLX for the WFE end-to-end rig (live/wfe/e2e/rig.py): scripted,
+"""Fake Ollama and oMLX for the WFE end-to-end rig (tests/wfe/e2e/rig.py): scripted,
 deterministic models; failure switches are files in the flags directory."""
 
 import asyncio

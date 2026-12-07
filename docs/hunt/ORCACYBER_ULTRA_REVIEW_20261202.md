@@ -169,8 +169,8 @@ adjacency, not by being the episode the anchor lives in.
 `per_window_events` (`behaviours.py:784-787`):
 
 ```python
-share = max(1, BEHAVIOUR_TOTAL_EVENTS // max(1, sources))   # 400_000 (line 69)
-return max(1, share // BEHAVIOUR_WINDOWS)                    # 12 windows (line 52)
+share = max(1, BEHAVIOUR_TOTAL_EVENTS // max(1, sources))  # 400_000 (line 69)
+return max(1, share // BEHAVIOUR_WINDOWS)  # 12 windows (line 52)
 ```
 
 On the three-family estates (~15 usable sources) this is ~2.2k events per window —

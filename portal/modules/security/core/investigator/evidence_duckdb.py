@@ -100,7 +100,7 @@ def _bounded(relation: duckdb.DuckDBPyRelation, started: float) -> QueryResult:
     rows: list[tuple[str, ...]] = []
     truncated = False
     size = 0
-    while (row := cursor.fetchone()) is not None:
+    for row in cursor.fetchall():
         if len(rows) == _MAX_ROWS:
             truncated = True
             break

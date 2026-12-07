@@ -1,5 +1,5 @@
 # DinD execution boundary with episode-scoped packet capture support.
-FROM docker:28-dind
+FROM docker:29.10.1-dind
 
 # Build stamp read by `portal trace` (launch.sh passes git HEAD as a build arg).
 ARG PORTAL_BUILD_SHA=unknown

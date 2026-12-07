@@ -2199,8 +2199,7 @@ def compliance_context(
     every Part row, the Measures, the Guidelines and Technical Basis, the
     Rationale, VSL rows, Section 4/6, glossary, and the linked internal
     sections IN FULL — sized to ``budget_tokens``, with anything omitted NAMED.
-    A packet is a batch-reader artifact, not one turn of a conversation: on a
-    32k window a 60k-token packet ends the conversation in one call.
+    A full/default packet is for batch reading; bounded conversations should name a profile and budget (for example ``conformance`` at 12,000 tokens).
 
     ``profile`` (packet mode) scopes the packet — ``full`` (default),
     ``intent``, ``conformance``, ``audit``, ``timeline``. Measured on

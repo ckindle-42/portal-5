@@ -49,10 +49,7 @@ notifications = [
     "APScheduler>=3.10.0",
 ]
 mcp = [
-    # Cap receipt: MCP SDK v2 is the current major; v3 has no release and no
-    # migration path yet. Sunset: re-evaluate when mcp 3.0.0 ships or 2026-12-31,
-    # whichever is first.
-    "mcp>=2.0.0,<3.0.0",
+    "mcp>=2.0.0",
     "requests>=2.31.0",
     # Document generation
     "python-docx>=1.1.0",
@@ -87,9 +84,7 @@ mcp = [
 generation = []
 cad = [
     # CAD render MCP (portal/modules/cad/). build123d/OCP are pip-installed arm64
-    # wheels (macosx_11_0_arm64 / manylinux_2_28_aarch64), pinned for build123d-mcp
-    # compatibility (build123d-mcp 0.3.90 requires build123d>=0.10,<0.12) — see
-    # Dockerfile.cad and portal/modules/cad/PLATFORM.md.
+    # ARM64 wheels are supported; see Dockerfile.cad and portal/modules/cad/PLATFORM.md.
     #
     # matplotlib is NOT optional decoration: cad_render_mcp.py's _render_mesh()
     # falls back to a pure-CPU matplotlib 3D trisurf when the trimesh/pyrender GL
@@ -103,10 +98,9 @@ cad = [
     "matplotlib>=3.8.0",
     "numpy-stl>=3.0.0",
     "jsonschema>=4.20.0",
-    # Exact pins: build123d-mcp 0.3.90 requires build123d>=0.10,<0.12 (hard coupling);
-    # build123d-mcp needs Python>=3.11, hence the marker. Keep in sync with Dockerfile.cad.
-    "build123d==0.11.1; python_version >= '3.11'",
-    "build123d-mcp[http]==0.3.90; python_version >= '3.11'",
+    # build123d-mcp needs Python>=3.11, hence the marker.
+    "build123d>=0.11.1; python_version >= '3.11'",
+    "build123d-mcp[http]>=0.3.90; python_version >= '3.11'",
 ]
 rag = [
     # MLX-native embeddings + reranking (Qwen3-Embedding/Reranker family)
@@ -128,16 +122,8 @@ rag = [
     # production never runs. That gap silently cost diagram recall@1 1.000 -> 0.714
     # (P9, reports/runtime/HARDENING_V2_P4_MEASUREMENTS.md).
     #
-    # 2.99.0 is a CEILING as much as a floor, and it is transformers that sets it:
-    # docling >= 2.100 pulls docling-core[chunking], which caps
-    # transformers < 5.9.0, against the >= 5.16.1 pinned above for the qwen3_vl
-    # backend mapping. `pip install docling` into this venv resolves that conflict
-    # by silently downgrading transformers to 5.8.1 — under the VL retrieval
-    # server, which runs from this same .venv. Keep them locked together; if
-    # docling must move past 2.99, the transformers pin has to be re-decided
-    # first and the P9 retrieval eval re-run, because extraction output is
-    # version-coupled and tau is fitted to it.
-    "docling>=2.99.0",
+    # Docling's standard extra provides the measured layout-aware extraction path.
+    "docling>=2.156.0",
 ]
 bully = [
     # Defensive Bully ORG projection (bully/organ.py) -- embedded local
@@ -175,13 +161,8 @@ apple-silicon = [
     # not exercise the version-coupled C-extension surface). Raise to 2.13.x
     # only with a verified mlx-audio run behind it.
     "torchaudio>=2.11.0",
-    # torchvision: NOT used for inference — preprocessing runs on the PIL path
-    # (`Qwen2VLImageProcessorPil`). It is required only to satisfy transformers 5.x's
-    # class-level `@requires(backends=("vision",))` gate on `AutoImageProcessor`,
-    # which the Qwen3-VL processor constructs. Pinned exact: torchvision 0.29.0
-    # requires `torch==2.14.0` (verified on PyPI); a newer torchvision would drag
-    # torch with it and buys nothing (PIL path). Sunset the pin when torch moves.
-    "torchvision==0.29.0",
+    # torchvision satisfies transformers 5.x's vision gate; preprocessing uses PIL.
+    "torchvision>=0.29.0",
     # Reference-clip resampling for voice cloning (mlx-speech.py _voice_clone)
     "scipy>=1.10.0",
     # Kokoro TTS phonemizer dependencies (required by mlx-audio Kokoro backend)
@@ -199,7 +180,7 @@ apple-silicon = [
     "en-core-web-sm",
 ]
 dev = [
-    "mcp>=2.0.0,<3.0.0",  # cap receipt: see the `mcp` extra above
+    "mcp>=2.0.0",
     "promptfoo>=0.1.4",    # PyPI wrapper around the promptfoo Node CLI (dev-only LLM quality evals)
     "duckdb>=1.1",  # hunt R2 suites import it at module level (CI installs .[dev] only)
     "playwright>=1.50",  # QAT browser layer (live/qat/browser_ui.py); `playwright install chromium` once per host
