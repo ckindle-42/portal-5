@@ -13,10 +13,11 @@ report) it is 1 when a gated total (the four pathologies or the test-line ratio)
 exceeds its ceiling in ``config/complexity_budget.yaml``. ``--test-budget`` is the
 only complexity mode wired into pre-push and CI: it fails when test_lines /
 tracked_lines rises above the recorded ratio ratchet (operator rule, 2026-12-06:
-tests are capped at 5% of tracked lines) and lowers that ratchet when the ratio
-falls. Ceilings carry a ``reason:`` per metric; prose and the god-function count
-are reported by every run but never gated. Raising a ceiling is an operator edit,
-or ``--write-budget --reason "..."``; only the ratio ratchet re-stamps itself.
+tests are capped at 5% of tracked lines) and only notes a fallen ratio, never
+writing; ``--test-budget --lower-ratchet`` records that fall. Ceilings carry a
+``reason:`` per metric; prose and the god-function count are reported by every
+run but never gated. Raising a ceiling is an operator edit, or
+``--write-budget --reason "..."``.
 """
 
 from __future__ import annotations
@@ -341,7 +342,7 @@ BUDGET_HEADER = (
     "# `ceilings` gate: --gate fails when a census total exceeds `value`; `reported` prints only.\n"
     "# `ratchet.test_ratio_bp` gates test_lines/tracked_lines (census .py lines), floor 5%.\n"
     "# Raising a ceiling is an operator decision: set `value` and a fresh `reason:` alongside it.\n"
-    '# Rewritten only by --write-budget --reason "<why>", or by --test-budget when the ratio falls.\n'
+    '# Rewritten only by --write-budget --reason "<why>", or by --test-budget --lower-ratchet.\n'
 )
 
 
@@ -428,8 +429,8 @@ def gate(c: Census) -> int:
     return 0
 
 
-def test_budget(c: Census) -> int:
-    """Fail when the test ratio rises above its ratchet; lower the ratchet when it falls."""
+def test_budget(c: Census, lower: bool = False) -> int:
+    """Fail when the test ratio rises above its ratchet; record a fall only when asked."""
     declared, problems = _load_budget()
     if problems:
         print("[test-budget] GATE FAIL — config/complexity_budget.yaml is not a valid record:")
@@ -445,6 +446,16 @@ def test_budget(c: Census) -> int:
         print("  Lower the ratio by deleting tests, never by raising the ratchet.")
         return 1
     print(f"[test-budget] OK — {_ratio_line(totals, ratchet)}")
+    # The cap is the ratchet's floor, so the ratchet can only fall while it sits above it.
+    target = max(ratio, TEST_RATIO_CAP_BP)
+    if target >= ratchet:
+        return 0
+    if not lower:
+        print(
+            f"[test-budget] NOTE — ratio fell to {_pct(ratio)}, ratchet {_pct(ratchet)}; "
+            "nothing written. Record it with --test-budget --lower-ratchet."
+        )
+        return 0
     lowered = _lower_ratchet(ratio)
     if lowered:
         print(
@@ -528,6 +539,11 @@ def main() -> int:
         help="exit 1 when the test ratio rises above its ratchet (the pre-push/CI blocker)",
     )
     ap.add_argument(
+        "--lower-ratchet",
+        action="store_true",
+        help="with --test-budget: record the measured ratio when it fell below the ratchet",
+    )
+    ap.add_argument(
         "--write-budget",
         action="store_true",
         help="operator command: record current totals as ceilings (requires --reason)",
@@ -540,13 +556,16 @@ def main() -> int:
     if args.write_budget and not reason:
         print(BUDGET_USAGE, file=sys.stderr)
         return 2
+    if args.lower_ratchet and not args.test_budget:
+        print("--lower-ratchet is only valid with --test-budget", file=sys.stderr)
+        return 2
     c = run_census()
     if args.write_budget:
         return write_budget(c, reason)
     if args.gate:
         return gate(c)
     if args.test_budget:
-        return test_budget(c)
+        return test_budget(c, lower=args.lower_ratchet)
     if args.json:
         print(json.dumps(c.totals, indent=2, sort_keys=True))
         return 0

@@ -90,8 +90,9 @@ env -i \
   ruff check .
   ruff format --check .
   bash scripts/check_no_coding_task.sh
-  # Test budget: test ratio within its recorded ratchet (only blocking complexity mode).
-  python3 scripts/complexity_report.py --test-budget
+  # Test budget: the gate never writes; a fallen ratio is recorded here and shown as a diff.
+  python3 scripts/complexity_report.py --test-budget --lower-ratchet
+  git --no-pager diff -- config/complexity_budget.yaml
   # Report only (prints findings + the dated JSON report); never fails the build.
   python3 scripts/validate_system.py --skip-pytest || true
   pytest tests portal -n auto -x --tb=short -q
