@@ -287,6 +287,7 @@ def _step_tally(case: Record, roster: list[Record]) -> list[Record]:
                 "open": sum(1 for _, entry in mine if entry.get("says") == "open"),
                 "untouched": max(0, len(finished) - len(said)),
                 "because": [entry["because"] for _, entry in mine if entry.get("because")][:3],
+                "why": [entry["why"] for _, entry in mine if entry.get("why")][:3],
             }
         )
         absent = [item for _, entry in mine for item in entry.get("absent") or []][:3]
