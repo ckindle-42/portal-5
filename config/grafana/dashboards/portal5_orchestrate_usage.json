@@ -15,7 +15,7 @@
     "to": "now"
   },
   "timezone": "browser",
-  "description": "The top screen answers the operator's four questions at a glance: every plan window's state with the binding window marked (Q1), projected unused at reset (Q2), running lanes by plan and seat plus the orchestrator's own plan, posture and pace (Q3), and metered spend today/this week against the daily cap (Q4). Runs per seat and kind and burn history with window resets live on the orchestrate drilldown dashboard (Q5, Q6). Colour: red = burning ahead / overspent / exhausted, amber = leaving quota unused, green = on pace.",
+  "description": "The top screen answers the operator's four questions at a glance: every plan window's state with the binding window marked (Q1), projected unused at reset (Q2), running lanes by plan and seat plus the orchestrator's own plan, posture and pace (Q3), and metered spend today/this week against the daily cap (Q4). Runs per seat and kind and burn history with window resets live on the orchestrate drilldown dashboard (Q5, Q6). Colour: red = burning ahead / overspent / exhausted, amber = leaving quota unused, green = on pace.\n\nColour rule: red = bad, green = good. Cost is bad; cash left, saved value and accept rate are good. Pace is coloured by meaning: burning ahead/overspent is red, on pace green, behind even burn amber. Projected unused is waste, so green is zero and red is high. A grey cell is a pure count with no good/bad direction.",
   "panels": [
     {
       "type": "row",
@@ -33,7 +33,7 @@
       "id": 7,
       "type": "stat",
       "title": "Cash Spent (7d)",
-      "description": "Real money across every metered tier in the dashboard window.",
+      "description": "Real money across every metered tier in the dashboard window. Red = money leaving the account; zero spend is the only green value. Colour: red = money spent (bad); green = value saved/zero spend (good).",
       "gridPos": {
         "x": 0,
         "y": 1,
@@ -52,8 +52,20 @@
           "unit": "currencyUSD",
           "decimals": 2,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#d95926"
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#199e70",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.01
+              }
+            ]
           }
         },
         "overrides": []
@@ -75,7 +87,7 @@
       "id": 8,
       "type": "stat",
       "title": "Prepaid Value Saved (7d)",
-      "description": "What the prepaid tiers' tokens would have cost at the cheapest metered equivalent's list price. This is the subscriptions earning their keep.",
+      "description": "What the prepaid tiers' tokens would have cost at the cheapest metered equivalent's list price. This is the subscriptions earning their keep. Colour: red = money spent (bad); green = value saved/zero spend (good).",
       "gridPos": {
         "x": 3,
         "y": 1,
@@ -94,8 +106,20 @@
           "unit": "currencyUSD",
           "decimals": 2,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#199e70"
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8e8e8e",
+                "value": null
+              },
+              {
+                "color": "#199e70",
+                "value": 0.01
+              }
+            ]
           }
         },
         "overrides": []
@@ -117,7 +141,7 @@
       "id": 9,
       "type": "stat",
       "title": "Dispatches (7d)",
-      "description": "Worker dispatches recorded across all tiers.",
+      "description": "Worker dispatches recorded across all tiers. Grey is deliberate: dispatch volume alone is neither good nor bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 6,
         "y": 1,
@@ -137,7 +161,7 @@
           "decimals": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "#3987e5"
+            "fixedColor": "#8e8e8e"
           }
         },
         "overrides": []
@@ -159,7 +183,7 @@
       "id": 10,
       "type": "stat",
       "title": "Accept Rate (7d)",
-      "description": "Share of reviewed dispatches accepted. Routing ranks on cost per ACCEPTED slice, so this is the denominator that matters \u2014 a cheap tier rejected half the time is the expensive one.",
+      "description": "Share of reviewed dispatches accepted. Routing ranks on cost per ACCEPTED slice, so this is the denominator that matters \u2014 a cheap tier rejected half the time is the expensive one. Denominator is model-fault verdicts only: brief-gap, orchestrator/setup errors, duplicate or obsolete lanes and vendor stops are excluded. Red below 60%, amber to 85%, green at/above 85%. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 9,
         "y": 1,
@@ -219,7 +243,7 @@
       "id": 140,
       "type": "stat",
       "title": "Metered today, % of daily cap",
-      "description": "Q4: metered cash since local billing midnight over the auto-only daily cap the dispatcher enforces \u2014 both figures are dispatch's own.",
+      "description": "Q4: metered cash since local billing midnight over the auto-only daily cap the dispatcher enforces \u2014 both figures are dispatch's own. Green under 70% of the daily cap, amber to 100%, red at/over the cap (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 12,
         "y": 1,
@@ -277,7 +301,7 @@
       "id": 141,
       "type": "stat",
       "title": "Metered spend, trailing week",
-      "description": "Q4: metered cash over the trailing 7 days, summed over the plans dispatch marks metered.",
+      "description": "Q4: metered cash over the trailing 7 days, summed over the plans dispatch marks metered. Red = cash spent; green only at zero. The amber band is the low-spend range. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 15,
         "y": 1,
@@ -297,8 +321,24 @@
           "decimals": 2,
           "overrides": [],
           "color": {
-            "mode": "fixed",
-            "fixedColor": "#5794F2"
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#199e70",
+                "value": null
+              },
+              {
+                "color": "#c98500",
+                "value": 25
+              },
+              {
+                "color": "red",
+                "value": 100
+              }
+            ]
           }
         }
       },
@@ -319,7 +359,7 @@
       "id": 129,
       "type": "stat",
       "title": "Pools Resetting to Waste",
-      "description": "orchestrate_burn_idle_capacity = 1 for a pool whose projected unused passes the gate with no ready backlog item able to draw it. Each fired once per window to Telegram/pushover (dedup in ~/.claude/orchestrate/idle_capacity.json) \u2014 this panel is the at-a-glance history via the state gauge.",
+      "description": "orchestrate_burn_idle_capacity = 1 for a pool whose projected unused passes the gate with no ready backlog item able to draw it. Each fired once per window to Telegram/pushover (dedup in ~/.claude/orchestrate/idle_capacity.json) \u2014 this panel is the at-a-glance history via the state gauge. Green 0 = nothing resets to waste; any red pool is bad. Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
       "gridPos": {
         "x": 18,
         "y": 1,
@@ -416,13 +456,14 @@
           ]
         }
       },
-      "id": 122
+      "id": 122,
+      "description": "Green 0 = no rate-limited pool; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
     },
     {
       "id": 142,
       "type": "stat",
       "title": "Lanes running now",
-      "description": "Q3: live lanes from dispatch's job snapshot (orchestrate_lane_running) \u2014 the table below names them by plan and seat.",
+      "description": "Q3: live lanes from dispatch's job snapshot (orchestrate_lane_running) \u2014 the table below names them by plan and seat. Grey 0 = no lane running; green 1 or more = work is progressing (good). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 0,
         "y": 5,
@@ -476,7 +517,7 @@
       "id": 143,
       "type": "stat",
       "title": "Orchestrator plan",
-      "description": "Q3: the plan the orchestrator itself runs on, with how dispatch detected it.",
+      "description": "Q3: the plan the orchestrator itself runs on, with how dispatch detected it. Grey: the plan name is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 4,
         "y": 5,
@@ -498,7 +539,7 @@
           "overrides": [],
           "color": {
             "mode": "fixed",
-            "fixedColor": "#5794F2"
+            "fixedColor": "#8e8e8e"
           }
         }
       },
@@ -519,7 +560,7 @@
       "id": 144,
       "type": "stat",
       "title": "Orchestrator posture",
-      "description": "Q3: the orchestrator's posture level \u2014 the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word.",
+      "description": "Q3: the orchestrator's posture level \u2014 the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word. Green NORMAL, amber CONSERVE, red RESERVE (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 8,
         "y": 5,
@@ -590,7 +631,7 @@
       "id": 145,
       "type": "stat",
       "title": "Orchestrator pace",
-      "description": "Q3: the orchestrator plan's long-pool pace surplus the router reads (fraction; negative = burning ahead, positive = behind an even burn, i.e. wasting).",
+      "description": "Q3: the orchestrator plan's long-pool pace surplus the router reads (fraction; negative = burning ahead, positive = behind an even burn, i.e. wasting). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste).",
       "gridPos": {
         "x": 12,
         "y": 5,
@@ -648,7 +689,7 @@
       "id": 146,
       "type": "stat",
       "title": "Overspent windows",
-      "description": "Windows whose vendor-used percent is over 100 \u2014 billing extra usage or capped out. This is the overspend the previous layout read as fine.",
+      "description": "Windows whose vendor-used percent is over 100 \u2014 billing extra usage or capped out. This is the overspend the previous layout read as fine. Green 0 = no window overspent; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 16,
         "y": 5,
@@ -702,7 +743,7 @@
       "id": 147,
       "type": "stat",
       "title": "Plans burning ahead (binding)",
-      "description": "Plans whose binding window is ahead of even burn or projects exhaust before reset \u2014 dispatch's own binding status (needs the exporter restarted on the binding-window build).",
+      "description": "Plans whose binding window is ahead of even burn or projects exhaust before reset \u2014 dispatch's own binding status (needs the exporter restarted on the binding-window build). Green 0 = no plan burning ahead; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 20,
         "y": 5,
@@ -756,7 +797,7 @@
       "id": 17,
       "type": "table",
       "title": "Every plan window \u2014 % left, pace, reset; binding window marked",
-      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset.",
+      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset. Used % green below 70, amber to 90, red above (bad). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
       "gridPos": {
         "x": 0,
         "y": 9,
@@ -1090,6 +1131,38 @@
               {
                 "id": "custom.width",
                 "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 70
+                    },
+                    {
+                      "color": "red",
+                      "value": 90
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -1320,7 +1393,7 @@
       "id": 201,
       "type": "table",
       "title": "Plan state \u2014 binding window, pace, admit; dispatch agreement",
-      "description": "One row per plan, read only from the shared binding series dispatch computes (orchestrate_plan_binding_* and orchestrate_dispatch_agreement): the window that binds admission, elapsed-minus-used pace, the status word burn prints ('ahead', 'behind', 'on pace', 'exhaust before reset'), projected unused at reset, whether new lanes are admitted, and whether the exported binding window is the one burn ranks. A red 'DISAGREES' cell means the dashboard and the controller are reading different windows; `dispatch.py burn --check-exporter` exits non-zero on the same condition.",
+      "description": "One row per plan, read only from the shared binding series dispatch computes (orchestrate_plan_binding_* and orchestrate_dispatch_agreement): the window that binds admission, elapsed-minus-used pace, the status word burn prints ('ahead', 'behind', 'on pace', 'exhaust before reset'), projected unused at reset, whether new lanes are admitted, and whether the exported binding window is the one burn ranks. A red 'DISAGREES' cell means the dashboard and the controller are reading different windows; `dispatch.py burn --check-exporter` exits non-zero on the same condition. Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
       "gridPos": {
         "x": 4,
         "y": 21,
@@ -1587,6 +1660,38 @@
               {
                 "id": "custom.width",
                 "value": 140
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 10
+                    },
+                    {
+                      "color": "red",
+                      "value": 25
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -1673,7 +1778,7 @@
       "id": 202,
       "type": "stat",
       "title": "Plans disagreeing with dispatch",
-      "description": "Count of plans whose exported binding window is not the window burn ranks. Green 0; red on any disagreement. `dispatch.py burn --check-exporter` fails on the same condition.",
+      "description": "Count of plans whose exported binding window is not the window burn ranks. Green 0; red on any disagreement. `dispatch.py burn --check-exporter` fails on the same condition. Green 0 = exporter and dispatch agree; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 0,
         "y": 21,
@@ -1727,7 +1832,7 @@
       "id": 148,
       "type": "table",
       "title": "Who is working \u2014 running lanes by plan and seat",
-      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running \u2014 see the drilldown's items table for them.",
+      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running \u2014 see the drilldown's items table for them. Green 'running' = healthy; red 'stalled' = bad. A lane not listed is not running. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 0,
         "y": 28,
@@ -1877,7 +1982,7 @@
       "id": 133,
       "type": "table",
       "title": "Metered cash, live balances & metered spend per plan",
-      "description": "Q4: authoritative cash per metered plan, one row per plan \u2014 `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles \u2014 plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number.",
+      "description": "Q4: authoritative cash per metered plan, one row per plan \u2014 `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles \u2014 plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number. Cash left green above $20, amber to $5, red at/below zero (bad). Spend columns red for money out. Orca's vendor total is a 30-day gauge, not lifetime; DeepSeek's export is topped up with booked spend after its cutoff. A vendor balance drop can understate spend when the account was topped up, so Metered today/week (the booked ledger) is the direct-usage figure. Colour: green = cash left; red = at or below zero (bad).",
       "gridPos": {
         "x": 12,
         "y": 28,
@@ -2019,6 +2124,38 @@
               {
                 "id": "custom.width",
                 "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 5
+                    },
+                    {
+                      "color": "#199e70",
+                      "value": 20
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -2039,6 +2176,34 @@
               {
                 "id": "custom.width",
                 "value": 160
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.01
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -2059,6 +2224,13 @@
               {
                 "id": "custom.width",
                 "value": 120
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
               }
             ]
           },
@@ -2075,6 +2247,13 @@
               {
                 "id": "custom.width",
                 "value": 185
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
               }
             ]
           },
@@ -2095,6 +2274,34 @@
               {
                 "id": "custom.width",
                 "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.01
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -2115,6 +2322,34 @@
               {
                 "id": "custom.width",
                 "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 0.01
+                    }
+                  ]
+                }
               }
             ]
           }
@@ -2140,7 +2375,7 @@
           "id": 127,
           "type": "timeseries",
           "title": "Projected unused at reset, per pool (waste over time)",
-          "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset \u2014 idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history.",
+          "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset \u2014 idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history. Colour: green = nothing resets unused; amber/red = capacity wasted (bad). 'even burn' is a grey reference line, not a bad value.",
           "gridPos": {
             "x": 0,
             "y": 31,
@@ -2170,7 +2405,7 @@
                 "showPoints": "never"
               },
               "color": {
-                "mode": "palette-classic"
+                "mode": "thresholds"
               },
               "thresholds": {
                 "mode": "absolute",
@@ -2211,7 +2446,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "red"
+                      "fixedColor": "#8e8e8e"
                     }
                   }
                 ]
@@ -2233,7 +2468,7 @@
           "id": 130,
           "type": "bargauge",
           "title": "Work Backlog Supply",
-          "description": "orchestrate_backlog_items by state: ready (deps satisfied), assigned (in the current burn proposal), held (a gate or role dependency), reported (orchestrator-run live items; never dispatched). `dispatch.py backlog list` names each item and its seat.",
+          "description": "orchestrate_backlog_items by state: ready (deps satisfied), assigned (in the current burn proposal), held (a gate or role dependency), reported (orchestrator-run live items; never dispatched). `dispatch.py backlog list` names each item and its seat. Ready backlog green (good), held amber, reported grey/red \u2014 more supply is good. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
             "y": 31,
@@ -2263,7 +2498,53 @@
                 }
               ]
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "ready"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#199e70"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "held"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#c98500"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "reported"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "displayMode": "gradient",
@@ -2293,7 +2574,7 @@
             "h": 7
           },
           "title": "Windows Actively Biting",
-          "description": "Each window the provider itself reports as active, with its severity. A line at 100% means that plan's included usage is gone \u2014 for Claude Pro and Codex that is the orchestrator's own budget, not a worker's.",
+          "description": "Each window the provider itself reports as active, with its severity. A line at 100% means that plan's included usage is gone \u2014 for Claude Pro and Codex that is the orchestrator's own budget, not a worker's. Colour identifies the plan/window (categorical), not good/bad; height is the vendor-reported percent used, where a higher line is worse.",
           "targets": [
             {
               "refId": "A",
@@ -2351,7 +2632,7 @@
           "id": 136,
           "type": "stat",
           "title": "Argon Shared Gemini Fence (Used / Left)",
-          "description": "Argon is escalation-only and fenced inside the SHARED Gemini bucket (the vendor retired the separate argon-week pool, live 2026-11-23). These are pp of gemini-week, from the vendor's own fractions: the allowance Argon may spend per weekly cycle (DISPATCH_ARGON_ALLOWANCE_PP), what its runs have measured so far this cycle, what is left, and the reserve that must remain for Hydrogen/Neon (DISPATCH_ARGON_WORKER_FLOOR_PP). An allowance of the Gemini bucket \u2014 not a vendor pool, no synthetic reset. Absent when no fresh vendor reading exists.",
+          "description": "Argon is escalation-only and fenced inside the SHARED Gemini bucket (the vendor retired the separate argon-week pool, live 2026-11-23). These are pp of gemini-week, from the vendor's own fractions: the allowance Argon may spend per weekly cycle (DISPATCH_ARGON_ALLOWANCE_PP), what its runs have measured so far this cycle, what is left, and the reserve that must remain for Hydrogen/Neon (DISPATCH_ARGON_WORKER_FLOOR_PP). An allowance of the Gemini bucket \u2014 not a vendor pool, no synthetic reset. Absent when no fresh vendor reading exists. Used red (bad), allowance/remaining green, worker reserve amber. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
             "y": 38,
@@ -2403,8 +2684,33 @@
                   {
                     "id": "color",
                     "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#e8a03e"
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "#c98500",
+                          "value": 50
+                        },
+                        {
+                          "color": "red",
+                          "value": 80
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
                     }
                   }
                 ]
@@ -2420,6 +2726,36 @@
                     "value": {
                       "mode": "fixed",
                       "fixedColor": "#c98500"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "allowance left"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#199e70"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "allowance"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#199e70"
                     }
                   }
                 ]
@@ -2460,7 +2796,7 @@
           "id": 109,
           "type": "table",
           "title": "Current Routable Seats",
-          "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart.",
+          "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart. Accept % uses the same red<60/amber/green>=85 rule; runs and tokens are grey counts; cash is red (spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 32,
@@ -2693,6 +3029,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -2709,6 +3052,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -2725,6 +3075,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -2809,6 +3166,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -2825,6 +3189,28 @@
                   {
                     "id": "decimals",
                     "value": 4
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.01
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -2983,7 +3369,7 @@
           "id": 110,
           "type": "table",
           "title": "Routing Evidence: Family \u00d7 Task Kind",
-          "description": "Accepted and judged dispatches pooled by model family and task kind. Routing ranks a family per kind, so this is the evidence behind a choice; a cell with one or two judged runs is noise, not a finding. Families are the model, not the provider \u2014 the same family bought twice pools here.",
+          "description": "Accepted and judged dispatches pooled by model family and task kind. Routing ranks a family per kind, so this is the evidence behind a choice; a cell with one or two judged runs is noise, not a finding. Families are the model, not the provider \u2014 the same family bought twice pools here. Accept % red<60/amber/green>=85; Accepted and Judged are grey counts. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 42,
@@ -3109,6 +3495,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -3125,6 +3518,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -3255,7 +3655,7 @@
           "id": 111,
           "type": "table",
           "title": "Provider Reliability & Failures",
-          "description": "Every failed dispatch recorded for a seat, split by why it failed: the harness crashed, the run stalled, the provider rate-limited, or it refused on quota \u2014 the four reason columns sum to the seat's failed dispatches. Counts are lifetime (the registry keeps them), so `Failure %` is against lifetime runs. A rate limit or quota refusal is the provider telling the truth late \u2014 the seat was picked when its plan had no headroom; a stall or harness error is the model or the wrapper.",
+          "description": "Every failed dispatch recorded for a seat, split by why it failed: the harness crashed, the run stalled, the provider rate-limited, or it refused on quota \u2014 the four reason columns sum to the seat's failed dispatches. Counts are lifetime (the registry keeps them), so `Failure %` is against lifetime runs. A rate limit or quota refusal is the provider telling the truth late \u2014 the seat was picked when its plan had no headroom; a stall or harness error is the model or the wrapper. Failure % red at/above 10, amber at 3; failure counts red, run counts grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
             "y": 42,
@@ -3404,6 +3804,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -3420,6 +3827,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -3436,6 +3871,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -3452,6 +3915,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -3468,6 +3959,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -3484,6 +4003,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -3526,11 +4073,11 @@
                         },
                         {
                           "color": "#c98500",
-                          "value": 5
+                          "value": 3
                         },
                         {
                           "color": "red",
-                          "value": 15
+                          "value": 10
                         }
                       ]
                     }
@@ -3650,7 +4197,7 @@
           "id": 103,
           "type": "stat",
           "title": "P40 dispatches (7d)",
-          "description": "Worker runs on the thebrain Tesla P40 tiers (brain, brain-ornith, brain-dense).",
+          "description": "Worker runs on the thebrain Tesla P40 tiers (brain, brain-ornith, brain-dense). Grey is deliberate: a dispatch count is not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 50,
@@ -3666,7 +4213,19 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "unit": "none"
+              "unit": "none",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  }
+                ]
+              }
             }
           },
           "options": {
@@ -3683,7 +4242,7 @@
           "id": 104,
           "type": "stat",
           "title": "P40 accept rate, current seats (7d)",
-          "description": "Accepted at review / judged, P40 tiers.",
+          "description": "Accepted at review / judged, P40 tiers. Same denominator as the main accept rate: non-model rejects excluded. Red below 60%, amber to 85%, green at/above 85%. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 6,
             "y": 50,
@@ -3700,7 +4259,27 @@
           "fieldConfig": {
             "defaults": {
               "unit": "percent",
-              "decimals": 1
+              "decimals": 1,
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "#c98500",
+                    "value": 60
+                  },
+                  {
+                    "color": "#199e70",
+                    "value": 85
+                  }
+                ]
+              }
             }
           },
           "options": {
@@ -3717,7 +4296,7 @@
           "id": 105,
           "type": "stat",
           "title": "P40 tokens (7d)",
-          "description": "New tokens processed on the P40 (cache reads excluded).",
+          "description": "New tokens processed on the P40 (cache reads excluded). Grey is deliberate: token volume is not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
             "y": 50,
@@ -3733,7 +4312,19 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "unit": "short"
+              "unit": "short",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  }
+                ]
+              }
             }
           },
           "options": {
@@ -3750,7 +4341,7 @@
           "id": 106,
           "type": "stat",
           "title": "Value of free P40 work (7d)",
-          "description": "What the same tokens would cost on DeepSeek flash, the metered lane the P40 replaces.",
+          "description": "What the same tokens would cost on DeepSeek flash, the metered lane the P40 replaces. Green = free P40 work replaced metered spend (good); grey at zero. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 18,
             "y": 50,
@@ -3766,7 +4357,23 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "unit": "currencyUSD"
+              "unit": "currencyUSD",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#8e8e8e",
+                    "value": null
+                  },
+                  {
+                    "color": "#199e70",
+                    "value": 0.01
+                  }
+                ]
+              }
             }
           },
           "options": {
@@ -3800,7 +4407,8 @@
             "defaults": {
               "unit": "none"
             }
-          }
+          },
+          "description": "Colour identifies the model (categorical); it is not a good/bad encoding. Height is dispatch volume, also not a valence."
         }
       ]
     },
@@ -3820,7 +4428,7 @@
           "id": 134,
           "type": "table",
           "title": "Lifetime Paid & Vendor Usage",
-          "description": "Lifetime money per provider from two independent ledgers: Paid (receipts) is the Gmail receipts ledger with refunds netted out; Vendor usage is the vendor's own lifetime reading where it publishes one (OrcaRouter, OpenRouter, Claude extra usage). The known flags keep every provider row present; a blank cell means no known figure and is never rendered as 0. Deposits anchor the cockpit's wallet math: Orca $100.00 paid \u2212 $91.56 vendor lifetime = $8.44 balance.",
+          "description": "Lifetime money per provider from two independent ledgers: Paid (receipts) is the Gmail receipts ledger with refunds netted out; Vendor usage is the vendor's own lifetime reading where it publishes one (OrcaRouter, OpenRouter, Claude extra usage). The known flags keep every provider row present; a blank cell means no known figure and is never rendered as 0. Deposits anchor the cockpit's wallet math: Orca $100.00 paid \u2212 $91.56 vendor lifetime = $8.44 balance. Vendor usage is spend (red); Paid is a deposit total (grey, not a valence). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 33,
@@ -3944,6 +4552,13 @@
                   {
                     "id": "custom.width",
                     "value": 150
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -3960,6 +4575,34 @@
                   {
                     "id": "decimals",
                     "value": 2
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.01
+                        }
+                      ]
+                    }
                   }
                 ]
               }
@@ -3980,7 +4623,7 @@
             "h": 8
           },
           "title": "Booked Spend by Plan (Ledger)",
-          "description": "Cumulative cash per metered plan booked by the dispatch registry's own pricing \u2014 the harness ledger routing reads, not vendor cash. OrcaRouter's row sat at $0 when its first five 20 Nov runs were booked; vendor-gauge settlement has since landed and orca carries a settled figure. The authoritative cash picture is the cockpit's Metered cash table and the lifetime ledgers beside it.",
+          "description": "Cumulative cash per metered plan booked by the dispatch registry's own pricing \u2014 the harness ledger routing reads, not vendor cash. OrcaRouter's row sat at $0 when its first five 20 Nov runs were booked; vendor-gauge settlement has since landed and orca carries a settled figure. The authoritative cash picture is the cockpit's Metered cash table and the lifetime ledgers beside it. Red = cash spent; a taller bar is worse. Green only at zero. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "targets": [
             {
               "refId": "A",
@@ -3995,8 +4638,24 @@
               "decimals": 4,
               "min": 0,
               "color": {
-                "mode": "fixed",
-                "fixedColor": "#d95926"
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#199e70",
+                    "value": null
+                  },
+                  {
+                    "color": "#c98500",
+                    "value": 25
+                  },
+                  {
+                    "color": "red",
+                    "value": 100
+                  }
+                ]
               }
             },
             "overrides": []
@@ -4019,7 +4678,7 @@
           "id": 11,
           "type": "table",
           "title": "Per-Tier Routing Ledger",
-          "description": "Cumulative per tier. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. This table is also the accessible view of the panels above.",
+          "description": "Cumulative per tier. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. This table is also the accessible view of the panels above. Cash and notional columns are spend/potential spend (red); tokens/runs are grey counts; $ / accepted is red (cost). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 41,
@@ -4177,6 +4836,163 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Cash $"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "currencyUSD"
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.0001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Notional $"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "currencyUSD"
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.0001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "$ / accepted"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "currencyUSD"
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.0001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Runs"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Accepted"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               }
@@ -4193,7 +5009,7 @@
           "id": 5,
           "type": "timeseries",
           "title": "New Tokens by Tier",
-          "description": "Tokens each tier actually had to ingest or generate, normalised per harness \u2014 codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable.",
+          "description": "Tokens each tier actually had to ingest or generate, normalised per harness \u2014 codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable. Colour is categorical by tier; token volume is not a good/bad value.",
           "gridPos": {
             "x": 0,
             "y": 50,
@@ -4320,7 +5136,7 @@
           "id": 116,
           "type": "timeseries",
           "title": "OrcaRouter Wallet History",
-          "description": "The wallet's dollar balance over time, with the operator-recorded anchor it started from and the **$2.00 floor** below which a paid run is refused. A line that only falls means every paid OrcaRouter dispatch is being charged to cash; the distance from the anchor is spend, the distance to the floor is how many paid runs are left.",
+          "description": "The wallet's dollar balance over time, with the operator-recorded anchor it started from and the **$2.00 floor** below which a paid run is refused. A line that only falls means every paid OrcaRouter dispatch is being charged to cash; the distance from the anchor is spend, the distance to the floor is how many paid runs are left. Balance green above zero, red at/below zero (bad); anchor and floor are grey reference lines.",
           "gridPos": {
             "x": 0,
             "y": 57,
@@ -4350,7 +5166,7 @@
               "decimals": 2,
               "min": 0,
               "color": {
-                "mode": "palette-classic"
+                "mode": "thresholds"
               },
               "custom": {
                 "drawStyle": "line",
@@ -4359,6 +5175,19 @@
                 "showPoints": "never",
                 "spanNulls": true,
                 "axisLabel": "USD"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "#199e70",
+                    "value": 0.01
+                  }
+                ]
               }
             },
             "overrides": [
@@ -4387,7 +5216,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "#c98500"
+                      "fixedColor": "#8e8e8e"
                     }
                   },
                   {
@@ -4412,7 +5241,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "red"
+                      "fixedColor": "#8e8e8e"
                     }
                   },
                   {
@@ -4445,7 +5274,7 @@
           "id": 115,
           "type": "table",
           "title": "OrcaRouter Free Buckets & Rung",
-          "description": "The free package publishes **caps, never a balance**, so there is no gauge to draw and no remaining figure to trust: what you see is the limit itself. `shared` is the bucket every free model draws on; a model with its own bucket gets its own row (Hy4's allows more requests than the shared one). The rung \u2014 the cap tier \u2014 is set by the account's lifetime paid spend, which no endpoint exposes, so `Lifetime paid` is the operator-recorded reading the rung is computed from (`ORCA_LIFETIME_SPEND_USD`); raise it when the console shows a higher figure.",
+          "description": "The free package publishes **caps, never a balance**, so there is no gauge to draw and no remaining figure to trust: what you see is the limit itself. `shared` is the bucket every free model draws on; a model with its own bucket gets its own row (Hy4's allows more requests than the shared one). The rung \u2014 the cap tier \u2014 is set by the account's lifetime paid spend, which no endpoint exposes, so `Lifetime paid` is the operator-recorded reading the rung is computed from (`ORCA_LIFETIME_SPEND_USD`); raise it when the console shows a higher figure. Rung/limits are grey counts; lifetime paid is grey (deposits, not spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
             "y": 57,
@@ -4563,6 +5392,13 @@
                   {
                     "id": "decimals",
                     "value": 2
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -4579,6 +5415,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -4595,6 +5438,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -4611,6 +5461,13 @@
                   {
                     "id": "decimals",
                     "value": 2
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -4685,7 +5542,7 @@
           "id": 117,
           "type": "stat",
           "title": "OrcaRouter Wallet Now",
-          "description": "The OrcaRouter wallet right now: $100.00 deposited (receipts ledger) \u2212 $91.56 vendor lifetime spend = $8.44 left. Spent since anchor is the recorded anchor less the current balance, read from OrcaRouter's own workspace spend quota \u2014 it counts every client on the key, so it can exceed what the registry booked. Paid dispatches stop at the $2.00 floor.",
+          "description": "The OrcaRouter wallet right now: $100.00 deposited (receipts ledger) \u2212 $91.56 vendor lifetime spend = $8.44 left. Spent since anchor is the recorded anchor less the current balance, read from OrcaRouter's own workspace spend quota \u2014 it counts every client on the key, so it can exceed what the registry booked. Paid dispatches stop at the $2.00 floor. Colour: green = cash left; red = at or below zero (bad). Paid is grey; spend is red.",
           "gridPos": {
             "x": 0,
             "y": 64,
@@ -4735,8 +5592,20 @@
               "unit": "currencyUSD",
               "decimals": 2,
               "color": {
-                "mode": "fixed",
-                "fixedColor": "#3987e5"
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "#199e70",
+                    "value": 0.01
+                  }
+                ]
               }
             },
             "overrides": [
@@ -4750,7 +5619,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "#e8a03e"
+                      "fixedColor": "red"
                     }
                   }
                 ]
@@ -4765,7 +5634,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "#199e70"
+                      "fixedColor": "#8e8e8e"
                     }
                   }
                 ]
@@ -4780,7 +5649,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "#d95926"
+                      "fixedColor": "red"
                     }
                   }
                 ]
@@ -4795,7 +5664,22 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "#6e6e6e"
+                      "fixedColor": "#8e8e8e"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "anchor"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
                     }
                   }
                 ]
@@ -4821,7 +5705,7 @@
           "id": 2,
           "type": "stat",
           "title": "Metered Balances",
-          "description": "Cash left on the pay-as-you-go accounts. DeepSeek and Moonshot publish a balance directly, and MiMo's is now read live from the vendor console (`source=\"vendor\"`) \u2014 re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading drifts. Orca is the anchor-derived wallet: recorded anchor less OrcaRouter's own workspace spend since the anchor.",
+          "description": "Cash left on the pay-as-you-go accounts. DeepSeek and Moonshot publish a balance directly, and MiMo's is now read live from the vendor console (`source=\"vendor\"`) \u2014 re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading drifts. Orca is the anchor-derived wallet: recorded anchor less OrcaRouter's own workspace spend since the anchor. Green above $20 left, amber to $5, red at/below zero (bad). OpenRouter's row is the account's paid credits left from the same vendor as its lifetime usage. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 6,
             "y": 64,
@@ -4833,6 +5717,12 @@
               "refId": "A",
               "expr": "orchestrate_balance_usd",
               "legendFormat": "{{plan}}",
+              "instant": true
+            },
+            {
+              "refId": "B",
+              "expr": "orchestrate_openrouter_credits_usd{side=\"left\"}",
+              "legendFormat": "openrouter credits",
               "instant": true
             }
           ],
@@ -4888,7 +5778,7 @@
             "h": 5
           },
           "title": "Extra Usage Past Plan",
-          "description": "Once a window hits 100%, work bills against a monthly extra-usage cap rather than stopping. This is real money. The orchestrator's rule is to STOP and offer the choice at that point \u2014 never to continue silently, and never to refuse a decision that is the operator's.",
+          "description": "Once a window hits 100%, work bills against a monthly extra-usage cap rather than stopping. This is real money. The orchestrator's rule is to STOP and offer the choice at that point \u2014 never to continue silently, and never to refuse a decision that is the operator's. Red = extra usage spent past the plan (bad); green = headroom left (good). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "targets": [
             {
               "refId": "A",
@@ -4928,7 +5818,80 @@
                 ]
               }
             },
-            "overrides": []
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* spent$"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.01
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* left$"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "red",
+                          "value": null
+                        },
+                        {
+                          "color": "#199e70",
+                          "value": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
           },
           "options": {
             "textMode": "auto",
@@ -4961,7 +5924,7 @@
           "id": 3,
           "type": "stat",
           "title": "Quota Reading Freshness",
-          "description": "Age of the cached vendor reading per plan. The exporter re-polls upstream every 15 minutes (launchd --quota-ttl 900); anything over 3 hours is ignored for routing and the local run-count proxy is used instead. For codex an old reading can mean the vendor's own snapshot is old \u2014 its usage endpoint only advances when one of its turns runs \u2014 not that the poll died.",
+          "description": "Age of the cached vendor reading per plan. The exporter re-polls upstream every 15 minutes (launchd --quota-ttl 900); anything over 3 hours is ignored for routing and the local run-count proxy is used instead. For codex an old reading can mean the vendor's own snapshot is old \u2014 its usage endpoint only advances when one of its turns runs \u2014 not that the poll died. Green = a fresh reading; amber/red = a stale reading (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 34,
@@ -5054,7 +6017,8 @@
               "unit": "none"
             }
           },
-          "id": 119
+          "id": 119,
+          "description": "Colour is categorical per pool; usage against a cap is not coloured by value."
         },
         {
           "title": "RPM High-Water vs Per-Minute Cap",
@@ -5086,7 +6050,8 @@
               }
             }
           },
-          "id": 120
+          "id": 120,
+          "description": "High-water and cap lines are categorical by pool; a higher high-water is worse."
         },
         {
           "title": "Rate-limit events (24h) \u2014 count, last event & retry per pool",
@@ -5169,6 +6134,34 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -5263,13 +6256,14 @@
           "options": {
             "showHeader": true,
             "cellHeight": "sm"
-          }
+          },
+          "description": "Event count red (bad), timestamps grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
         },
         {
           "id": 137,
           "type": "table",
           "title": "Exporter running sha",
-          "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here.",
+          "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here. Grey: the running sha is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 16,
             "y": 49,
@@ -5332,7 +6326,7 @@
           "id": 113,
           "type": "table",
           "title": "Retired Seats (History Only)",
-          "description": "Seats and models that are no longer in the roster (removed, or retired at a known date) but still have recorded dispatches. They are kept so a verdict and its cost stay attributable after the seat is gone; nothing here can be picked by auto or by an explicit --tier. `Last used` is the last dispatch the registry recorded, not the model's deprecation date.",
+          "description": "Seats and models that are no longer in the roster (removed, or retired at a known date) but still have recorded dispatches. They are kept so a verdict and its cost stay attributable after the seat is gone; nothing here can be picked by auto or by an explicit --tier. `Last used` is the last dispatch the registry recorded, not the model's deprecation date. Runs/tokens are grey counts; cash is red (spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
             "y": 35,
@@ -5518,6 +6512,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -5534,6 +6535,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -5550,6 +6558,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -5578,6 +6593,13 @@
                   {
                     "id": "decimals",
                     "value": 0
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8e8e8e"
+                    }
                   }
                 ]
               },
@@ -5594,6 +6616,28 @@
                   {
                     "id": "decimals",
                     "value": 4
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.01
+                        }
+                      ]
+                    }
                   }
                 ]
               },

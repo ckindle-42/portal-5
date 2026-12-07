@@ -14,7 +14,7 @@
     "to": "now"
   },
   "timezone": "utc",
-  "description": "The drilldown answers the two detail questions: burn history per plan window with reset markers (Q6), and runs, acceptance by verdict source, tokens and time per accepted run for every roster seat × task kind (Q5) — plus the rows behind the counts on the usage dashboard.",
+  "description": "The drilldown answers the two detail questions: burn history per plan window with reset markers (Q6), and runs, acceptance by verdict source, tokens and time per accepted run for every roster seat × task kind (Q5) — plus the rows behind the counts on the usage dashboard.\n\nColour rule: red = bad, green = good. Accept % uses red<40/amber/green>=70; the unknown-verdict column is green at 0 and amber above; used-% lines are categorical by pool and a higher line is worse.",
   "templating": {
     "list": [
       {
@@ -179,7 +179,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "History — burn over time per plan window (used %)",
-      "description": "Q6: vendor-used percent for every pool that publishes one (orchestrate_quota_pct_used). The sawtooth is a window resetting; a line climbing faster than its window's clock is burning ahead. Red markers below the axis are window resets (annotation on orchestrate_quota_reset_timestamp).",
+      "description": "Q6: vendor-used percent for every pool that publishes one (orchestrate_quota_pct_used). The sawtooth is a window resetting; a line climbing faster than its window's clock is burning ahead. Red markers below the axis are window resets (annotation on orchestrate_quota_reset_timestamp). Colour is by value: green below 70% used, amber to 90%, red above (bad). The line's shape still shows which window reset; a steeper climb is worse.",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -204,6 +204,26 @@
             "showPoints": "never",
             "spanNulls": true,
             "pointSize": 1
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#199e70",
+                "value": null
+              },
+              {
+                "color": "#c98500",
+                "value": 70
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
           }
         },
         "overrides": []
@@ -226,7 +246,7 @@
       "id": 11,
       "type": "table",
       "title": "Runs & acceptance per model × kind",
-      "description": "Dispatches per model × task kind (lifetime) with the accept rate, and tokens and wall-seconds per ACCEPTED run (orchestrate_seat_kind_*). Grouping by model keeps seats that share a model on one row; the seat-level split is in the usage dashboard's Per-Seat Detail table. One or two judged runs is a weak read — routing ranks on cost per accepted slice only once a model has history.",
+      "description": "Dispatches per model × task kind (lifetime) with the accept rate, and tokens and wall-seconds per ACCEPTED run (orchestrate_seat_kind_*). Grouping by model keeps seats that share a model on one row; the seat-level split is in the usage dashboard's Per-Seat Detail table. One or two judged runs is a weak read — routing ranks on cost per accepted slice only once a model has history. Accept % denominator excludes brief/orchestrator/setup/duplicate/obsolete rejects; red<40/amber/green>=70. Tokens and seconds per accepted run are grey magnitudes (higher cost/time is worse, but they are not thresholded). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 0,
         "y": 9,
@@ -419,6 +439,13 @@
               {
                 "id": "decimals",
                 "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
               }
             ]
           },
@@ -435,6 +462,13 @@
               {
                 "id": "decimals",
                 "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
               }
             ]
           }
@@ -449,7 +483,7 @@
       "id": 12,
       "type": "table",
       "title": "Acceptance by verdict source per model (operator / auto / calibration / unknown)",
-      "description": "Q5: accepted runs per model × kind split by the process that recorded the verdict — operator, auto (the worker's own review lane), calibration, unknown. A large 'unknown' share means verdicts are not attributable.",
+      "description": "Q5: accepted runs per model × kind split by the process that recorded the verdict — operator, auto (the worker's own review lane), calibration, unknown. A large 'unknown' share means verdicts are not attributable. Unknown verdicts green at 0, amber above (bad); accepted counts are grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
       "gridPos": {
         "x": 12,
         "y": 9,
@@ -608,6 +642,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accepted"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
           }
         ]
       },
@@ -681,7 +730,8 @@
             "desc": false
           }
         ]
-      }
+      },
+      "description": "Grey: item age is not a good/bad value. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
     }
   ],
   "annotations": {
