@@ -57,6 +57,9 @@ STRIPPED_ROLES = frozenset({"TABLE_OF_CONTENTS"})
 
 _STD_TOKEN_RE = re.compile(r"CIP-\d{2,3}(?:-\d+(?:\.\d+)?[a-z]?)?")
 _ID_STANDARD_RE = re.compile(r"^(CIP-\d{2,3}(?:-\d+(?:\.\d+)?[a-z]?)?)")
+_FAMILY_RE = re.compile(r"^(CIP-\d{2,3})")
+#: the ``R<n>`` token of a register id; an Attachment node has none
+_REQ_NUMBER_RE = re.compile(r"(?:^|\s)R(\d+)(?=\s|$)")
 
 
 def _standard_of(requirement_id: str) -> str:
@@ -65,6 +68,12 @@ def _standard_of(requirement_id: str) -> str:
     has no R token), so the prefix is matched, never split."""
     match = _ID_STANDARD_RE.match(requirement_id)
     return match.group(1) if match else requirement_id
+
+
+def _family_of(requirement_id: str) -> str:
+    """Family of a register id or addressed standard (``CIP-003``), version ignored."""
+    match = _FAMILY_RE.match(requirement_id)
+    return match.group(1).upper() if match else requirement_id
 
 
 def build(
@@ -267,15 +276,9 @@ def _resolve_by_address(repo: Any, ref: str) -> dict[str, Any]:
     register_set = set(register)
     if parsed.part:
         if standard not in register_set:
-            matches = [rid for rid in register if rid.endswith(f" Part {parsed.part}")]
-            hint = (
-                "; retry compliance_context(mode='material', ref=...) with an exact ref from "
-                f"matching_refs: {', '.join(matches)}"
-                if matches
-                else ""
-            )
+            matches = _rank_part_matches(register, parsed)
             return {
-                "error": f"{standard!r} is not in the register{hint}",
+                "error": _ambiguous_part_message(standard, parsed, matches),
                 "resolved": False,
                 "requirement_ids": [],
                 "standards": [],
@@ -337,6 +340,70 @@ def _resolve_by_address(repo: Any, ref: str) -> dict[str, Any]:
         "standards": [standard_only],
         "detail": "addressed standard: every requirement",
     }
+
+
+def _requirement_number(requirement_id: str) -> str:
+    """The ``R<n>`` a register id sits under; ``''`` for an Attachment node."""
+    match = _REQ_NUMBER_RE.search(requirement_id)
+    return match.group(1) if match else ""
+
+
+def _rank_part_matches(register: list[str], parsed: Any) -> list[str]:
+    """Register ids carrying the addressed Part, the request's own family then requirement first."""
+    pool = [rid for rid in register if rid.endswith(f" Part {parsed.part}")]
+    family = _family_of(parsed.standard)
+    requirement = str(parsed.requirement or "")
+
+    def tier(requirement_id: str) -> tuple[int, int]:
+        same_requirement = (
+            0 if requirement and _requirement_number(requirement_id) == requirement else 1
+        )
+        return (_family_of(requirement_id) != family, same_requirement)
+
+    return sorted(pool, key=tier)
+
+
+def _ambiguous_part_message(standard: str, parsed: Any, matches: list[str]) -> str:
+    """Rejection for an addressed Part the register lacks: names the ambiguity, states the ranking."""
+    part = f"Part {parsed.part}"
+    if not matches:
+        return f"{standard!r} is not in the register and no requirement in it carries a {part}"
+    families: list[str] = []
+    for requirement_id in matches:
+        family = _family_of(requirement_id)
+        if family not in families:
+            families.append(family)
+    named = _family_of(standard)
+    ambiguity = (
+        f"{part} is ambiguous across {len(families)} standards ({', '.join(sorted(families))})"
+        if len(families) > 1
+        else f"{part} is carried only by {families[0]}"
+    )
+    named_refs = [rid for rid in matches if _family_of(rid) == named]
+    if named_refs:
+        count = len(named_refs)
+        under = ""
+        if parsed.requirement:
+            hits = [rid for rid in named_refs if _requirement_number(rid) == parsed.requirement]
+            under = (
+                f", {len(hits)} of them under Requirement {parsed.requirement}"
+                if hits
+                else f", none of them under Requirement {parsed.requirement}"
+            )
+        ranked = (
+            f"matching_refs is ranked with the {count} {named} {'ref' if count == 1 else 'refs'} "
+            f"first{under}, the other standards after"
+        )
+    else:
+        ranked = (
+            f"matching_refs holds no {named} ref for it, so it lists the standards that do, "
+            "nearest requirement first"
+        )
+    return (
+        f"{standard!r} is not in the register; {ambiguity}. {ranked}. Retry "
+        "compliance_context(mode='material', ref=...) with a ref from matching_refs whose "
+        "standard the question is about, exactly as listed."
+    )
 
 
 def _resolve_by_query(repo: Any, query: str) -> dict[str, Any]:
