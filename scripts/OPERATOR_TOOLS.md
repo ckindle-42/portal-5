@@ -79,6 +79,11 @@ python3 scripts/blend_acceptance_results.py        # blend docs/ACCEPTANCE_RESUL
 ## Verification and measurement
 
 ```bash
+uv run python scripts/qat_landings.py --since 2026-12-06 [--until 2026-12-06] [--run]
+                                    # a day's landings → QAT selection via config/qat_landing_map.yaml;
+                                    # --run executes it through tests.qat (real OWUI → Pipeline) plus the map's
+                                    # host CLI checks and writes results/qat/landings_<ts>/LANDINGS_QAT.md:
+                                    # one row per landed change (case, verdict, chat id, evidence path)
 uv run python scripts/orchestration_acceptance.py --dry-run
                                     # arm smoke/wiring harness: offline fake Pipeline by default; live mode refuses while a WFE sweep is active and is not Gate B/C evidence
 uv run python scripts/arm_shadow_batch.py --repeat 10 --minimum-compared 20 --output results/arm/shadow_n20.json

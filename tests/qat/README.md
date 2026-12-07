@@ -100,8 +100,6 @@ so its row is `WARN` until an operator compares the output with playback. See
 [`docs/USER_VALIDATION_GUIDE.md`](../../docs/USER_VALIDATION_GUIDE.md) for the
 catalog, acceptance criteria, and live-run order.
 
-## Offline tests
-
-```bash
-uv run pytest tests/qat/tests/ -v   # all network + subprocess calls mocked
-```
+Landed changes are checked live per day through `scripts/qat_landings.py`; see
+[`docs/QAT_LANDING_CHECKS.md`](../../docs/QAT_LANDING_CHECKS.md). The graders'
+offline tests live in `tests/unit/` (e.g. `test_qat_compliance_abstention_grader.py`).

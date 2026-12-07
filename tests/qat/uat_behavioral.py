@@ -1567,8 +1567,8 @@ def check_output_hygiene(prompt: str, response: str) -> list[str]:
                 f"unexpected CJK drift: {cjk_count} characters in an English-prompt response"
             )
     lowered = response.casefold()
-    if any(tag.casefold() in lowered for tag in _OUTPUT_TAGS):
-        errors.append("raw tool/XML tag leaked into assistant response")
+    if any(tag.casefold() in lowered for tag in (*_OUTPUT_TAGS, "did not produce an answer")):
+        errors.append("router notice or raw tool/XML tag leaked into assistant response")
     guard = LineRepetitionGuard()
     if guard.feed(response) or guard.finish():
         errors.append("degenerate line repetition loop in assistant response")
