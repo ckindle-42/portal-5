@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -44,6 +45,7 @@ ModuleName = Literal[
     "media",
     "music",
     "netforensics",
+    "ocr",
     "orchestration",
     "research",
     "icsot",
@@ -716,6 +718,16 @@ def engine_tools(spec: WorkspaceSpec) -> list[str]:
     return list(spec.tools)
 
 
+def _enabled_engine_tools(
+    spec: WorkspaceSpec, tool_modules: Mapping[str, str], enabled: set[str]
+) -> list[str]:
+    return [
+        tool
+        for tool in engine_tools(spec)
+        if tool_modules.get(tool) in {None, "platform"} or tool_modules[tool] in enabled
+    ]
+
+
 def get_workspace_dict(config: PortalConfig) -> dict[str, dict[str, Any]]:
     """Return the runtime ``WORKSPACES``-compatible plain dict.
 
@@ -727,6 +739,18 @@ def get_workspace_dict(config: PortalConfig) -> dict[str, dict[str, Any]]:
     from portal.platform.wiki.adapters.modules import enabled_modules
 
     enabled = set(enabled_modules())
+    mcp_modules = {
+        server_id: server.module
+        for server in config.mcp_fleet
+        for server_id in (server.id, f"portal_{server.id}")
+    }
+    from portal.platform.inference.owui_tools import tool_to_server
+
+    tool_modules = {
+        tool: mcp_modules[server_id]
+        for tool, server_id in tool_to_server().items()
+        if server_id in mcp_modules
+    }
     eval_on = _eval_enabled()
     result: dict[str, dict[str, Any]] = {}
     for ws_id, spec in config.workspaces.items():
@@ -739,7 +763,7 @@ def get_workspace_dict(config: PortalConfig) -> dict[str, dict[str, Any]]:
         raw = spec.model_dump(
             exclude_none=True, exclude=set(_OWUI_ONLY_FIELDS | _INTERNAL_ONLY_FIELDS)
         )
-        raw["tools"] = engine_tools(spec)
+        raw["tools"] = _enabled_engine_tools(spec, tool_modules, enabled)
         # Original literal omitted chain when empty; pydantic emits []; normalise.
         if "chain" in raw and raw["chain"] == []:
             del raw["chain"]

@@ -146,7 +146,8 @@ The harness (`tests/wfe/`):
   is verified against baked num_ctx rather than trusted. It runs on its own in two
   places, so nobody has to remember it: the pre-push validator
   (`scripts/validation/wfe.py` `serving_conformance`, every seat plus template and
-  stop hygiene on every installed Ollama tag; any WARN or FAIL fails) and
+  stop hygiene on every installed Ollama tag; any WARN or FAIL is reported in the
+  dated validation report, which no longer refuses a push) and
   `scripts/wfe_campaign.sh`, which refuses to start a campaign whose workspace or arm
   tags do not audit clean (`WFE_SKIP_CONFORMANCE=1` overrides).
   `--behavioral` adds per-tag template probes that DO call the model:

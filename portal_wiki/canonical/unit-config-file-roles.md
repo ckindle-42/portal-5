@@ -60,9 +60,11 @@ records each file's role.
 - `complexity_budget.yaml` — complexity ceilings and reported baselines, one
   `reason:` per metric. `scripts/complexity_report.py --gate` fails only when a
   census total exceeds its ceiling; prose and the god-function count are
-  reported, never gated. The operator raises a ceiling by editing its `value`
-  together with a fresh `reason:`, or by running `--write-budget --reason
-  "<why>"`; the file never re-stamps itself.
+  reported, never gated. Pre-push and CI run `--test-budget` instead, which
+  blocks on one rule only: test lines must not rise (census above its ceiling,
+  net growth since the merge base, or a new test function). The operator raises
+  a ceiling by editing its `value` together with a fresh `reason:`, or by
+  running `--write-budget --reason "<why>"`; the file never re-stamps itself.
 - `owui_tool_servers.yaml` — raw Open WebUI tool names mapped to server ids;
   loaded by the platform when generating workspace toolIds.
 

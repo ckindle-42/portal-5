@@ -170,6 +170,14 @@ rules:
       - "s5-browser-web-research"
       - "s5-browser-web-research-obscura"
 
+  - id: module-ocr
+    description: "Scanned PDF OCR MCP"
+    globs:
+      - "portal/modules/ocr/**"
+      - "Dockerfile.mcp.ocr"
+    extra_commands:
+      - "curl -fsS http://localhost:8940/health"
+
   - id: module-data
     description: "Data MCP (CSV/SQLite/analysis)"
     globs:

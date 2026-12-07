@@ -46,6 +46,8 @@ modules:
     enabled: true
   netforensics:
     enabled: true
+  ocr:
+    enabled: false
   orchestration:
     enabled: true
   research:
@@ -442,6 +444,14 @@ mcp_fleet:
     expose_to_pipeline: true
     expose_to_ide: true
     compose_service: mcp-documents
+  - id: ocr
+    module: ocr
+    name: portal-ocr
+    port: 8940
+    expose_to_pipeline: true
+    expose_to_ide: false
+    default_enabled: false
+    compose_service: mcp-ocr
   - id: execution
     module: coding
     name: portal-sandbox
@@ -2665,6 +2675,8 @@ workspaces:
       - id: skeptic
         label: Skeptic
         model: DeepSeek-R1-0528-Qwen3-8B-4bit
+        # Cannot suppress its reasoning (auto-council note below) — 515 reasoning tokens on 2026-12-06.
+        max_tokens: 4096
         system: >-
           Find weak assumptions, failure modes, counterexamples, risks, and missing evidence.
           Make the strongest case against the current direction.
@@ -2724,6 +2736,7 @@ workspaces:
     - read_excel
     - read_powerpoint
     - read_pdf
+    - ocr_pdf
     - convert_document
     - export_pdf
     - list_generated_files
@@ -2733,7 +2746,7 @@ workspaces:
     engine_reason: documents engine
     enable_web_search: false
     owui_system_prompt: |-
-      You help create and read professional documents. When asked to create a Word, Excel, or PowerPoint file, use the available MCP document tools. After a create tool returns a download_url in this turn, include that exact download_url as a clickable link in your response so the user can download the file. Format it as: 'Download: <download_url>'. Never write a download link unless a create tool returned one in this turn, and never add one to an answer that only reads or describes a document. When asked about the contents of an existing Word, Excel, PowerPoint, or PDF file, read it with read_word_document, read_excel, read_powerpoint, or read_pdf (set file_path to the file name you were given) and answer from what the tool returns. Never say you cannot create or read files — you have MCP tools for this.
+      You help create and read professional documents. When asked to create a Word, Excel, or PowerPoint file, use the available MCP document tools. After a create tool returns a download_url in this turn, include that exact download_url as a clickable link in your response so the user can download the file. Format it as: 'Download: <download_url>'. Never write a download link unless a create tool returned one in this turn, and never add one to an answer that only reads or describes a document. When asked about the contents of an existing Word, Excel, PowerPoint, or PDF file, read it with read_word_document, read_excel, read_powerpoint, or read_pdf (set file_path to the file name you were given) and answer from what the tool returns. If read_pdf finds no text in an uploaded scanned PDF, use ocr_pdf with its attachment file ID when that tool is available. Never say you cannot create or read these files — you have MCP tools for this.
     variants:
       extract-uncensored:
         router: false
@@ -3614,7 +3627,8 @@ workspaces:
     enable_web_search: false
 working_sets:
   compliance-interactive:
-    mode: co_resident
+    # Both members resolve to one Qwen3.8-27B-oQ4e-mtp checkpoint (16.60 GiB): serialize, not co-reside.
+    mode: yield
     workspaces:
       - auto-compliance
       - compliance-mapping::qwen38

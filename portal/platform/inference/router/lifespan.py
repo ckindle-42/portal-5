@@ -40,6 +40,7 @@ from portal.platform.inference.router.routing import (
     warm_embedding_router,
     warm_router_model,
 )
+from portal.platform.inference.router.seat_fit import co_resident_sets_for_guard
 from portal.platform.inference.router.state import (
     _load_state,
     _request_count,
@@ -606,6 +607,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ),
         counterpart=lambda engine, model: _cross_engine_copies(registry, engine, model),
         hot_seat_protect_s=registry.hot_seat_protect_s,
+        co_resident_sets=co_resident_sets_for_guard(registry),
     )
     _load_guard_mod.GUARD = _guard
     try:

@@ -225,8 +225,8 @@
     {
       "id": 11,
       "type": "table",
-      "title": "Runs & acceptance per seat × kind",
-      "description": "Q5: dispatches per roster seat × task kind (lifetime) with the accept rate, and tokens and wall-seconds per ACCEPTED run (orchestrate_seat_kind_*; the exporter's own division is accepted-tokens ÷ accepted). One or two judged runs is a weak read — routing ranks on cost per accepted slice only once a tier has history.",
+      "title": "Runs & acceptance per model × kind",
+      "description": "Dispatches per model × task kind (lifetime) with the accept rate, and tokens and wall-seconds per ACCEPTED run (orchestrate_seat_kind_*). Grouping by model keeps seats that share a model on one row; the seat-level split is in the usage dashboard's Per-Seat Detail table. One or two judged runs is a weak read — routing ranks on cost per accepted slice only once a model has history.",
       "gridPos": {
         "x": 0,
         "y": 9,
@@ -236,37 +236,37 @@
       "targets": [
         {
           "refId": "RUNS",
-          "expr": "orchestrate_seat_kind_runs",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_runs)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "JUDGED",
-          "expr": "orchestrate_seat_kind_judged",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_judged)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "ACC",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted)",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "PCT",
-          "expr": "100 * sum by (seat, kind) (orchestrate_seat_kind_accepted) / clamp_min(orchestrate_seat_kind_judged, 1)",
+          "expr": "100 * sum by (model, kind) (orchestrate_seat_kind_accepted) / clamp_min(sum by (model, kind) (orchestrate_seat_kind_judged), 1)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "TOK",
-          "expr": "orchestrate_seat_kind_accepted_tokens / clamp_min(sum by (seat, kind) (orchestrate_seat_kind_accepted), 1)",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted_tokens) / clamp_min(sum by (model, kind) (orchestrate_seat_kind_accepted), 1)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "SEC",
-          "expr": "orchestrate_seat_kind_accepted_seconds / clamp_min(sum by (seat, kind) (orchestrate_seat_kind_accepted), 1)",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted_seconds) / clamp_min(sum by (model, kind) (orchestrate_seat_kind_accepted), 1)",
           "instant": true,
           "format": "table"
         }
@@ -286,7 +286,7 @@
               "job": true
             },
             "indexByName": {
-              "seat": 0,
+              "model": 0,
               "kind": 1,
               "Value #RUNS": 2,
               "Value #JUDGED": 3,
@@ -296,7 +296,7 @@
               "Value #SEC": 7
             },
             "renameByName": {
-              "seat": "Seat",
+              "model": "Model",
               "kind": "Kind",
               "Value #RUNS": "Runs",
               "Value #JUDGED": "Judged",
@@ -329,7 +329,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Seat"
+              "options": "Model"
             },
             "properties": [
               {
@@ -338,7 +338,7 @@
               },
               {
                 "id": "custom.width",
-                "value": 140
+                "value": 230
               }
             ]
           },
@@ -448,8 +448,8 @@
     {
       "id": 12,
       "type": "table",
-      "title": "Acceptance by verdict source (operator / auto / calibration / unknown)",
-      "description": "Q5: accepted runs per seat × kind split by the process that recorded the verdict — operator, auto (the worker's own review lane), calibration, unknown. A large 'unknown' share means verdicts are not attributable.",
+      "title": "Acceptance by verdict source per model (operator / auto / calibration / unknown)",
+      "description": "Q5: accepted runs per model × kind split by the process that recorded the verdict — operator, auto (the worker's own review lane), calibration, unknown. A large 'unknown' share means verdicts are not attributable.",
       "gridPos": {
         "x": 12,
         "y": 9,
@@ -459,31 +459,31 @@
       "targets": [
         {
           "refId": "ALL",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted)",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted)",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "OP",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"operator\"})",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted{source=\"operator\"})",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "AU",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"auto\"})",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted{source=\"auto\"})",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "CA",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"calibration\"})",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted{source=\"calibration\"})",
           "instant": true,
           "format": "table"
         },
         {
           "refId": "UN",
-          "expr": "sum by (seat, kind) (orchestrate_seat_kind_accepted{source=\"unknown\"})",
+          "expr": "sum by (model, kind) (orchestrate_seat_kind_accepted{source=\"unknown\"})",
           "instant": true,
           "format": "table"
         }
@@ -503,7 +503,7 @@
               "job": true
             },
             "indexByName": {
-              "seat": 0,
+              "model": 0,
               "kind": 1,
               "Value #ALL": 2,
               "Value #OP": 3,
@@ -512,7 +512,7 @@
               "Value #UN": 6
             },
             "renameByName": {
-              "seat": "Seat",
+              "model": "Model",
               "kind": "Kind",
               "Value #ALL": "Accepted",
               "Value #OP": "Operator",
@@ -544,7 +544,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Seat"
+              "options": "Model"
             },
             "properties": [
               {

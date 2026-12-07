@@ -29,7 +29,8 @@ tags:
 - wiki
 ---
 
-The active spine checks are `BR` surface coverage and `BS` claim/path validation.
+The active spine checks are `BR` surface coverage and `BS` claim/path validation,
+both reported by the pre-push harness and never blocking it.
 Generated-doc freshness (`AW`) and the empty commit-ledger check (`AK`) are
 retired. Volatile `unit-fact-*` content is computed by the wiki MCP from current
 inputs and is not stored in the canonical directory. `BR` proves a new code

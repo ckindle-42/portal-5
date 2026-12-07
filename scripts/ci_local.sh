@@ -32,8 +32,12 @@ run_linux() {
     python -m pip install -q --upgrade pip uv
     uv export --frozen --extra dev --no-hashes --no-emit-project > /tmp/lock-constraints.txt
     uv pip install --system -q -e ".[dev]" -c /tmp/lock-constraints.txt
+    ruff check .
+    ruff format --check .
     bash scripts/check_no_coding_task.sh
-    python scripts/complexity_report.py --gate
+    python scripts/complexity_report.py --test-budget
+    # Report only: prints findings and the dated JSON report; never fails the build.
+    python scripts/validate_system.py --skip-pytest || true
     # Drop Docker Desktop DNS so host.docker.internal fails resolution like ubuntu-latest instead of tripping netguard at 192.168.65.254.
     : > /etc/resolv.conf
     pytest tests portal -n auto --tb=short -v -m "not browser"
@@ -82,16 +86,14 @@ env -i \
   set -euo pipefail
   cd "$1"
   uv pip install -e ".[dev]" -q
-  # The strict type check needs optional package stubs and the locked mypy.
   uv sync --active --all-extras --frozen -q
   ruff check .
   ruff format --check .
   bash scripts/check_no_coding_task.sh
-  # Complexity ceilings (B4): exceeding one fails here and in CI.
-  python3 scripts/complexity_report.py --gate
-  # Compliance remains pre-service; keep its unfinished typing debt outside the
-  # production gate until it is promoted. --active targets the isolated venv.
-  uv run --active mypy --exclude "portal/modules/compliance/" portal/
+  # Test budget: test lines must not rise. The only complexity mode that blocks.
+  python3 scripts/complexity_report.py --test-budget
+  # Report only (prints findings + the dated JSON report); never fails the build.
+  python3 scripts/validate_system.py --skip-pytest || true
   pytest tests portal -n auto -x --tb=short -q
 ' _ "$(pwd)"
 

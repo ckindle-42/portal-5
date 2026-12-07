@@ -358,7 +358,7 @@ def test_pipeline_exposed_native_tools_are_complete() -> None:
     try:
         config = load_portal_config()
         exposed = {server.id for server in config.mcp_fleet if server.expose_to_pipeline}
-        assert exposed == set(NATIVE_MODULES) | {"browser", "git", "proxmox", "unifi"}
+        assert exposed == set(NATIVE_MODULES) | {"browser", "git", "ocr", "proxmox", "unifi"}
         assert exposed & set(NATIVE_MODULES) == set(NATIVE_MODULES) == set(NATIVE_TOOL_NAMES)
         for server_id, module_path in NATIVE_MODULES.items():
             module = _load(module_path)

@@ -8,13 +8,16 @@ Reports four independently-actionable pathologies, each with a hard number:
   PROSE   comment + docstring lines, and files where prose outweighs code
   INERT   unwired scripts, byte-identical file pairs, committed result blobs
 
-Exit code is 0 in ``--report`` mode always; in ``--gate`` mode it is 1 when a
-gated total (the four pathologies plus ``test_lines``, the tracked test-file lines
-the operator rule freezes) exceeds its ceiling in ``config/complexity_budget.yaml``. Ceilings
-carry explicit headroom and a ``reason:`` per metric; prose and the
-god-function count are reported by every run but never gated. Nothing
-re-stamps the file: raising a ceiling is an operator edit recorded with a new
-reason, or ``--write-budget --reason "..."``.
+Exit code is 0 in ``--report`` mode always; in ``--gate`` mode (the full census
+report) it is 1 when a gated total (the four pathologies plus ``test_lines``, the
+tracked test-file lines the operator rule freezes) exceeds its ceiling in
+``config/complexity_budget.yaml``. ``--test-budget`` is the only complexity mode
+wired into pre-push and CI: it fails on ``test_lines`` alone, because the operator
+rule blocks on tests growing and on nothing else here. Ceilings carry explicit
+headroom and a ``reason:`` per metric; prose and the god-function count are
+reported by every run but never gated. Nothing re-stamps the file: raising a
+ceiling is an operator edit recorded with a new reason, or
+``--write-budget --reason "..."``.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import ast
 import io
 import json
 import math
+import re
 import subprocess
 import sys
 import tokenize
@@ -382,6 +386,84 @@ def gate(c: Census) -> int:
     return 0
 
 
+def _budget_git(*args: str) -> list[str]:
+    try:
+        out = subprocess.run(
+            ["git", *args], cwd=REPO, capture_output=True, text=True, check=False, timeout=60
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return out.stdout.splitlines() if out.returncode == 0 else []
+
+
+_TEST_DEF = re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(")
+
+
+def _test_delta(base: str) -> tuple[int, list[str]]:
+    """(net test lines since `base`, test functions the change introduces)."""
+    added = removed = 0
+    for line in _budget_git("diff", "--numstat", base, "--", "tests", "portal"):
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[0] == "-" or not _is_test(parts[2]):
+            continue
+        added, removed = added + int(parts[0]), removed + int(parts[1])
+    untracked = [
+        rel
+        for rel in _budget_git(
+            "ls-files", "--others", "--exclude-standard", "--", "tests", "portal"
+        )
+        if _is_test(rel) and (REPO / rel).is_file()
+    ]
+    for rel in untracked:
+        added += len((REPO / rel).read_text(encoding="utf-8", errors="replace").splitlines())
+    functions: list[str] = []
+    path = ""
+    for line in _budget_git("diff", "-U0", base, "--", "tests", "portal"):
+        if line.startswith("+++ b/"):
+            path = line[6:].strip()
+        elif line.startswith("+") and (m := _TEST_DEF.match(line[1:])) and _is_test(path):
+            functions.append(f"{path}:{m.group(1)}")
+    for rel in untracked:
+        text = (REPO / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        functions += [f"{rel}:{m.group(1)}" for m in map(_TEST_DEF.match, text) if m]
+    return added - removed, functions
+
+
+def test_budget(c: Census) -> int:
+    """Fail when test lines rise: the one complexity rule pre-push and CI block on."""
+    declared, problems = _load_budget()
+    if problems:
+        print("[test-budget] GATE FAIL — config/complexity_budget.yaml is not a valid record:")
+        print("\n".join(f"  {p}" for p in problems))
+        return 1
+    total = c.totals["test_lines"]
+    ceiling = declared["test_lines"]["value"]
+    base = ""
+    for ref in ("origin/main", "main"):
+        found = _budget_git("merge-base", ref, "HEAD")
+        if found:
+            base = found[0].strip()
+            break
+    net, functions = _test_delta(base) if base else (0, [])
+    failures = []
+    if total > ceiling:
+        failures.append(f"census {total:,} > recorded ceiling {ceiling:,}")
+    if net > 0:
+        failures.append(f"net +{net} test line(s) since {base[:12]}")
+    if functions:
+        failures.append(f"{len(functions)} new test function(s): {', '.join(functions[:5])}")
+    if failures:
+        print("[test-budget] FAIL — test lines must not rise (operator rule):")
+        print("\n".join(f"  {f}" for f in failures))
+        print("  Prove feature behaviour live instead; a test stays only as an operational guard.")
+        print('  Raising a ceiling is an operator decision: --write-budget --reason "<why>".')
+        return 1
+    print(
+        f"[test-budget] OK — census {total:,} <= ceiling {ceiling:,}, net {net:+d} vs {base[:12]}"
+    )
+    return 0
+
+
 def write_budget(c: Census, reason: str) -> int:
     """Operator command: record current totals as ceilings (+ headroom) under `reason`."""
     import yaml
@@ -421,6 +503,11 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="emit machine-readable totals")
     ap.add_argument("--gate", action="store_true", help="exit 1 if a total exceeds its ceiling")
     ap.add_argument(
+        "--test-budget",
+        action="store_true",
+        help="exit 1 only when test_lines exceeds its ceiling (the pre-push/CI blocker)",
+    )
+    ap.add_argument(
         "--write-budget",
         action="store_true",
         help="operator command: record current totals as ceilings (requires --reason)",
@@ -438,6 +525,8 @@ def main() -> int:
         return write_budget(c, reason)
     if args.gate:
         return gate(c)
+    if args.test_budget:
+        return test_budget(c)
     if args.json:
         print(json.dumps(c.totals, indent=2, sort_keys=True))
         return 0

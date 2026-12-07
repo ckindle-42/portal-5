@@ -9,7 +9,7 @@ modules:
   compliance:
     enabled: true
   council:
-    enabled: false
+    enabled: true
   data:
     enabled: true
   detection:
@@ -30,6 +30,8 @@ modules:
     enabled: true
   netforensics:
     enabled: true
+  ocr:
+    enabled: false
   orchestration:
     enabled: true
   research:

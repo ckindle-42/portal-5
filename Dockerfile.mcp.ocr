@@ -1,0 +1,29 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    WORKSPACE_DIR=/workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    "mcp>=2.0.0,<3.0.0" \
+    "PyMuPDF>=1.24"
+
+WORKDIR /app
+COPY portal/__init__.py ./portal/__init__.py
+COPY portal/platform/__init__.py ./portal/platform/__init__.py
+COPY portal/platform/mcp_host/__init__.py ./portal/platform/mcp_host/__init__.py
+COPY portal/platform/mcp_host/workspace.py ./portal/platform/mcp_host/workspace.py
+COPY portal/modules/__init__.py ./portal/modules/__init__.py
+COPY portal/modules/ocr/__init__.py ./portal/modules/ocr/__init__.py
+COPY portal/modules/ocr/tools/__init__.py ./portal/modules/ocr/tools/__init__.py
+COPY portal/modules/ocr/tools/ocr_mcp.py ./portal/modules/ocr/tools/ocr_mcp.py
+
+RUN groupadd -r portal && useradd -r -g portal portal
+USER portal
+
+EXPOSE 8940
+CMD ["python", "-m", "portal.modules.ocr.tools.ocr_mcp"]

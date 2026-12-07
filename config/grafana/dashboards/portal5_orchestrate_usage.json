@@ -2030,8 +2030,8 @@
         {
           "id": 109,
           "type": "table",
-          "title": "Current Routable Seats",
-          "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart.",
+          "title": "Current Routable Models",
+          "description": "Every model `auto` or an explicit `--tier` can still pick, one row per model. Seats that run the same model are pooled: `Seats` is how many routable tiers carry it and the Accept %, token and cash columns are the model's own totals. Per-seat split is in the Per-Seat Detail table below and the drilldown's Runs & acceptance per model × kind. Runs, accepted and judged are lifetime totals from the dispatcher registry; `Accept %` is blank until a model has a verdict, which is the honest reading: no evidence.",
           "gridPos": {
             "x": 0,
             "y": 25,
@@ -2040,50 +2040,50 @@
           },
           "targets": [
             {
-              "refId": "INFO",
-              "expr": "orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "refId": "SEATS",
+              "expr": "count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "RUNS",
-              "expr": "sum by (seat) (orchestrate_seat_runs{window=\"lifetime\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "sum by (model) (orchestrate_seat_runs{window=\"lifetime\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "ACC",
-              "expr": "sum by (seat) (orchestrate_seat_accepted) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "sum by (model) (orchestrate_seat_accepted and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "JUD",
-              "expr": "sum by (seat) (orchestrate_seat_judged) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "sum by (model) (orchestrate_seat_judged and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "RATE",
-              "expr": "((100 * sum by (seat) (orchestrate_seat_accepted) / clamp_min(sum by (seat) (orchestrate_seat_judged), 1)) and on(seat) (sum by (seat) (orchestrate_seat_judged) > 0)) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "(100 * sum by (model) (orchestrate_seat_accepted) / clamp_min(sum by (model) (orchestrate_seat_judged), 1)) and on(model) (sum by (model) (orchestrate_seat_judged) > 0) and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"}))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "LAST",
-              "expr": "sum by (seat) (orchestrate_seat_last_used_timestamp * 1000 > 0) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "max by (model) (orchestrate_seat_last_used_timestamp and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "TOK",
-              "expr": "sum by (seat) (orchestrate_seat_tokens{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "sum by (model) (orchestrate_seat_tokens{window=\"7d\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "COST",
-              "expr": "sum by (seat) (orchestrate_seat_cost_usd{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+              "expr": "sum by (model) (orchestrate_seat_cost_usd{window=\"7d\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
               "instant": true,
               "format": "table"
             }
@@ -2100,32 +2100,23 @@
                   "Time": true,
                   "__name__": true,
                   "instance": true,
-                  "job": true,
-                  "Value #INFO": true,
-                  "role": true,
-                  "harness": true
+                  "job": true
                 },
                 "indexByName": {
-                  "family": 0,
-                  "seat": 1,
-                  "provider": 2,
-                  "plan": 3,
-                  "status": 4,
-                  "Value #RUNS": 5,
-                  "Value #ACC": 6,
-                  "Value #JUD": 7,
-                  "Value #RATE": 8,
-                  "Value #LAST": 9,
-                  "Value #TOK": 10,
-                  "Value #COST": 11
+                  "model": 0,
+                  "Value #SEATS": 1,
+                  "Value #RUNS": 2,
+                  "Value #ACC": 3,
+                  "Value #JUD": 4,
+                  "Value #RATE": 5,
+                  "Value #LAST": 6,
+                  "Value #TOK": 7,
+                  "Value #COST": 8
                 },
                 "renameByName": {
-                  "family": "Family",
-                  "seat": "Seat",
-                  "provider": "Provider",
-                  "plan": "Plan",
-                  "status": "Status",
-                  "Value #RUNS": "Runs",
+                  "model": "Model",
+                  "Value #SEATS": "Seats",
+                  "Value #RUNS": "Runs (life)",
                   "Value #ACC": "Accepted",
                   "Value #JUD": "Judged",
                   "Value #RATE": "Accept %",
@@ -2140,10 +2131,8 @@
               "options": {
                 "sort": [
                   {
-                    "field": "Family"
-                  },
-                  {
-                    "field": "Seat"
+                    "field": "Model",
+                    "desc": false
                   }
                 ]
               }
@@ -2159,7 +2148,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Family"
+                  "options": "Model"
                 },
                 "properties": [
                   {
@@ -2171,111 +2160,19 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Seat"
+                  "options": "Model"
                 },
                 "properties": [
                   {
-                    "id": "custom.align",
-                    "value": "left"
+                    "id": "custom.width",
+                    "value": 230
                   }
                 ]
               },
               {
                 "matcher": {
-                  "id": "byName",
-                  "options": "Provider"
-                },
-                "properties": [
-                  {
-                    "id": "custom.align",
-                    "value": "left"
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Plan"
-                },
-                "properties": [
-                  {
-                    "id": "custom.align",
-                    "value": "left"
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Status"
-                },
-                "properties": [
-                  {
-                    "id": "custom.align",
-                    "value": "left"
-                  },
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
-                  },
-                  {
-                    "id": "mappings",
-                    "value": [
-                      {
-                        "type": "value",
-                        "options": {
-                          "auto": {
-                            "color": "#199e70",
-                            "index": 1
-                          },
-                          "explicit": {
-                            "color": "#c98500",
-                            "index": 0
-                          }
-                        }
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Runs"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "short"
-                  },
-                  {
-                    "id": "decimals",
-                    "value": 0
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Accepted"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "short"
-                  },
-                  {
-                    "id": "decimals",
-                    "value": 0
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Judged"
+                  "id": "byRegexp",
+                  "options": "^Runs|^Accepted|^Judged|^Tokens"
                 },
                 "properties": [
                   {
@@ -2359,22 +2256,6 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Tokens 7d"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "short"
-                  },
-                  {
-                    "id": "decimals",
-                    "value": 0
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
                   "options": "Cash 7d"
                 },
                 "properties": [
@@ -2391,144 +2272,12 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Family"
+                  "options": "Seats"
                 },
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 210
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Seat"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 186
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Provider"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 138
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Plan"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 108
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Status"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 80
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Runs"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 60
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Accepted"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 75
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Judged"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 65
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Accept %"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 78
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Last used"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 200
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Tokens 7d"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 90
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Cash 7d"
-                },
-                "properties": [
-                  {
-                    "id": "custom.width",
-                    "value": 90
+                    "value": 70
                   }
                 ]
               }
@@ -3330,15 +3079,16 @@
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (tier) (orchestrate_window_runs{window=\"24h\",tier=~\"brain.*\",tier!=\"brain-retired\"})",
-              "legendFormat": "{{tier}}"
+              "expr": "sum by (model) (orchestrate_window_runs{window=\"24h\",plan=\"brain\"})",
+              "legendFormat": "{{model}}"
             }
           ],
           "fieldConfig": {
             "defaults": {
               "unit": "none"
             }
-          }
+          },
+          "description": "Dispatches recorded on the free local P40 plan, one line per model. The old query grouped by tier, so several seats running the same model (brain / brain-qwen36, brain-kat / brain-oc) drew the same model more than once."
         }
       ]
     },
@@ -3545,8 +3295,8 @@
         {
           "id": 11,
           "type": "table",
-          "title": "Per-Tier Routing Ledger",
-          "description": "Cumulative per tier. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. This table is also the accessible view of the panels above.",
+          "title": "Per-Model Routing Ledger",
+          "description": "Cumulative per model. Seats that share a model are pooled here so the same model appears once; `Seats` counts the tiers contributing and the Per-Seat Detail table in the Seats section is the drilldown. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. Retired and out-of-service tiers emit no series, so their history cannot reappear as a ghost row — the Archive row keeps it.",
           "gridPos": {
             "x": 0,
             "y": 34,
@@ -3555,38 +3305,44 @@
           },
           "targets": [
             {
+              "refId": "SEATS",
+              "expr": "count by (model) (orchestrate_runs_total)",
+              "instant": true,
+              "format": "table"
+            },
+            {
               "refId": "RUNS",
-              "expr": "orchestrate_runs_total",
+              "expr": "sum by (model) (orchestrate_runs_total)",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "ACC",
-              "expr": "orchestrate_accepted_total",
+              "expr": "sum by (model) (orchestrate_accepted_total)",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "TOK",
-              "expr": "orchestrate_tokens_total",
+              "expr": "sum by (model) (orchestrate_tokens_total)",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "COST",
-              "expr": "orchestrate_cost_usd_total",
+              "expr": "sum by (model) (orchestrate_cost_usd_total)",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "NOT",
-              "expr": "orchestrate_notional_cost_usd_total",
+              "expr": "sum by (model) (orchestrate_notional_cost_usd_total)",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "CPA",
-              "expr": "orchestrate_cost_usd_total / clamp_min(orchestrate_accepted_total, 1)",
+              "expr": "sum by (model) (orchestrate_cost_usd_total) / clamp_min(sum by (model) (orchestrate_accepted_total), 1)",
               "instant": true,
               "format": "table"
             }
@@ -3606,14 +3362,24 @@
                   "instance": true
                 },
                 "renameByName": {
-                  "tier": "Tier",
-                  "plan": "Plan",
+                  "model": "Model",
+                  "Value #SEATS": "Seats",
                   "Value #RUNS": "Runs",
                   "Value #ACC": "Accepted",
                   "Value #TOK": "New tokens",
                   "Value #COST": "Cash $",
                   "Value #NOT": "Notional $",
                   "Value #CPA": "$ / accepted"
+                },
+                "indexByName": {
+                  "model": 0,
+                  "Value #SEATS": 1,
+                  "Value #RUNS": 2,
+                  "Value #ACC": 3,
+                  "Value #TOK": 4,
+                  "Value #COST": 5,
+                  "Value #NOT": 6,
+                  "Value #CPA": 7
                 }
               }
             },
@@ -3643,7 +3409,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Tier"
+                  "options": "Model"
                 },
                 "properties": [
                   {
@@ -3708,8 +3474,8 @@
         {
           "id": 5,
           "type": "timeseries",
-          "title": "New Tokens by Tier",
-          "description": "Tokens each tier actually had to ingest or generate, normalised per harness — codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable.",
+          "title": "New Tokens by Model",
+          "description": "Tokens each model actually had to ingest or generate, normalised per harness — codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable. Seats that share a model are pooled; the Per-Seat Detail table in the Seats section shows the split.",
           "gridPos": {
             "x": 0,
             "y": 43,
@@ -3719,8 +3485,8 @@
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (tier) (increase(orchestrate_tokens_total[1h]))",
-              "legendFormat": "{{tier}}"
+              "expr": "sum by (model) (increase(orchestrate_tokens_total[1h]))",
+              "legendFormat": "{{model}}"
             }
           ],
           "fieldConfig": {
@@ -3746,7 +3512,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "flash"
+                  "options": "glm-5.3-flash"
                 },
                 "properties": [
                   {
@@ -3761,7 +3527,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "deep-flash"
+                  "options": "deepseek-v4.1-flash"
                 },
                 "properties": [
                   {
@@ -3776,7 +3542,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "mimo-flash"
+                  "options": "mimo-v2.6-flash"
                 },
                 "properties": [
                   {
@@ -3791,7 +3557,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "codex"
+                  "options": "gpt-6-luna"
                 },
                 "properties": [
                   {
@@ -3806,7 +3572,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "grok"
+                  "options": "grok-4.7"
                 },
                 "properties": [
                   {

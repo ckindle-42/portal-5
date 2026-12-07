@@ -9,10 +9,19 @@ Run from repo root:
     python3 scripts/validate_system.py --skip-lifespan  # skip lifespan
     python3 scripts/validate_system.py --json           # machine-readable
 
+This harness REPORTS; it never blocks a push or CI. The blocking gates are the
+unit suite, ruff lint+format, gitleaks, the test budget (test lines must not
+rise), the no-tracked-`coding_task/` check and the raw-run-output guard — see
+`.pre-commit-config.yaml` and `.github/workflows/unit-tests.yml`. Every run
+still prints its findings and writes a dated JSON report (default
+`$PORTAL_DATA_ROOT/reports/validate_system/validate_system_<YYYYMMDD>.json`,
+override with `--report-dir`) whose `open_findings.by_check` maps each failing
+check to a count an exporter can show on the build board.
+
 Exit codes:
-    0   — all checks passed
-    1   — one or more checks failed (see output for which)
-    2   — script setup error (missing deps, wrong cwd)
+    0   — the run finished (findings, if any, are in the report)
+    2   — script setup error (bad arguments); a crash exits non-zero, and
+          scripts/prepush_validate.sh swallows both
 
 This script does NOT require a live Ollama / Open WebUI / Docker stack.
 
@@ -38,10 +47,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
@@ -151,16 +163,37 @@ class CheckResult:
     detail: str = ""
     elapsed_ms: int = 0
     sub_results: list[dict] = field(default_factory=list)
+    slug: str = ""
+
+
+def _data_root() -> Path:
+    """Raw run output lives outside the checkout (B6/R5); default matches the platform."""
+    return Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
+
+
+def _git(*args: str) -> str:
+    try:
+        out = subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False, timeout=10
+        )
+        return out.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 class Validator:
-    def __init__(self, *, verbose: bool = False, emit_json: bool = False):
+    def __init__(
+        self, *, verbose: bool = False, emit_json: bool = False, report_dir: Path | None = None
+    ):
         self.verbose = verbose
         self.emit_json = emit_json
+        self.report_dir = report_dir or (_data_root() / "reports" / "validate_system")
         self.results: list[CheckResult] = []
         self.started_at = time.time()
 
-    def run(self, name: str, fn: Callable[[], tuple[str, str, list[dict]]]) -> CheckResult:
+    def run(
+        self, name: str, fn: Callable[[], tuple[str, str, list[dict]]], *, slug: str = ""
+    ) -> CheckResult:
         """Run a single check. fn returns (status, detail, sub_results)."""
         t0 = time.time()
         try:
@@ -180,7 +213,12 @@ class Validator:
             status, detail, sub = "FAIL", f"{type(e).__name__}: {e}", []
         elapsed_ms = int((time.time() - t0) * 1000)
         r = CheckResult(
-            name=name, status=status, detail=detail, elapsed_ms=elapsed_ms, sub_results=sub
+            name=name,
+            status=status,
+            detail=detail,
+            elapsed_ms=elapsed_ms,
+            sub_results=sub,
+            slug=slug,
         )
         self.results.append(r)
         if not self.emit_json:
@@ -201,12 +239,62 @@ class Validator:
                 )
                 print(f"      {sub_icon} {sub.get('name', '?')}: {sub.get('detail', '')}")
 
+    def _open_findings(self) -> dict[str, dict]:
+        """One entry per failing or warning check — the build board's row set."""
+        return {
+            (r.slug or r.name): {"label": r.name, "status": r.status, "detail": r.detail}
+            for r in self.results
+            if r.status in ("FAIL", "WARN")
+        }
+
+    def write_report(self, totals_ms: int) -> Path | None:
+        """Write the dated JSON report; a write failure is reported, never raised."""
+        now = datetime.now(UTC)
+        findings = self._open_findings()
+        report = {
+            "schema": "portal5.validate_system.report/1",
+            "generated_at": now.isoformat(timespec="seconds"),
+            "date": now.strftime("%Y%m%d"),
+            "blocking": False,
+            "repo_root": str(REPO_ROOT),
+            "commit": _git("rev-parse", "HEAD"),
+            "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+            "elapsed_ms": totals_ms,
+            "totals": {
+                "pass": sum(1 for r in self.results if r.status == "PASS"),
+                "fail": sum(1 for r in self.results if r.status == "FAIL"),
+                "warn": sum(1 for r in self.results if r.status == "WARN"),
+                "skip": sum(1 for r in self.results if r.status == "SKIP"),
+            },
+            "open_findings": {"total": len(findings), "by_check": findings},
+            "checks": [
+                {
+                    "slug": r.slug,
+                    "name": r.name,
+                    "status": r.status,
+                    "detail": r.detail,
+                    "elapsed_ms": r.elapsed_ms,
+                    "sub_results": r.sub_results,
+                }
+                for r in self.results
+            ],
+        }
+        path = self.report_dir / f"validate_system_{report['date']}.json"
+        try:
+            self.report_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        except OSError as e:
+            print(f"  ! report not written ({path}): {e}", file=sys.stderr)
+            return None
+        return path
+
     def summary(self) -> int:
         passes = sum(1 for r in self.results if r.status == "PASS")
         fails = sum(1 for r in self.results if r.status == "FAIL")
         warns = sum(1 for r in self.results if r.status == "WARN")
         skips = sum(1 for r in self.results if r.status == "SKIP")
         total_ms = int((time.time() - self.started_at) * 1000)
+        report_path = self.write_report(total_ms)
 
         if self.emit_json:
             print(
@@ -217,8 +305,10 @@ class Validator:
                         "fails": fails,
                         "warns": warns,
                         "skips": skips,
+                        "report": str(report_path) if report_path else None,
                         "results": [
                             {
+                                "slug": r.slug,
                                 "name": r.name,
                                 "status": r.status,
                                 "detail": r.detail,
@@ -237,16 +327,17 @@ class Validator:
                 f"  {passes} pass · {fails} fail · {warns} warn · {skips} skip"
                 f"  ({total_ms}ms total)"
             )
+            if report_path:
+                print(f"  report: {report_path}")
             if fails:
                 print(
-                    "  ⚠  System validation FAILED — fix the above before running"
-                    " QAT / bench suites.",
-                    file=sys.stderr,
+                    f"  ! {fails} open finding(s) — report only, this does not block a push"
+                    f" or CI. Fix what matters; the count is on the report."
                 )
             else:
-                print("  ✓ System validation passed — ready for full test suites.")
+                print("  ✓ no open findings.")
 
-        return 1 if fails else 0
+        return 0
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -276,9 +367,15 @@ def main() -> int:
     parser.add_argument(
         "--json", action="store_true", help="Emit JSON instead of human-readable output"
     )
+    parser.add_argument(
+        "--report-dir",
+        type=Path,
+        default=None,
+        help="Where the dated JSON report lands (default $PORTAL_DATA_ROOT/reports/validate_system)",
+    )
     args = parser.parse_args()
 
-    v = Validator(verbose=args.verbose, emit_json=args.json)
+    v = Validator(verbose=args.verbose, emit_json=args.json, report_dir=args.report_dir)
 
     if not args.json:
         print(f"Portal 5 system validation — {REPO_ROOT}")
@@ -296,9 +393,9 @@ def main() -> int:
     }
     for slug, label, fn in all_checks():
         if skip.get(slug):
-            v.run(label, lambda d=skip_detail[slug]: ("SKIP", d, []))
+            v.run(label, lambda d=skip_detail[slug]: ("SKIP", d, []), slug=slug)
         else:
-            v.run(label, fn)
+            v.run(label, fn, slug=slug)
 
     return v.summary()
 

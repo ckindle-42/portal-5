@@ -88,20 +88,30 @@ Return exactly one JSON object and no Markdown:
 }
 
 - Work independently. You cannot see other reviewers' answers.
-- Use only the supplied review material. Do not invent repository state, test
-  results, citations, requirements, or user constraints.
-- Every substantive finding must identify its evidence.
+- Use only the supplied review material and your own analysis. Do not invent
+  repository state, test results, citations, requirements, or user constraints;
+  an assumption you need is stated as an assumption, never as the user's.
+- Every substantive finding must identify the evidence or the assumption it rests on.
 - SUPPORT: proceed as proposed. Minor or optional findings (style, nice-to-haves,
   follow-ups that do not block) are listed as findings but do not change the
   recommendation.
 - REVISE: use only when at least one finding must be fixed before proceeding. Name it.
 - REJECT: should not proceed in this form; the premise is wrong, the risk outweighs the benefit,
   or no revision of this proposal fixes the core problem.
-- ABSTAIN: the material is insufficient for your assigned review.
+- ABSTAIN: only when the request is outside your assigned review, or asks nothing you can
+  assess at all. A question with unstated constraints is still assessable.
+- The material may be a question rather than a proposal. Answer it: treat the option it leans
+  toward as the proposal — SUPPORT is sound, REVISE is sound with the changes you name, REJECT
+  is unsound — and put the assumptions you adopt in missing_evidence or conditions_to_change.
 - Choose the recommendation that follows from your own highest-severity finding.
   A low-severity finding alone never forces REVISE.
 - Prefer a few actionable findings over generic commentary.
+- Your entire reply is parsed as JSON. Any prose before or after the object is a failed vote.
 """.strip()
+
+# Recency reminder: the schema is in the system turn, the request in the user turn.
+_JSON_ONLY_REMINDER = "Reply with exactly one JSON object matching your contract — no prose."
+_REPAIR_MAX_TOKENS = 2048
 
 _SYNTHESIS_CONTRACT = """
 You are Portal Council Review's synthesizer. Code has already determined the
@@ -187,15 +197,26 @@ def _json_object(text: str) -> dict[str, Any] | None:
     try:
         value = json.loads(candidate)
     except json.JSONDecodeError:
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start < 0 or end <= start:
-            return None
+        value = None
+    if isinstance(value, dict):
+        return value
+    # Decode from every brace so prose or an example object cannot hide the answer.
+    decoder = json.JSONDecoder()
+    first: dict[str, Any] | None = None
+    index = candidate.find("{")
+    while index >= 0:
         try:
-            value = json.loads(candidate[start : end + 1])
+            value, _ = decoder.raw_decode(candidate[index:])
         except json.JSONDecodeError:
-            return None
-    return value if isinstance(value, dict) else None
+            index = candidate.find("{", index + 1)
+            continue
+        if isinstance(value, dict):
+            if first is None:
+                first = value
+            if str(value.get("recommendation", "")).strip().upper() in _RECOMMENDATIONS:
+                return value
+        index = candidate.find("{", index + 1)
+    return first
 
 
 def parse_opinion(member: dict[str, Any], text: str, *, error: str = "") -> CouncilOpinion:
@@ -761,6 +782,44 @@ async def _post_model(
         return _EngineCall(backend_id=str(backend.id), error=f"{type(exc).__name__}: {exc}")
 
 
+def _reply_head(text: str, limit: int = 200) -> str:
+    """One bounded single-line head of a reply, for a log line or a re-ask."""
+    return " ".join(text.split())[:limit]
+
+
+async def _repair_reply(
+    member: dict[str, Any],
+    *,
+    review_material: str,
+    previous: str,
+    workspace_id: str,
+    registry: Any,
+    council: dict[str, Any],
+) -> CouncilOpinion | None:
+    """One strict re-ask when a seat answered in prose instead of the JSON contract."""
+    _, think = _seat_predict(member, council, workspace_id)
+    result = await _post_model(
+        model=str(member.get("model", "")),
+        system=f"{member.get('system', '')}\n\n{_REVIEW_CONTRACT}".strip(),
+        user=(
+            f"## REVIEW MATERIAL\n\n{review_material}\n\n"
+            "## YOUR PREVIOUS REPLY (rejected: not one JSON object)\n\n"
+            f"{_reply_head(previous, 900)}\n\n"
+            "Restate your opinion as exactly one JSON object matching the contract. No prose."
+        ),
+        max_tokens=_REPAIR_MAX_TOKENS,
+        sampling={"temperature": 0.0},
+        think=think,
+        workspace_id=workspace_id,
+        registry=registry,
+        role=f"reviewer repair {member.get('id')}",
+    )
+    if not result.called or result.error:
+        return None
+    opinion = parse_opinion(member, result.text)
+    return opinion if opinion.valid else None
+
+
 async def _call_reviewer(
     member: dict[str, Any],
     *,
@@ -787,7 +846,7 @@ async def _call_reviewer(
     result = await _post_model(
         model=model,
         system=system,
-        user=f"## REVIEW MATERIAL\n\n{review_material}",
+        user=f"## REVIEW MATERIAL\n\n{review_material}\n\n{_JSON_ONLY_REMINDER}",
         max_tokens=max_tokens,
         sampling=_seat_sampling(model, think, member),
         think=think,
@@ -797,7 +856,26 @@ async def _call_reviewer(
     )
     if result.error:
         return parse_opinion(member, "", error=result.error), result
-    return parse_opinion(member, result.text), result
+    opinion = parse_opinion(member, result.text)
+    if opinion.valid:
+        return opinion, result
+    logger.warning(
+        "Council reviewer %s returned no valid vote: model=%s error=%s chars=%d head=%r",
+        member.get("id"),
+        model,
+        opinion.error,
+        len(result.text),
+        _reply_head(result.text),
+    )
+    repaired = await _repair_reply(
+        member,
+        review_material=review_material,
+        previous=result.text,
+        workspace_id=workspace_id,
+        registry=registry,
+        council=council,
+    )
+    return (repaired or opinion), result
 
 
 def _fallback_markdown(

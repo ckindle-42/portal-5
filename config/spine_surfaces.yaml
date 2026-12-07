@@ -40,6 +40,9 @@ surfaces:
 - name: module-netforensics
   dir: portal/modules/netforensics
   unit: unit-module-netforensics
+- name: module-ocr
+  dir: portal/modules/ocr
+  unit: unit-module-ocr
 - name: module-orchestration
   dir: portal/modules/orchestration
   unit: unit-module-orchestration

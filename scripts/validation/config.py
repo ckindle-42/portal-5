@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import urllib.request
+
 from ._shared import REPO_ROOT
 from .registry import register
 
@@ -20,6 +24,68 @@ def check_config_loads() -> tuple[str, str, list[dict]]:
     if n_mcp == 0:
         return "WARN", "PortalConfig.mcp_fleet is empty (unusual)", []
     return "PASS", f"{n_ws} workspaces · {n_mcp} MCP · {n_models} models", []
+
+
+@register("co_resident_fit", "K. declared working sets fit the guard budget", order=10)
+def check_co_resident_fit() -> tuple[str, str, list[dict]]:
+    """K. FAIL a co_resident set over the live guard budget; WARN on yield-over or offline."""
+    from portal.platform.inference.config import load_portal_config
+
+    sets = load_portal_config().working_sets
+    if not sets:
+        return "PASS", "no working sets declared", []
+    base = (
+        os.environ.get("PORTAL5_WORKING_SET_PREFLIGHT_URL")
+        or os.environ.get("PIPELINE_URL")
+        or "http://localhost:9099"
+    ).rstrip("/")
+    key = os.environ.get("PIPELINE_API_KEY") or os.environ.get("PORTAL5_ADMIN_KEY")
+    if not key:
+        return "WARN", "live fit unavailable: set PIPELINE_API_KEY (or PORTAL5_ADMIN_KEY)", []
+    request = urllib.request.Request(  # noqa: S310 - operator-configured localhost URL
+        f"{base}/admin/seat-fit",
+        data=b"{}",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310
+            report = json.load(response)
+    except Exception as exc:
+        return "WARN", f"live fit unavailable: {type(exc).__name__}: {exc}", []
+    rows = {str(row.get("working_set")): row for row in report.get("working_sets") or []}
+    details: list[dict] = []
+    over_co: list[str] = []
+    over_yield: list[str] = []
+    unknown: list[str] = []
+    for set_id in sets:
+        row = rows.get(str(set_id))
+        mode = str(sets[set_id].mode)  # the declaration being pushed, not the deployed copy
+        fits = None if row is None else row.get("fits")
+        projected = None if row is None else row.get("projected_gib")
+        budget = None if row is None else row.get("budget_gib")
+        status = "PASS" if fits is True else "FAIL" if fits is False else "WARN"
+        details.append(
+            {
+                "name": str(set_id),
+                "status": status,
+                "detail": f"mode={mode} projected={projected} GiB budget={budget} GiB fits={fits}",
+            }
+        )
+        if fits is None:
+            unknown.append(str(set_id))
+        elif fits is False:
+            (over_yield if mode == "yield" else over_co).append(str(set_id))
+    if over_co:
+        return "FAIL", f"co-resident sets over budget: {', '.join(over_co)}", details
+    if over_yield or unknown:
+        parts = []
+        if over_yield:
+            parts.append(f"yield sets over budget (serialize by design): {', '.join(over_yield)}")
+        if unknown:
+            parts.append(f"projection unknown: {', '.join(unknown)}")
+        return "WARN", "; ".join(parts), details
+    return "PASS", f"{len(details)} declared working set(s) fit the guard budget", details
 
 
 def _uncensored_router_violations(workspaces: dict[str, object]) -> list[str]:

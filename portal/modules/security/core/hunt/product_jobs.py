@@ -8,7 +8,8 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from .engine import Search
 from .executor import DEFAULT_BUDGETS, HuntBudget, HuntBudgetExceededError
 from .jobs import BudgetedSearch, compact
 from .judge import (
+    DEFAULT_KEY_ENV,
     BackpressureClient,
     JudgeClient,
     ThrottleBudgetExceededError,
@@ -568,6 +570,52 @@ def _run_preflight(
         raise RuntimeError(f"Pipeline preflight failed for {rejected.model}: {rejected.detail}")
 
 
+@contextmanager
+def _co_resident_job_lease(workspace_id: str) -> Iterator[None]:
+    """Hold the Pipeline co-resident lease for the job; degrade to no lease on failure."""
+    url = os.environ.get("PORTAL_HUNT_JUDGE_URL", "").rstrip("/")
+    if not url:
+        yield
+        return
+    if url.endswith("/v1/chat/completions"):
+        url = url[: -len("/v1/chat/completions")]
+    key_env = os.environ.get("PORTAL_HUNT_JUDGE_KEY_ENV", DEFAULT_KEY_ENV)
+    api_key = os.environ.get(key_env) if key_env else None
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    timeout = httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0)
+    client = httpx.Client(timeout=timeout)
+    stream: Any = None
+    try:
+        stream = client.stream(
+            "POST",
+            f"{url}/admin/co-resident-lease",
+            json={"workspace_id": workspace_id},
+            headers=headers,
+        )
+        response = stream.__enter__()
+    except Exception as exc:
+        client.close()
+        logger.warning("hunt job: co-resident lease unavailable for %s: %s", workspace_id, exc)
+        yield
+        return
+    try:
+        if response.status_code == 204:
+            yield
+            return
+        if response.status_code >= 400:
+            logger.warning(
+                "hunt job: co-resident lease HTTP %d for %s", response.status_code, workspace_id
+            )
+            yield
+            return
+        if not any(chunk for chunk in response.iter_raw()):
+            raise RuntimeError("Pipeline co-resident lease closed before acknowledgment")
+        yield
+    finally:
+        stream.__exit__(None, None, None)
+        client.close()
+
+
 def _run(
     job_id: str,
     search: Search,
@@ -601,57 +649,58 @@ def _run(
     bounded_client = HuntJobClient(client, effort, memory_wait)
     try:
         _run_preflight(job_id, state, state_lock, out, effort, bounded_client, model)
-        _execute_stages(
-            _stage_actions(
-                index,
-                start,
-                end,
+        with _co_resident_job_lease(model):
+            _execute_stages(
+                _stage_actions(
+                    index,
+                    start,
+                    end,
+                    out,
+                    bounded_search,
+                    bounded_client,
+                    model,
+                    knowledge_store,
+                    knowledge_families,
+                    embedder,
+                    effort,
+                    judge_enabled,
+                ),
+                job_id,
+                state,
+                state_lock,
                 out,
-                bounded_search,
-                bounded_client,
-                model,
-                knowledge_store,
-                knowledge_families,
-                embedder,
                 effort,
-                judge_enabled,
-            ),
-            job_id,
-            state,
-            state_lock,
-            out,
-            effort,
-        )
-        relation = read_json(out / RELATE_FILE).get("receipt")
-        relation = relation if isinstance(relation, dict) else {}
-        covered = bool(relation.get("coverage_complete"))
-        incomplete = [
-            plan
-            for plan in state.get("stage_plan", [])
-            if isinstance(plan, Mapping) and plan.get("complete") is False
-        ]
-        if incomplete:
-            reasons = [
-                f"{plan.get('stage')}: {plan.get('exhausted_reason') or 'stage_incomplete'}"
-                for plan in incomplete
+            )
+            relation = read_json(out / RELATE_FILE).get("receipt")
+            relation = relation if isinstance(relation, dict) else {}
+            covered = bool(relation.get("coverage_complete"))
+            incomplete = [
+                plan
+                for plan in state.get("stage_plan", [])
+                if isinstance(plan, Mapping) and plan.get("complete") is False
             ]
-            if not covered and relation.get("seeds"):
-                reasons.append("relate stage did not cover every notable seed")
-            state.update(
-                status="PARTIAL",
-                stage="partial",
-                coverage_complete=False,
-                partial_reason="; ".join(reasons),
-            )
-        elif covered or not relation.get("seeds"):
-            state.update(status="COMPLETE", stage="done", coverage_complete=covered)
-        else:
-            state.update(
-                status="PARTIAL",
-                stage="relate_partial",
-                coverage_complete=covered,
-                partial_reason="relate stage did not cover every notable seed",
-            )
+            if incomplete:
+                reasons = [
+                    f"{plan.get('stage')}: {plan.get('exhausted_reason') or 'stage_incomplete'}"
+                    for plan in incomplete
+                ]
+                if not covered and relation.get("seeds"):
+                    reasons.append("relate stage did not cover every notable seed")
+                state.update(
+                    status="PARTIAL",
+                    stage="partial",
+                    coverage_complete=False,
+                    partial_reason="; ".join(reasons),
+                )
+            elif covered or not relation.get("seeds"):
+                state.update(status="COMPLETE", stage="done", coverage_complete=covered)
+            else:
+                state.update(
+                    status="PARTIAL",
+                    stage="relate_partial",
+                    coverage_complete=covered,
+                    partial_reason="relate stage did not cover every notable seed",
+                )
     except HuntJobNoLongerWantedError:
         current = load(job_id)
         if current is not None:
