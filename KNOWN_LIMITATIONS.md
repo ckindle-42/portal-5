@@ -680,7 +680,8 @@ A hunt that reads one slice of a 266M-event index and reports its ranking as the
   composite is max 0.0250 (p95 0.0142), and 0.026 would be the right band in isolation. But the blind
   path (`probe_signature`) keeps the truth-strip asymmetry, so 68/100 blind self-pairs compose above
   0.026 and fail the identity control. Lowering the band is valid only after the blind path is
-  symmetric. Evidence: `reports/bully_v3_threshold_validation/t1_same_band/t1_summary.json`.
+  symmetric. Evidence: the summary and the one-off runner that produced it are in git history at
+  commit `ff254ebc9` (raw run output left the tree with `b1e62a511`, 2026-10-20).
   SAME-band precision is ~26% at every cut-off; 43 of the 45 not-related SAME pairs at 0.026 are
   evidence twins, so the false-SAME rate is label noise, not the threshold.
 - **Still open**: 558/988 probes retrieve no truth-related candidate at all (the semantic axis's
