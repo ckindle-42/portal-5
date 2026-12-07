@@ -900,7 +900,7 @@ Removed entries. The surviving body is the open set. Evidence is a HEAD path or 
 | P5-CI-DRAFT-REVISIONS-FLAKE-001 | resolved | `store if store is not None` in `portal/modules/compliance/core/change_pipeline.py`. The old test name is gone. |
 | T5-COMPLIANCE-LANDING-001 | resolved | Compliance tools are registered on `portal/modules/compliance/tools/compliance_mcp.py`. |
 | T5-COMPLIANCE-LANDING-003 | resolved | The queue shipped as designed in `portal/modules/compliance/core/review_queue.py`. Not an open gap. |
-| OMLX-GRANITE-8B-MXFP8-GARBLE-001 | resolved | No `granite-4.1-8b-mxfp8` alias in `config/backends.yaml`. Guard remains `tests/unit/test_wfe_garble_probe.py`. |
+| OMLX-GRANITE-8B-MXFP8-GARBLE-001 | resolved | No `granite-4.1-8b-mxfp8` alias in `config/backends.yaml`. |
 | P5-FUT-004 | resolved | `portal/platform/inference/notifications/channels/webhook.py`. |
 | P5-FUT-006 | resolved | `_route_with_llm` in `portal/platform/inference/router/routing.py`. |
 | P5-FUT-009 | obsolete | Admission control left with the MLX proxy. |
