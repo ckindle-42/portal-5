@@ -15,12 +15,17 @@ _SOURCE_TOOLS = {
     "compliance_search",
     "compliance_requirement",
     "nerc_cip_requirement",
+    "compliance_context",
 }
 _SOURCE_FIELDS = {"text", "verbatim_text"}
 _SCOPE_NOTICE = (
     "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
 )
 _NOTICE = "\n\nQuotation marks were removed from wording that could not be verified against the retrieved text."
+
+
+def is_compliance_workspace(workspace_id: str) -> bool:
+    return workspace_id.split("::", maxsplit=1)[0] == "auto-compliance"
 
 
 def _source_texts(payload: Any) -> Iterator[str]:
