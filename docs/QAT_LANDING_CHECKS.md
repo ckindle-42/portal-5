@@ -3,9 +3,11 @@
 Every user-visible change that lands needs a live check through the real Open
 WebUI → Pipeline path, not a unit test. `scripts/qat_landings.py` turns that
 into one command per day of landings: it reads `git log` for a date range,
-resolves each commit against `config/qat_landing_map.yaml` (the lane → case
-map), runs exactly that selection through the existing QAT runner, and writes
-one report with a row per landed change.
+resolves each non-merge commit against `config/qat_landing_map.yaml` (the lane
+→ case map), runs exactly that selection through the existing QAT runner, and
+writes one report with a row per landed change. Commits with two or more
+parents are merge commits and are omitted from the landing list; a single-parent
+commit is still considered even when its subject contains “merge”.
 
 Cases that no existing QAT case covers are added **as data** in
 `config/qat_landing_cases.yaml`: a prompt plus its expectation, in the
@@ -75,9 +77,12 @@ the landing map answers "what did we land today, and is each one still good".
 
 ## Landing coverage — 2026-12-06 → 2026-12-07
 
-Every landing in that window resolves: the dry run prints `0 unmapped` and exits
-0, and exit 2 names any landing the map does not know. The entries that need
-more than a QAT case:
+The dry run for that window resolves every non-merge commit: it prints `0
+unmapped` and exits 0, while exit 2 names any landing the map does not know.
+Parent count, not a subject prefix, removes the sync merges. The one-parent
+`merge: keep the P5-FUT-PROMPT-GUARD-INLINE park record` commit remains an
+ordinary row and is marked `NOT-QAT` because it only changes roadmap records.
+The new landing coverage uses these cases and explicit skips:
 
 | landing | proof |
 |---|---|
@@ -85,6 +90,12 @@ more than a QAT case:
 | `wiki-store-retirement` | docs MCP `:8931/health` answers `wiki-mcp`, then `portal trace -s wiki` exits 0 with the `wiki` section — `wiki_search` returns a `docs/` path whose text contains the returned preview |
 | `build-board-dashboard` | the Grafana API serves dashboard uid `portal5-build-board` (admin credential read from the running container), and Prometheus returns series for the dashboard's own `orchestrate_build_board_items` query; an empty board returns `"result":[]` and fails |
 | `qat-landing-harness` | NOT-QAT — the selector is proven by its own dry run (exit 0 with 0 unmapped, exit 2 naming an unknown landing) |
+| `security-investigation-review` | new `lc-security-investigation` case starts the user-facing investigation path and requires its run receipt; the orchestrator reads the report after completion |
+| `compliance-bounded-reading-arm` | new `lc-compliance-reading-bounded` case asks for one addressed Part through the bounded preset's index-then-read flow |
+| `compliance-reading-coverage` | reuses `s5-compliance-multiframework` and `s5-compliance-policy-conversation`; the hunt window change also selects `lc-security-investigation` |
+| `council-served-model-trace` | `s2-p2-auto-council` checks the council turn and its normal trace |
+| `compliance-oscal-export` | `lc-oscal-export` calls the exported compliance tool through its bound server |
+| test-budget gates, live-arm relocation, local hunt CLI, extractor A/B, and weekly image pin | explicit `NOT-QAT` reasons: gate/repository/build tooling or an off-by-default/local command with no separate OWUI→Pipeline behavior |
 | `fixture-catalog-cut` | the cases that generate their own input replace the dropped fixtures: `s5-cad-measurement-and-convert`, `s2-p3-auto-documents-pdf-read`, `s5-browser-web-research` |
 | `unit-suite-cut` | the table below |
 

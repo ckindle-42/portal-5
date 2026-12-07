@@ -148,6 +148,12 @@ landings:
     cases: [s2-p2-auto-council, s4-ai-council-edge]
     expectation: "A council turn completes with usable advisor replies, not silent drops."
 
+  - id: council-served-model-trace
+    title: "Council turns emit their served-model receipt through the normal trace"
+    subjects: ['^fix\(council\): council turns emit the served-model receipt']
+    cases: [s2-p2-auto-council]
+    expectation: "The council turn completes and its normal trace records the served-model receipt."
+
   - id: council-checkpoint-guard
     title: "One checkpoint addressed by two workspaces is judged one model; advisors state assumptions"
     subjects: ['^fix\(guard\): judge one checkpoint addressed by two workspaces']
@@ -173,10 +179,32 @@ landings:
     subjects:
       - '^feat\(compliance\): deterministic OSCAL 1.2.3 export'
       - '^fix\(compliance\): strip OSCAL prop values'
+      - '^fix\(compliance\): expose compliance_oscal_export'
     cases: [lc-oscal-export]
     expectation: >-
       compliance_oscal_export answers from the persisted store with an OSCAL 1.2.3 document
       (trailing-space props included), or names the missing assessment/run id.
+
+  - id: compliance-reading-coverage
+    title: "Hunt window floor and compliance citations preserve their requested source context"
+    subjects:
+      - '^fix\(security,compliance\): 7-day minimum raw baseline for hunts'
+      - '^fix\(compliance\): rank ambiguous Part refs'
+      - '^fix\(compliance\): acceptance questions carry the ref'
+      - '^feat\(compliance\): material carries source-labelled Measures'
+      - '^feat\(compliance\): sourced crosswalk'
+    cases: [lc-security-investigation, s5-compliance-multiframework, s5-compliance-policy-conversation]
+    expectation: >-
+      The investigation enforces the raw-data window and its citation receipt, while compliance
+      turns keep the requested CIP Part in scope and use returned requirement text and links.
+
+  - id: compliance-bounded-reading-arm
+    title: "C6 bounded-turn compliance reading arm"
+    subjects: ['^feat\(compliance\): bounded-turn reading arm']
+    cases: [lc-compliance-reading-bounded]
+    expectation: >-
+      The bounded reading preset answers a single-Part question using its index-then-read path
+      and cites the requested Part.
 
   - id: compliance-report-from-results
     title: "Compliance report renders from the results file; ICS matrix tags"
@@ -199,6 +227,18 @@ landings:
     subjects: ['^fix\(hunt\): validate resume scope']
     cases: [s3-hunt-windows]
     expectation: "A hunt run returns SPL and a one-line finding within the shared judge budget."
+
+  - id: security-investigation-review
+    title: "Investigation challenges require cited evidence and preserve the run receipt"
+    subjects:
+      - '^fix\(security\): require step-specific cited evidence'
+      - '^fix\(security\): case verdict aggregates validated per-step outcomes'
+      - '^feat\(security\): investigation receipts record their commit'
+      - '^fix\(security\): hold a case at decide when step and case-level majorities conflict'
+    cases: [lc-security-investigation]
+    expectation: >-
+      A user-facing investigation starts through security-reviewer and returns its run receipt;
+      its live report is read by the orchestrator after the run completes.
 
   - id: speech-segmentation
     title: "Long recordings segmented on speech turns before Parakeet decodes"
@@ -293,6 +333,36 @@ landings:
     subjects: ['^docs: record why the generated 20% test-share target']
     skip: "documentation of the test-budget rule; no runtime surface"
 
+  - id: repository-test-budget-gates
+    title: "Test-budget ratchet and hook changes"
+    subjects:
+      - '^test-budget: gate the test-line ratio'
+      - '^test-budget: record the lowered ratchet'
+      - '^test-budget: never write files from the hook'
+    skip: "test and CI gate plumbing; no OWUI→Pipeline behavior to exercise"
+
+  - id: live-proof-arm-move
+    title: "Live proof arms moved from tests/ into live/"
+    subjects: ['^refactor\(live\): move the live-proof arms']
+    skip: "repository organization only; it adds no runtime behavior or OWUI→Pipeline surface"
+
+  - id: extractor-ab-off-default
+    title: "Off-by-default Docling versus MinerU extraction A/B harness"
+    subjects: ['^feat\(extractor_ab\): off-by-default Docling vs MinerU extraction A/B harness']
+    skip: "the evaluator is disabled by default and has no active OWUI→Pipeline surface"
+
+  - id: live-hunt-cli-arm
+    title: "Local live-hunt runner and engine-pin follow-up"
+    subjects:
+      - '^feat\(live\): hunt arm'
+      - '^fix\(live\): hunt arm unpacks'
+    skip: "local CLI runner plumbing has no OWUI→Pipeline surface; the investigator path is covered separately"
+
+  - id: weekly-openwebui-rebuild-pin
+    title: "Open WebUI image dependency pin for the weekly rebuild"
+    subjects: ['^fix\(deploy\): cap cryptography <51 in the Open WebUI image']
+    skip: "build-time dependency pin; no chat behavior beyond the image build to exercise in QAT"
+
   - id: coding-task-untrack
     title: "Untracked local-only lane files and guarded against re-adds (repo housekeeping)"
     subjects: ['^chore\(coding_task\): untrack local-only lane files']
@@ -300,7 +370,9 @@ landings:
 
   - id: qat-landing-harness
     title: "Landing QAT harness — git range to lane→case map to one selection and one report"
-    subjects: ['^feat\(qat\): landing QAT']
+    subjects:
+      - '^feat\(qat\): (?:landing QAT|map the 12-07 landings)'
+      - '^fix\(qat\): ignore merge commits and map the 12-06 to 12-07 window'
     skip: "the landings harness itself; QAT cannot exercise its own selector"
     note: >-
       live check: uv run --extra dev python scripts/qat_landings.py --since <day> --until <day>

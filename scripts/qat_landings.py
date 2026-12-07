@@ -107,16 +107,22 @@ def day_bounds(since: str, until: str) -> tuple[str, str]:
 
 def commits_for(rev: str, since: str, until: str) -> list[Commit]:
     """Commits on rev in the window, oldest first, with the paths each one landed."""
-    raw = _git("log", f"--since={since}", f"--until={until}", "--format=%H%x1f%s%x1e", rev)
-    out = [
-        Commit(
-            sha=sha,
-            subject=subject,
-            paths=tuple(_git("diff", "--name-only", f"{sha}^", sha).split()),
+    raw = _git("log", f"--since={since}", f"--until={until}", "--format=%H%x1f%P%x1f%s%x1e", rev)
+    out: list[Commit] = []
+    for record in raw.split("\x1e"):
+        fields = record.strip().split("\x1f", 2)
+        if len(fields) != 3:
+            continue
+        sha, parents, subject = fields
+        parent_ids = parents.split()
+        if len(parent_ids) > 1:
+            continue
+        diff_args = (
+            ("diff", "--name-only", f"{sha}^", sha)
+            if parent_ids
+            else ("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", sha)
         )
-        for sha, subject in (record.strip().partition("\x1f")[::2] for record in raw.split("\x1e"))
-        if sha
-    ]
+        out.append(Commit(sha, subject, tuple(_git(*diff_args).split())))
     return list(reversed(out))
 
 

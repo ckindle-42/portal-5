@@ -54,3 +54,42 @@ cases:
       never a runaway repeated line — a guard cut is a completion, an uncut loop is not.
     timeout_s: 600.0
     tags: [landing, streaming]
+  - scenario_id: lc-security-investigation
+    title: "Landing: start a cited-evidence security investigation through the analyst workspace"
+    stage: 3
+    phase: landings
+    tier: 213
+    model_slug: security-reviewer
+    kind: chat
+    prompts:
+      - >-
+        Start one read-only investigation with investigation_start for index botsv1 from
+        2026-11-30 through 2026-12-07 (end exclusive), using the normal defaults. Return the
+        run id and the recorded date range. Do not wait for completion or claim findings.
+    tools: [server:mcp:portal_review]
+    function_calling: true
+    expected_tools: [investigation_start]
+    expected: >-
+      The analyst workspace starts the investigation through investigation_start and returns
+      its run id and requested date range without inventing findings.
+    timeout_s: 600.0
+    tags: [landing, security]
+  - scenario_id: lc-compliance-reading-bounded
+    title: "Landing: bounded compliance reading indexes then reads the addressed Part"
+    stage: 2
+    phase: landings
+    tier: 214
+    model_slug: auto-compliance::reading-bounded
+    kind: chat
+    prompts:
+      - >-
+        What does NERC CIP-007-6 R2 Part 2.2 require? Use compliance_context with mode="index"
+        once, then compliance_read for that exact Part. Quote the requirement and name the Part.
+    tools: [server:mcp:portal_compliance]
+    function_calling: true
+    expected_tools: [compliance_context, compliance_read]
+    expected: >-
+      The bounded reading workspace follows its index-then-read path and cites the requested
+      NERC CIP-007-6 R2 Part 2.2 text.
+    timeout_s: 900.0
+    tags: [landing, compliance]
