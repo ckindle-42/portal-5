@@ -5,7 +5,7 @@ Modules:
     compliance_fixtures    — compliance scenario YAML loader and parameterizer
     coding_assertions      — behavioral assertion functions (coding scenarios)
     coding_fixtures        — coding scenario loader and parameterizer
-    results                — test result model, recording, emission, classification
+    stream_wait            — event-driven streaming wait shared with the bench
 
 All are pure-Python with no Docker / network dependencies. Can be unit-tested
 without a live backend.

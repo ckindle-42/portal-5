@@ -243,3 +243,14 @@ Run by hand for the compliance program phases named in each; one line from each 
 | `scripts/compliance/truth/copy_probe.py` | Compliance truth: copy probe measurement (unit-compliance-reading-truth). |
 | `scripts/wfe_disposition_backfill.py` | WFE closeout disposition verify/backfill (docs/WFE_ROOT_CAUSES_20261013.md). |
 | `scripts/live_checks_for_diff.py` | Map git diff paths via `config/live_check_map.yaml` to the minimal post-merge live checks (`smoke_stream.sh`, `portal trace`, targeted `tests.qat` scenarios/phases). |
+| `scripts/bench_seat_ab.py` | Trace-verified seat A/B through the production Pipeline. |
+| `scripts/fleet_consolidate.py` | Dry-run keep/remove table for the fleet fallback rule; writes nothing. |
+| `scripts/uat_security.py` | Security lane's one-shot speed + design UAT, one request in flight. |
+| `scripts/inkling2_repack.py` | Stream BF16 Inkling 2 experts into the base NVFP4/MXFP8 safetensors layout. |
+| `scripts/wfe_garble_probe.py` | Direct-engine diagnostic: replay one captured request N times, count zero-width spaces, unknown tool names, `..` in arguments. |
+| `scripts/wfe_surface_audit.py` | Fleet surface audit over every workspace and MCP tool: five defect classes, no model in the loop. |
+| `scripts/bully_investigation_run_i6.py` | TASK_BULLY_INVESTIGATION_V1 I.6 live investigation run over BOTS. |
+| `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` | Discover and sweep Vulhub environments on lab LXC 112. |
+| `scripts/hunt_bed/prove_universal_blind.py` | Run and score the held-out Universal Hunt proof corpora. |
+| `scripts/compliance/truth/evidence_delivery.py` | DATA_TRUTH D1a/DD1: did the fact-bearing evidence reach the reader (offline recall, in-run delivery). |
+| `scripts/compliance/truth/revoke_ineligible_edges.py` | DATA_TRUTH DD2: revoke live edges whose endpoints are never eligible (dry run by default). |
