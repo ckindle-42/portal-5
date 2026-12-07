@@ -2493,18 +2493,18 @@ def _serving_seat(workspace: str, model: str, backend: str | None = None) -> tup
     `backend` (a row's `backend` arm override) restricts the ladder to that
     backend: a tag both engines declare is then resolved AS THAT BACKEND serves
     it, so a pinned row's seat evidence is judged against the pinned engine."""
-    # Pin shuffle so the first candidate that serves the tag is stable (N-8).
-    import random
-    from unittest import mock
-
     reg = _seat_registry()
-    with mock.patch.object(random, "shuffle", lambda _xs: None):
-        for backend_entry in reg.get_backend_candidates(workspace):
-            if backend and backend_entry.id != backend:
-                continue
-            resolved = backend_entry.resolve_model(model)
-            if resolved is not None:
-                return backend_entry.id, resolved
+    candidates = reg.get_backend_candidates(workspace)
+    groups = list(dict.fromkeys([*reg.declared_groups(workspace), reg._fallback_group]))
+    groups.extend(sorted({b.group for b in candidates} - set(groups)))
+    group_order = {group: i for i, group in enumerate(groups)}
+    candidates.sort(key=lambda b: (group_order[b.group], -b.priority, b.id))
+    for backend_entry in candidates:
+        if backend and backend_entry.id != backend:
+            continue
+        resolved = backend_entry.resolve_model(model)
+        if resolved is not None:
+            return backend_entry.id, resolved
     return "", model
 
 

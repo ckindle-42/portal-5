@@ -1,6 +1,6 @@
 """Live acceptance: the rig's scenarios against the DEPLOYED production stack and real models.
 
-    uv run python -m live.wfe.e2e.rig --live
+    uv run python -m tests.wfe.e2e.rig --live
 
 The fake rig proves the code paths offline; this proves the real-life use case. It talks to
 the pipeline and MCPs at their production addresses (the harness's own defaults), reads every
@@ -28,7 +28,7 @@ from pathlib import Path
 import yaml
 
 from live.wfe import campaign, eval_mode
-from live.wfe.e2e.rig import CAMPAIGNS, DRIFT_PROBE, PLAN, REPO, Rig
+from tests.wfe.e2e.rig import CAMPAIGNS, DRIFT_PROBE, PLAN, REPO, Rig
 
 PIPE = os.environ.get("WFE_CHAT_BASE_URL", "http://localhost:9099").rstrip("/")
 MCP = {

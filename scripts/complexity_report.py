@@ -8,6 +8,9 @@ Reports four independently-actionable pathologies, each with a hard number:
   PROSE   comment + docstring lines, and files where prose outweighs code
   INERT   unwired scripts, byte-identical file pairs, committed result blobs
 
+Test lines include conventional test paths and AST spans that fake Portal providers anywhere.
+Model workloads in live/wfe/graded/ and live/fixtures/ remain data.
+
 Exit code is 0 in ``--report`` mode always; in ``--gate`` mode (the full census
 report) it is 1 when a gated total (the four pathologies or the test-line ratio)
 exceeds its ceiling in ``config/complexity_budget.yaml``. ``--test-budget`` is the
@@ -53,6 +56,8 @@ _RATCHET_ENTRY = re.compile(r"(?m)(^[ \t]*test_ratio_bp:[ \t]*\n(?:[ \t]+[^\n]*(
 class FileStats:
     path: str
     lines: int = 0
+    test_lines: int = 0
+    test_reason: str = ""
     code: int = 0
     comment: int = 0
     docstring: int = 0
@@ -79,7 +84,7 @@ class Census:
 
     @property
     def totals(self) -> dict[str, int]:
-        test_lines = sum(f.lines for f in self.files if _is_test(f.path))
+        test_lines = sum(f.test_lines for f in self.files)
         lines = sum(f.lines for f in self.files)
         return {
             "files": len(self.files),
@@ -163,7 +168,10 @@ def measure_file(rel: str) -> tuple[FileStats, list, list]:
         tree = ast.parse(src)
     except SyntaxError:
         st.code = st.lines - st.blank - st.comment
+        _set_test_lines(st, rel, None)
         return st, gods, blobs
+
+    _set_test_lines(st, rel, tree)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
@@ -252,6 +260,223 @@ def find_blobs() -> list[tuple[str, int]]:
 def _is_test(rel: str) -> bool:
     """Tracked Python under tests/, or a test file inside the package tree."""
     return rel.startswith("tests/") or (rel.startswith("portal/") and "/tests/" in rel)
+
+
+_MODEL_WORKLOAD_ROOTS = ("live/wfe/graded/", "live/fixtures/")
+_FAKE_WORDS = {"fake", "mock", "stub", "canned", "dummy"}
+_PROVIDER_WORDS = {
+    "backend",
+    "client",
+    "connector",
+    "dispatch",
+    "engine",
+    "mcp",
+    "model",
+    "notice",
+    "ollama",
+    "omlx",
+    "pipeline",
+    "service",
+    "sink",
+    "tool",
+    "notices",
+}
+
+
+def _words(name: str) -> set[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
+    return set(re.findall(r"[a-z0-9]+", spaced.lower()))
+
+
+def _fake_provider_name(name: str) -> bool:
+    words = _words(name)
+    return bool(words & _FAKE_WORDS) and bool(words & _PROVIDER_WORDS)
+
+
+def _node_lines(node: ast.AST) -> set[int]:
+    start = getattr(node, "lineno", None)
+    end = getattr(node, "end_lineno", start)
+    return set(range(start, end + 1)) if start and end else set()
+
+
+def _set_test_lines(st: FileStats, rel: str, tree: ast.AST | None) -> None:
+    if _is_test(rel):
+        st.test_lines = st.lines
+        st.test_reason = "under tests/"
+    elif tree is not None and not _is_model_workload(rel):
+        lines, reason = _synthetic_test_lines(tree)
+        st.test_lines = len(lines)
+        st.test_reason = reason
+
+
+def _parent_map(nodes: list[ast.AST]) -> dict[ast.AST, ast.AST]:
+    parent: dict[ast.AST, ast.AST] = {}
+    for node in nodes:
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+    return parent
+
+
+def _fake_import_and_class_lines(nodes: list[ast.AST]) -> tuple[set[int], set[str]]:
+    lines: set[int] = set()
+    reasons: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            fake_import = any(_fake_provider_name(alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            fake_import = _fake_provider_name(node.module or "") or any(
+                _fake_provider_name(alias.name) for alias in node.names
+            )
+        else:
+            fake_import = False
+        if fake_import:
+            lines.update(_node_lines(node))
+            reasons.add("imports a fake Portal provider")
+        if isinstance(node, ast.ClassDef) and (
+            _fake_provider_name(node.name)
+            or any(_fake_provider_name(_call_name(base)) for base in node.bases)
+        ):
+            lines.update(_node_lines(node))
+            reasons.add(f"defines {node.name}")
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and _fake_provider_name(
+            node.name
+        ):
+            lines.update(_node_lines(node))
+            reasons.add(f"defines {node.name}")
+    return lines, reasons
+
+
+def _http_trap_lines(nodes: list[ast.AST], parent: dict[ast.AST, ast.AST]) -> set[int]:
+    strings = [
+        node.value
+        for node in nodes
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    trap_classes = [
+        node
+        for node in nodes
+        if isinstance(node, ast.ClassDef)
+        and "trap" in _words(node.name)
+        and any("BaseHTTPRequestHandler" in _call_name(base) for base in node.bases)
+    ]
+    has_trap = bool(
+        trap_classes
+        and any(
+            isinstance(node, ast.Call) and _call_name(node.func).endswith("HTTPServer")
+            for node in nodes
+        )
+        and any("PIPELINE_BASE" in value or "OLLAMA_BASE" in value for value in strings)
+    )
+    if not has_trap:
+        return set()
+    lines = set().union(*(_node_lines(node) for node in trap_classes))
+    for node in nodes:
+        if isinstance(node, ast.Call) and _call_name(node.func).endswith("HTTPServer"):
+            lines.update(_node_lines(_scope(node, parent)))
+    return lines
+
+
+def _fake_api_server_lines(nodes: list[ast.AST]) -> set[int]:
+    strings = [
+        node.value
+        for node in nodes
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    is_server = any(
+        isinstance(node, ast.Call) and _call_name(node.func).endswith("FastAPI") for node in nodes
+    ) and any("0.0.0-fake" in value or "chatcmpl-fake" in value for value in strings)
+    if not is_server:
+        return set()
+    return set(range(1, max((getattr(node, "end_lineno", 0) or 0) for node in nodes) + 1))
+
+
+def _provider_call_lines(
+    nodes: list[ast.AST], parent: dict[ast.AST, ast.AST]
+) -> tuple[set[int], set[str]]:
+    lines: set[int] = set()
+    reasons: set[str] = set()
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        call = _call_name(node.func)
+        if (
+            call == "type"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and _fake_provider_name(node.args[0].value)
+        ):
+            lines.update(_node_lines(_scope(node, parent)))
+            reasons.add(f"constructs {node.args[0].value}")
+            continue
+        args_text = " ".join(ast.unparse(arg) for arg in node.args)
+        keywords_text = " ".join(
+            f"{kw.arg}={ast.unparse(kw.value)}" for kw in node.keywords if kw.arg
+        )
+        if _fake_provider_name(call):
+            lines.update(_node_lines(_scope(node, parent)))
+            reasons.add(f"calls {call}")
+            continue
+        if call.rsplit(".", 1)[-1] == "MockTransport":
+            lines.update(_node_lines(_scope(node, parent)))
+            reasons.add("uses a mocked HTTP transport")
+            continue
+        if call.rsplit(".", 1)[-1] not in {
+            "patch",
+            "Mock",
+            "MagicMock",
+            "AsyncMock",
+        } and not call.endswith("patch.object"):
+            continue
+        target = f"{args_text} {keywords_text}"
+        target_words = _words(target)
+        network_mock = "urlopen" in target_words or "mocktransport" in target_words
+        if not (target_words & _PROVIDER_WORDS or network_mock):
+            continue
+        lines.update(_node_lines(_scope(node, parent)))
+        reasons.add("mocks a Portal service, engine, or tool call")
+    return lines, reasons
+
+
+def _synthetic_test_lines(tree: ast.AST) -> tuple[set[int], str]:
+    """Count code that constructs or calls fake Portal service surfaces."""
+    nodes = list(ast.walk(tree))
+    parent = _parent_map(nodes)
+    names, reasons = _fake_import_and_class_lines(nodes)
+    traps = _http_trap_lines(nodes, parent)
+    fake_server = _fake_api_server_lines(nodes)
+    lines = names | traps | fake_server
+    calls, call_reasons = _provider_call_lines(nodes, parent)
+    lines.update(calls)
+    reasons.update(call_reasons)
+    if traps:
+        reasons.add("runs a local HTTP trap for engine URLs")
+    if fake_server:
+        reasons.add("serves canned engine API responses")
+
+    return lines, "; ".join(sorted(reasons))
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_call_name(node.value)}.{node.attr}"
+    return ""
+
+
+def _scope(node: ast.AST, parent: dict[ast.AST, ast.AST]) -> ast.AST:
+    current = node
+    while current in parent:
+        current = parent[current]
+        if isinstance(current, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            return current
+    return node
+
+
+def _is_model_workload(rel: str) -> bool:
+    """Keep model-fix inputs out of the synthetic-code census."""
+    return rel.startswith(_MODEL_WORKLOAD_ROOTS)
 
 
 def run_census() -> Census:
@@ -439,6 +664,11 @@ def test_budget(c: Census, lower: bool = False) -> int:
     totals = c.totals
     ratio = totals[RATCHET_METRIC]
     ratchet = declared[RATCHET_METRIC]["value"]
+    synthetic = [f for f in c.files if f.test_lines and not _is_test(f.path)]
+    if synthetic:
+        print("[test-budget] synthetic Portal surfaces counted by imports/calls:")
+        for f in sorted(synthetic, key=lambda item: item.path):
+            print(f"  {f.test_lines:>6,}  {f.path} — {f.test_reason}")
     if ratio > ratchet:
         print("[test-budget] FAIL — the test-line ratio rose above the recorded ratchet:")
         print(f"  {_ratio_line(totals, ratchet)}")

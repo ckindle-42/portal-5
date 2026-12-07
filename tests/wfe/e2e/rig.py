@@ -1,6 +1,6 @@
 """WFE end-to-end rig: the REAL pipeline app, fake engines, the real harness CLI.
 
-    uv run python -m live.wfe.e2e.rig [--keep] [--ports 21434,28085,29099,28913,28939]
+    uv run python -m tests.wfe.e2e.rig [--keep] [--ports 21434,28085,29099,28913,28939]
 
 Starts fake Ollama and oMLX and the pipeline on their own ports (refusing ports in
 use, so no live service is touched), runs nineteen scenarios through
@@ -81,7 +81,7 @@ class Rig:
         cmd = [
             sys.executable,
             "-m",
-            "live.wfe.e2e.fake_engines",
+            "tests.wfe.e2e.fake_engines",
             str(REPO / "config/backends.yaml"),
             str(self.ol),
             str(self.om),
