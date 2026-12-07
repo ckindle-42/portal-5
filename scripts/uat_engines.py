@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from portal.platform.inference.config import load_persona_map, load_portal_config, variant_module
-from portal.platform.wiki.adapters.modules import is_workspace_disabled, served_ids
+from portal.platform.modules import is_workspace_disabled, served_ids
 from scripts import host_quiet
 
 # Another session owns these lanes; this runner does not call them.

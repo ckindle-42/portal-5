@@ -702,7 +702,7 @@ def _eval_enabled() -> bool:
         "yes",
     ):
         return True
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     return "eval" in enabled_modules()
 
@@ -736,7 +736,7 @@ def get_workspace_dict(config: PortalConfig) -> dict[str, dict[str, Any]]:
     module is disabled; the eval module additionally honors
     ``PORTAL_ENABLE_EVAL=1`` as a bench-harness opt-in.
     """
-    from portal.platform.wiki.adapters.modules import enabled_modules
+    from portal.platform.modules import enabled_modules
 
     enabled = set(enabled_modules())
     mcp_modules = {

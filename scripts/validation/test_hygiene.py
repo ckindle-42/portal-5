@@ -121,29 +121,6 @@ def _scan_tests(base: Path) -> tuple[list[str], list[str], list[tuple[str, str, 
     return coding, absolute, refs
 
 
-def _unit_source_refs(base: Path) -> list[str]:
-    """Canonical unit sources that point outside the repo or into scratch/another worktree."""
-    from portal.platform.wiki.schema import KnowledgeUnit
-
-    bad: list[str] = []
-    for md in sorted((base / "portal_wiki" / "canonical").glob("*.md")):
-        try:
-            unit = KnowledgeUnit.from_markdown(md.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 — a malformed unit fails AJ, not this gate
-            continue
-        for source in unit.sources:
-            path = source.path
-            segments = path.split("/")
-            if (
-                path.startswith("coding_task/")
-                or path.startswith("/")
-                or ".." in segments
-                or segments[0].startswith("portal-5-")
-            ):
-                bad.append(f"{unit.id} -> {path}")
-    return bad
-
-
 @register("test_paths_tracked", "HX. tests cite only tracked paths", order=213)
 def check_test_paths_tracked(root: Path | None = None) -> tuple[str, str, list[dict]]:
     """HX. No test names a gitignored `coding_task/` path, an absolute home path, or an ignored path."""
@@ -154,7 +131,6 @@ def check_test_paths_tracked(root: Path | None = None) -> tuple[str, str, list[d
         f"{where} -> {token}" for where, token, exempt in refs if token in ignored and not exempt
     ]
     exemptions = sorted({token for _where, token, exempt in refs if token in ignored and exempt})
-    units = _unit_source_refs(base)
 
     def _detail(items: list[str], ok: str) -> str:
         return ok if not items else f"{len(items)}: " + "; ".join(items[:_SHOW])
@@ -178,18 +154,12 @@ def check_test_paths_tracked(root: Path | None = None) -> tuple[str, str, list[d
                 f"none ({len(exemptions)} local-only exempt)" if exemptions else "none",
             ),
         },
-        {
-            "name": "canonical unit sources stay repo-relative",
-            "status": "PASS" if not units else "FAIL",
-            "detail": _detail(units, "none"),
-        },
     ]
-    failures = len(coding) + len(absolute) + len(offenders) + len(units)
+    failures = len(coding) + len(absolute) + len(offenders)
     if failures:
         return (
             "FAIL",
-            f"{len(coding)} coding_task, {len(absolute)} absolute, "
-            f"{len(offenders)} gitignored, {len(units)} unit source(s)",
+            f"{len(coding)} coding_task, {len(absolute)} absolute, {len(offenders)} gitignored",
             subs,
         )
     return ("PASS", f"tests cite only tracked paths ({len(exemptions)} local-only exempt)", subs)

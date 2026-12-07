@@ -9,10 +9,6 @@ from .registry import register
 
 _ATX = re.compile(r"^(#{1,6})\s+(\S.*)$")
 _FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})")
-_GEN = re.compile(r"<!-- WIKI:GENERATED unit=([\w.-]+) -->(.*?)<!-- /WIKI:GENERATED -->", re.DOTALL)
-_HUMAN = re.compile(
-    r'<!-- WIKI:HUMAN-OWNED reason="([^"]*)" -->(.*?)<!-- /WIKI:HUMAN-OWNED -->', re.DOTALL
-)
 _REASON = re.compile(r'reason="([^"]*)"')
 
 # Editorial device headings belong to README alone — one editorial surface.
@@ -42,10 +38,6 @@ def _headings(text: str) -> list[tuple[int, int, str]]:
         if m:
             out.append((i, len(m.group(1)), m.group(2).strip()))
     return out
-
-
-def _norm(s: str) -> str:
-    return re.sub(r"\s+", " ", s).strip().lower()
 
 
 # Scoped to README.md: this guard ships with TASK_README_VOICE_V1, which
@@ -78,18 +70,6 @@ def _inversions(rel: str, heads: list[tuple[int, int, str]]) -> list[str]:
     return out
 
 
-def _duplications(rel: str, text: str) -> list[str]:
-    """A `WIKI:HUMAN-OWNED` fence that restates a generated block in the same
-    doc — the fence adds nothing the reader did not already get from the unit."""
-    gens = [g for g in (_norm(b) for _, b in _GEN.findall(text)) if g]
-    out: list[str] = []
-    for reason, body in _HUMAN.findall(text):
-        nb = _norm(body)
-        if nb and any(nb in g or g in nb for g in gens):
-            out.append(f"{rel}: human fence ({reason!r}) restates a generated block")
-    return out
-
-
 def _doc_failures(rel: str, text: str) -> list[str]:
     heads = _headings(text)
     fails: list[str] = []
@@ -103,7 +83,6 @@ def _doc_failures(rel: str, text: str) -> list[str]:
         fails.append(f"{rel}: {len(h1)} H1 headings (a comment escaped its fence)")
 
     fails += _inversions(rel, heads)
-    fails += _duplications(rel, text)
 
     # editorial — device headings outside README (one editorial surface)
     if rel != "README.md":
@@ -122,41 +101,17 @@ def _doc_failures(rel: str, text: str) -> list[str]:
     return fails
 
 
-def _ratio_sub(rel: str, text: str) -> dict | None:
-    from portal.platform.wiki import migration
-
-    try:
-        human = migration.fenced_human_lines(text)
-        total = migration.total_substantive_lines(text)
-    except Exception:  # noqa: BLE001 — ratio is informational only
-        return None
-    ratio = round(human / total, 3) if total else 0.0
-    klass = "editorial" if rel == "README.md" else "operational/other"
-    return {
-        "name": f"{rel} human-fence ratio ({klass})",
-        "status": "PASS",
-        "detail": f"{human}/{total} = {ratio} (reported, not enforced)",
-    }
-
-
 @register("doc_voice_guard", "HF. doc voice + structure integrity", order=79)
 def check_doc_voice() -> tuple[str, str, list[dict]]:
-    """HF. Five hard-fail axes on `README.md` (widen to all Tier-1 once T2/T5–T10
+    """HF. Four hard-fail axes on `README.md` (widen to all Tier-1 once T2/T5–T10
     clear the pre-migration debt in the other docs).
 
-    - **inversion**: no rendered heading outranks its host section.
-    - **duplication**: no `WIKI:HUMAN-OWNED` fence restates a generated block in
-      the same doc.
+    - **inversion**: no heading outranks its host section.
     - **structure**: exactly one H1 per doc — a second is a shell comment that
       escaped its fence.
     - **editorial**: the editorial device headings appear only in `README.md`.
     - **reasons**: no `reason` string reused more than twice in one doc.
-
-    Human-fence ratios are reported per doc with its class, never enforced: a
-    floor is met by padding within one pass, and it would be actively wrong on
-    operational docs, which are supposed to sit at 0.000.
     """
-    subs: list[dict] = []
     failures: list[str] = []
     for path in _guarded_docs():
         if not path.exists():
@@ -164,19 +119,15 @@ def check_doc_voice() -> tuple[str, str, list[dict]]:
         rel = str(path.relative_to(REPO_ROOT))
         text = path.read_text(encoding="utf-8")
         failures += _doc_failures(rel, text)
-        sub = _ratio_sub(rel, text)
-        if sub is not None:
-            subs.append(sub)
 
     if failures:
         return (
             "FAIL",
             f"{len(failures)} doc-voice violation(s)",
-            [{"name": "doc voice + structure", "status": "FAIL", "detail": v} for v in failures]
-            + subs,
+            [{"name": "doc voice + structure", "status": "FAIL", "detail": v} for v in failures],
         )
     return (
         "PASS",
-        "README.md: one H1, no rendered inversion, no fence restates a block",
-        [{"name": "doc voice + structure", "status": "PASS", "detail": "clean"}] + subs,
+        "README.md: one H1, no heading inversion, no reason reused >2x",
+        [{"name": "doc voice + structure", "status": "PASS", "detail": "clean"}],
     )

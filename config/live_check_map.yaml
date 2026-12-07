@@ -1,7 +1,7 @@
 # Declarative path -> live-check map for Portal 5 (post-merge orchestrator handoff).
 # Consumed by: scripts/live_checks_for_diff.py
 # Validated by: tests/unit/test_live_check_map.py (every qat_scenario/qat_phase verified
-# against live tests.qat discovery, and every config/spine_surfaces.yaml dir covered).
+# against live tests.qat discovery).
 version: 1
 
 # Paths that bake into Docker images and require `./launch.sh rebuild && ./launch.sh up`
@@ -109,12 +109,10 @@ rules:
       - "s2-p3-rag-roundtrip"
       - "s5-rag-followup"
 
-  - id: platform-storage-and-wiki
-    description: "Storage config facade and canonical wiki engine"
+  - id: platform-storage
+    description: "Storage config facade"
     globs:
       - "portal/platform/storage/**"
-      - "portal/platform/wiki/**"
-      - "portal_wiki/canonical/**"
     trace_sections: ["platform"]
     qat_scenarios:
       - "p0-portal-trace"

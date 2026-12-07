@@ -1,180 +1,181 @@
-"""Portal Wiki MCP tools — agent-native retrieval.
+"""Docs MCP tools — plain-text retrieval over the repository's own docs.
 
 Tools: wiki.search, wiki.get_unit, wiki.explain
-All answers RETURN their citations (grounded, not hallucinated).
+The knowledge-unit store is retired. What a reader trusts now is `docs/` plus
+the generated reference, so these tools search that tree directly and return
+the paths they read. `docs/_archive/` is history and is never searched.
 """
 
 from __future__ import annotations
 
 import logging
-import re as _re
+import math
+import re
+from pathlib import Path
 from typing import Any
-
-from portal.platform.wiki.store import load_all, load_archived, load_archived_unit, load_unit
 
 logger = logging.getLogger(__name__)
 
-
-# Kind-based ranking tiers for wiki_search. The flat keyword score treats a
-# design unit and a test-section unit identically on equal keyword evidence, so
-# "workspace routing" surfaced `unit-acceptance-s03_routing` (a UAT section)
-# ahead of `unit-router-routing` (the routing design). A unit's kind is a signal
-# about how load-bearing it is for the answer: design/architecture units explain
-# *why* and *how* a subsystem works; test-section and derived units record *that*
-# a check exists. Tiers apply as a tie-break on top of the keyword score.
-_KIND_TIERS = {
-    "why": 1.0,  # design rationale — highest-value for a reader
-    "mixed": 0.5,  # architecture + interface
-    "what": 0.0,  # factual description
-}
-_KIND_DEFAULT = 0.0
-
-# Tag boosts: a verified/authored unit has been walked against code this program
-# (TASK_WIKI_ZERO_DEBT_V1), so its prose is grounded; test-section units are
-# distinguished by their `-s0*_` id suffix and get no boost.
-_TAG_BOOST = ("verified-v1", "authored-v1")
-
-# Acceptance/UAT section units (`unit-acceptance-s03_routing`) and other
-# test-harness units record that a check exists, not how the subsystem works.
-# They share the `mixed` kind with the design unit they shadow, so a stable
-# sort would keep them on top of an equal tie. Demote them explicitly.
-_SECTION_UNIT_RE = _re.compile(r"-s\d{2}_|^unit-(?:acceptance|uat)-|test-|^unit-tests-")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DOCS_ROOT = REPO_ROOT / "docs"
+# Root-level docs a reader trusts (README, KNOWN_LIMITATIONS, ...) are indexed too.
+ROOT_DOCS = ("README.md", "ROADMAP.md", "KNOWN_LIMITATIONS.md", "CHANGELOG.md", "CLAUDE.md")
+_ARCHIVE_PREFIX = "docs/_archive/"
+_MAX_BYTES = 2_000_000
+_PREVIEW_CHARS = 240
 
 
-def _section_penalty(unit_id: str) -> float:
-    return -2.0 if _SECTION_UNIT_RE.search(unit_id) else 0.0
+def _doc_paths() -> list[Path]:
+    """Every searchable doc: `docs/**/*.md` minus the archive, plus root docs."""
+    paths = [
+        p
+        for p in sorted(DOCS_ROOT.rglob("*.md"))
+        if not p.relative_to(REPO_ROOT).as_posix().startswith(_ARCHIVE_PREFIX)
+    ]
+    paths.extend(REPO_ROOT / name for name in ROOT_DOCS if (REPO_ROOT / name).is_file())
+    return paths
 
 
-def _kind_weight(kind: str) -> float:
-    return _KIND_TIERS.get(kind, _KIND_DEFAULT)
+def _rel(path: Path) -> str:
+    return path.relative_to(REPO_ROOT).as_posix()
 
 
-def _tag_weight(tags: list[str]) -> float:
-    return 0.5 if any(t in tags for t in _TAG_BOOST) else 0.0
+def _title(text: str, path: Path) -> str:
+    for line in text.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
+    return path.stem
+
+
+def _preview(text: str, terms: list[str]) -> str:
+    """The first line naming a term, so a hit shows why it matched."""
+    for line in text.splitlines():
+        low = line.lower()
+        if any(term in low for term in terms) and line.strip():
+            return line.strip()[:_PREVIEW_CHARS]
+    return text.strip()[:_PREVIEW_CHARS]
+
+
+def _score(path: Path, text: str, terms: list[str]) -> tuple[float, int]:
+    """Path and heading matches outrank log-damped body hits, so a long plan loses to the guide."""
+    rel = _rel(path).lower()
+    title = _title(text, path).lower()
+    low_text = text.lower()
+    score = 0.0
+    hits = 0
+    for term in terms:
+        count = low_text.count(term)
+        hits += count
+        if count:
+            score += math.log1p(count)
+        if term in rel:
+            score += 3.0
+        if term in title:
+            score += 2.0
+    if rel.count("/") == 1 and rel.startswith("docs/"):
+        score += 3.0  # a top-level operator doc beats a program/report subdir
+    return score, hits
+
+
+def _terms(query: str) -> list[str]:
+    return [t for t in re.split(r"\W+", query.lower()) if len(t) > 1]
 
 
 def wiki_search(query: str, top_k: int = 10) -> dict[str, Any]:
-    """Search the canonical knowledge layer by keyword.
-
-    Ranking is the keyword score (title 2x, tag 1.5x, body 1x) plus a kind
-    tier and a verification boost, so a design unit outranks a test-section
-    unit on equal keyword evidence. Test-section units (`-s0*` acceptance
-    sections) are the classic false-positive top hit; the kind tier demotes
-    them behind the subsystem unit that explains the behaviour.
+    """Search the repository docs by keyword.
 
     Args:
         query: search query (keyword or phrase)
         top_k: max results (default 10)
 
     Returns:
-        dict with matching units and their citations.
+        dict with matching docs, their paths and a matching line from each.
     """
-    from portal.platform.wiki.adapters.seed_facts import derive_facts
+    terms = _terms(query)
+    if not terms:
+        return {"query": query, "count": 0, "results": [], "searched": 0}
 
-    units_by_id = {unit.id: unit for unit in load_all()}
-    units_by_id.update({unit.id: unit for unit in load_archived()})
-    units_by_id.update({unit.id: unit for unit in derive_facts()})
-    units = list(units_by_id.values())
-    query_words = query.lower().split()
-    results = []
+    scored: list[tuple[float, int, Path, str]] = []
+    for path in _doc_paths():
+        try:
+            text = path.read_text(encoding="utf-8")[:_MAX_BYTES]
+        except (OSError, UnicodeDecodeError):
+            continue
+        score, hits = _score(path, text, terms)
+        if hits:
+            scored.append((score, hits, path, text))
 
-    for unit in units:
-        score = 0.0
-        title_lower = unit.title.lower()
-        body_lower = unit.body.lower()
-
-        for word in query_words:
-            if word in title_lower:
-                score += 2.0
-            if word in body_lower:
-                score += 1.0
-            if any(word in tag.lower() for tag in unit.tags):
-                score += 1.5
-
-        if score > 0:
-            results.append(
-                {
-                    "unit_id": unit.id,
-                    "title": unit.title,
-                    "kind": unit.kind,
-                    "historical": unit.historical,
-                    "score": round(score, 3),
-                    "rank": round(
-                        score
-                        + _kind_weight(unit.kind)
-                        + _tag_weight(unit.tags)
-                        - (2.0 if unit.historical else 0.0)
-                        + _section_penalty(unit.id),
-                        3,
-                    ),
-                    "sources": [s.to_dict() for s in unit.sources],
-                    "preview": unit.body[:200] + "..." if len(unit.body) > 200 else unit.body,
-                }
-            )
-
-    results.sort(key=lambda r: (r["rank"], r["score"]), reverse=True)
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    results = [
+        {
+            "path": _rel(path),
+            "title": _title(text, path),
+            "score": round(score, 3),
+            "preview": _preview(text, terms),
+        }
+        for score, _hits, path, text in scored[:top_k]
+    ]
     return {
         "query": query,
-        "count": min(len(results), top_k),
-        "results": results[:top_k],
+        "count": len(results),
+        "results": results,
+        "searched": len(scored),
     }
 
 
-def wiki_get_unit(unit_id: str) -> dict[str, Any]:
-    """Get a specific knowledge unit by ID.
+def _resolve(path: str) -> Path | None:
+    """A doc path, repo-relative or under docs/, inside the searchable tree."""
+    candidate = (REPO_ROOT / path).resolve()
+    try:
+        candidate.relative_to(REPO_ROOT)
+    except ValueError:
+        return None
+    if candidate.suffix != ".md" or not candidate.is_file():
+        return None
+    if _rel(candidate).startswith(_ARCHIVE_PREFIX):
+        return None
+    return candidate
+
+
+def wiki_get_unit(path: str) -> dict[str, Any]:
+    """Get one doc's full text by its repo-relative path.
 
     Args:
-        unit_id: the unit ID (e.g. "unit-T1190-signature")
+        path: repo-relative doc path (e.g. "docs/HOWTO.md")
 
     Returns:
-        dict with full unit content and citations.
+        dict with the doc path, title, body and the citation it came from.
     """
-    from portal.platform.wiki.adapters.seed_facts import computed_fact_unit
-
-    unit = computed_fact_unit(unit_id) or load_unit(unit_id) or load_archived_unit(unit_id)
-    if not unit:
-        return {"error": f"Unit '{unit_id}' not found"}
-
+    resolved = _resolve(path)
+    if resolved is None:
+        return {"error": f"Doc '{path}' not found under docs/"}
+    text = resolved.read_text(encoding="utf-8")
     return {
-        "unit_id": unit.id,
-        "title": unit.title,
-        "kind": unit.kind,
-        "body": unit.body,
-        "sources": [s.to_dict() for s in unit.sources],
-        "confidence": unit.confidence,
-        "tags": unit.tags,
-        "historical": unit.historical,
+        "path": _rel(resolved),
+        "title": _title(text, resolved),
+        "body": text,
+        "sources": [{"type": "doc", "path": _rel(resolved)}],
     }
 
 
 def wiki_explain(query: str) -> dict[str, Any]:
-    """Explain something by searching the canonical layer and returning
-    a cited answer.
+    """Explain something by searching the docs and citing what was read.
 
     Args:
-        query: what to explain (e.g. "T1003.006 windows telemetry signature")
+        query: what to explain (e.g. "workspace routing")
 
     Returns:
-        dict with answer text and source citations.
+        dict with answer text and the doc paths it cites.
     """
     search_result = wiki_search(query, top_k=3)
     if not search_result["results"]:
-        return {
-            "query": query,
-            "answer": f"No knowledge found for: {query}",
-            "sources": [],
-        }
+        return {"query": query, "answer": f"No docs found for: {query}", "sources": []}
 
     top = search_result["results"]
-    answer_parts = []
-    all_sources = []
-    for r in top:
-        answer_parts.append(f"**{r['title']}** ({r['kind']}): {r['preview']}")
-        all_sources.extend(r["sources"])
-
+    answer_parts = [f"**{r['title']}** ({r['path']}): {r['preview']}" for r in top]
     return {
         "query": query,
         "answer": "\n\n".join(answer_parts),
-        "sources": all_sources,
-        "units_referenced": [r["unit_id"] for r in top],
+        "sources": [r["path"] for r in top],
+        "docs_referenced": [r["path"] for r in top],
     }

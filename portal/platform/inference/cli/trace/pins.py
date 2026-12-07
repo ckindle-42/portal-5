@@ -167,7 +167,7 @@ def backend_hops(backend: Backend, models: EngineModels) -> list[Hop]:
 
 def expected_catalog(portal: dict[str, Any]) -> dict[str, str]:
     """id -> declared name for configured seats, OWUI variants, and the task model."""
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     out: dict[str, str] = {}
     for ws_id, cfg in (portal.get("workspaces") or {}).items():
@@ -220,7 +220,7 @@ def catalog_hop(ctx: TraceContext, portal: dict[str, Any]) -> Hop:
 
 def alias_hops(ctx: TraceContext, portal: dict[str, Any]) -> list[Hop]:
     """Each deprecated alias is still accepted by the Pipeline and routes to its table target."""
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     from .workspaces import stream_turn
 

@@ -887,7 +887,7 @@ def _persona_skips_disabled_variant(persona: dict) -> bool:
     workspace = persona.get("workspace_model")
     if not variant or not workspace:
         return False
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     return is_workspace_disabled(f"{workspace}::{variant}")
 

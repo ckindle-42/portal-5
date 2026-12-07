@@ -17,7 +17,7 @@ from pathlib import Path
 import yaml
 
 from portal.platform.inference.router.validation import _resolve_sampling_values
-from portal.platform.wiki.provenance_ledger import append_entry
+from portal.platform.provenance_ledger import append_entry
 from tests.benchmarks.bench_repair.checkpoint import (
     append_samples,
     cell_done,

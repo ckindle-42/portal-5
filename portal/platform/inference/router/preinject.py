@@ -179,7 +179,7 @@ def _resolve_workspace_variant(
         return workspace_id
 
     synthetic_id = f"{workspace_id}::{variant_name}"
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     if is_workspace_disabled(synthetic_id):
         return workspace_id
@@ -450,7 +450,7 @@ async def _resolve_auto_routing(
         return detected
     default_lane = _AUTO_DEFAULT_LANE
     if default_lane in WORKSPACES:
-        from portal.platform.wiki.adapters.modules import is_workspace_disabled
+        from portal.platform.modules import is_workspace_disabled
 
         if not is_workspace_disabled(default_lane):
             _note_auto_route(

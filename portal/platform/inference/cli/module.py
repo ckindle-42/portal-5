@@ -19,7 +19,7 @@ from ._apps import module_app
 def module_list() -> None:
     """List every module: enabled state, workspace/persona/mcp counts."""
     from portal.platform.inference.config import load_portal_config
-    from portal.platform.wiki.adapters.modules import ALL_MODULES, enabled_modules
+    from portal.platform.modules import ALL_MODULES, enabled_modules
 
     cfg = load_portal_config()
     enabled = set(enabled_modules())
@@ -51,7 +51,7 @@ def module_list() -> None:
 def module_status(name: str = typer.Argument(..., help="Module name, e.g. 'eval'")) -> None:
     """Detailed view of one module: enabled state, workspace/persona ids, mcp ids."""
     from portal.platform.inference.config import load_portal_config
-    from portal.platform.wiki.adapters.modules import (
+    from portal.platform.modules import (
         ALL_MODULES,
         _config_enabled_state,
         enabled_modules,
@@ -175,7 +175,7 @@ def write_module_enabled(name: str, enabled: bool, path: Path | None = None) -> 
 
 
 def _set_module_state(name: str, to_state: bool, actor: str, auto_confirm: bool) -> None:
-    from portal.platform.wiki.adapters.modules import ALL_MODULES, enabled_modules
+    from portal.platform.modules import ALL_MODULES, enabled_modules
 
     if name not in ALL_MODULES:
         typer.echo(f"❌ Unknown module: {name!r}. Known: {sorted(ALL_MODULES)}", err=True)

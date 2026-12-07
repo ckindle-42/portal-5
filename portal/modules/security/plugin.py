@@ -1,4 +1,4 @@
-"""Security module hooks for CLI registration and wiki seeders."""
+"""Security module hooks for CLI registration and the lab trace path."""
 
 from __future__ import annotations
 
@@ -23,21 +23,3 @@ def trace_sections() -> dict[str, Callable[[], list[dict[str, str]]]]:
     from portal.modules.security.cli.trace_lab import run
 
     return {"lab": run}
-
-
-def wiki_seeders() -> list[Callable[[bool], list[Any]]]:
-    if not module_code_present("portal.modules.security.core"):
-        return []
-    from portal.modules.security.wiki_seed import (
-        seed_dcsync_specifically,
-        seed_technique_signatures,
-    )
-
-    def _signatures(dry_run: bool) -> list[Any]:
-        return seed_technique_signatures(dry_run=dry_run)
-
-    def _dcsync(dry_run: bool) -> list[Any]:
-        unit = seed_dcsync_specifically(dry_run=dry_run)
-        return [unit] if unit is not None else []
-
-    return [_signatures, _dcsync]

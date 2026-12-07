@@ -10,7 +10,7 @@ sequentially (one request in flight at a time — see feedback_sequential_bench_
 / feedback_uat_sequential in project memory).
 
 Ids are discovered from ``config/portal.yaml`` via the production module
-gate (``portal.platform.wiki.adapters.modules.is_workspace_disabled``), not
+gate (``portal.platform.modules.is_workspace_disabled``), not
 hardcoded — a disabled id gets one check (it must 404 with the documented
 "disabled (module not enabled)" message) instead of a real shot.
 
@@ -40,7 +40,7 @@ from typing import Any
 import httpx
 
 from portal.platform.inference.config import PortalConfig, load_portal_config, variant_module
-from portal.platform.wiki.adapters.modules import is_workspace_disabled
+from portal.platform.modules import is_workspace_disabled
 from scripts import host_quiet, prodpath
 
 PIPELINE_URL = os.environ.get("PIPELINE_URL", "http://localhost:9099")

@@ -1,12 +1,5 @@
-"""Portal Wiki — local-first canonical knowledge layer."""
+"""Portal Wiki MCP — docs search over the repository's own docs.
 
-from portal.platform.wiki.schema import KnowledgeUnit, SourceRef
-from portal.platform.wiki.store import load_all, load_unit, save_unit
-
-__all__ = [
-    "KnowledgeUnit",
-    "SourceRef",
-    "load_all",
-    "load_unit",
-    "save_unit",
-]
+The canonical unit store is retired; `portal_wiki/mcp.py` searches `docs/` and
+the generated reference, and `portal_wiki/wiki_mcp.py` serves it on port 8931.
+"""

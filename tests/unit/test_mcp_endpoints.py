@@ -47,7 +47,7 @@ class TestBackendModelHintRouting:
         present either way, and the served-id check is conditional.
         """
         from portal.platform.inference.config import load_portal_config
-        from portal.platform.wiki.adapters.modules import is_workspace_disabled
+        from portal.platform.modules import is_workspace_disabled
 
         variants = load_portal_config().workspaces["auto-security"].variants
         chain = variants["purpleteam-exec"].get("chain", [])

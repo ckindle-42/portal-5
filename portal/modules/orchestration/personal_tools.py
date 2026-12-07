@@ -1,7 +1,7 @@
 """Local reads for a personal task. The Pipeline still runs its own tool loop.
 
-``queue_status`` and ``read_receipt`` are local. Wiki tools call the same functions
-the wiki MCP serves. Nothing here writes; reads stay inside the tasks root, the
+``queue_status`` and ``read_receipt`` are local. The docs tools call the same
+functions the wiki MCP serves. Nothing here writes; reads stay inside the tasks root, the
 shared workspace (``workspace_files``) or one of the allowlisted host roots
 (``read_local_file``) — all read-only.
 """
@@ -69,8 +69,12 @@ def tool_schema(name: str) -> dict[str, Any]:
         properties = {"query": {"type": "string"}}
         required = ["query"]
     elif name == "wiki_get_unit":
-        properties = {"unit_id": {"type": "string"}}
-        required = ["unit_id"]
+        description = (
+            "Read one repository doc in full by its repo-relative path "
+            "(e.g. 'docs/HOWTO.md', 'docs/generated/REFERENCE.md'). Read-only."
+        )
+        properties = {"path": {"type": "string"}}
+        required = ["path"]
     elif name == "workspace_files":
         description = (
             "List the largest files in the shared workspace, size descending, at most "
@@ -129,10 +133,10 @@ def run_read_tool(name: str, arguments: dict[str, Any], tasks_root: Path) -> str
         return json.dumps(wiki_search(query.strip()), sort_keys=True, default=str)
     from portal_wiki.mcp import wiki_get_unit
 
-    unit_id = arguments.get("unit_id")
-    if not isinstance(unit_id, str) or not unit_id.strip():
-        raise ValueError("wiki_get_unit requires unit_id")
-    return json.dumps(wiki_get_unit(unit_id.strip()), sort_keys=True, default=str)
+    doc_path = arguments.get("path")
+    if not isinstance(doc_path, str) or not doc_path.strip():
+        raise ValueError("wiki_get_unit requires path")
+    return json.dumps(wiki_get_unit(doc_path.strip()), sort_keys=True, default=str)
 
 
 def _queue_status(tasks_root: Path) -> dict[str, Any]:

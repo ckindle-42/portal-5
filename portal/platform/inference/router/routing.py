@@ -656,7 +656,7 @@ def _without_disabled_variant(workspace_id: str) -> str:
     """Drop a variant whose module is off; the engine id stays offerable."""
     if "::" not in workspace_id:
         return workspace_id
-    from portal.platform.wiki.adapters.modules import is_workspace_disabled
+    from portal.platform.modules import is_workspace_disabled
 
     if is_workspace_disabled(workspace_id):
         return workspace_id.split("::", 1)[0]
