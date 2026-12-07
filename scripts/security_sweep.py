@@ -8,10 +8,9 @@ Exit-code contract (consumers must gate on the report, not on this exit status):
   npx problems). ``--skip-images`` always records one by design
   (``Docker image scan intentionally skipped``), so that mode exits 1 even on a
   perfect run.
-* Findings — including MAL advisories and CRITICAL severities — never change the
-  exit status. They are printed as ``SECURITY ALERT: ...`` and, unless
-  ``--no-alert``, pushed outbound; ``--no-alert`` suppresses only the outbound
-  push, not the print and not the exit status.
+* Findings never change the exit status. MAL advisories always alert; HIGH and
+  CRITICAL findings alert only when a fixed version exists. Unfixable CRITICAL
+  findings remain in the report and weekly count without a high-priority alert.
 
 The report at ``<output-dir>/security_sweep_YYYYMMDD.md`` is written before the
 exit status is decided, so a non-zero exit with a report on disk means "the scan
@@ -141,15 +140,7 @@ def severity_from_score(score: object) -> str:
 
 
 def alert_required(findings: Iterable[Mapping[str, object]]) -> bool:
-    for finding in findings:
-        ids = finding.get("ids", (finding.get("id", ""),))
-        if isinstance(ids, str):
-            ids = ids.split("|")
-        if any(str(value).upper().startswith("MAL-") for value in ids):
-            return True
-        if str(finding.get("severity", "")).upper() == "CRITICAL":
-            return True
-    return False
+    return any(_alertable_finding(finding) for finding in findings)
 
 
 def _has_malware_id(finding: Mapping[str, object]) -> bool:
@@ -157,6 +148,17 @@ def _has_malware_id(finding: Mapping[str, object]) -> bool:
     if isinstance(ids, str):
         ids = ids.split("|")
     return any(str(value).upper().startswith("MAL-") for value in ids)
+
+
+def _alertable_finding(finding: Mapping[str, object]) -> bool:
+    severity = str(finding.get("severity", "")).upper()
+    fixed = finding.get("fixed")
+    return _has_malware_id(finding) or (
+        severity in {"CRITICAL", "HIGH"}
+        and fixed is not None
+        and bool(str(fixed).strip())
+        and str(fixed).casefold() not in {"none", "unknown"}
+    )
 
 
 def display_path(path: Path, home: Path) -> str:
@@ -352,6 +354,26 @@ def _npm_cache_roots(home: Path) -> list[Path]:
     return [default] if default.is_dir() else []
 
 
+def _brew_node_modules_roots() -> list[Path]:
+    brew = shutil.which("brew")
+    if not brew:
+        return []
+    try:
+        result = subprocess.run([brew, "--prefix"], capture_output=True, text=True, timeout=15)
+        prefix = (
+            Path(result.stdout.strip())
+            if result.returncode == 0 and result.stdout.strip()
+            else None
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if prefix is None or not prefix.is_dir():
+        return []
+    roots = {prefix / "lib" / "node_modules"}
+    roots.update(prefix.glob("Cellar/*/*/**/node_modules"))
+    return sorted(path for path in roots if path.is_dir())
+
+
 def _npm_packages(root: Path, home: Path) -> list[PackageRef]:
     packages: list[PackageRef] = []
     for current, dirs, files in os.walk(root):
@@ -496,6 +518,10 @@ def collect_inventory(repo_root: Path, home: Path) -> Inventory:
     sources["npx caches unused (skipped)"] = len(skipped)
     for cache in used:
         packages.extend(_npm_packages(cache, home))
+    global_npm = _brew_node_modules_roots()
+    global_packages = [pkg for root in global_npm for pkg in _npm_packages(root, home)]
+    sources["Homebrew global npm packages"] = len(merge_packages(global_packages))
+    packages.extend(global_packages)
     return Inventory(merge_packages(packages), sources, errors, skipped)
 
 
@@ -1334,6 +1360,9 @@ def write_report(
     bench_venvs: list[str],
 ) -> None:
     critical = sum(row["severity"] == "CRITICAL" for row in result.findings)
+    unfixable_critical = sum(
+        row["severity"] == "CRITICAL" and not row["fixed"] for row in result.findings
+    )
     malware = sum(_has_malware_id(row) for row in result.findings)
     package_findings = [
         row for row in result.findings if not row["source"].startswith("docker image ")
@@ -1349,6 +1378,7 @@ def write_report(
         f"- Container findings: {len(image_findings)}",
         f"- MAL advisories: {malware}",
         f"- CRITICAL findings: {critical}",
+        f"- Unfixable CRITICAL findings: {unfixable_critical}",
         f"- Docker images: {result.images.get('cached', 0)} cached + {result.images.get('scanned', 0)} scanned / {result.images.get('images', 0)}",
         f"- Container package entries: {result.images.get('packages', 0)}",
         "",
@@ -1425,7 +1455,7 @@ def _telegram_alert(title: str, message: str) -> bool:
 
 
 def send_alert(findings: list[dict[str, str]]) -> None:
-    urgent = [row for row in findings if _has_malware_id(row) or row["severity"] == "CRITICAL"]
+    urgent = [row for row in findings if _alertable_finding(row)]
     message = "\n".join(
         f"{row['ids']} {row['severity']} — {row['package']} {row['version']} ({row['source']})"
         for row in urgent[:20]
@@ -1490,15 +1520,19 @@ def _run(args: argparse.Namespace) -> int:
         save_findings_state(state_path, date, result.findings)
     print(f"Report: {report}")
     stale_pins = sum(row["status"] in {"floating", "stale pin"} for row in npx_pins)
+    unfixable_critical = sum(
+        row["severity"] == "CRITICAL" and not row["fixed"] for row in result.findings
+    )
     print(
         f"Packages: {len(inventory.packages)}; findings: {len(result.findings)}; "
+        f"unfixable CRITICAL: {unfixable_critical}; "
         f"Docker images: {image_stats['cached']} cached + {image_stats['scanned']} scanned "
         f"/ {image_stats['images']}; "
         f"Homebrew outdated: {len(brew_rows)} ({len(brew_security)} with advisory hits); "
         f"npx pins unpinned/stale: {stale_pins}; scan errors: {len(result.errors)}"
     )
     if alert_required(result.findings):
-        print("SECURITY ALERT: MAL advisory or CRITICAL severity found")
+        print("SECURITY ALERT: MAL advisory or fixable HIGH/CRITICAL finding found")
         if not args.no_alert:
             send_alert(result.findings)
     # Exit contract (see module docstring): findings never set the exit status,

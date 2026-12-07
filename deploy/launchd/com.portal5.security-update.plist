@@ -17,10 +17,9 @@
         <key>PATH</key>
         <string>__HOME__/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     </dict>
-    <!-- Weekly, Sunday 03:17 local. Applies security-motivated upgrades the engine/image
-         jobs leave alone: vulnerable uv.lock packages (validated in a scratch venv)
-         and patch-level bumps of pinned compose images. See
-         scripts/security_autoupdate.py. -->
+    <!-- Weekly, Sunday 03:17 local. Updates the full Python lock and stable pinned
+         compose/Dockerfile images through a merge worktree, then upgrades non-engine
+         Homebrew packages. Engine formulas are left to engine_autoupdate.py. -->
     <key>StartCalendarInterval</key>
     <dict>
         <key>Weekday</key>
