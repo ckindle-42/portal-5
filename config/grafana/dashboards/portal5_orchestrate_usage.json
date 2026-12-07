@@ -1,6 +1,6 @@
 {
   "uid": "portal5-orchestrate-usage",
-  "title": "Portal 5 — Orchestrated Worker Usage & Cost",
+  "title": "Portal 5 \u2014 Orchestrated Worker Usage & Cost",
   "tags": [
     "portal5",
     "orchestrate",
@@ -20,7 +20,7 @@
     {
       "type": "row",
       "id": 100,
-      "title": "Top screen — plan states, who is working, metered spend",
+      "title": "Top screen \u2014 plan states, who is working, metered spend",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -159,7 +159,7 @@
       "id": 10,
       "type": "stat",
       "title": "Accept Rate (7d)",
-      "description": "Share of reviewed dispatches accepted. Routing ranks on cost per ACCEPTED slice, so this is the denominator that matters — a cheap tier rejected half the time is the expensive one.",
+      "description": "Share of reviewed dispatches accepted. Routing ranks on cost per ACCEPTED slice, so this is the denominator that matters \u2014 a cheap tier rejected half the time is the expensive one.",
       "gridPos": {
         "x": 9,
         "y": 1,
@@ -219,7 +219,7 @@
       "id": 140,
       "type": "stat",
       "title": "Metered today, % of daily cap",
-      "description": "Q4: metered cash since local billing midnight over the auto-only daily cap the dispatcher enforces — both figures are dispatch's own.",
+      "description": "Q4: metered cash since local billing midnight over the auto-only daily cap the dispatcher enforces \u2014 both figures are dispatch's own.",
       "gridPos": {
         "x": 12,
         "y": 1,
@@ -319,7 +319,7 @@
       "id": 129,
       "type": "stat",
       "title": "Pools Resetting to Waste",
-      "description": "orchestrate_burn_idle_capacity = 1 for a pool whose projected unused passes the gate with no ready backlog item able to draw it. Each fired once per window to Telegram/pushover (dedup in ~/.claude/orchestrate/idle_capacity.json) — this panel is the at-a-glance history via the state gauge.",
+      "description": "orchestrate_burn_idle_capacity = 1 for a pool whose projected unused passes the gate with no ready backlog item able to draw it. Each fired once per window to Telegram/pushover (dedup in ~/.claude/orchestrate/idle_capacity.json) \u2014 this panel is the at-a-glance history via the state gauge.",
       "gridPos": {
         "x": 18,
         "y": 1,
@@ -422,7 +422,7 @@
       "id": 142,
       "type": "stat",
       "title": "Lanes running now",
-      "description": "Q3: live lanes from dispatch's job snapshot (orchestrate_lane_running) — the table below names them by plan and seat.",
+      "description": "Q3: live lanes from dispatch's job snapshot (orchestrate_lane_running) \u2014 the table below names them by plan and seat.",
       "gridPos": {
         "x": 0,
         "y": 5,
@@ -519,7 +519,7 @@
       "id": 144,
       "type": "stat",
       "title": "Orchestrator posture",
-      "description": "Q3: the orchestrator's posture level — the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word.",
+      "description": "Q3: the orchestrator's posture level \u2014 the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word.",
       "gridPos": {
         "x": 8,
         "y": 5,
@@ -648,7 +648,7 @@
       "id": 146,
       "type": "stat",
       "title": "Overspent windows",
-      "description": "Windows whose vendor-used percent is over 100 — billing extra usage or capped out. This is the overspend the previous layout read as fine.",
+      "description": "Windows whose vendor-used percent is over 100 \u2014 billing extra usage or capped out. This is the overspend the previous layout read as fine.",
       "gridPos": {
         "x": 16,
         "y": 5,
@@ -702,7 +702,7 @@
       "id": 147,
       "type": "stat",
       "title": "Plans burning ahead (binding)",
-      "description": "Plans whose binding window is ahead of even burn or projects exhaust before reset — dispatch's own binding status (needs the exporter restarted on the binding-window build).",
+      "description": "Plans whose binding window is ahead of even burn or projects exhaust before reset \u2014 dispatch's own binding status (needs the exporter restarted on the binding-window build).",
       "gridPos": {
         "x": 20,
         "y": 5,
@@ -755,8 +755,8 @@
     {
       "id": 17,
       "type": "table",
-      "title": "Every plan window — % left, pace, reset; binding window marked",
-      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window — the one that decides admission, from dispatch's own binding constraint — is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset.",
+      "title": "Every plan window \u2014 % left, pace, reset; binding window marked",
+      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset.",
       "gridPos": {
         "x": 0,
         "y": 9,
@@ -802,7 +802,7 @@
         },
         {
           "refId": "IN",
-          "expr": "(orchestrate_quota_reset_timestamp - time()) / 3600 > 0",
+          "expr": "(orchestrate_quota_reset_timestamp - time()) / 3600 and orchestrate_quota_reset_timestamp > 0",
           "instant": true,
           "format": "table"
         },
@@ -826,6 +826,17 @@
         }
       ],
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
         {
           "id": "merge",
           "options": {}
@@ -947,7 +958,7 @@
                     "type": "value",
                     "options": {
                       "1": {
-                        "text": "◀ binding",
+                        "text": "\u25c0 binding",
                         "color": "#5794F2",
                         "index": 0
                       }
@@ -1306,13 +1317,420 @@
       }
     },
     {
-      "id": 148,
+      "id": 201,
       "type": "table",
-      "title": "Who is working — running lanes by plan and seat",
-      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running — see the drilldown's items table for them.",
+      "title": "Plan state \u2014 binding window, pace, admit; dispatch agreement",
+      "description": "One row per plan, read only from the shared binding series dispatch computes (orchestrate_plan_binding_* and orchestrate_dispatch_agreement): the window that binds admission, elapsed-minus-used pace, the status word burn prints ('ahead', 'behind', 'on pace', 'exhaust before reset'), projected unused at reset, whether new lanes are admitted, and whether the exported binding window is the one burn ranks. A red 'DISAGREES' cell means the dashboard and the controller are reading different windows; `dispatch.py burn --check-exporter` exits non-zero on the same condition.",
+      "gridPos": {
+        "x": 4,
+        "y": 21,
+        "w": 20,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "PLAN",
+          "expr": "orchestrate_plan_binding_window",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "PACE",
+          "expr": "orchestrate_plan_binding_pace_delta_pp",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "STATUS",
+          "expr": "orchestrate_plan_binding_pace_status",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "WASTE",
+          "expr": "100 * orchestrate_plan_binding_projected_unused",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ADMITS",
+          "expr": "orchestrate_plan_binding_admits_new_lanes",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "AGREE",
+          "expr": "orchestrate_dispatch_agreement",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "Value #PLAN": true
+            },
+            "indexByName": {
+              "plan": 0,
+              "window": 1,
+              "status": 2,
+              "Value #PACE": 3,
+              "Value #WASTE": 4,
+              "Value #ADMITS": 5,
+              "Value #AGREE": 6
+            },
+            "renameByName": {
+              "plan": "Plan",
+              "window": "Binding window",
+              "status": "Status",
+              "Value #PACE": "Pace vs even",
+              "Value #WASTE": "Projected unused %",
+              "Value #ADMITS": "Admits new lanes",
+              "Value #AGREE": "Dispatch agreement"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Status",
+                "desc": false
+              },
+              {
+                "field": "Plan",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Binding window"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ahead": {
+                        "text": "ahead",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "exhaust before reset": {
+                        "text": "exhaust before reset",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "behind": {
+                        "text": "behind",
+                        "color": "#c98500",
+                        "index": 2
+                      },
+                      "on pace": {
+                        "text": "on pace",
+                        "color": "#199e70",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pace vs even"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^-",
+                      "result": {
+                        "text": "ahead",
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^0(?:\\.0+)?$",
+                      "result": {
+                        "text": "on pace",
+                        "color": "#199e70",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^.+$",
+                      "result": {
+                        "text": "behind",
+                        "color": "#c98500",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Projected unused %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Admits new lanes"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "yes",
+                        "color": "#199e70",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "no",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dispatch agreement"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "agrees",
+                        "color": "#199e70",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "DISAGREES",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 202,
+      "type": "stat",
+      "title": "Plans disagreeing with dispatch",
+      "description": "Count of plans whose exported binding window is not the window burn ranks. Green 0; red on any disagreement. `dispatch.py burn --check-exporter` fails on the same condition.",
       "gridPos": {
         "x": 0,
         "y": 21,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(orchestrate_dispatch_agreement == 0) or vector(0)",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "overrides": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#199e70",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 148,
+      "type": "table",
+      "title": "Who is working \u2014 running lanes by plan and seat",
+      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running \u2014 see the drilldown's items table for them.",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -1459,10 +1877,10 @@
       "id": 133,
       "type": "table",
       "title": "Metered cash, live balances & metered spend per plan",
-      "description": "Q4: authoritative cash per metered plan, one row per plan — `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles — plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number.",
+      "description": "Q4: authoritative cash per metered plan, one row per plan \u2014 `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles \u2014 plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number.",
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 28,
         "w": 12,
         "h": 8
       },
@@ -1505,6 +1923,17 @@
         }
       ],
       "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
         {
           "id": "merge",
           "options": {}
@@ -1702,7 +2131,7 @@
       "title": "Burn Pacing & Capacity Waste",
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 36,
         "w": 24,
         "h": 1
       },
@@ -1711,10 +2140,10 @@
           "id": 127,
           "type": "timeseries",
           "title": "Projected unused at reset, per pool (waste over time)",
-          "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset — idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history.",
+          "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset \u2014 idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history.",
           "gridPos": {
             "x": 0,
-            "y": 24,
+            "y": 31,
             "w": 12,
             "h": 7
           },
@@ -1807,7 +2236,7 @@
           "description": "orchestrate_backlog_items by state: ready (deps satisfied), assigned (in the current burn proposal), held (a gate or role dependency), reported (orchestrator-run live items; never dispatched). `dispatch.py backlog list` names each item and its seat.",
           "gridPos": {
             "x": 12,
-            "y": 24,
+            "y": 31,
             "w": 12,
             "h": 7
           },
@@ -1859,17 +2288,17 @@
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 31,
+            "y": 38,
             "w": 12,
             "h": 7
           },
           "title": "Windows Actively Biting",
-          "description": "Each window the provider itself reports as active, with its severity. A line at 100% means that plan's included usage is gone — for Claude Pro and Codex that is the orchestrator's own budget, not a worker's.",
+          "description": "Each window the provider itself reports as active, with its severity. A line at 100% means that plan's included usage is gone \u2014 for Claude Pro and Codex that is the orchestrator's own budget, not a worker's.",
           "targets": [
             {
               "refId": "A",
               "expr": "orchestrate_limit_percent",
-              "legendFormat": "{{plan}} · {{kind}} ({{severity}})"
+              "legendFormat": "{{plan}} \u00b7 {{kind}} ({{severity}})"
             }
           ],
           "fieldConfig": {
@@ -1922,10 +2351,10 @@
           "id": 136,
           "type": "stat",
           "title": "Argon Shared Gemini Fence (Used / Left)",
-          "description": "Argon is escalation-only and fenced inside the SHARED Gemini bucket (the vendor retired the separate argon-week pool, live 2026-11-23). These are pp of gemini-week, from the vendor's own fractions: the allowance Argon may spend per weekly cycle (DISPATCH_ARGON_ALLOWANCE_PP), what its runs have measured so far this cycle, what is left, and the reserve that must remain for Hydrogen/Neon (DISPATCH_ARGON_WORKER_FLOOR_PP). An allowance of the Gemini bucket — not a vendor pool, no synthetic reset. Absent when no fresh vendor reading exists.",
+          "description": "Argon is escalation-only and fenced inside the SHARED Gemini bucket (the vendor retired the separate argon-week pool, live 2026-11-23). These are pp of gemini-week, from the vendor's own fractions: the allowance Argon may spend per weekly cycle (DISPATCH_ARGON_ALLOWANCE_PP), what its runs have measured so far this cycle, what is left, and the reserve that must remain for Hydrogen/Neon (DISPATCH_ARGON_WORKER_FLOOR_PP). An allowance of the Gemini bucket \u2014 not a vendor pool, no synthetic reset. Absent when no fresh vendor reading exists.",
           "gridPos": {
             "x": 12,
-            "y": 31,
+            "y": 38,
             "w": 12,
             "h": 7
           },
@@ -2021,7 +2450,7 @@
       "title": "Seats, Routing & Local P40 Capacity",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 37,
         "w": 24,
         "h": 1
       },
@@ -2030,65 +2459,76 @@
         {
           "id": 109,
           "type": "table",
-          "title": "Current Routable Models",
-          "description": "Every model `auto` or an explicit `--tier` can still pick, one row per model. Seats that run the same model are pooled: `Seats` is how many routable tiers carry it and the Accept %, token and cash columns are the model's own totals. Per-seat split is in the Per-Seat Detail table below and the drilldown's Runs & acceptance per model × kind. Runs, accepted and judged are lifetime totals from the dispatcher registry; `Accept %` is blank until a model has a verdict, which is the honest reading: no evidence.",
+          "title": "Current Routable Seats",
+          "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart.",
           "gridPos": {
             "x": 0,
-            "y": 25,
+            "y": 32,
             "w": 24,
             "h": 10
           },
           "targets": [
             {
-              "refId": "SEATS",
-              "expr": "count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})",
+              "refId": "INFO",
+              "expr": "orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "RUNS",
-              "expr": "sum by (model) (orchestrate_seat_runs{window=\"lifetime\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_runs{window=\"lifetime\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "ACC",
-              "expr": "sum by (model) (orchestrate_seat_accepted and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_accepted) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "JUD",
-              "expr": "sum by (model) (orchestrate_seat_judged and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_judged) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "RATE",
-              "expr": "(100 * sum by (model) (orchestrate_seat_accepted) / clamp_min(sum by (model) (orchestrate_seat_judged), 1)) and on(model) (sum by (model) (orchestrate_seat_judged) > 0) and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"}))",
+              "expr": "((100 * sum by (seat) (orchestrate_seat_accepted) / clamp_min(sum by (seat) (orchestrate_seat_judged), 1)) and on(seat) (sum by (seat) (orchestrate_seat_judged) > 0)) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "LAST",
-              "expr": "max by (model) (orchestrate_seat_last_used_timestamp and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_last_used_timestamp * 1000 > 0) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "TOK",
-              "expr": "sum by (model) (orchestrate_seat_tokens{window=\"7d\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_tokens{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "COST",
-              "expr": "sum by (model) (orchestrate_seat_cost_usd{window=\"7d\"} and on(model) (count by (model) (orchestrate_seat_info{status=~\"auto|explicit\"})))",
+              "expr": "sum by (seat) (orchestrate_seat_cost_usd{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
               "instant": true,
               "format": "table"
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -2100,23 +2540,32 @@
                   "Time": true,
                   "__name__": true,
                   "instance": true,
-                  "job": true
+                  "job": true,
+                  "Value #INFO": true,
+                  "role": true,
+                  "harness": true
                 },
                 "indexByName": {
-                  "model": 0,
-                  "Value #SEATS": 1,
-                  "Value #RUNS": 2,
-                  "Value #ACC": 3,
-                  "Value #JUD": 4,
-                  "Value #RATE": 5,
-                  "Value #LAST": 6,
-                  "Value #TOK": 7,
-                  "Value #COST": 8
+                  "family": 0,
+                  "seat": 1,
+                  "provider": 2,
+                  "plan": 3,
+                  "status": 4,
+                  "Value #RUNS": 5,
+                  "Value #ACC": 6,
+                  "Value #JUD": 7,
+                  "Value #RATE": 8,
+                  "Value #LAST": 9,
+                  "Value #TOK": 10,
+                  "Value #COST": 11
                 },
                 "renameByName": {
-                  "model": "Model",
-                  "Value #SEATS": "Seats",
-                  "Value #RUNS": "Runs (life)",
+                  "family": "Family",
+                  "seat": "Seat",
+                  "provider": "Provider",
+                  "plan": "Plan",
+                  "status": "Status",
+                  "Value #RUNS": "Runs",
                   "Value #ACC": "Accepted",
                   "Value #JUD": "Judged",
                   "Value #RATE": "Accept %",
@@ -2131,8 +2580,10 @@
               "options": {
                 "sort": [
                   {
-                    "field": "Model",
-                    "desc": false
+                    "field": "Family"
+                  },
+                  {
+                    "field": "Seat"
                   }
                 ]
               }
@@ -2148,7 +2599,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Model"
+                  "options": "Family"
                 },
                 "properties": [
                   {
@@ -2160,19 +2611,111 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Model"
+                  "options": "Seat"
                 },
                 "properties": [
                   {
-                    "id": "custom.width",
-                    "value": 230
+                    "id": "custom.align",
+                    "value": "left"
                   }
                 ]
               },
               {
                 "matcher": {
-                  "id": "byRegexp",
-                  "options": "^Runs|^Accepted|^Judged|^Tokens"
+                  "id": "byName",
+                  "options": "Provider"
+                },
+                "properties": [
+                  {
+                    "id": "custom.align",
+                    "value": "left"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Plan"
+                },
+                "properties": [
+                  {
+                    "id": "custom.align",
+                    "value": "left"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Status"
+                },
+                "properties": [
+                  {
+                    "id": "custom.align",
+                    "value": "left"
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "auto": {
+                            "color": "#199e70",
+                            "index": 1
+                          },
+                          "explicit": {
+                            "color": "#c98500",
+                            "index": 0
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Runs"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Accepted"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Judged"
                 },
                 "properties": [
                   {
@@ -2256,6 +2799,22 @@
               {
                 "matcher": {
                   "id": "byName",
+                  "options": "Tokens 7d"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
                   "options": "Cash 7d"
                 },
                 "properties": [
@@ -2272,12 +2831,144 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Seats"
+                  "options": "Family"
                 },
                 "properties": [
                   {
                     "id": "custom.width",
-                    "value": 70
+                    "value": 210
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Seat"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 186
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Provider"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 138
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Plan"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 108
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Status"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 80
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Runs"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 60
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Accepted"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 75
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Judged"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 65
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Accept %"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 78
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Last used"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 200
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Tokens 7d"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 90
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Cash 7d"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 90
                   }
                 ]
               }
@@ -2291,11 +2982,11 @@
         {
           "id": 110,
           "type": "table",
-          "title": "Routing Evidence: Family × Task Kind",
-          "description": "Accepted and judged dispatches pooled by model family and task kind. Routing ranks a family per kind, so this is the evidence behind a choice; a cell with one or two judged runs is noise, not a finding. Families are the model, not the provider — the same family bought twice pools here.",
+          "title": "Routing Evidence: Family \u00d7 Task Kind",
+          "description": "Accepted and judged dispatches pooled by model family and task kind. Routing ranks a family per kind, so this is the evidence behind a choice; a cell with one or two judged runs is noise, not a finding. Families are the model, not the provider \u2014 the same family bought twice pools here.",
           "gridPos": {
             "x": 0,
-            "y": 35,
+            "y": 42,
             "w": 12,
             "h": 8
           },
@@ -2320,6 +3011,17 @@
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -2553,10 +3255,10 @@
           "id": 111,
           "type": "table",
           "title": "Provider Reliability & Failures",
-          "description": "Every failed dispatch recorded for a seat, split by why it failed: the harness crashed, the run stalled, the provider rate-limited, or it refused on quota — the four reason columns sum to the seat's failed dispatches. Counts are lifetime (the registry keeps them), so `Failure %` is against lifetime runs. A rate limit or quota refusal is the provider telling the truth late — the seat was picked when its plan had no headroom; a stall or harness error is the model or the wrapper.",
+          "description": "Every failed dispatch recorded for a seat, split by why it failed: the harness crashed, the run stalled, the provider rate-limited, or it refused on quota \u2014 the four reason columns sum to the seat's failed dispatches. Counts are lifetime (the registry keeps them), so `Failure %` is against lifetime runs. A rate limit or quota refusal is the provider telling the truth late \u2014 the seat was picked when its plan had no headroom; a stall or harness error is the model or the wrapper.",
           "gridPos": {
             "x": 12,
-            "y": 35,
+            "y": 42,
             "w": 12,
             "h": 8
           },
@@ -2605,6 +3307,17 @@
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -2940,7 +3653,7 @@
           "description": "Worker runs on the thebrain Tesla P40 tiers (brain, brain-ornith, brain-dense).",
           "gridPos": {
             "x": 0,
-            "y": 43,
+            "y": 50,
             "w": 6,
             "h": 4
           },
@@ -2973,7 +3686,7 @@
           "description": "Accepted at review / judged, P40 tiers.",
           "gridPos": {
             "x": 6,
-            "y": 43,
+            "y": 50,
             "w": 6,
             "h": 4
           },
@@ -3007,7 +3720,7 @@
           "description": "New tokens processed on the P40 (cache reads excluded).",
           "gridPos": {
             "x": 12,
-            "y": 43,
+            "y": 50,
             "w": 6,
             "h": 4
           },
@@ -3040,7 +3753,7 @@
           "description": "What the same tokens would cost on DeepSeek flash, the metered lane the P40 replaces.",
           "gridPos": {
             "x": 18,
-            "y": 43,
+            "y": 50,
             "w": 6,
             "h": 4
           },
@@ -3072,23 +3785,22 @@
           "title": "P40 Dispatches by Model",
           "gridPos": {
             "x": 0,
-            "y": 47,
+            "y": 54,
             "w": 24,
             "h": 6
           },
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (model) (orchestrate_window_runs{window=\"24h\",plan=\"brain\"})",
-              "legendFormat": "{{model}}"
+              "expr": "sum by (tier) (orchestrate_window_runs{window=\"24h\",tier=~\"brain.*\",tier!=\"brain-retired\"})",
+              "legendFormat": "{{tier}}"
             }
           ],
           "fieldConfig": {
             "defaults": {
               "unit": "none"
             }
-          },
-          "description": "Dispatches recorded on the free local P40 plan, one line per model. The old query grouped by tier, so several seats running the same model (brain / brain-qwen36, brain-kat / brain-oc) drew the same model more than once."
+          }
         }
       ]
     },
@@ -3098,7 +3810,7 @@
       "title": "Cost, Spend & Token Ledger",
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 38,
         "w": 24,
         "h": 1
       },
@@ -3108,10 +3820,10 @@
           "id": 134,
           "type": "table",
           "title": "Lifetime Paid & Vendor Usage",
-          "description": "Lifetime money per provider from two independent ledgers: Paid (receipts) is the Gmail receipts ledger with refunds netted out; Vendor usage is the vendor's own lifetime reading where it publishes one (OrcaRouter, OpenRouter, Claude extra usage). The known flags keep every provider row present; a blank cell means no known figure and is never rendered as 0. Deposits anchor the cockpit's wallet math: Orca $100.00 paid − $91.56 vendor lifetime = $8.44 balance.",
+          "description": "Lifetime money per provider from two independent ledgers: Paid (receipts) is the Gmail receipts ledger with refunds netted out; Vendor usage is the vendor's own lifetime reading where it publishes one (OrcaRouter, OpenRouter, Claude extra usage). The known flags keep every provider row present; a blank cell means no known figure and is never rendered as 0. Deposits anchor the cockpit's wallet math: Orca $100.00 paid \u2212 $91.56 vendor lifetime = $8.44 balance.",
           "gridPos": {
             "x": 0,
-            "y": 26,
+            "y": 33,
             "w": 12,
             "h": 8
           },
@@ -3142,6 +3854,17 @@
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -3252,12 +3975,12 @@
           "type": "bargauge",
           "gridPos": {
             "x": 12,
-            "y": 26,
+            "y": 33,
             "w": 12,
             "h": 8
           },
           "title": "Booked Spend by Plan (Ledger)",
-          "description": "Cumulative cash per metered plan booked by the dispatch registry's own pricing — the harness ledger routing reads, not vendor cash. OrcaRouter's row sat at $0 when its first five 20 Nov runs were booked; vendor-gauge settlement has since landed and orca carries a settled figure. The authoritative cash picture is the cockpit's Metered cash table and the lifetime ledgers beside it.",
+          "description": "Cumulative cash per metered plan booked by the dispatch registry's own pricing \u2014 the harness ledger routing reads, not vendor cash. OrcaRouter's row sat at $0 when its first five 20 Nov runs were booked; vendor-gauge settlement has since landed and orca carries a settled figure. The authoritative cash picture is the cockpit's Metered cash table and the lifetime ledgers beside it.",
           "targets": [
             {
               "refId": "A",
@@ -3295,59 +4018,64 @@
         {
           "id": 11,
           "type": "table",
-          "title": "Per-Model Routing Ledger",
-          "description": "Cumulative per model. Seats that share a model are pooled here so the same model appears once; `Seats` counts the tiers contributing and the Per-Seat Detail table in the Seats section is the drilldown. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. Retired and out-of-service tiers emit no series, so their history cannot reappear as a ghost row — the Archive row keeps it.",
+          "title": "Per-Tier Routing Ledger",
+          "description": "Cumulative per tier. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. This table is also the accessible view of the panels above.",
           "gridPos": {
             "x": 0,
-            "y": 34,
+            "y": 41,
             "w": 24,
             "h": 9
           },
           "targets": [
             {
-              "refId": "SEATS",
-              "expr": "count by (model) (orchestrate_runs_total)",
-              "instant": true,
-              "format": "table"
-            },
-            {
               "refId": "RUNS",
-              "expr": "sum by (model) (orchestrate_runs_total)",
+              "expr": "orchestrate_runs_total",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "ACC",
-              "expr": "sum by (model) (orchestrate_accepted_total)",
+              "expr": "orchestrate_accepted_total",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "TOK",
-              "expr": "sum by (model) (orchestrate_tokens_total)",
+              "expr": "orchestrate_tokens_total",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "COST",
-              "expr": "sum by (model) (orchestrate_cost_usd_total)",
+              "expr": "orchestrate_cost_usd_total",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "NOT",
-              "expr": "sum by (model) (orchestrate_notional_cost_usd_total)",
+              "expr": "orchestrate_notional_cost_usd_total",
               "instant": true,
               "format": "table"
             },
             {
               "refId": "CPA",
-              "expr": "sum by (model) (orchestrate_cost_usd_total) / clamp_min(sum by (model) (orchestrate_accepted_total), 1)",
+              "expr": "orchestrate_cost_usd_total / clamp_min(orchestrate_accepted_total, 1)",
               "instant": true,
               "format": "table"
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -3362,24 +4090,14 @@
                   "instance": true
                 },
                 "renameByName": {
-                  "model": "Model",
-                  "Value #SEATS": "Seats",
+                  "tier": "Tier",
+                  "plan": "Plan",
                   "Value #RUNS": "Runs",
                   "Value #ACC": "Accepted",
                   "Value #TOK": "New tokens",
                   "Value #COST": "Cash $",
                   "Value #NOT": "Notional $",
                   "Value #CPA": "$ / accepted"
-                },
-                "indexByName": {
-                  "model": 0,
-                  "Value #SEATS": 1,
-                  "Value #RUNS": 2,
-                  "Value #ACC": 3,
-                  "Value #TOK": 4,
-                  "Value #COST": 5,
-                  "Value #NOT": 6,
-                  "Value #CPA": 7
                 }
               }
             },
@@ -3409,7 +4127,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Model"
+                  "options": "Tier"
                 },
                 "properties": [
                   {
@@ -3474,19 +4192,19 @@
         {
           "id": 5,
           "type": "timeseries",
-          "title": "New Tokens by Model",
-          "description": "Tokens each model actually had to ingest or generate, normalised per harness — codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable. Seats that share a model are pooled; the Per-Seat Detail table in the Seats section shows the split.",
+          "title": "New Tokens by Tier",
+          "description": "Tokens each tier actually had to ingest or generate, normalised per harness \u2014 codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable.",
           "gridPos": {
             "x": 0,
-            "y": 43,
+            "y": 50,
             "w": 24,
             "h": 7
           },
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (model) (increase(orchestrate_tokens_total[1h]))",
-              "legendFormat": "{{model}}"
+              "expr": "sum by (tier) (increase(orchestrate_tokens_total[1h]))",
+              "legendFormat": "{{tier}}"
             }
           ],
           "fieldConfig": {
@@ -3512,7 +4230,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "glm-5.3-flash"
+                  "options": "flash"
                 },
                 "properties": [
                   {
@@ -3527,7 +4245,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "deepseek-v4.1-flash"
+                  "options": "deep-flash"
                 },
                 "properties": [
                   {
@@ -3542,7 +4260,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "mimo-v2.6-flash"
+                  "options": "mimo-flash"
                 },
                 "properties": [
                   {
@@ -3557,7 +4275,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "gpt-6-luna"
+                  "options": "codex"
                 },
                 "properties": [
                   {
@@ -3572,7 +4290,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "grok-4.7"
+                  "options": "grok"
                 },
                 "properties": [
                   {
@@ -3605,7 +4323,7 @@
           "description": "The wallet's dollar balance over time, with the operator-recorded anchor it started from and the **$2.00 floor** below which a paid run is refused. A line that only falls means every paid OrcaRouter dispatch is being charged to cash; the distance from the anchor is spend, the distance to the floor is how many paid runs are left.",
           "gridPos": {
             "x": 0,
-            "y": 50,
+            "y": 57,
             "w": 12,
             "h": 7
           },
@@ -3727,10 +4445,10 @@
           "id": 115,
           "type": "table",
           "title": "OrcaRouter Free Buckets & Rung",
-          "description": "The free package publishes **caps, never a balance**, so there is no gauge to draw and no remaining figure to trust: what you see is the limit itself. `shared` is the bucket every free model draws on; a model with its own bucket gets its own row (Hy4's allows more requests than the shared one). The rung — the cap tier — is set by the account's lifetime paid spend, which no endpoint exposes, so `Lifetime paid` is the operator-recorded reading the rung is computed from (`ORCA_LIFETIME_SPEND_USD`); raise it when the console shows a higher figure.",
+          "description": "The free package publishes **caps, never a balance**, so there is no gauge to draw and no remaining figure to trust: what you see is the limit itself. `shared` is the bucket every free model draws on; a model with its own bucket gets its own row (Hy4's allows more requests than the shared one). The rung \u2014 the cap tier \u2014 is set by the account's lifetime paid spend, which no endpoint exposes, so `Lifetime paid` is the operator-recorded reading the rung is computed from (`ORCA_LIFETIME_SPEND_USD`); raise it when the console shows a higher figure.",
           "gridPos": {
             "x": 12,
-            "y": 50,
+            "y": 57,
             "w": 12,
             "h": 7
           },
@@ -3761,6 +4479,17 @@
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -3956,10 +4685,10 @@
           "id": 117,
           "type": "stat",
           "title": "OrcaRouter Wallet Now",
-          "description": "The OrcaRouter wallet right now: $100.00 deposited (receipts ledger) − $91.56 vendor lifetime spend = $8.44 left. Spent since anchor is the recorded anchor less the current balance, read from OrcaRouter's own workspace spend quota — it counts every client on the key, so it can exceed what the registry booked. Paid dispatches stop at the $2.00 floor.",
+          "description": "The OrcaRouter wallet right now: $100.00 deposited (receipts ledger) \u2212 $91.56 vendor lifetime spend = $8.44 left. Spent since anchor is the recorded anchor less the current balance, read from OrcaRouter's own workspace spend quota \u2014 it counts every client on the key, so it can exceed what the registry booked. Paid dispatches stop at the $2.00 floor.",
           "gridPos": {
             "x": 0,
-            "y": 57,
+            "y": 64,
             "w": 6,
             "h": 5
           },
@@ -4092,10 +4821,10 @@
           "id": 2,
           "type": "stat",
           "title": "Metered Balances",
-          "description": "Cash left on the pay-as-you-go accounts. DeepSeek and Moonshot publish a balance directly, and MiMo's is now read live from the vendor console (`source=\"vendor\"`) — re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading drifts. Orca is the anchor-derived wallet: recorded anchor less OrcaRouter's own workspace spend since the anchor.",
+          "description": "Cash left on the pay-as-you-go accounts. DeepSeek and Moonshot publish a balance directly, and MiMo's is now read live from the vendor console (`source=\"vendor\"`) \u2014 re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading drifts. Orca is the anchor-derived wallet: recorded anchor less OrcaRouter's own workspace spend since the anchor.",
           "gridPos": {
             "x": 6,
-            "y": 57,
+            "y": 64,
             "w": 9,
             "h": 5
           },
@@ -4154,12 +4883,12 @@
           "type": "stat",
           "gridPos": {
             "x": 15,
-            "y": 57,
+            "y": 64,
             "w": 9,
             "h": 5
           },
           "title": "Extra Usage Past Plan",
-          "description": "Once a window hits 100%, work bills against a monthly extra-usage cap rather than stopping. This is real money. The orchestrator's rule is to STOP and offer the choice at that point — never to continue silently, and never to refuse a decision that is the operator's.",
+          "description": "Once a window hits 100%, work bills against a monthly extra-usage cap rather than stopping. This is real money. The orchestrator's rule is to STOP and offer the choice at that point \u2014 never to continue silently, and never to refuse a decision that is the operator's.",
           "targets": [
             {
               "refId": "A",
@@ -4221,7 +4950,7 @@
       "type": "row",
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 39,
         "w": 24,
         "h": 1
       },
@@ -4232,10 +4961,10 @@
           "id": 3,
           "type": "stat",
           "title": "Quota Reading Freshness",
-          "description": "Age of the cached vendor reading per plan. The exporter re-polls upstream every 15 minutes (launchd --quota-ttl 900); anything over 3 hours is ignored for routing and the local run-count proxy is used instead. For codex an old reading can mean the vendor's own snapshot is old — its usage endpoint only advances when one of its turns runs — not that the poll died.",
+          "description": "Age of the cached vendor reading per plan. The exporter re-polls upstream every 15 minutes (launchd --quota-ttl 900); anything over 3 hours is ignored for routing and the local run-count proxy is used instead. For codex an old reading can mean the vendor's own snapshot is old \u2014 its usage endpoint only advances when one of its turns runs \u2014 not that the poll died.",
           "gridPos": {
             "x": 0,
-            "y": 27,
+            "y": 34,
             "w": 12,
             "h": 7
           },
@@ -4293,7 +5022,7 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 34,
+            "y": 41,
             "w": 12,
             "h": 8
           },
@@ -4332,7 +5061,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 34,
+            "y": 41,
             "w": 12,
             "h": 8
           },
@@ -4360,11 +5089,11 @@
           "id": 120
         },
         {
-          "title": "Rate-limit events (24h) — count, last event & retry per pool",
+          "title": "Rate-limit events (24h) \u2014 count, last event & retry per pool",
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 42,
+            "y": 49,
             "w": 16,
             "h": 7
           },
@@ -4480,6 +5209,17 @@
           "id": 121,
           "transformations": [
             {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
+            {
               "id": "merge",
               "options": {}
             },
@@ -4532,7 +5272,7 @@
           "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here.",
           "gridPos": {
             "x": 16,
-            "y": 42,
+            "y": 49,
             "w": 8,
             "h": 7
           },
@@ -4582,7 +5322,7 @@
       "title": "Archive & Data Notes",
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 40,
         "w": 24,
         "h": 1
       },
@@ -4595,7 +5335,7 @@
           "description": "Seats and models that are no longer in the roster (removed, or retired at a known date) but still have recorded dispatches. They are kept so a verdict and its cost stay attributable after the seat is gone; nothing here can be picked by auto or by an explicit --tier. `Last used` is the last dispatch the registry recorded, not the model's deprecation date.",
           "gridPos": {
             "x": 0,
-            "y": 28,
+            "y": 35,
             "w": 24,
             "h": 7
           },
@@ -4644,6 +5384,17 @@
             }
           ],
           "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
             {
               "id": "merge",
               "options": {}
@@ -4979,13 +5730,13 @@
           "title": "Dashboard Scope & Data Notes",
           "gridPos": {
             "x": 0,
-            "y": 35,
+            "y": 42,
             "w": 24,
             "h": 6
           },
           "options": {
             "mode": "markdown",
-            "content": "**Quota is the vendor's own number.** Z.ai publishes both Coding Plan pools (5-hour and weekly credits); Alibaba TP publishes a monthly credit pool; Anthropic publishes Claude Pro's 5-hour and 7-day utilisation, the same source Claude Code's own `/usage` reads; OpenAI publishes ChatGPT Plus / Codex's 5-hour and 7-day utilisation; OpenCode Go publishes 5-hour, weekly and monthly percent of the subscription from `inference/go/v1/usage`; and DeepSeek and Moonshot publish dollar balances. Polled hourly by a background refresher and served from cache; a reading older than 3 hours is ignored for routing. Every quota-publishing plan — Gemini Pro's pools included — reads as one row in the unified **Plan headroom & burn pace** table at the top of the page.\n\n**Gemini Pro (Antigravity) is read through `agy -p /usage`.** It reports its buckets as remaining *fractions*, so those pools are percent, one row per NAMED window in the unified headroom table: `gemini-week` + `gemini-5h` (the shared Gemini bucket — Gemini 4 Argon draws it too since the vendor retired its separate bucket, live 2026-11-23) and `3p-week` + `3p-5h` (the Claude and GPT bucket). Argon is escalation-only and fenced: the **Argon fence** row shows its allowance of `gemini-week` (used/remaining, from the vendor's own fractions) — an allowance of the Gemini bucket, not a vendor pool, and never a synthetic reset. The pace column is headroom minus the % of the window already elapsed — negative is a bucket that runs dry before it resets.\n\n**OrcaRouter has two meters, reconciled three ways.** The wallet is a dollar balance from the workspace spend quota served by `/metrics/workspace`, with an operator-recorded anchor: *spent since anchor* is that anchor less the current balance, and a paid dispatch is refused below the **$2.00 floor**. The Gmail receipts ledger holds lifetime deposits ($100.00) and the vendor's own lifetime spend reading ($91.56) closes the loop: paid − lifetime = balance — all three sit in the cockpit's wallet panel. The free package publishes caps, never a balance — one shared bucket plus a bucket for each free model that has its own (Hy4 does) — and the rung those caps sit on is set by the account's lifetime paid spend, which no endpoint exposes; it is an operator-recorded reading (`ORCA_LIFETIME_SPEND_USD`). There is deliberately no remaining gauge for the free lane: the vendor does not publish one, so drawing one would be a guess.\n\n**MiMo's balance is vendor-read, not derived.** The exporter reads the Xiaomi console balance live (`source=\"vendor\"`), so the old anchor-minus-booked derivation is retired; re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading ever drifts.\n\n**SuperGrok's figure costs a request.** xAI publishes no quota endpoint; the plan's headroom arrives as `x-ratelimit-{limit,remaining}-{tokens,requests}` on a chat response — the same numbers the CLI's `/usage` screen shows. The exporter reads it with a one-token completion, so it refreshes hourly rather than every 15 minutes.\n\n**Cash is real; notional is modelled.** Prepaid tiers cost nothing at the margin, so *Avoided by prepaid* prices their tokens at the cheapest metered equivalent's list price. An estimate, not an invoice.\n\n**Token counts are normalised per harness** — codex reports input inclusive of its cached prefix while opencode and grok report cache separately. Raw fields differ by roughly an order of magnitude and must not be compared directly.\n\n**Seats come from the dispatch registry, not Prometheus history.** A seat's runs, verdicts, last-used time and lifetime spend survive a Prometheus restart; only the rate-shaped panels in the collapsed rows need a full scrape window to be meaningful."
+            "content": "**Quota is the vendor's own number.** Z.ai publishes both Coding Plan pools (5-hour and weekly credits); Alibaba TP publishes a monthly credit pool; Anthropic publishes Claude Pro's 5-hour and 7-day utilisation, the same source Claude Code's own `/usage` reads; OpenAI publishes ChatGPT Plus / Codex's 5-hour and 7-day utilisation; OpenCode Go publishes 5-hour, weekly and monthly percent of the subscription from `inference/go/v1/usage`; and DeepSeek and Moonshot publish dollar balances. Polled hourly by a background refresher and served from cache; a reading older than 3 hours is ignored for routing. Every quota-publishing plan \u2014 Gemini Pro's pools included \u2014 reads as one row in the unified **Plan headroom & burn pace** table at the top of the page.\n\n**Gemini Pro (Antigravity) is read through `agy -p /usage`.** It reports its buckets as remaining *fractions*, so those pools are percent, one row per NAMED window in the unified headroom table: `gemini-week` + `gemini-5h` (the shared Gemini bucket \u2014 Gemini 4 Argon draws it too since the vendor retired its separate bucket, live 2026-11-23) and `3p-week` + `3p-5h` (the Claude and GPT bucket). Argon is escalation-only and fenced: the **Argon fence** row shows its allowance of `gemini-week` (used/remaining, from the vendor's own fractions) \u2014 an allowance of the Gemini bucket, not a vendor pool, and never a synthetic reset. The pace column is headroom minus the % of the window already elapsed \u2014 negative is a bucket that runs dry before it resets.\n\n**OrcaRouter has two meters, reconciled three ways.** The wallet is a dollar balance from the workspace spend quota served by `/metrics/workspace`, with an operator-recorded anchor: *spent since anchor* is that anchor less the current balance, and a paid dispatch is refused below the **$2.00 floor**. The Gmail receipts ledger holds lifetime deposits ($100.00) and the vendor's own lifetime spend reading ($91.56) closes the loop: paid \u2212 lifetime = balance \u2014 all three sit in the cockpit's wallet panel. The free package publishes caps, never a balance \u2014 one shared bucket plus a bucket for each free model that has its own (Hy4 does) \u2014 and the rung those caps sit on is set by the account's lifetime paid spend, which no endpoint exposes; it is an operator-recorded reading (`ORCA_LIFETIME_SPEND_USD`). There is deliberately no remaining gauge for the free lane: the vendor does not publish one, so drawing one would be a guess.\n\n**MiMo's balance is vendor-read, not derived.** The exporter reads the Xiaomi console balance live (`source=\"vendor\"`), so the old anchor-minus-booked derivation is retired; re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading ever drifts.\n\n**SuperGrok's figure costs a request.** xAI publishes no quota endpoint; the plan's headroom arrives as `x-ratelimit-{limit,remaining}-{tokens,requests}` on a chat response \u2014 the same numbers the CLI's `/usage` screen shows. The exporter reads it with a one-token completion, so it refreshes hourly rather than every 15 minutes.\n\n**Cash is real; notional is modelled.** Prepaid tiers cost nothing at the margin, so *Avoided by prepaid* prices their tokens at the cheapest metered equivalent's list price. An estimate, not an invoice.\n\n**Token counts are normalised per harness** \u2014 codex reports input inclusive of its cached prefix while opencode and grok report cache separately. Raw fields differ by roughly an order of magnitude and must not be compared directly.\n\n**Seats come from the dispatch registry, not Prometheus history.** A seat's runs, verdicts, last-used time and lifetime spend survive a Prometheus restart; only the rate-shaped panels in the collapsed rows need a full scrape window to be meaningful."
           }
         }
       ]
