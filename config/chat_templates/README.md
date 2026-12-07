@@ -31,7 +31,7 @@ If the upstream publishes a corrected revision, run from repo root:
 # 3. Re-run the patcher on all configured models:
 ./launch.sh patch-qwen-templates
 # 4. Run QAT on each affected workspace:
-uv run python -m tests.qat --scenario s2-p3-<workspace>
+uv run python -m live.qat --scenario s2-p3-<workspace>
 ```
 
 ## How models opt in

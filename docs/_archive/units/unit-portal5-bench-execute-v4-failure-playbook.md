@@ -4,14 +4,14 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 Failure playbook"
 sources:
 - type: code
-  path: tests/benchmarks/bench/runners.py
+  path: live/benchmarks/bench/runners.py
 - type: code
   path: scripts/routing_regression.py
 - type: code
   path: scripts/execute_preflight.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/runners.py
+  path: live/benchmarks/bench/runners.py
   equals: true
 confidence: high
 tags:

@@ -4,14 +4,14 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 3. Backends up?"
 sources:
 - type: code
-  path: tests/benchmarks/bench/config.py
+  path: live/benchmarks/bench/config.py
 - type: code
   path: portal/platform/inference/router/app.py
 - type: code
   path: portal/platform/inference/config.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/config.py
+  path: live/benchmarks/bench/config.py
   equals: true
 confidence: high
 tags:
@@ -25,7 +25,7 @@ curl -s localhost:9099/health     >/dev/null && echo "pipeline ok"
 
 The bench hits Ollama at `http://localhost:11434` and the pipeline at
 `http://localhost:9099` (constants `OLLAMA_URL` / `PIPELINE_URL` in
-`tests/benchmarks/bench/config.py`). The pipeline registers a `/health`
+`live/benchmarks/bench/config.py`). The pipeline registers a `/health`
 handler in `portal/platform/inference/router/app.py`; Ollama serves
 `/api/tags`. The bench itself probes the same backends via
 `_check_backend` on startup and refuses to run if neither responds.

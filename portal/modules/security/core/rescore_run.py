@@ -6,7 +6,7 @@ recomputes step_coverage per prompt, prints a comparison, and saves a corrected
 JSON alongside the original with a ``_rescored`` suffix.
 
 Usage:
-    python3 tests/benchmarks/bench_security/rescore_run.py [RESULTS_JSON]
+    python3 live/benchmarks/bench_security/rescore_run.py [RESULTS_JSON]
 
 If RESULTS_JSON is omitted the most recent file in results/ is used.
 

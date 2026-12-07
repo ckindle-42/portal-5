@@ -457,8 +457,8 @@ def _hidden_pytest(case: dict[str, Any], task_dir: Path) -> dict[str, Any]:
     checker = next((item for item in checkers if item.get("type") == "hidden_pytest"), None)
     if not checker:
         return {"passed": True, "detail": "no hidden pytest checker declared"}
-    grade = (ROOT / "tests/wfe/graded" / str(checker["graded"])).resolve()
-    if not grade.is_relative_to((ROOT / "tests/wfe/graded").resolve()) or not grade.is_dir():
+    grade = (ROOT / "live/wfe/graded" / str(checker["graded"])).resolve()
+    if not grade.is_relative_to((ROOT / "live/wfe/graded").resolve()) or not grade.is_dir():
         return {"passed": False, "detail": "hidden pytest fixture is unavailable"}
     data_dir = task_dir / TASK_DATA_DIRECTORY
     impl_files = checker.get("impl_files", [])

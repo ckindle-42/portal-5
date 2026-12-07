@@ -792,7 +792,7 @@ def _print_intake_summary(results: list[dict[str, Any]]) -> None:
         models_arg = " ".join(r["model"] for r in queued)
         print("\nReady to bench (copy-paste):")
         print(
-            f"  python3 tests/benchmarks/bench_security.py "
+            f"  python3 live/benchmarks/bench_security.py "
             f"--skip-workspace-bench "
             f"--exec-chain-models {models_arg}"
         )

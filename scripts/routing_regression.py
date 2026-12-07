@@ -11,7 +11,7 @@ This script's ``_resolve()`` just unpacks the ``::`` form.
 
 Corpus sources (per DESIGN_ROUTER_CANONICALIZATION_V1.md §6):
 - config/routing_examples.json (the router's own few-shot examples)
-- tests/benchmarks/bench/prompts.py (per-discipline TPS prompts)
+- live/benchmarks/bench/prompts.py (per-discipline TPS prompts)
 - Representative security/content-aware prompts (originally drawn from the
   retired acceptance suite's s06/s21 sections, now frozen in the corpus)
 - Explicit variant/role-discriminating prompts (hand-authored) so the
@@ -91,9 +91,9 @@ def _build_corpus() -> list[dict]:
                 }
             )
 
-    # 2. tests/benchmarks/bench/prompts.py — per-discipline TPS prompts.
+    # 2. live/benchmarks/bench/prompts.py — per-discipline TPS prompts.
     try:
-        from tests.benchmarks.bench.prompts import PROMPTS
+        from live.benchmarks.bench.prompts import PROMPTS
 
         for category, text in PROMPTS.items():
             corpus.append({"id": f"bench_prompts[{category}]", "message": text})

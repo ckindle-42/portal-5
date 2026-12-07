@@ -1,7 +1,7 @@
 """HG/HH — compliance acceptance currency, and the seat's template identity.
 
 TASK_COMPLIANCE_PROVE_CIP_007_V1 §P6.1. Seven live harnesses were abandoned
-because abandonment was free, and `tests/wfe/settings_audit.py` went unused for
+because abandonment was free, and `live/wfe/settings_audit.py` went unused for
 the same reason. Nothing failed when a harness stopped running; nothing failed
 when the thing it measured moved underneath it. These two make both a failing
 gate, modelled on the doc-ledger currency check.
@@ -205,7 +205,7 @@ def _pipeline_pin_template_identity(pinned: dict[str, Any]) -> tuple[str, str, l
     flips; its job that day is to refuse a push on which the primary engine's
     template moved underneath the campaign — the failure V1 could not see
     because it read the fallback's /api/show."""
-    from tests.wfe.settings_audit import _template_sha, _template_sha_omlx
+    from live.wfe.settings_audit import _template_sha, _template_sha_omlx
 
     findings: list[dict[str, Any]] = []
     drifted: list[str] = []
@@ -323,7 +323,7 @@ def _select_pinned() -> tuple[dict[str, Any] | None, str]:
             return pinned, ""
     return None, (
         f"no campaign pin at {CAMPAIGN_PIN_V2} (preferred) or {CAMPAIGN_PIN} — run "
-        "`uv run python -m tests.wfe.compliance_preflight --pin-v2 "
+        "`uv run python -m live.wfe.compliance_preflight --pin-v2 "
         "reports/compliance/SETTINGS_PREFLIGHT_V2.json` and commit it"
     )
 
@@ -336,7 +336,7 @@ def _compliance_seat_template_identity() -> tuple[str, str, list[dict]]:
     if pinned.get("path") == "pipeline":
         return _pipeline_pin_template_identity(pinned)
 
-    from tests.wfe.settings_audit import _template_sha
+    from live.wfe.settings_audit import _template_sha
 
     findings: list[dict[str, Any]] = []
     drifted: list[str] = []

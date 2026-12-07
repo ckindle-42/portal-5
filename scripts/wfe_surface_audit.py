@@ -107,7 +107,7 @@ def tool_families() -> dict[str, str]:
 def class1() -> list[Row]:
     """open: the prompt names or describes some tool of a family but not this one (the documents
     prompt described create_* and never read_*). info: the prompt is silent on the whole family."""
-    from tests.wfe.runner import workspace_context
+    from live.wfe.runner import workspace_context
 
     fam, rows = tool_families(), []
     for ws, spec in load_portal()["workspaces"].items():
@@ -517,7 +517,7 @@ CONDITION = re.compile(r"\b(if|when|after|only|unless|once|whenever)\b", re.I)
 
 
 def class4() -> list[Row]:
-    from tests.wfe.runner import workspace_context
+    from live.wfe.runner import workspace_context
 
     rows = []
     for ws, spec in load_portal()["workspaces"].items():

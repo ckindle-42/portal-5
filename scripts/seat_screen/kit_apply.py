@@ -211,7 +211,7 @@ def _audit_config(repo: Path) -> subprocess.CompletedProcess[str]:
         [
             sys.executable,
             "-m",
-            "tests.wfe.settings_audit",
+            "live.wfe.settings_audit",
             "--config-only",
             "--workspace",
             *workspace_ids,

@@ -428,7 +428,7 @@ def suggest_verdict(tag: str, ev: dict, incumbent_tps: dict | None) -> tuple[str
 
 def latest_tps_for_tag(tag: str, needles: set[str]) -> dict | None:
     files = sorted(
-        glob.glob(str(DATA_ROOT / "tests/benchmarks/results/bench_tps_*.json")),
+        glob.glob(str(DATA_ROOT / "live/benchmarks/results/bench_tps_*.json")),
         reverse=True,
     )
     for f in files[:30]:

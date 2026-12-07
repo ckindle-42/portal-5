@@ -633,7 +633,7 @@ def check_ci_parity() -> tuple[str, str, list[dict]]:
 
     subs: list[dict] = []
 
-    # Check 1: pyproject.toml has pythonpath including tests/benchmarks
+    # Check 1: pyproject.toml has pythonpath including live/benchmarks
     try:
         import tomllib
     except ImportError:
@@ -643,17 +643,17 @@ def check_ci_parity() -> tuple[str, str, list[dict]]:
     if pyproject.exists():
         cfg = tomllib.loads(pyproject.read_text())
         pp = cfg.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("pythonpath", [])
-        if "tests/benchmarks" not in pp or "." not in pp:
+        if "live/benchmarks" not in pp or "." not in pp:
             subs.append(
                 {
                     "name": "pythonpath",
                     "status": "FAIL",
-                    "detail": f"pythonpath={pp} (needs tests/benchmarks + '.')",
+                    "detail": f"pythonpath={pp} (needs live/benchmarks + '.')",
                 }
             )
             return (
                 "FAIL",
-                f"pythonpath missing tests/benchmarks or '.' in pyproject.toml: {pp}",
+                f"pythonpath missing live/benchmarks or '.' in pyproject.toml: {pp}",
                 subs,
             )
         subs.append({"name": "pythonpath", "status": "PASS", "detail": str(pp)})

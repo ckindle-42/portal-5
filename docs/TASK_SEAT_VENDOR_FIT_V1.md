@@ -80,7 +80,7 @@ less. Watch for loops/repetition in real use until it has run.
 ## Method (per seat) — revised
 
 1. **Card contract** as before (`config/model_card_expectations.yaml`).
-2. **Baseline:** `uv run python -m tests.wfe.settings_audit` — `served_vs_card`
+2. **Baseline:** `uv run python -m live.wfe.settings_audit` — `served_vs_card`
    lists what each seat is *actually served* per key (seat value, else the
    engine default) against its card. 47 WARN on 2026-09-25; that list is the S2
    work queue. Re-run it before each seat — it reads live engine state.
@@ -102,7 +102,7 @@ less. Watch for loops/repetition in real use until it has run.
    stored overrides; `report.py` compares each against the incumbent. A variant
    whose sampling includes a key the engine cannot apply is BLOCKED before its
    first request (on Ollama only `presence_penalty`, which its sampler ignores).
-   Template: `tests/wfe/plans/s2_laguna_rerun_omlx.yaml` (dry-run and a live
+   Template: `live/wfe/plans/s2_laguna_rerun_omlx.yaml` (dry-run and a live
    smoke row verified).
 4. **Path:** through the pipeline, as users are served: `WFE_ENGINE=pipeline`
    (2026-09-25, operator: "actual usage is run through the pipeline and that is
@@ -134,7 +134,7 @@ really served; `auto-security::purpleteam-exec` `tools_unsupported`
 ### S1 — cards: CLOSED (see History).
 
 ### S2 — A/B the seats, in this order
-1. **`auto-coding::laguna` rerun** — `tests/wfe/plans/s2_laguna_rerun_omlx.yaml`
+1. **`auto-coding::laguna` rerun** — `live/wfe/plans/s2_laguna_rerun_omlx.yaml`
    (seat / card / seat-nothink). Replaces the void result.
 2. **Seats with no explicit `think` whose card says off** —
    `auto-coding::uncensored-fast`. `auto-coding::reap288` was removed
@@ -233,7 +233,7 @@ Qwen's guidance warns that near-greedy decoding on Qwen3.x causes performance lo
 ## Work items, in priority order
 
 ### S0 — auditor fixes (no model calls)
-- `tests/wfe/settings_audit.py` compares the card only with *baked* tag params. Add a check of the **served** workspace sampling against the card (the diff behind the numbers above), and report `prompt_contract` presence.
+- `live/wfe/settings_audit.py` compares the card only with *baked* tag params. Add a check of the **served** workspace sampling against the card (the diff behind the numbers above), and report `prompt_contract` presence.
 - Family matching misses `granite4.1:*` tags against the `granite-4.1` key. Normalise separators, and give `qwen3-vl` its own entry so it no longer inherits the qwen3-coder card.
 - oMLX-served hints (Nex-N2.5-MLX, `Qwen3.8-27B-4bit`; REAP-288 removed 2026-10-21) are reported `hint_absent`/`persona_pin_absent` because the auditor checks only Ollama. Also check oMLX `/v1/models`.
 - Granite 4.1 has no thinking mode, so drop its `reasoning_uncontrolled` flags (they belong to granite 4.2).
@@ -269,12 +269,12 @@ Qwen's guidance warns that near-greedy decoding on Qwen3.x causes performance lo
 4. Qwen3.8 builds on `auto-compliance`: unsloth UD-Q4_K_XL and ISTA-DASLab GSQ-RCO IQ3_S (11.8GB, stock Ollama) against our Q4_K_M. Fit the native `qwen3.8` renderer where the build allows.
 
 ## Instruments (all in-repo)
-- `tests/wfe/campaign.py`:
+- `live/wfe/campaign.py`:
   - `WFE_SAMPLING` (replaces seat sampling, keeps `max_tokens`) and `WFE_THINK`, both stamped per row.
   - `WFE_ENGINE` + `WFE_CHAT_BASE_URL` for oMLX.
   - Arms after the first need `--append`.
-- `tests/wfe/runner.py`: `workspace::variant` context; sends every resolved sampling key; applies `system_prompt_append`.
-- `uv run python -m tests.wfe.settings_audit`: config and card audit.
+- `live/wfe/runner.py`: `workspace::variant` context; sends every resolved sampling key; applies `system_prompt_append`.
+- `uv run python -m live.wfe.settings_audit`: config and card audit.
 - Rules: one request in flight; stack up; back up checkpoints before clearing; and before blaming a model, render its official template, raw-generate, and compare with what the engine returned. Both the XS.2 and MiMo "failures" lived in the engine layer.
 
 ## Result log (pre-repair copy — see the current log above)
@@ -342,7 +342,7 @@ resolve. `auto-uncensored-throwaway::ornith15` needs the `ornith` key too
 abliterated base).
 
 ### Harness defect found — fix before any S2 rerun
-`tests/wfe/runner.py:1026`: when a turn raises `StreamStalledError` (900s
+`live/wfe/runner.py:1026`: when a turn raises `StreamStalledError` (900s
 stream stall, `WFE_STALL_S`), `execute_turn()` sets
 `outcome_override = BUDGET_EXHAUSTED`, but `_finalize_outcome()` only
 downgrades to `BUDGET_EXHAUSTED` `if outcome != Outcome.PASS` — i.e. if the
@@ -358,7 +358,7 @@ a rerun of that campaign**, and re-score `s2_seat_vendor_omlx_seat_v1`'s one
 completed row once fixed rather than assuming its PASS is real.
 
 ### S0 items this session did NOT touch (still open, in current `main`)
-- `_REASONING_TAG_RE` in `tests/wfe/settings_audit.py` still matches
+- `_REASONING_TAG_RE` in `live/wfe/settings_audit.py` still matches
   `granite4\.[12]`, so `granite4.1:8b`/`granite4.1:30b` still raise
   `reasoning_uncontrolled` (confirmed live: `bench-granite41-8b`,
   `bench-granite41-30b`). Per this doc's S0 and the granite-4.1 card

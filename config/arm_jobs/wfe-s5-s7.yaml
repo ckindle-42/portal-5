@@ -16,7 +16,7 @@ steps:
       - scripts/wfe_campaign.sh
       - wfe_s5_research_screen_20261029
       - "--plan"
-      - tests/wfe/plans/research_decision_v1.yaml
+      - live/wfe/plans/research_decision_v1.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -30,21 +30,21 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - wfe_s5_research_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_wfe_s5_research_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s5_research_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_wfe_s5_research_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s5_research_20261029.yaml
   - id: general-screen
     argv:
       - scripts/wfe_campaign.sh
       - wfe_s6_general_screen_20261029
       - "--plan"
-      - tests/wfe/plans/general_decision_v1.yaml
+      - live/wfe/plans/general_decision_v1.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -58,21 +58,21 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - wfe_s6_general_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_wfe_s6_general_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s6_general_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_wfe_s6_general_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s6_general_20261029.yaml
   - id: coding-screen
     argv:
       - scripts/wfe_campaign.sh
       - wfe_s7_coding_screen_20261029
       - "--plan"
-      - tests/wfe/plans/coding_decision_v1.yaml
+      - live/wfe/plans/coding_decision_v1.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -86,15 +86,15 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - wfe_s7_coding_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_wfe_s7_coding_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s7_coding_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_wfe_s7_coding_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_s7_coding_20261029.yaml
 stop_conditions:
   on_failure: stop
   max_job_minutes: 1800

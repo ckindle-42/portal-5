@@ -4,14 +4,14 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 On each wakeup"
 sources:
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 - type: code
-  path: tests/benchmarks/bench/runners.py
+  path: live/benchmarks/bench/runners.py
 - type: code
-  path: tests/benchmarks/bench/results_io.py
+  path: live/benchmarks/bench/results_io.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
   equals: true
 confidence: high
 tags:
@@ -32,7 +32,7 @@ tags:
 The bench CLI has no `--skip-model` flag; instead it supports filter args
 (`--model` substring, `--workspace`, `--persona`) and a `--retry-failed`
 resume that reloads the last results file and skips already-completed entries
-via `_result_already_done` in `tests/benchmarks/bench/results_io.py`. A wakeup
+via `_result_already_done` in `live/benchmarks/bench/results_io.py`. A wakeup
 check therefore judges progress from the log and the dry-run plan, and reacts
 by scoping the run or stopping with evidence rather than waiting blindly for a
 run that will never finish.

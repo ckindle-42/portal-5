@@ -2,7 +2,7 @@
 
 The lean path through the WFE harness. It exists because the confirm tier's cost
 (36 synthetic tasks x 3 repeats per arm) bought repetition, not coverage. This page is
-the contract for a real-use suite; the harness itself is `tests/wfe/`.
+the contract for a real-use suite; the harness itself is `live/wfe/`.
 
 ## A multi-turn task
 
@@ -44,7 +44,7 @@ Single-turn tasks (`instruction` + `checkers`) are unchanged.
 ## Lean budget
 
 ```bash
-uv run python -m tests.wfe.campaign --campaign-id realuse_20261030 \
+uv run python -m live.wfe.campaign --campaign-id realuse_20261030 \
     --plan <plan.yaml> --tier realuse
 ```
 
@@ -56,11 +56,11 @@ deterministic. `screen` and `confirm` keep their existing behaviour.
 ## Blind pairwise judge
 
 ```bash
-WFE_JUDGE_MODEL=<local tag> uv run python -m tests.wfe.judge --campaign realuse_20261030
-WFE_JUDGE_MODEL=<tag> WFE_JUDGE_URL=http://p40:11434 uv run python -m tests.wfe.judge \
+WFE_JUDGE_MODEL=<local tag> uv run python -m live.wfe.judge --campaign realuse_20261030
+WFE_JUDGE_MODEL=<tag> WFE_JUDGE_URL=http://p40:11434 uv run python -m live.wfe.judge \
     --campaign realuse_20261030
 # or, at the end of a campaign process:
-uv run python -m tests.wfe.campaign ... --judge
+uv run python -m live.wfe.campaign ... --judge
 ```
 
 - One pair is judged once both arms hold a row for the same task and repeat. The two
@@ -72,5 +72,5 @@ uv run python -m tests.wfe.campaign ... --judge
 - Verdicts live in `<campaign>/judgements/`, are resumable, and are re-asked when the
   rubric or the judge model changes. A judge error is recorded and retried.
 - The report shows the preferences beside the pass rates (`1W/0L/2T`). They are
-  **reported, not gated**: `tests/wfe/decision.py` reads no judgement, and no
+  **reported, not gated**: `live/wfe/decision.py` reads no judgement, and no
   disposition, curtailment or pass rate depends on one.

@@ -24,7 +24,7 @@ sources:
 - type: code
   path: scripts/validation/inference.py
 - type: code
-  path: tests/benchmarks/bench_omlx_v3.py
+  path: live/benchmarks/bench_omlx_v3.py
 - type: code
   path: tests/unit/test_omlx_backend.py
 - type: code
@@ -87,7 +87,7 @@ via the tier-3 absolute-fallback net).
   singleton so streaming signatures stay untouched; unknown URLs keep the
   legacy Ollama probe. oMLX semantic is deliberately degraded until B3 wires
   the admin API: reachable ⇒ busy, unreachable ⇒ down.
-- Evidence + tests: `tests/benchmarks/bench_omlx_v3.py` is the Phase-0 gate
+- Evidence + tests: `live/benchmarks/bench_omlx_v3.py` is the Phase-0 gate
   harness (protocol shapes preserved from the deleted bench_omlx.py @
   1198334b); `tests/unit/test_omlx_backend.py` (13 tests) covers health URLs,
   overrides, alias resolution, priority ordering, injection surface, and the

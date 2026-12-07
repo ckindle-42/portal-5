@@ -19,7 +19,7 @@ steps:
       - scripts/wfe_campaign.sh
       - realuse_autocoding_ab_20261030d
       - "--plan"
-      - tests/wfe/plans/realuse_v1_autocoding_ab.yaml
+      - live/wfe/plans/realuse_v1_autocoding_ab.yaml
       - "--tier"
       - realuse
       - "--engine"
@@ -34,7 +34,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - realuse_autocoding_ab_20261030d
     timeout_seconds: 900
@@ -45,7 +45,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.judge_council
+      - live.wfe.judge_council
       - "--campaign"
       - realuse_autocoding_ab_20261030d
     timeout_seconds: 900

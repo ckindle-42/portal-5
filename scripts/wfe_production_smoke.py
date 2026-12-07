@@ -193,7 +193,7 @@ def delete_file(fid: str) -> None:
 
 
 def fixtures(tmp: Path) -> list[Path]:
-    from tests.wfe.suites import build_documents_production as gen
+    from live.wfe.suites import build_documents_production as gen
 
     files = {
         "smoke_memo.docx": gen.make_docx(
@@ -276,7 +276,7 @@ def stream_turn(
 
 def suite_case(case_id: str) -> tuple[dict, str]:
     """The WFE suite entry named ``case_id`` and the file it came from."""
-    for path in sorted((REPO / "tests/wfe/suites").glob("*.jsonl")):
+    for path in sorted((REPO / "live/wfe/suites").glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
             try:
                 row = json.loads(line)
@@ -330,9 +330,9 @@ def preflight_workspaces(workspaces: list[str]) -> bool:
 
 def run_wfe_case(case_id: str, ws: str) -> int:
     """One graded real-use case through OWUI, with its trace as the receipt."""
-    from tests.wfe import runner
-    from tests.wfe.checkers import CheckContext, apply_checkers
-    from tests.wfe.schema import Outcome
+    from live.wfe import runner
+    from live.wfe.checkers import CheckContext, apply_checkers
+    from live.wfe.schema import Outcome
 
     task, source = suite_case(case_id)
     prompt = str(task.get("instruction") or "")
@@ -377,7 +377,7 @@ def run_wfe_case(case_id: str, ws: str) -> int:
 
 def run_owui_bench(case_id: str, ws: str, runs: int) -> int:
     """Repeat the case through OWUI; time only runs that carry a Pipeline trace."""
-    from tests.wfe import runner
+    from live.wfe import runner
 
     task, _ = suite_case(case_id)
     prompt = str(task.get("instruction") or "")

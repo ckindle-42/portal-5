@@ -1,0 +1,237 @@
+# Fitness ledger: one cell per (model, workspace), written by
+# `report --campaign <id> --record`; never hand-edited.
+#
+# A cell is the evidence behind a seat decision, so recording refuses anything
+# that is not decision-grade: a campaign that did not run through the pipeline,
+# rows measured by more than one instrument, a controls gate that did not run or
+# did not pass, or a side whose serving build was never observed. Each cell names
+# the incumbent it was compared against and carries both sides' served identity
+# (backend, model, content), so check HP can tell whether the measurement still
+# describes what production serves. Part 5's sweep fills it.
+cells:
+- model: granite4.1:30b-ctx64k
+  arm: granite4.1:30b-ctx64k@card-c1832928
+  workspace: auto-compliance
+  incumbent: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  tier: confirm
+  verdict: NOT_SEPARATED
+  reason: sign test p=1.000
+  n: 36
+  wins: 4
+  losses: 5
+  ties: 27
+  p: 1.0
+  campaign: wfe_compliance_decision_20261016
+  instrument: 95420f80cb85dcfd
+  served:
+    backend: omlx-reasoning
+    model: granite-4.1-30b-4bit
+    content: bd434c626a19b6b2621e4d883e09eab4
+  incumbent_served:
+    backend: omlx-reasoning
+    model: Qwen3.8-27B-oQ4e-mtp
+    content: 7228ad7fe9dd53c6ce5445652af2341e
+  receipts:
+    /Users/chris/projects/portal-5/live/wfe/suites/compliance_production.jsonl: 789df4f811db070f
+  recorded_utc: '2026-10-16T07:52:14.894702+00:00'
+- model: granite4.1:30b-ctx64k
+  arm: granite4.1:30b-ctx64k@card-c1832928
+  workspace: auto-data
+  incumbent: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0117; worst case p=0.0117
+  n: 36
+  wins: 10
+  losses: 1
+  ties: 25
+  p: 0.01171875
+  campaign: wfe_data_decision_20261016
+  instrument: ac1570b30b378576
+  served:
+    backend: omlx-reasoning
+    model: granite-4.1-30b-4bit
+    content: bd434c626a19b6b2621e4d883e09eab4
+  incumbent_served: &id001
+    backend: omlx-reasoning
+    model: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
+    content: 79065cdafcdb49e5ad5fb94e93fda559
+  receipts: &id002
+    /Users/chris/projects/portal-5/live/wfe/suites/data_production.jsonl: efda19faecd2333f
+  recorded_utc: '2026-10-16T09:24:35.464770+00:00'
+- model: hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k
+  arm: hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k@card-234497e1
+  workspace: auto-data
+  incumbent: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k
+  tier: confirm
+  verdict: NOT_SEPARATED
+  reason: sign test p=0.227
+  n: 36
+  wins: 8
+  losses: 3
+  ties: 25
+  p: 0.2265625
+  campaign: wfe_data_decision_20261016
+  instrument: ac1570b30b378576
+  served:
+    backend: ollama-general
+    model: hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k
+    content: 4b88e6454808ddab287aa96a70bbbc5b946a09934fcc586a100883bd63db415d
+  incumbent_served: *id001
+  receipts: *id002
+  recorded_utc: '2026-10-16T09:24:35.464770+00:00'
+- model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  arm: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k@card-7ff8d2f5
+  workspace: auto-data
+  incumbent: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k
+  tier: confirm
+  verdict: NOT_SEPARATED
+  reason: sign test p=0.092
+  n: 36
+  wins: 10
+  losses: 3
+  ties: 23
+  p: 0.09228515625
+  campaign: wfe_data_decision_20261016
+  instrument: ac1570b30b378576
+  served:
+    backend: omlx-reasoning
+    model: Qwen3.8-27B-oQ4e-mtp
+    content: 7228ad7fe9dd53c6ce5445652af2341e
+  incumbent_served: *id001
+  receipts: *id002
+  recorded_utc: '2026-10-16T09:24:35.464770+00:00'
+- model: gemma4:26b-a4b-it-q4_K_M-ctx32k
+  arm: gemma4:26b-a4b-it-q4_K_M-ctx32k@card-0c0db1ca
+  workspace: auto-documents
+  incumbent: granite4.1:8b-ctx16k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0156; worst case p=0.0156
+  n: 36
+  wins: 7
+  losses: 0
+  ties: 29
+  p: 0.015625
+  campaign: wfe_documents_20261017h
+  instrument: 75344932172b255f
+  served:
+    backend: omlx-general
+    model: mlx-community--gemma-4-26b-a4b-it-4bit
+    content: 69bee520b71c68a133cb78271e0479b4
+  incumbent_served: &id003
+    backend: ollama-general
+    model: granite4.1:8b-ctx16k
+    content: f70136320fc9b1d8719b27102a329c430582d2eeb0dcee2c136a4789c6caf13f
+  receipts: &id004
+    /Users/chris/projects/portal-5/live/wfe/suites/documents_production.jsonl: 8962941b18dadb10
+  recorded_utc: '2026-10-18T02:35:53.949497+00:00'
+- model: granite4.1:30b-ctx96k
+  arm: granite4.1:30b-ctx96k@card-c1832928
+  workspace: auto-documents
+  incumbent: granite4.1:8b-ctx16k
+  tier: confirm
+  verdict: NOT_SEPARATED
+  reason: sign test p=0.375
+  n: 36
+  wins: 4
+  losses: 1
+  ties: 31
+  p: 0.375
+  campaign: wfe_documents_20261017h
+  instrument: 75344932172b255f
+  served:
+    backend: ollama-general
+    model: granite4.1:30b-ctx96k
+    content: 3631b79b62cbf60004611388bb5d6d81c80a5b67dab986a2cd4a56fe61192c47
+  incumbent_served: *id003
+  receipts: *id004
+  recorded_utc: '2026-10-18T02:35:53.949497+00:00'
+- model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  arm: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k@card-fd931ae2
+  workspace: auto-documents
+  incumbent: granite4.1:8b-ctx16k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0156; worst case p=0.0156
+  n: 36
+  wins: 7
+  losses: 0
+  ties: 29
+  p: 0.015625
+  campaign: wfe_documents_20261017h
+  instrument: 75344932172b255f
+  served:
+    backend: omlx-general
+    model: Qwen3.8-27B-oQ4e-mtp
+    content: 7228ad7fe9dd53c6ce5445652af2341e
+  incumbent_served: *id003
+  receipts: *id004
+  recorded_utc: '2026-10-18T02:35:53.949497+00:00'
+- model: glm-4.7-flash:Q4_K_M-ctx64k
+  arm: glm-4.7-flash:Q4_K_M-ctx64k@card-234497e1
+  workspace: auto-math
+  incumbent: phi4-mini-reasoning:latest-ctx24k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0386; worst case p=0.0386
+  n: 36
+  wins: 10
+  losses: 2
+  ties: 24
+  p: 0.03857421875
+  campaign: wfe_math_20261018d
+  instrument: 9f64bf4b6b14f67b
+  served:
+    backend: ollama-general
+    model: glm-4.7-flash:Q4_K_M-ctx64k
+    content: 7c977485cc3c2241e5d1ceb527dc940f3a338abeed9503a9b068f24438cbe8a9
+  incumbent_served: &id005
+    backend: ollama-reasoning
+    model: phi4-mini-reasoning:latest-ctx24k
+    content: 356d8b7802e7149a9dcce496b80f40f6eb7cb97722d11a777177bdd1fa0f80e0
+  receipts: &id006
+    /Users/chris/projects/portal-5/live/wfe/suites/reasoning_math_production.jsonl: e4fcff74ff92a476
+  recorded_utc: '2026-10-18T16:26:30.499085+00:00'
+- model: hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k
+  arm: hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k@card-5d433cb0
+  workspace: auto-math
+  incumbent: phi4-mini-reasoning:latest-ctx24k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0386; worst case p=0.0386
+  n: 36
+  wins: 10
+  losses: 2
+  ties: 24
+  p: 0.03857421875
+  campaign: wfe_math_20261018d
+  instrument: 9f64bf4b6b14f67b
+  served:
+    backend: omlx-reasoning
+    model: DeepSeek-R1-0528-Qwen3-8B-4bit
+    content: 7d5daee5c2cc5af33b9854d9aba5840d
+  incumbent_served: *id005
+  receipts: *id006
+  recorded_utc: '2026-10-18T16:26:30.499085+00:00'
+- model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  arm: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k@card-fd931ae2
+  workspace: auto-math
+  incumbent: phi4-mini-reasoning:latest-ctx24k
+  tier: confirm
+  verdict: BETTER
+  reason: sign test p=0.0063; worst case p=0.0063
+  n: 36
+  wins: 11
+  losses: 1
+  ties: 24
+  p: 0.00634765625
+  campaign: wfe_math_20261018d
+  instrument: 9f64bf4b6b14f67b
+  served:
+    backend: omlx-reasoning
+    model: Qwen3.8-27B-oQ4e-mtp
+    content: 7228ad7fe9dd53c6ce5445652af2341e
+  incumbent_served: *id005
+  receipts: *id006
+  recorded_utc: '2026-10-18T16:26:30.499085+00:00'

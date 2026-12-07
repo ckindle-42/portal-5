@@ -34,7 +34,7 @@ no code dependency on the moved package.
 
 ## Scope note
 
-The broader tests/benchmarks/ top-level bench_*.py harnesses (bench_tps,
+The broader live/benchmarks/ top-level bench_*.py harnesses (bench_tps,
 bench_capability, bench_router, etc.) were NOT moved in this pass —
 several have real interdependencies (e.g. bench_lab_exec.py is a live
 dependency of security core/_data.py) that need individual verification,

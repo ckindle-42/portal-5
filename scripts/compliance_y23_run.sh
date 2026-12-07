@@ -33,7 +33,7 @@ for v in "${VARIANTS[@]}"; do
       continue
     fi
     echo "[run ] $v / $s  $(date -u +%FT%TZ)" >> "$LOG"
-    uv run python tests/benchmarks/bench_judgment_probe_v6.py \
+    uv run python live/benchmarks/bench_judgment_probe_v6.py \
       --models "$s" --prompt-variant "$v" --debug-dir "$DBG/$v" >> "$LOG" 2>&1
     echo "[done] $v / $s rc=$? lines=$( [ -f "$f" ] && wc -l < "$f" || echo 0)" >> "$LOG"
   done

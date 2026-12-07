@@ -1,4 +1,4 @@
-# Landing cases (tests.qat QATScenario data) — see tests/qat/README.md.
+# Landing cases (live.qat QATScenario data) — see live/qat/README.md.
 cases:
   - scenario_id: lc-token-limit-completion
     title: "Landing: a token-limited turn completes instead of failing"
@@ -36,3 +36,21 @@ cases:
       missing assessment/run id; a tool crash or a silent non-answer fails this row.
     timeout_s: 600.0
     tags: [landing, compliance]
+  - scenario_id: lc-stream-settlement
+    title: "Landing: a long streamed turn settles as a completion, never a stall, an empty reply or a repetition loop"
+    stage: 2
+    phase: landings
+    tier: 212
+    model_slug: auto-reasoning
+    kind: chat
+    prompts:
+      - >-
+        Write a numbered list counting from 1 to 3000, one number per line, digits only, as
+        plain text. Do not stop early and do not summarise.
+    expected: >-
+      The turn ends inside the timeout with the list, or with the router's token-limit/cut-off
+      notice. Never a stalled stream (bytes stop through the idle gap), an empty reply, a raw
+      in-band error frame such as `data: {"error": ...` or a tool/XML tag in the answer, and
+      never a runaway repeated line — a guard cut is a completion, an uncut loop is not.
+    timeout_s: 600.0
+    tags: [landing, streaming]

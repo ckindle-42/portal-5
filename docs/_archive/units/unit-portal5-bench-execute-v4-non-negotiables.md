@@ -6,7 +6,7 @@ sources:
 - type: code
   path: scripts/execute_preflight.py
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 claims:
 - probe: repo.path.exists
   path: scripts/execute_preflight.py

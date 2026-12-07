@@ -78,7 +78,7 @@ Open WebUI uses that same queue. The pipeline MCP tool `arm_queue_task(task_id, 
 The offline rig uses no live stack or model. Run it with:
 
 ```bash
-uv run python tests/wfe/e2e/rig_orchestration_arm.py
+uv run python live/wfe/e2e/rig_orchestration_arm.py
 ```
 
 The rig prints its `receipt.json` path. Block notices go to a stub interface in this phase; no Telegram message is sent.
@@ -105,7 +105,7 @@ Jarvis Local can ask a cloud lane to repair a blocked job without the orchestrat
 
 A job is escalated only when it finishes blocked for a canary SETUP verdict, a `HARNESS_ERROR`, a step failure, or a memory-safety trip. A job the operator cancelled is left alone. The runner writes a brief to `coding_task/escalations/<job>-<n>.md` and calls `dispatch.py`. Attempts 1 and 2 use `--tier auto`. Attempt 3 uses `--tier escalate`, which walks the dispatcher's `ESCALATION` ladder and takes the first seat with headroom, one effort step up and never at max effort. Security, compliance, and detection jobs pass `--kind security`.
 
-Auto-merge happens only when every changed path is under `tests/wfe/`, `tests/wfe/plans/`, `config/arm_jobs/`, or `coding_task/`, and a throwaway worktree passes `uv run pytest tests/unit tests/wfe/tests -q` plus `uv run ruff check .` and `uv run ruff format --check .`. The runner then merges to local `main` with no push, moves the snapshot worktree to that commit, re-runs the job's canary, and re-queues the job only if the canary passes. A diff that touches `portal/`, `config/` outside `config/arm_jobs/`, `scripts/`, or a Dockerfile is not merged. The branch stays, and Telegram gets the branch, a one-line summary, and why it was held. The live stack is not rebuilt or restarted.
+Auto-merge happens only when every changed path is under `live/wfe/`, `live/wfe/plans/`, `config/arm_jobs/`, or `coding_task/`, and a throwaway worktree passes `uv run pytest tests/unit live/wfe/tests -q` plus `uv run ruff check .` and `uv run ruff format --check .`. The runner then merges to local `main` with no push, moves the snapshot worktree to that commit, re-runs the job's canary, and re-queues the job only if the canary passes. A diff that touches `portal/`, `config/` outside `config/arm_jobs/`, `scripts/`, or a Dockerfile is not merged. The branch stays, and Telegram gets the branch, a one-line summary, and why it was held. The live stack is not rebuilt or restarted.
 
 Two routed attempts and one escalated attempt are the limit. If none of them produces a merged re-queue or a held branch, the job stays blocked with reason `escalation exhausted: <lane ids>` and the queue moves on. Each step (dispatched, result, merged, held, parked) is a Telegram notice, a row in the job receipt's `escalations` list, and a row in `<tasks dir>/escalation.sqlite3`.
 

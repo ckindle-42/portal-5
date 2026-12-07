@@ -1,6 +1,6 @@
 """In-stream guard against a degenerate repetition loop: output that repeats
 WITHOUT PROGRESS. The definition is shared with the QAT grader
-(``tests/qat/uat_behavioral.check_output_hygiene``), which calls this module
+(``live/qat/uat_behavioral.check_output_hygiene``), which calls this module
 instead of keeping its own copy. A line recurring with new content between
 occurrences (a citation after each claim) is progress; a recent span with no
 novel line and a duplicate — consecutive repeats or a short cycle — is not.

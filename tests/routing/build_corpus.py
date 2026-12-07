@@ -4,7 +4,7 @@
 Sources (per the build program):
 1. config/routing_examples.json — all 44 entries, present on both sides of
    the collapse (byte-identical at 60bf0a7 and HEAD — verified).
-2. tests/benchmarks/bench/prompts.py — per-discipline TPS prompts.
+2. live/benchmarks/bench/prompts.py — per-discipline TPS prompts.
 3. The corpus already assembled by scripts/routing_regression.py (legacy
    s06/s21 representative prompts + the 12 hand-authored variant/role
    discriminators).
@@ -53,14 +53,14 @@ def build() -> list[dict]:
         )
 
     # 2. bench prompts.py
-    from tests.benchmarks.bench.prompts import PROMPTS
+    from live.benchmarks.bench.prompts import PROMPTS
 
     for category, text in PROMPTS.items():
         add(
             {
                 "id": f"bench_prompts[{category}]",
                 "message": text,
-                "source": "tests/benchmarks/bench/prompts.py",
+                "source": "live/benchmarks/bench/prompts.py",
             }
         )
 

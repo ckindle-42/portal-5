@@ -142,7 +142,7 @@ actionable one-line suggestion. Inside `generate_scad`:
   on explicit request.
 - `bench-qwen38-cad` (module `eval`) — the dense challenger: the same toolset on
   `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k`, `think: false`. Evaluated by
-  the v2 gauntlet (`tests/benchmarks/bench_cad_gauntlet_v2.py`); promotion is an
+  the v2 gauntlet (`live/benchmarks/bench_cad_gauntlet_v2.py`); promotion is an
   operator decision (`PROMOTE_POLICY=confirm`).
 
 ## Personas

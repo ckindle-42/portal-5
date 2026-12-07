@@ -48,7 +48,7 @@ asking again.
 Every reviewer and the synthesizer are sampled from their own model card through
 `_seat_sampling` and `card_sampling`, keyed on the seat's think state; an explicit
 per-seat override in the request wins over the card. The workspace's own flat
-sampling block mirrors the synthesizer card so `tests/wfe/settings_audit` compares
+sampling block mirrors the synthesizer card so `live/wfe/settings_audit` compares
 one seat against one card, and `LANE_SAMPLING` carries a `council` row so the lane
 is checked rather than skipped.
 

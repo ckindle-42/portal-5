@@ -2,7 +2,7 @@
 """Map a git diff (or file list) to the minimal live checks the orchestrator runs after merge.
 
 Reads ``config/live_check_map.yaml`` and prints copy-pasteable commands (rebuild hint,
-``smoke_stream.sh``, ``portal trace``, targeted ``tests.qat`` scenarios/phases, and any
+``smoke_stream.sh``, ``portal trace``, targeted ``live.qat`` scenarios/phases, and any
 domain proof scripts). Zero network or inference calls — purely resolves the plan.
 
 Usage:
@@ -50,10 +50,10 @@ class LiveCheckPlan:
             cmds.append(f"uv run portal trace --json {sec_flags}")
         if self.qat_phases:
             ph_flags = " ".join(f"--phase {p}" for p in self.qat_phases)
-            cmds.append(f"uv run --extra dev python -m tests.qat {ph_flags}")
+            cmds.append(f"uv run --extra dev python -m live.qat {ph_flags}")
         if self.qat_scenarios:
             sc_flags = " ".join(f"--scenario {s}" for s in self.qat_scenarios)
-            cmds.append(f"uv run --extra dev python -m tests.qat {sc_flags}")
+            cmds.append(f"uv run --extra dev python -m live.qat {sc_flags}")
         cmds.extend(self.extra_commands)
         return cmds
 

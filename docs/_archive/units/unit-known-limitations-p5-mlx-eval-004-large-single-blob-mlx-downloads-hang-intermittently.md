@@ -9,7 +9,7 @@ sources:
 - type: code
   path: scripts/lib/services.sh
 - type: code
-  path: tests/benchmarks/bench_mlx_hf.py
+  path: live/benchmarks/bench_mlx_hf.py
 claims:
 - probe: repo.path.exists
   path: launch.sh

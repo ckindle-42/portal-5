@@ -15,7 +15,7 @@ steps:
       - scripts/wfe_campaign.sh
       - gemma_qat_plain_screen_20261029
       - "--plan"
-      - tests/wfe/plans/gemma_qat_vs_plain_ab_20261029.yaml
+      - live/wfe/plans/gemma_qat_vs_plain_ab_20261029.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -29,15 +29,15 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - gemma_qat_plain_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_gemma_qat_plain_20261029.yaml
+      - live/wfe/results/advance/advance_gemma_qat_plain_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_gemma_qat_plain_20261029.yaml
+      - live/wfe/results/advance/advance_gemma_qat_plain_20261029.yaml
   - id: arm-bites
     argv:
       - uv

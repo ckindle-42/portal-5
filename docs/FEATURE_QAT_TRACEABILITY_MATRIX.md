@@ -2,7 +2,7 @@
 
 Audit of HEAD `4bc77731b` (lane/audit-feature-traceability-matrix). Read-only walkdown: every
 workspace, variant, persona, MCP tool, pipeline endpoint, GUI control and channel adapter
-compared against what `tests/qat/` (Stages 0–5) actually exercises today. Counts are derived
+compared against what `live/qat/` (Stages 0–5) actually exercises today. Counts are derived
 from the live repo files, never hardcoded prose; the companion unit test
 `tests/unit/test_feature_traceability_completeness.py` re-derives them and fails on drift.
 
@@ -33,7 +33,7 @@ External IDE-only stdio MCPs (filesystem, fetch, docker, context7, git-ide) are
 `config/owui_tool_servers.yaml`, `config/orchestration_arm.yaml`,
 `config/inference/tools_manifest_*.json`, `imports/openwebui/workspaces/workspaces_all.json`,
 every `@mcp.tool` definition under `portal/`, `portal_wiki/` and `scripts/mlx-transcribe.py`,
-`portal/platform/inference/router/app.py`, `portal_channels/`, and `tests/qat/` in full.
+`portal/platform/inference/router/app.py`, `portal_channels/`, and `live/qat/` in full.
 The external unifi surface was read from the uvx cache of the exact pinned version
 (`unifi-network-mcp 0.40.0`, `~/mcp/unifi-network/run.sh` pin).
 
@@ -836,8 +836,8 @@ s2-p6-auto-audio-tts and s5-media-tts-speech), mlx-transcribe :8924 (`/health`, 
 
 ## 9. Open WebUI GUI Controls (15)
 
-Browser layer: `tests/qat/browser_ui.py` + `runner._run_browser` (only s2-p1-ui-roster is a
-browser scenario today). API layer: `tests/qat/owui_client.py`. "Browser-covered" means a
+Browser layer: `live/qat/browser_ui.py` + `runner._run_browser` (only s2-p1-ui-roster is a
+browser scenario today). API layer: `live/qat/owui_client.py`. "Browser-covered" means a
 real Playwright interaction; API-covered means the OWUI REST contract is exercised.
 
 | # | control | implementation anchor | coverage | bucket |
@@ -860,7 +860,7 @@ real Playwright interaction; API-covered means the OWUI REST contract is exercis
 
 ## 10. Channel Adapters (portal_channels/)
 
-No QAT scenario exercises either adapter (zero telegram/slack references in tests/qat/).
+No QAT scenario exercises either adapter (zero telegram/slack references in live/qat/).
 Unit coverage: tests/unit/test_channels.py, test_telegram_jarvis_control.py,
 test_thinking_channels.py. All channel features below are ACTIVE_UNTESTED in QAT
 (journey s5-channels-telegram-slack).

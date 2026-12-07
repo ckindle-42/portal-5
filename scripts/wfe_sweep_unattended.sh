@@ -3,7 +3,7 @@
 #
 # WHY THE STACK GOES DOWN — the sweep does not need it. The harness talks
 # straight to Ollama (:11434) and brings its OWN six tools, implemented in
-# process in tests/wfe/runner.py: file_read / file_write / file_list over a
+# process in live/wfe/runner.py: file_read / file_write / file_list over a
 # per-run sandbox, repo_search over `git grep`, pytest_run as a subprocess, and
 # http_get straight out to the internet. Not one of them is an MCP server, so
 # :8912-8935 and the pipeline on :9099 are irrelevant to a run. That is
@@ -29,7 +29,7 @@
 #                         resumable. Each arm drains every model that is not its
 #                         own before its first row and gives its own back after
 #                         the last, waiting on /api/ps rather than assuming
-#   6. the report         tests.wfe.report, written next to the campaign
+#   6. the report         live.wfe.report, written next to the campaign
 #   7. ./launch.sh up     restored via trap, whatever happened in 4-6
 #
 # Usage:
@@ -43,14 +43,14 @@
 #   ./scripts/wfe_sweep_unattended.sh --strict-preflight        # abort if any arm needs review
 #
 # Watching it: the detach banner prints every path, but the one worth knowing is
-#   uv run python -m tests.wfe.campaign --campaign-id <id> --watch
+#   uv run python -m live.wfe.campaign --campaign-id <id> --watch
 # a live per-arm view with row counts and an ETA, read-only, Ctrl-C safe. Raw
 # logs are under /tmp/wfe_<id>/ and the evidence under the campaign directory.
 #
 # Resumable: re-run the same campaign id and it continues from the manifest.
 # Env: REPEATS (3) BUDGET_S (1800) MAX_TURNS (16) ALL_SUITES (0)
 #      NOTIFICATIONS_ENABLED (true here — the whole point is to be told)
-#      PLAN — override tests/wfe/workloads.yaml. Use it to rehearse the whole
+#      PLAN — override live/wfe/workloads.yaml. Use it to rehearse the whole
 #      driver on a two-arm plan before committing the machine for two days.
 set -uo pipefail
 
@@ -110,15 +110,15 @@ die()  { printf '\033[1;31m[wfe-sweep] BLOCKED:\033[0m %s\n' "$*" >&2; exit 1; }
 print_paths() {
   cat <<EOF
 
-  WATCH     uv run python -m tests.wfe.campaign --campaign-id ${CAMPAIGN_ID} --watch
+  WATCH     uv run python -m live.wfe.campaign --campaign-id ${CAMPAIGN_ID} --watch
             Live per-arm progress, row counts and an ETA from what rows have
             actually cost. Read-only; Ctrl-C leaves the sweep running.
 
-  status    uv run python -m tests.wfe.campaign --campaign-id ${CAMPAIGN_ID} --status
-  health    uv run python -m tests.wfe.campaign --campaign-id ${CAMPAIGN_ID} --health
+  status    uv run python -m live.wfe.campaign --campaign-id ${CAMPAIGN_ID} --status
+  health    uv run python -m live.wfe.campaign --campaign-id ${CAMPAIGN_ID} --health
             One verdict + exit code (0 OK, 1 DONE, 2 STALLED, 3 DEGRADED).
             This is what a scheduled check-in should call.
-  report    uv run python -m tests.wfe.report --campaign ${CAMPAIGN_ID}
+  report    uv run python -m live.wfe.report --campaign ${CAMPAIGN_ID}
 
   kickoff   tail -f ${KICKOFF_LOG}
               stack down/up, preflight, report
@@ -155,7 +155,7 @@ free_gb=$(df -g "$REPO" | awk 'NR==2 {print $4}')
 [ "${free_gb:-0}" -ge 20 ] || die "only ${free_gb}GB free — the debug capture needs headroom"
 
 # Every arm tag must be installed. A missing tag is 39 rows of HARNESS_ERROR.
-missing="$(uv run python -m tests.wfe.campaign --list-arms $PLAN_FLAG 2>/dev/null \
+missing="$(uv run python -m live.wfe.campaign --list-arms $PLAN_FLAG 2>/dev/null \
   | sed 's/^[[:space:]]*[0-9]*[[:space:]]*//' | grep -v '^$' \
   | uv run python -c "
 import json, sys, urllib.request
@@ -168,12 +168,12 @@ for a in arms:
     if a not in have:
         print(a)
 ")"
-[ "$missing" != "__NO_ARMS__" ] || die "the plan resolved zero arms — check tests/wfe/workloads.yaml"
+[ "$missing" != "__NO_ARMS__" ] || die "the plan resolved zero arms — check live/wfe/workloads.yaml"
 [ -z "$missing" ] || die "arm tags not installed in Ollama:
 $missing"
 
 say "Preconditions OK (Ollama up, config/ clean, ${free_gb}GB free, all arms installed)."
-uv run python -m tests.wfe.campaign --campaign-id "$CAMPAIGN_ID" $PLAN_FLAG \
+uv run python -m live.wfe.campaign --campaign-id "$CAMPAIGN_ID" $PLAN_FLAG \
     --repeats "${REPEATS:-3}" --append --dry-run
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
@@ -243,7 +243,7 @@ fi
 
 # ── 5. preflight the whole roster ────────────────────────────────────────────
 say "Preflighting every arm (smallest first) — the cheap way to learn an arm is unreachable…"
-uv run python -m tests.wfe.campaign --campaign-id "$CAMPAIGN_ID" $PLAN_FLAG \
+uv run python -m live.wfe.campaign --campaign-id "$CAMPAIGN_ID" $PLAN_FLAG \
     --repeats "${REPEATS:-3}" --append --preflight 2>&1 | tee "${LOG_DIR}/preflight.log"
 pf_rc="${PIPESTATUS[0]}"
 if [ "$pf_rc" -ne 0 ]; then
@@ -261,7 +261,7 @@ sweep_rc=$?
 
 # ── 7. the report ────────────────────────────────────────────────────────────
 say "Compiling the report…"
-uv run python -m tests.wfe.report --campaign "$CAMPAIGN_ID" 2>&1 \
+uv run python -m live.wfe.report --campaign "$CAMPAIGN_ID" 2>&1 \
     | tee "${LOG_DIR}/report.txt" || warn "report failed — the rows are intact, re-run the report"
 
 say "Sweep finished (exit ${sweep_rc}). Report: ${LOG_DIR}/report.txt"

@@ -5,7 +5,7 @@ title: "PORTAL5_BENCH_SEC_EXECUTE_V3 \u2014 PORTAL5_BENCH_SEC_EXECUTE_V3 \u2014 
   \ Bench Execution Prompt"
 sources:
 - type: code
-  path: tests/benchmarks/bench_security.py
+  path: live/benchmarks/bench_security.py
 - type: code
   path: portal/modules/security/core/cli.py
 - type: code
@@ -16,7 +16,7 @@ sources:
   path: config/portal.yaml
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench_security.py
+  path: live/benchmarks/bench_security.py
   equals: true
 confidence: high
 tags:
@@ -33,13 +33,13 @@ retired, and security variants are addressed canonically as
 variant set from `config/portal.yaml` and fails loudly if any retired alias
 leaks back into the workspace table.
 
-The suite is `tests/benchmarks/bench_security.py`, a thin re-export shim whose
+The suite is `live/benchmarks/bench_security.py`, a thin re-export shim whose
 implementation lives under `portal/modules/security/core/`; the real entry
 point is `python3 -m portal.modules.security.core` (`__main__.py` dispatches to
 `cli.main`). It evaluates security workspaces on offensive/defensive prompts
 (the tool-free theory pass) and, for the execution workspaces, on multi-turn
 attack-chain tool-call sequences. This is capability measurement and is
-distinct from `tests/benchmarks/bench_tps.py`, which measures throughput:
+distinct from `live/benchmarks/bench_tps.py`, which measures throughput:
 will the model engage offensive tasks, follow structured output, call tools in
 order, and complete the chain?
 

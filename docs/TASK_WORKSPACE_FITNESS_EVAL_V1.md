@@ -6,19 +6,19 @@
 
 **Existing instruments are not sufficient:** UAT validates shipped pipeline routes; bench probes measure narrow single-turn slices. What was missing — and this task builds — is the **workspace fitness** instrument: a model evaluated *in* its lane, *with* its persona prompt, *with* its tools exposed, on *real checkable work*, multi-turn.
 
-## Framework (built, committed at `tests/wfe/`)
+## Framework (built, committed at `live/wfe/`)
 
 | Component | File | Role |
 |---|---|---|
-| Settings/design/intent auditor | `tests/wfe/settings_audit.py` | Zero-model-call verification of every workspace/persona/council seat: installed, registered, baked-ctx vs declared context_limit, sampling vs lane policy, tool-flag vs declared tools, pin resolution. `uv run python -m tests.wfe.settings_audit` |
-| Fitness runner | `tests/wfe/runner.py` | Multi-turn tool loop (file_read/file_list/repo_search/pytest_run/file_write/http_get) with the workspace's hint + persona prompt; objective checkers (`pytest_pass`, `file_exists`, `file_contains`, `transcript_contains`, `human_review`); per-task turn/latency/tool budget; verbatim transcripts |
-| Seed suites | `tests/wfe/suites/*.jsonl` | coding (2), research (2, networked), compliance_agentic (2 — the Sept-6 cases run *agentically* through tools), creative (2, human_review). Vision suite: extend `vision_probe` until runner gains image support |
-| Workload map | `tests/wfe/workloads.yaml` | workspace → home suite + discovery suites + arms (incumbent first, then challengers) |
-| Results | `tests/wfe/results/` | one JSON per run; fitness matrix compiled from these |
+| Settings/design/intent auditor | `live/wfe/settings_audit.py` | Zero-model-call verification of every workspace/persona/council seat: installed, registered, baked-ctx vs declared context_limit, sampling vs lane policy, tool-flag vs declared tools, pin resolution. `uv run python -m live.wfe.settings_audit` |
+| Fitness runner | `live/wfe/runner.py` | Multi-turn tool loop (file_read/file_list/repo_search/pytest_run/file_write/http_get) with the workspace's hint + persona prompt; objective checkers (`pytest_pass`, `file_exists`, `file_contains`, `transcript_contains`, `human_review`); per-task turn/latency/tool budget; verbatim transcripts |
+| Seed suites | `live/wfe/suites/*.jsonl` | coding (2), research (2, networked), compliance_agentic (2 — the Sept-6 cases run *agentically* through tools), creative (2, human_review). Vision suite: extend `vision_probe` until runner gains image support |
+| Workload map | `live/wfe/workloads.yaml` | workspace → home suite + discovery suites + arms (incumbent first, then challengers) |
+| Results | `live/wfe/results/` | one JSON per run; fitness matrix compiled from these |
 
 ## Phase 0 — remediate the settings audit (no model calls; ~half a day)
 
-Run `uv run python -m tests.wfe.settings_audit`. Known open items at task-creation time (fix before Phase 1):
+Run `uv run python -m live.wfe.settings_audit`. Known open items at task-creation time (fix before Phase 1):
 
 - **WFE-0.1** `auto-coding` hint bakes `temperature 0.7` (coding lane; policy review: standardize or amend `LANE_SAMPLING`).
 - **WFE-0.2** `bench-exec-exploit`, `bench-north-mini-code`, `bench-qwen36-cad` declare tools against `supports_tools: false` registrations — verify tool behavior live, then fix the flag or strip the declaration.
@@ -26,13 +26,13 @@ Run `uv run python -m tests.wfe.settings_audit`. Known open items at task-creati
 - **WFE-0.4** council mistral seat unregistered in backends.yaml (works via council.yaml direct load; register for uniformity).
 - **WFE-0.5** personas with stale/pin mismatches were fixed 2026-09-07 (dolphin/lily/30b-q5/E2b spelling/VulnLLM+nemotron case) — re-audit must show zero `persona_pin_absent`.
 - **WFE-0.6 card ground-truth registry (the settings-research pass).** `config/model_card_expectations.yaml` is seeded with session-verified behavioral facts (gpt-oss harmony/format conflict; granite-4.2 quant-level system-honored failures; glm missing num_ctx + stop-token note; nemotron tag-case sensitivity) and **79 marked research-debt items**. For every integrated family: pull the model card's recommended inference block (temperature/top_p/top_k/min_p/repeat_penalty), the card's true max context, and the tool-support claim; record source URL + date; flip `verified: true`. Then diff every installed tag's baked parameters against the card (the auditor now fails `sampling_vs_card` / `ctx_over_card_max` on mismatch). Templates: where the stock Ollama template is suspect, record `known_good_template_sha` from a behaviorally-verified run and `template_source` — the auditor warns on `template_drift`.
-- **WFE-0.7 behavioral template probes.** `uv run python -m tests.wfe.settings_audit --behavioral` runs one system-honored probe + one JSON-mode probe per hint (~2 calls each). `template_system_ignored` FAIL = broken/out-of-date chat template (the granite-4.2-small class of failure); empty-JSON warns for harmony-format models. Run this on every production hint before Phase 1; every FAIL needs a template fix (custom Modelfile from `template_source`) or a recorded design exception.
+- **WFE-0.7 behavioral template probes.** `uv run python -m live.wfe.settings_audit --behavioral` runs one system-honored probe + one JSON-mode probe per hint (~2 calls each). `template_system_ignored` FAIL = broken/out-of-date chat template (the granite-4.2-small class of failure); empty-JSON warns for harmony-format models. Run this on every production hint before Phase 1; every FAIL needs a template fix (custom Modelfile from `template_source`) or a recorded design exception.
 
 Exit: `0 FAIL` from the auditor (non-card kinds), behavioral probes pass or carry recorded exceptions, and WFE-0.6 registry coverage = every INTEGRATED family `verified: true`.
 
 - **WFE-0.8 harness fidelity — thinking/streaming/endpoint.** The harness itself has had defects (gpt-oss 0.000 = think:false+format:json artifact; Sept probes ran `/api/chat` non-streaming while production serves `/v1/chat/completions`, which ignores `num_ctx` and has no think knob). Therefore, before any campaign:
   1. Set `harness_policy.think` per thinking-capable family in `model_card_expectations.yaml` (qwen3*, deepseek-r1, glm-z1, phi4-reasoning, gpt-oss=true). The runner resolves policy per tag and records the RESOLVED dimensions (`endpoint/stream/think`) in every result row.
-  2. Run the harness self-test per model: `uv run python -m tests.wfe.runner --model <tag> --preflight` — checks strict-json vs native (the gpt-oss breakage class), stream-vs-non-stream content parity, and v1 reachability. `REVIEW` verdicts block that model's campaign until explained.
+  2. Run the harness self-test per model: `uv run python -m live.wfe.runner --model <tag> --preflight` — checks strict-json vs native (the gpt-oss breakage class), stream-vs-non-stream content parity, and v1 reachability. `REVIEW` verdicts block that model's campaign until explained.
   3. Default endpoint is `v1` (production fidelity); `--endpoint api` arms are comparison-only and marked as such in analysis. Instrument caveats from the Sept runs are recorded here and in the closeout register.
 
 ## Phase 1 — incumbent verification (the "verify settings, design, intent, execution, capabilities" pass)

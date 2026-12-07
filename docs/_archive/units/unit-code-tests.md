@@ -13,10 +13,10 @@ sources:
   path: tests/_netguard/sitecustomize.py
   commit: 2d5a330838e1
 - type: code
-  path: tests/benchmarks/bench/__init__.py
+  path: live/benchmarks/bench/__init__.py
   commit: 2d5a330838e1
 - type: code
-  path: tests/benchmarks/bench/adhoc_probe.py
+  path: live/benchmarks/bench/adhoc_probe.py
   commit: 2d5a330838e1
 claims:
 - probe: repo.path.exists
@@ -35,21 +35,21 @@ tags:
 - `tests/__init__.py`
 - `tests/_netguard/netguard.py`
 - `tests/_netguard/sitecustomize.py`
-- `tests/benchmarks/bench/__init__.py`
-- `tests/benchmarks/bench/adhoc_probe.py`
-- `tests/benchmarks/bench/cli.py`
-- `tests/benchmarks/bench/config.py`
-- `tests/benchmarks/bench/discovery.py`
-- `tests/benchmarks/bench/lifecycle.py`
-- `tests/benchmarks/bench/measure.py`
-- `tests/benchmarks/bench/notify.py`
-- `tests/benchmarks/bench/prompts.py`
-- `tests/benchmarks/bench/report.py`
-- `tests/benchmarks/bench/results_io.py`
-- `tests/benchmarks/bench/runners.py`
-- `tests/benchmarks/bench_cad_gauntlet_v2.py`
-- `tests/benchmarks/bench_cad_probe.py`
-- `tests/benchmarks/bench_candidates_v10.py`
-- `tests/benchmarks/bench_capability.py`
-- `tests/benchmarks/bench_compliance_probe.py`
+- `live/benchmarks/bench/__init__.py`
+- `live/benchmarks/bench/adhoc_probe.py`
+- `live/benchmarks/bench/cli.py`
+- `live/benchmarks/bench/config.py`
+- `live/benchmarks/bench/discovery.py`
+- `live/benchmarks/bench/lifecycle.py`
+- `live/benchmarks/bench/measure.py`
+- `live/benchmarks/bench/notify.py`
+- `live/benchmarks/bench/prompts.py`
+- `live/benchmarks/bench/report.py`
+- `live/benchmarks/bench/results_io.py`
+- `live/benchmarks/bench/runners.py`
+- `live/benchmarks/bench_cad_gauntlet_v2.py`
+- `live/benchmarks/bench_cad_probe.py`
+- `live/benchmarks/bench_candidates_v10.py`
+- `live/benchmarks/bench_capability.py`
+- `live/benchmarks/bench_compliance_probe.py`
 - ... and 636 more

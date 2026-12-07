@@ -4,7 +4,7 @@
 
 - `cluster_backends.py` — the TTL-cached backend candidate list (`get_backend_candidates`), cache invalidation on health changes, and the cache-first fast path with unknown-id clamping.
 - `router/routing.py` — reuse of the shared `httpx` client by the LLM router and the pre-compiled `_KEYWORD_CACHE` in the keyword scorer.
-- `tests/benchmarks/bench/measure.py` — the module-level reusable bench `httpx.Client` (`_get_bench_client`).
+- `live/benchmarks/bench/measure.py` — the module-level reusable bench `httpx.Client` (`_get_bench_client`).
 
 The common theme is turning per-request work into import-time or first-use work: candidate lists, keyword dicts, and HTTP connection pools are each built once and reused across the steady-state request path.
 
@@ -64,9 +64,9 @@ The candidate-selection cost matters because it runs on the hot path of every re
 
 ### Benchmark Client Reuse
 
-The TPS benchmark reuses a single `httpx.Client` across all runs. `_get_bench_client()` in `tests/benchmarks/bench/measure.py` lazily creates a module-level `_bench_client` on first use and returns it for every subsequent `bench_tps()` call, with the pool configured as `httpx.Limits(max_keepalive_connections=10, max_connections=20)`.
+The TPS benchmark reuses a single `httpx.Client` across all runs. `_get_bench_client()` in `live/benchmarks/bench/measure.py` lazily creates a module-level `_bench_client` on first use and returns it for every subsequent `bench_tps()` call, with the pool configured as `httpx.Limits(max_keepalive_connections=10, max_connections=20)`.
 
-`bench_tps.py` itself is now a thin entry-point shim that re-exports `bench_tps` from the `tests.benchmarks.bench` package, so the reuse lives in `measure.py` while the operator-facing command line is unchanged. The pipeline warmup step (`_warmup_pipeline_model`) deliberately opens a throwaway client because it runs before timing starts.
+`bench_tps.py` itself is now a thin entry-point shim that re-exports `bench_tps` from the `live.benchmarks.bench` package, so the reuse lives in `measure.py` while the operator-facing command line is unchanged. The pipeline warmup step (`_warmup_pipeline_model`) deliberately opens a throwaway client because it runs before timing starts.
 
 ## Why
 
@@ -76,10 +76,10 @@ Reusing the client matters because the benchmark measures pipeline latency, and 
 
 ## Benchmarking
 
-TPS benchmarking is driven by `tests/benchmarks/bench_tps.py`, a shim that forwards to the `tests.benchmarks.bench` package. A typical pipeline invocation is:
+TPS benchmarking is driven by `live/benchmarks/bench_tps.py`, a shim that forwards to the `live.benchmarks.bench` package. A typical pipeline invocation is:
 
 ```
-python3 tests/benchmarks/bench_tps.py --mode pipeline --workspace auto --runs 3
+python3 live/benchmarks/bench_tps.py --mode pipeline --workspace auto --runs 3
 ```
 
 `--mode` accepts `direct` (raw Ollama), `pipeline` (workspaces through the portal pipeline), `personas` (persona routing), or `all`. `--workspace` filters pipeline runs to an exact workspace id and `--runs` sets the per-model trial count. Results are written to a timestamped JSON under `${PORTAL_DATA_ROOT}/tests/benchmarks/results/` (`RESULTS_DIR`), and the CLI prints a summary ranking runs by `avg_tps`.

@@ -4,7 +4,7 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 Served-model sanity (new in V4)"
 sources:
 - type: code
-  path: tests/benchmarks/bench/measure.py
+  path: live/benchmarks/bench/measure.py
 - type: code
   path: tests/expected_models.py
 - type: code
@@ -13,7 +13,7 @@ sources:
   path: scripts/routing_regression.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/measure.py
+  path: live/benchmarks/bench/measure.py
   equals: true
 confidence: high
 tags:
@@ -22,7 +22,7 @@ tags:
 
 Persona served-model correctness was a recent bug class, so V4 adds a sanity
 check. The bench records the model the API actually returned as `routed_model`
-and a boolean `expected_model_match` per test (`tests/benchmarks/bench/measure.py`);
+and a boolean `expected_model_match` per test (`live/benchmarks/bench/measure.py`);
 the expected keys come from `tests/expected_models.py`
 (`expected_model_keys`, `model_matches_expected`). Grep the results JSON for
 persona-mode entries and confirm `expected_model_match` is not false where the

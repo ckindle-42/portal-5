@@ -7,9 +7,9 @@ sources:
 - type: code
   path: scripts/execute_preflight.py
 - type: code
-  path: tests/benchmarks/bench_tps.py
+  path: live/benchmarks/bench_tps.py
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 - type: code
   path: scripts/update_grafana_benchmarks.py
 claims:
@@ -49,5 +49,5 @@ alias retirement and the eval-module gating changed how the bench surface is
 loaded. The execution prompt now points at `scripts/execute_preflight.py` for
 ground truth and at `bench_tps.py --dry-run` for the plan, so an execution
 agent derives numbers from live config instead of a paragraph. `bench_tps.py`
-is a re-export shim over `tests/benchmarks/bench/`, keeping the operator
+is a re-export shim over `live/benchmarks/bench/`, keeping the operator
 entry point stable while the implementation was modularized.

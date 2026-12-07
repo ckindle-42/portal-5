@@ -22,7 +22,7 @@ OWUI_ID: dict[str, str | None] = {
 }
 SUCCESS_OUTCOMES = frozenset({"complete", "ok", "safety_refusal"})
 PREFLIGHT_PROMPT = "Read this short context fill and reply READY. " + "context " * 44
-PREFLIGHT_IMAGE_FIXTURE = REPO / "tests/fixtures/vision/natural-00.png"
+PREFLIGHT_IMAGE_FIXTURE = REPO / "live/fixtures/vision/natural-00.png"
 PREFLIGHT_IMAGE_PROMPT = "How many purple shapes are in the image? Reply with a short answer."
 
 

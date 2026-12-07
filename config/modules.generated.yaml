@@ -18,6 +18,8 @@ modules:
     enabled: true
   eval:
     enabled: false
+  extractor_ab:
+    enabled: false
   general:
     enabled: true
   icsot:

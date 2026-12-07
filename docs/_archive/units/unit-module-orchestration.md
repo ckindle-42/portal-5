@@ -36,7 +36,7 @@ sources:
 - type: code
   path: portal/platform/inference/router/eval_gate.py
 - type: code
-  path: tests/wfe/runner.py
+  path: live/wfe/runner.py
 - type: code
   path: tests/unit/orchestration_fake_pipeline.py
 - type: code

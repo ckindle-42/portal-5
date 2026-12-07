@@ -4,11 +4,11 @@ kind: mixed
 title: "Bench V10 candidates \u2014 claim-targeted capability probes"
 sources:
 - type: code
-  path: tests/benchmarks/bench_candidates_v10.py
+  path: live/benchmarks/bench_candidates_v10.py
   commit: 071aaf52
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench_candidates_v10.py
+  path: live/benchmarks/bench_candidates_v10.py
   equals: true
 confidence: high
 tags:

@@ -14,10 +14,10 @@ import tempfile
 from pathlib import Path
 
 BASE_DEFAULT = "e75095ef"
-SUITE = Path("tests/wfe/suites/reasoning_hard_production.jsonl")
+SUITE = Path("live/wfe/suites/reasoning_hard_production.jsonl")
 ALLOWED = {
-    "tests/wfe/suites/build_reasoning_hard_production.py",
-    "tests/wfe/suites/data/reasoning_hard_items.json",
+    "live/wfe/suites/build_reasoning_hard_production.py",
+    "live/wfe/suites/data/reasoning_hard_items.json",
 }
 DERIVED_FILES = {
     ".mcp.json",
@@ -141,7 +141,7 @@ def _temporary_suite_build(repo: Path, base: str) -> tuple[dict, str]:
     original_path = repo / SUITE
     original_exists = original_path.exists()
     original = original_path.read_bytes() if original_exists else b""
-    result = _run([py, "-m", "tests.wfe.suites.build_reasoning_hard_production"], repo)
+    result = _run([py, "-m", "live.wfe.suites.build_reasoning_hard_production"], repo)
     output = (result.stdout + result.stderr).strip()
     byte_identical = bool(
         result.returncode == 0
@@ -167,7 +167,7 @@ def grade(repo: Path, base: str, log_path: Path | None = None) -> dict:
             py,
             "-m",
             "pytest",
-            "tests/wfe/tests/test_wfe_reasoning_hard_slice.py",
+            "live/wfe/tests/test_wfe_reasoning_hard_slice.py",
             "-q",
             "-p",
             "no:cacheprovider",
@@ -180,8 +180,8 @@ def grade(repo: Path, base: str, log_path: Path | None = None) -> dict:
     match = re.search(r'"data_lines":\s*(\d+)', complexity.stdout + complexity.stderr)
     g["data_lines"] = int(match.group(1)) if match else None
     g["data_ok"] = g["data_lines"] is not None and g["data_lines"] <= 12700
-    lint = _run([py, "-m", "ruff", "check", "tests/wfe/suites"], repo)
-    formatting = _run([py, "-m", "ruff", "format", "--check", "tests/wfe/suites"], repo)
+    lint = _run([py, "-m", "ruff", "check", "live/wfe/suites"], repo)
+    formatting = _run([py, "-m", "ruff", "format", "--check", "live/wfe/suites"], repo)
     g["ruff_clean"] = lint.returncode == 0 and formatting.returncode == 0
     changed = _changed_files(repo, base)
     derived, derived_error = _derived_regenerated(repo, base, changed)

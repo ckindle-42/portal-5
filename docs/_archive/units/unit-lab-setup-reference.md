@@ -18,7 +18,7 @@ sources:
 - type: code
   path: scripts/lib/lab.sh
 - type: code
-  path: tests/PORTAL5_BENCH_SEC_EXECUTE_V3.md
+  path: docs/SECURITY_BENCH_EXEC.md
 claims:
 - probe: repo.path.exists
   path: Dockerfile.attack

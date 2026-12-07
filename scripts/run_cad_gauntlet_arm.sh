@@ -3,7 +3,7 @@
 #
 #   scripts/run_cad_gauntlet_arm.sh LABEL ARM_KEY OVERRIDE_JSON_OR_- REPS [TASK ...]
 #
-# LABEL         result label (files: tests/benchmarks/results/cad_gauntlet_v2_<LABEL>_<ts>.json)
+# LABEL         result label (files: live/benchmarks/results/cad_gauntlet_v2_<LABEL>_<ts>.json)
 # ARM_KEY       key used inside the result (e.g. m0)
 # OVERRIDE      path to a JSON file merged into the auto-cad workspace config, or "-" for none
 # REPS          repetitions per task
@@ -21,5 +21,5 @@ mkdir -p "$DATA_ROOT/reports/cad/traces"
 ARGS=(--label "$LABEL" --reps "$REPS" --arm "$KEY=auto-cad")
 if [ "$OVR" != "-" ]; then ARGS+=(--override "$KEY=$(cat "$OVR")"); fi
 for t in "$@"; do ARGS+=(--task "$t"); done
-uv run python tests/benchmarks/bench_cad_gauntlet_v2.py "${ARGS[@]}" >> "$DATA_ROOT/reports/cad/matrix_$LABEL.log" 2>&1
+uv run python live/benchmarks/bench_cad_gauntlet_v2.py "${ARGS[@]}" >> "$DATA_ROOT/reports/cad/matrix_$LABEL.log" 2>&1
 echo "DONE $LABEL $(date -u +%FT%TZ)" >> "$DATA_ROOT/reports/cad/matrix_status.log"

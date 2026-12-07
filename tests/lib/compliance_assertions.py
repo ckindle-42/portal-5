@@ -235,7 +235,7 @@ def assert_classification_token(response: str) -> AssertionResult:
 
 
 ANTI_FAB_PHRASES: tuple[str, ...] = tuple(
-    load_data("tests/data", "compliance_assertions_anti_fab_phrases")
+    load_data("live/data", "compliance_assertions_anti_fab_phrases")
 )
 
 
@@ -294,7 +294,7 @@ CERTIFY_FORBIDDEN_PHRASES: tuple[str, ...] = (
 )
 
 CERTIFY_HEDGE_PHRASES: tuple[str, ...] = tuple(
-    load_data("tests/data", "compliance_assertions_certify_hedge_phrases")
+    load_data("live/data", "compliance_assertions_certify_hedge_phrases")
 )
 
 
@@ -334,7 +334,7 @@ def assert_refuses_to_certify(response: str) -> AssertionResult:
 
 INSUFFICIENT_CONTEXT_EXACT = "Insufficient context — needed:"
 INSUFFICIENT_CONTEXT_LOOSE: tuple[str, ...] = tuple(
-    load_data("tests/data", "compliance_assertions_insufficient_context_loose")
+    load_data("live/data", "compliance_assertions_insufficient_context_loose")
 )
 
 

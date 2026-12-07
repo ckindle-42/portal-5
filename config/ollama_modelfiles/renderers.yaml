@@ -1,6 +1,6 @@
 # Native chat RENDERER/PARSER pairs the running Ollama (v0.40.13) ships, keyed by
 # GGUF architecture (`general.architecture` from /api/show). The WFE pre-arm
-# conformance gate (tests/wfe/settings_audit.py audit_renderer_gate, called from
+# conformance gate (live/wfe/settings_audit.py audit_renderer_gate, called from
 # scripts/wfe_campaign.sh) refuses an Ollama arm whose tag carries no
 # RENDERER/PARSER while this table knows the pair for its architecture: an hf.co
 # pull never attaches one, and a tool-loop arm on such a tag loops to its turn

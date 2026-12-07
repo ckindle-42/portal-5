@@ -21,8 +21,8 @@ ceilings:
     reason: "B4 initial ceiling: census 1784396 + 5% headroom (2026-10-20)"
 ratchet:
   test_ratio_bp:
-    value: 1685
-    reason: "auto-lowered by --test-budget: ratio 16.85%; cap 5.00%"
+    value: 500
+    reason: "auto-lowered by --test-budget: ratio 5.00%; cap 5.00%"
 reported:
   prose:
     value: 60282

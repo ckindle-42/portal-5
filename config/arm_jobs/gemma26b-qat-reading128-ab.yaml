@@ -13,7 +13,7 @@ steps:
       - scripts/wfe_campaign.sh
       - gemma26b_reading128_qat_ab_20261106
       - --plan
-      - tests/wfe/plans/gemma26b_qat_reading128k_20261106.yaml
+      - live/wfe/plans/gemma26b_qat_reading128k_20261106.yaml
       - --tier
       - realuse
       - --engine

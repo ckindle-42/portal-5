@@ -282,7 +282,7 @@ The lab reference table maps each artifact to its role:
 | scripts/lab_targets.py | on-demand ephemeral target engine |
 | config/lab_targets.yaml | live-target catalog |
 | config/challenge_classes.yaml | challenge-class to container mapping |
-| tests/PORTAL5_BENCH_SEC_EXECUTE_V3.md | security bench execution runbook |
+| docs/SECURITY_BENCH_EXEC.md | security bench execution runbook |
 | scripts/lib/lab.sh | launch.sh lab-up, lab-down, lab-status implementations |
 
 The bench execution runbook is version V3, not V2, and the lab container

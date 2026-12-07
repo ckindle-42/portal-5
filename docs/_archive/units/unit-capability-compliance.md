@@ -79,7 +79,7 @@ code will use is outside the root.
   register and ingests the synthetic planted corpus.
 - **It serves only `eval_instance.VERIFIED_TOOLS`:** tools measured to make no model call, change
   nothing, and answer independently of earlier calls. Re-measure them with
-  `uv run python -m tests.wfe.e2e.compliance_classify`. Everything else returns 403.
+  `uv run python -m live.wfe.e2e.compliance_classify`. Everything else returns 403.
 - **Routing.** The pipeline sends a scoped compliance call there (`MCP_COMPLIANCE_EVAL_URL`) and
   refuses it when unset; it never falls back to the operator's instance.
 - **Proof of routing.** Its `/health` reports `eval_tool_calls`, the number of tool calls it has

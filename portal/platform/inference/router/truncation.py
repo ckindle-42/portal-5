@@ -9,7 +9,7 @@ non-streamed requests of a ~20k-token prompt:
 ``prompt_tokens`` is therefore the POST-truncation count, so truncation shows as
 an estimated input far above the window while the reported count sits at or
 under it. The window is the tag's ``-ctxNk`` suffix (the platform's convention,
-enforced by ``tests.wfe.settings_audit``); a tag without the suffix is not judged.
+enforced by ``live.wfe.settings_audit``); a tag without the suffix is not judged.
 The estimate is ``chars / 4`` over messages and tools, which under-counts tokens,
 so a flag needs a wide margin and never fires on an untruncated prompt. A prompt the
 context guard shortened is not an engine truncation: ``note_fit`` replaces the pre-fit

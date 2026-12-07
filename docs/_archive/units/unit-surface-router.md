@@ -9,7 +9,7 @@ sources:
 - type: config
   path: config/portal.yaml
 - type: code
-  path: tests/wfe/settings_audit.py
+  path: live/wfe/settings_audit.py
 claims:
 - probe: repo.path.exists
   path: portal/platform/inference/router/*.py

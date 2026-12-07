@@ -4,14 +4,14 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 Modes"
 sources:
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 - type: code
-  path: tests/benchmarks/bench/runners.py
+  path: live/benchmarks/bench/runners.py
 - type: code
-  path: tests/benchmarks/bench/measure.py
+  path: live/benchmarks/bench/measure.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
   equals: true
 confidence: high
 tags:
@@ -19,7 +19,7 @@ tags:
 ---
 
 `bench_tps.py` selects test tiers with `--mode` (choices in
-`tests/benchmarks/bench/cli.py`: `direct`, `pipeline`, `personas`, `all`,
+`live/benchmarks/bench/cli.py`: `direct`, `pipeline`, `personas`, `all`,
 default `all`):
 - **direct** — each Ollama model hit directly on Ollama (raw model TPS).
 - **pipeline** — each workspace through the pipeline at `:9099` (routing +

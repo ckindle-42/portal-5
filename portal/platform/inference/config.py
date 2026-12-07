@@ -40,6 +40,8 @@ ModuleName = Literal[
     "detection",
     "documents",
     "eval",
+    # DOC1 extractor A/B evaluation harness (no service; gated off until enabled).
+    "extractor_ab",
     "general",
     "image",
     "media",

@@ -190,7 +190,7 @@ def selection(rows: list[Row], api_only: bool = False) -> list[str]:
 def plan_ids() -> set[str]:
     """Every scenario id the QAT registry offers (dry run: zero network/GPU)."""
     result = subprocess.run(
-        [sys.executable, "-m", "tests.qat", "--dry-run"],
+        [sys.executable, "-m", "live.qat", "--dry-run"],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -202,7 +202,7 @@ def plan_ids() -> set[str]:
 
 
 def qat_command(ids: list[str], run_dir: Path, api_only: bool) -> list[str]:
-    command = [sys.executable, "-m", "tests.qat", "--output-dir", str(run_dir)]
+    command = [sys.executable, "-m", "live.qat", "--output-dir", str(run_dir)]
     if api_only:
         command.append("--api-only")
     for case_id in ids:

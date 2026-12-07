@@ -1,7 +1,6 @@
 # Declarative path -> live-check map for Portal 5 (post-merge orchestrator handoff).
-# Consumed by: scripts/live_checks_for_diff.py
-# Validated by: tests/unit/test_live_check_map.py (every qat_scenario/qat_phase verified
-# against live tests.qat discovery).
+# Consumed by: scripts/live_checks_for_diff.py (every qat_scenario/qat_phase verified
+# against live.qat discovery, and every config/spine_surfaces.yaml dir covered).
 version: 1
 
 # Paths that bake into Docker images and require `./launch.sh rebuild && ./launch.sh up`
@@ -236,6 +235,13 @@ rules:
       - "p0-execute-preflight"
       - "s1-hardening"
 
+  - id: module-extractor-ab
+    description: "DOC1 extractor A/B harness — offline evaluation; the live check is a real harness run"
+    globs:
+      - "portal/modules/extractor_ab/**"
+    extra_commands:
+      - "PORTAL_ENABLE_EXTRACTOR_AB=1 uv run python -m portal.modules.extractor_ab --skip-mineru --limit 1 --out coding_task/scratch/extractor_ab/live-check"
+
   - id: deploy-and-launch
     description: "Compose stack, Dockerfiles, launch.sh"
     globs:
@@ -250,9 +256,9 @@ rules:
   - id: qat-harness
     description: "Live QAT runner and scenarios — verify discovery + smoke"
     globs:
-      - "tests/qat/**"
+      - "live/qat/**"
     extra_commands:
-      - "uv run --extra dev python -m tests.qat --dry-run"
+      - "uv run --extra dev python -m live.qat --dry-run"
     qat_scenarios:
       - "p0-portal-trace"
       - "s2-p1-auto"

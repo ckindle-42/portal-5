@@ -5,12 +5,12 @@ title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 2. Bench plan \u2014 the real test count
   \ THIS run"
 sources:
 - type: code
-  path: tests/benchmarks/bench_tps.py
+  path: live/benchmarks/bench_tps.py
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench_tps.py
+  path: live/benchmarks/bench_tps.py
   equals: true
 confidence: high
 tags:
@@ -18,10 +18,10 @@ tags:
 ---
 
 ```bash
-PORTAL_ENABLE_EVAL=1 python3 tests/benchmarks/bench_tps.py --dry-run
+PORTAL_ENABLE_EVAL=1 python3 live/benchmarks/bench_tps.py --dry-run
 ```
 
-`tests/benchmarks/bench_tps.py` is the operator-facing entry shim for the
+`live/benchmarks/bench_tps.py` is the operator-facing entry shim for the
 modularized bench package; it re-exports `main` from `bench/cli.py`. The
 `--dry-run` flag prints the configured Ollama model count, the workspace count
 from `config/backends.yaml`, the persona count, and the "Total to test" figure
