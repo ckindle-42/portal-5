@@ -71,6 +71,18 @@ jobs:
       - name: Test budget (test lines must not rise)
         run: python scripts/complexity_report.py --test-budget
 
+
+      - name: Run test suite
+        # browser-marked tests need a running Open WebUI + chromium: live-only
+        run: pytest tests portal -n auto --tb=short -v -m "not browser"
+
+      - name: Upload coverage on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pytest-output
+          path: .pytest_cache/
+          retention-days: 7
       - name: System validation (report only — never fails the build)
         # Prints findings + dated JSON; `open_findings.by_check` is the count per check.
         env:
@@ -84,15 +96,3 @@ jobs:
           name: validate-system-report
           path: ${{ runner.temp }}/portal-data/reports/validate_system/
           if-no-files-found: ignore
-
-      - name: Run test suite
-        # browser-marked tests need a running Open WebUI + chromium: live-only
-        run: pytest tests portal -n auto --tb=short -v -m "not browser"
-
-      - name: Upload coverage on failure
-        if: failure()
-        uses: actions/upload-artifact@v5
-        with:
-          name: pytest-output
-          path: .pytest_cache/
-          retention-days: 7
