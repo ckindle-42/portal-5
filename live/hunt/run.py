@@ -165,11 +165,11 @@ def _execute(
     pins: list[dict[str, Any]] = []
     original_pin = jobs._seat_pin
 
-    def capture_pin(seat_id: str) -> str | None:
-        backend_id = original_pin(seat_id)
+    def capture_pin(seat_id: str) -> tuple[str | None, str | None]:
+        backend_id, engine = original_pin(seat_id)
         if backend_id:
             pins.append(_backend(backend_id))
-        return backend_id
+        return backend_id, engine
 
     run_id = None
     error = None
