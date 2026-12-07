@@ -61,12 +61,13 @@ Round 2 pinned the npx MCP sources so a cache can be attributed to the pin that 
 
 ---
 
-## Transitive DiskCache and Accelerate advisories — no untrusted input path (2026-10-21, re-verified 2026-11-19)
+## Transitive DiskCache advisory — Sigma tag validation cache (2026-12-07)
 
 - **ID**: P5-DEP-CVE-001
-- **Status**: OPEN UPSTREAM — not exposed on current routes (re-verified 2026-11-19 by security sweep round 2); neither advisory has a fixed release.
-- **DiskCache (PYSEC-2026-2447 / CVE-2025-69872)**: `pysigma` uses `diskcache.Cache` in its ATT&CK and D3FEND tag validators under `~/.cache/pysigma/`. The detection MCP's `convert_sigma` and `validate_sigma` routes parse with `SigmaCollection.from_yaml`; they do not invoke those validators or expose the cache path. Exploitation requires an attacker to write a pickle into the cache before the service reads it — local filesystem write access that already implies host compromise. Still no fixed release upstream: diskcache 5.6.3 remains the latest version as of 2026-11-19. Re-evaluate if the MCP invokes those validators on untrusted rules or exposes a writable cache path.
-- **Accelerate (PYSEC-2026-3804 / CVE-2026-69112)**: Docling's RAG conversion accepts a document path through `DocumentConverter.convert`; the Portal route does not accept a model checkpoint or sharded index. Re-verified 2026-11-19: nothing in the installed docling 2.137 stack imports accelerate or calls the advisory's loader entry points load_checkpoint_in_model / load_checkpoint_and_dispatch (site-packages grep), so the vulnerable path is never reached. OSV still lists no fixed version (GHSA last_affected 1.14.0); accelerate 1.15.0/1.16.0 exist upstream but OSV does not mark them fixed, so the lock keeps 1.14.0 until OSV records a fix. Re-evaluate if users can supply model checkpoints or write to the model cache used by Docling.
+- **Status**: OPEN UPSTREAM — PyPI's latest `diskcache` remains 5.6.3, affected by PYSEC-2026-2447 / CVE-2025-69872; no fixed release is available.
+- **Dependency path**: `portal-5[mcp]` → `pysigma 1.5.1` → `diskcache>=5.6.3,<6.0.0`. The Splunk, Elasticsearch and Kusto Sigma backends also depend on PySigma. PySigma is held at its newest compatible 1.x release because the latest Kusto backend (1.0.1) requires `pysigma<2.0.0`; the latest PySigma 2.4.0 and other 2.x backends cannot replace this path without losing KQL conversion.
+- **Exposure**: Portal's `convert_sigma` and `validate_sigma` routes call `SigmaCollection.from_yaml` and the selected backend. They do not invoke PySigma's ATT&CK/D3FEND tag validators that use `diskcache.Cache` under `~/.cache/pysigma/`, and Portal does not expose the cache path. The advisory requires an attacker to write a pickle into that cache before it is read, so the current Sigma routes do not supply the vulnerable input. Re-evaluate if Portal invokes those validators or exposes a writable cache path.
+- **Mitigation**: Keep PySigma for Sigma parsing and conversion. Upgrade `diskcache` when upstream publishes a fixed release, then re-run the audit. The related Accelerate advisory is cleared by the lock's upgrade to 1.16.0; the advisory marks versions only through 1.14.0 affected.
 
 ### Why
 

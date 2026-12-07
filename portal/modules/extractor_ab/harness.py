@@ -367,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     engines: dict[str, Any] = {
         "docling": {
             "version": _md.version("docling"),
-            "source": "portal venv; production pin Dockerfile.mcp docling==2.137.0 / uv.lock",
+            "source": "portal venv / Dockerfile.mcp Docling floor 2.156.0 / uv.lock",
         }
     }
     mineru_env: dict[str, Any] = (

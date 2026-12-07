@@ -8,14 +8,13 @@
 # Built by: ./launch.sh rebuild (tagged portal5-pwsh:latest)
 # Used by:  portal_mcp/execution/code_sandbox_mcp.py execute_powershell
 #           via SANDBOX_PS_IMAGE env var (default: portal5-pwsh:latest)
-FROM ubuntu:22.04
+FROM ubuntu:26.04
 
 # Avoid interactive tzdata prompts
 ENV DEBIAN_FRONTEND=noninteractive
 
-# PowerShell 7.4 LTS — native arm64 binary from GitHub Releases.
-# Microsoft's apt repo does not publish arm64 .deb packages for Ubuntu 22.04.
-ARG PS_VERSION=7.4.16
+# PowerShell 7.7 — native arm64 binary from GitHub Releases.
+ARG PS_VERSION=7.7.0
 ARG PS_TARBALL=powershell-${PS_VERSION}-linux-arm64.tar.gz
 
 RUN apt-get update \
@@ -23,8 +22,8 @@ RUN apt-get update \
         wget \
         ca-certificates \
         less \
-        libicu70 \
-        libssl3 \
+        libicu78 \
+        libssl3t64 \
         libc6 \
     && wget -q "https://github.com/PowerShell/PowerShell/releases/download/v${PS_VERSION}/${PS_TARBALL}" \
     && mkdir -p /opt/microsoft/powershell/7 \

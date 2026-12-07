@@ -51,10 +51,9 @@ RUN pip install --no-cache-dir \
 
 # MCP SDK — required by all Portal MCP servers
 RUN pip install --no-cache-dir \
-    "mcp>=2.0.0,<3.0.0"
+    "mcp>=2.0.0"
 
-# CAD runtime set (mirrors the `cad` extra in pyproject.toml; keep the pins in sync).
-# build123d-mcp 0.3.90 requires build123d>=0.10,<0.12, hence the 0.11.1 pin.
+# CAD runtime set (mirrors the `cad` extra in pyproject.toml).
 RUN pip install --no-cache-dir \
     "trimesh[easy]>=4.0.0" \
     "pyrender>=0.1.45" \
@@ -63,8 +62,8 @@ RUN pip install --no-cache-dir \
     "numpy>=1.26.0" \
     "numpy-stl>=3.0.0" \
     "jsonschema>=4.20.0" \
-    "build123d==0.11.1" \
-    "build123d-mcp[http]==0.3.90"
+    "build123d>=0.11.1" \
+    "build123d-mcp[http]>=0.3.90"
 
 COPY portal/__init__.py ./portal/__init__.py
 COPY portal/platform/ ./portal/platform/

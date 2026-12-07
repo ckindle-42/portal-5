@@ -127,7 +127,7 @@ def _read_event(frame: bytes) -> dict[str, Any]:
 
 
 def _content_frame(template: dict[str, Any], text: str) -> bytes:
-    envelope = {
+    envelope: dict[str, Any] = {
         key: template[key] for key in ("id", "object", "created", "model") if key in template
     }
     envelope["choices"] = [{"index": 0, "delta": {"content": text}, "finish_reason": None}]

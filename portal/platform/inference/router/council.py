@@ -1445,7 +1445,7 @@ def _expect_model_name(value: Any, where: str) -> str:
 def _expect_int(value: Any, where: str, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise CouncilConfigError(f"{where} must be an integer >= {minimum}")
-    return cast(int, value)
+    return value
 
 
 def _validate_member_patch(seat_id: str, patch: Any) -> dict[str, Any]:

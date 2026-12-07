@@ -278,9 +278,7 @@ land where the file has no events, one is cap-starved and one is the attack hour
 ```python
 # sample.py:722-726
 found.files.append(
-    FileRead(
-        item.path, host, item.events, start, end, len(rows), reason or "", item.hosts
-    )
+    FileRead(item.path, host, item.events, start, end, len(rows), reason or "", item.hosts)
 )
 ```
 

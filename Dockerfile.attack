@@ -28,7 +28,7 @@
 # marshalsec's upstream build contract requires Java 8. Build it in a pinned
 # Java-8 stage so Kali rolling's newer JDK cannot silently produce a broken or
 # missing helper.
-FROM maven:3.8-eclipse-temurin-8 AS marshalsec-builder
+FROM maven:3.10.2-eclipse-temurin-8 AS marshalsec-builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*

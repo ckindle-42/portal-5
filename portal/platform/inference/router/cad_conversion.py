@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 from portal.platform.inference.router.download_links import _published_urls
@@ -34,7 +34,7 @@ def _preceding_answer(messages: list[dict[str, Any]]) -> dict[str, Any]:
                 break
             seen_user = True
         elif seen_user and message.get("role") == "assistant":
-            return message
+            return cast(dict[str, Any], message)
     return {}
 
 
