@@ -15,6 +15,8 @@ def register(app: typer.Typer) -> None:
     """Attach top-level sync commands to the typer app."""
     app.command("sync-config")(sync_config)
     docs_app.command("build")(docs_build)
+    docs_app.command("reference")(docs_reference)
+    docs_app.command("check")(docs_check)
 
 
 def sync_config(
@@ -66,4 +68,31 @@ def docs_build() -> None:
     output_dir = root / "docs" / "generated"
     render_admin_guide(output_dir)
     render_architecture_map(output_dir)
+    _write_reference(root)
     typer.echo(f"docs build: {len(updated)} managed doc(s) updated; 2 generated views rendered")
+
+
+def _write_reference(root: Path) -> None:
+    from portal.platform.reference import write_reference
+
+    path, changed = write_reference(root)
+    typer.echo(
+        f"docs reference: {path.relative_to(root)} {'updated' if changed else 'already current'}"
+    )
+
+
+def docs_reference() -> None:
+    """Write docs/generated/REFERENCE.md from config and code."""
+    _write_reference(Path(__file__).resolve().parents[4])
+
+
+def docs_check() -> None:
+    """Fail when a current doc names a path, command or version that does not exist."""
+    from portal.platform.reference import doc_findings
+
+    findings = doc_findings(Path(__file__).resolve().parents[4])
+    for finding in findings:
+        typer.echo(finding)
+    if findings:
+        raise typer.Exit(code=1)
+    typer.echo("docs check: every current doc reference resolves")
