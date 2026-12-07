@@ -1608,6 +1608,12 @@ def _step_shape(case: Record, index: int) -> Record:
     return {"claim": step["what"], **{key: step[key] for key in ("where", "when") if step.get(key)}}
 
 
+def _step_bears(record: Record, case: Record | None, index: int, numbers: list[int]) -> bool:
+    return case is not None and bears(
+        record, case, numbers, activity(record, case, _step_shape(case, index))
+    )
+
+
 def bearing_names(record: Record, case: Record, steps: list[Record]) -> list[str]:
     """What a vote's rows must show: the activity of the steps it supports, not the shared host."""
     supported = [entry for entry in steps if entry["says"] == "support"]
@@ -1731,10 +1737,13 @@ def _ruling_steps(
             entry["absent"] = [
                 {"number": item["number"], "search": _spoke(item)} for item in absent
             ]
-        if step["says"] != "open" and not cited and not (step["says"] == "contradict" and absent):
+        if step["says"] != "open" and not cited:
             entry["says"] = "open"
             entry["why"] = "no query rows of this session's own"
-        elif because := step.get("because"):
+        elif step["says"] != "open" and not _step_bears(record, case, index, cited):
+            entry["says"] = "open"
+            entry["why"] = "cited query rows do not show activity named by this step"
+        if because := step.get("because"):
             entry["because"] = because
         made[index] = entry
     return [made[index] for index in sorted(made)], stray
