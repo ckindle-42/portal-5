@@ -9,15 +9,14 @@ Reports four independently-actionable pathologies, each with a hard number:
   INERT   unwired scripts, byte-identical file pairs, committed result blobs
 
 Exit code is 0 in ``--report`` mode always; in ``--gate`` mode (the full census
-report) it is 1 when a gated total (the four pathologies plus ``test_lines``, the
-tracked test-file lines the operator rule freezes) exceeds its ceiling in
-``config/complexity_budget.yaml``. ``--test-budget`` is the only complexity mode
-wired into pre-push and CI: it fails on ``test_lines`` alone, because the operator
-rule blocks on tests growing and on nothing else here. Ceilings carry explicit
-headroom and a ``reason:`` per metric; prose and the god-function count are
-reported by every run but never gated. Nothing re-stamps the file: raising a
-ceiling is an operator edit recorded with a new reason, or
-``--write-budget --reason "..."``.
+report) it is 1 when a gated total (the four pathologies or the test-line ratio)
+exceeds its ceiling in ``config/complexity_budget.yaml``. ``--test-budget`` is the
+only complexity mode wired into pre-push and CI: it fails when test_lines /
+tracked_lines rises above the recorded ratio ratchet (operator rule, 2026-12-06:
+tests are capped at 5% of tracked lines) and lowers that ratchet when the ratio
+falls. Ceilings carry a ``reason:`` per metric; prose and the god-function count
+are reported by every run but never gated. Raising a ceiling is an operator edit,
+or ``--write-budget --reason "..."``; only the ratio ratchet re-stamps itself.
 """
 
 from __future__ import annotations
@@ -43,6 +42,10 @@ FUNC_BRANCH_BUDGET = 15
 DATA_LINE_BUDGET = 30
 # Prose share above this in a file over 200 lines is a PROSE finding.
 PROSE_SHARE_BUDGET = 0.35
+# Operator rule (2026-12-06): tests <= 5% of tracked lines; the ratchet falls with the ratio.
+TEST_RATIO_CAP_BP = 500
+RATCHET_METRIC = "test_ratio_bp"
+_RATCHET_ENTRY = re.compile(r"(?m)(^[ \t]*test_ratio_bp:[ \t]*\n(?:[ \t]+[^\n]*(?:\n|$))+)")
 
 
 @dataclass
@@ -75,9 +78,11 @@ class Census:
 
     @property
     def totals(self) -> dict[str, int]:
+        test_lines = sum(f.lines for f in self.files if _is_test(f.path))
+        lines = sum(f.lines for f in self.files)
         return {
             "files": len(self.files),
-            "lines": sum(f.lines for f in self.files),
+            "lines": lines,
             "code": sum(f.code for f in self.files),
             "prose": sum(f.prose for f in self.files),
             "data_lines": sum(f.data_lines for f in self.files),
@@ -87,8 +92,29 @@ class Census:
             "identical_pairs": len(self.identical),
             "unwired_scripts": len(self.unwired),
             "committed_blob_bytes": sum(b for _, b in self.blobs),
-            "test_lines": sum(f.lines for f in self.files if _is_test(f.path)),
+            "test_lines": test_lines,
+            RATCHET_METRIC: _ratio_bp(test_lines, lines),
         }
+
+
+def _ratio_bp(test_lines: int, tracked_lines: int) -> int:
+    """Test lines as basis points of tracked lines, rounded down so a pass never overstates."""
+    if tracked_lines <= 0:
+        return 0
+    return (10_000 * test_lines) // tracked_lines
+
+
+def _pct(bp: int) -> str:
+    return f"{bp / 100:.2f}%"
+
+
+def _ratio_line(totals: dict[str, int], ratchet: int | None) -> str:
+    return (
+        f"test ratio {_pct(totals[RATCHET_METRIC])} "
+        f"({totals['test_lines']:,} test / {totals['lines']:,} tracked .py lines), "
+        f"ratchet {_pct(ratchet) if ratchet is not None else 'unset'}, "
+        f"cap {_pct(TEST_RATIO_CAP_BP)}"
+    )
 
 
 def _tracked(pattern: str) -> list[str]:
@@ -252,6 +278,9 @@ def render(c: Census, top: int = 15) -> str:
         f"  {t['files']} tracked .py files   {t['lines']:,} lines   "
         f"{t['code']:,} code   {t['prose']:,} prose ({100 * t['prose'] / max(t['lines'], 1):.1f}%)"
     )
+    declared, _ = _load_budget()
+    ratchet = declared.get(RATCHET_METRIC, {}).get("value")
+    out.append(f"TEST   {_ratio_line(t, ratchet)}")
     out.append("")
     out.append(
         f"DATA   {t['data_blobs']} module-level literals > {DATA_LINE_BUDGET} lines, "
@@ -298,7 +327,6 @@ GATED_KEYS = (
     "unwired_scripts",
     "identical_pairs",
     "committed_blob_bytes",
-    "test_lines",
 )
 # Reported: printed by --gate, never compared (B4, DESIGN_ROOTS_REFINEMENT_20261020).
 REPORTED_KEYS = ("prose", "god_funcs")
@@ -311,8 +339,9 @@ BUDGET_USAGE = 'scripts/complexity_report.py --write-budget requires --reason "<
 BUDGET_HEADER = (
     "# Complexity ceilings — operator-owned (B4: docs/DESIGN_ROOTS_REFINEMENT_20261020.md).\n"
     "# `ceilings` gate: --gate fails when a census total exceeds `value`; `reported` prints only.\n"
+    "# `ratchet.test_ratio_bp` gates test_lines/tracked_lines (census .py lines), floor 5%.\n"
     "# Raising a ceiling is an operator decision: set `value` and a fresh `reason:` alongside it.\n"
-    '# Rewritten only by scripts/complexity_report.py --write-budget --reason "<why>".\n'
+    '# Rewritten only by --write-budget --reason "<why>", or by --test-budget when the ratio falls.\n'
 )
 
 
@@ -325,9 +354,15 @@ def _load_budget() -> tuple[dict[str, dict], list[str]]:
     raw = yaml.safe_load(BUDGET_PATH.read_text()) or {}
     if not isinstance(raw, dict):
         return {}, ["budget file is not a YAML mapping"]
-    problems = [f"unknown top-level key `{k}`" for k in raw if k not in ("ceilings", "reported")]
+    problems = [
+        f"unknown top-level key `{k}`" for k in raw if k not in ("ceilings", "ratchet", "reported")
+    ]
     declared: dict[str, dict] = {}
-    for section, allowed in (("ceilings", GATED_KEYS), ("reported", REPORTED_KEYS)):
+    for section, allowed in (
+        ("ceilings", GATED_KEYS),
+        ("ratchet", (RATCHET_METRIC,)),
+        ("reported", REPORTED_KEYS),
+    ):
         entries = raw.get(section)
         if not isinstance(entries, dict):
             problems.append(f"missing `{section}:` section")
@@ -340,11 +375,13 @@ def _load_budget() -> tuple[dict[str, dict], list[str]]:
             reason = spec.get("reason") if isinstance(spec, dict) else None
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 problems.append(f"{section}.{name}: `value` must be a non-negative integer")
+            elif name == RATCHET_METRIC and value > 10_000:
+                problems.append(f"{section}.{name}: `value` is basis points (max 10000)")
             elif not isinstance(reason, str) or not reason.strip():
                 problems.append(f"{section}.{name}: `reason` must be a non-empty string")
             else:
                 declared[name] = {"value": value, "reason": reason.strip()}
-    for name in (*GATED_KEYS, *REPORTED_KEYS):
+    for name in (*GATED_KEYS, RATCHET_METRIC, *REPORTED_KEYS):
         if name not in declared:
             problems.append(f"metric `{name}` is not declared — nothing to gate or report on")
     return declared, problems
@@ -367,6 +404,10 @@ def gate(c: Census) -> int:
         for key in GATED_KEYS
         if totals[key] > declared[key]["value"]
     ]
+    if totals[RATCHET_METRIC] > declared[RATCHET_METRIC]["value"]:
+        failures.append(
+            f"  {_ratio_line(totals, declared[RATCHET_METRIC]['value'])} (above ratchet)"
+        )
     if failures:
         print("[complexity] GATE FAIL — a total exceeded its ceiling:")
         print("\n".join(failures))
@@ -379,6 +420,7 @@ def gate(c: Census) -> int:
     for key in GATED_KEYS:
         value = declared[key]["value"]
         print(f"  {key}: {totals[key]:,} <= {value:,} (headroom {value - totals[key]:,})")
+    print(f"  {_ratio_line(totals, declared[RATCHET_METRIC]['value'])}")
     reported = ", ".join(
         f"{key} {totals[key]:,} (baseline {declared[key]['value']:,})" for key in REPORTED_KEYS
     )
@@ -386,82 +428,59 @@ def gate(c: Census) -> int:
     return 0
 
 
-def _budget_git(*args: str) -> list[str]:
-    try:
-        out = subprocess.run(
-            ["git", *args], cwd=REPO, capture_output=True, text=True, check=False, timeout=60
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return out.stdout.splitlines() if out.returncode == 0 else []
-
-
-_TEST_DEF = re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(")
-
-
-def _test_delta(base: str) -> tuple[int, list[str]]:
-    """(net test lines since `base`, test functions the change introduces)."""
-    added = removed = 0
-    for line in _budget_git("diff", "--numstat", base, "--", "tests", "portal"):
-        parts = line.split("\t")
-        if len(parts) != 3 or parts[0] == "-" or not _is_test(parts[2]):
-            continue
-        added, removed = added + int(parts[0]), removed + int(parts[1])
-    untracked = [
-        rel
-        for rel in _budget_git(
-            "ls-files", "--others", "--exclude-standard", "--", "tests", "portal"
-        )
-        if _is_test(rel) and (REPO / rel).is_file()
-    ]
-    for rel in untracked:
-        added += len((REPO / rel).read_text(encoding="utf-8", errors="replace").splitlines())
-    functions: list[str] = []
-    path = ""
-    for line in _budget_git("diff", "-U0", base, "--", "tests", "portal"):
-        if line.startswith("+++ b/"):
-            path = line[6:].strip()
-        elif line.startswith("+") and (m := _TEST_DEF.match(line[1:])) and _is_test(path):
-            functions.append(f"{path}:{m.group(1)}")
-    for rel in untracked:
-        text = (REPO / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-        functions += [f"{rel}:{m.group(1)}" for m in map(_TEST_DEF.match, text) if m]
-    return added - removed, functions
-
-
 def test_budget(c: Census) -> int:
-    """Fail when test lines rise: the one complexity rule pre-push and CI block on."""
+    """Fail when the test ratio rises above its ratchet; lower the ratchet when it falls."""
     declared, problems = _load_budget()
     if problems:
         print("[test-budget] GATE FAIL — config/complexity_budget.yaml is not a valid record:")
         print("\n".join(f"  {p}" for p in problems))
         return 1
-    total = c.totals["test_lines"]
-    ceiling = declared["test_lines"]["value"]
-    base = ""
-    for ref in ("origin/main", "main"):
-        found = _budget_git("merge-base", ref, "HEAD")
-        if found:
-            base = found[0].strip()
-            break
-    net, functions = _test_delta(base) if base else (0, [])
-    failures = []
-    if total > ceiling:
-        failures.append(f"census {total:,} > recorded ceiling {ceiling:,}")
-    if net > 0:
-        failures.append(f"net +{net} test line(s) since {base[:12]}")
-    if functions:
-        failures.append(f"{len(functions)} new test function(s): {', '.join(functions[:5])}")
-    if failures:
-        print("[test-budget] FAIL — test lines must not rise (operator rule):")
-        print("\n".join(f"  {f}" for f in failures))
+    totals = c.totals
+    ratio = totals[RATCHET_METRIC]
+    ratchet = declared[RATCHET_METRIC]["value"]
+    if ratio > ratchet:
+        print("[test-budget] FAIL — the test-line ratio rose above the recorded ratchet:")
+        print(f"  {_ratio_line(totals, ratchet)}")
         print("  Prove feature behaviour live instead; a test stays only as an operational guard.")
-        print('  Raising a ceiling is an operator decision: --write-budget --reason "<why>".')
+        print("  Lower the ratio by deleting tests, never by raising the ratchet.")
         return 1
-    print(
-        f"[test-budget] OK — census {total:,} <= ceiling {ceiling:,}, net {net:+d} vs {base[:12]}"
-    )
+    print(f"[test-budget] OK — {_ratio_line(totals, ratchet)}")
+    lowered = _lower_ratchet(ratio)
+    if lowered:
+        print(
+            f"[test-budget] ratchet lowered {_pct(lowered[0])} -> {_pct(lowered[1])} in "
+            "config/complexity_budget.yaml — commit it"
+        )
     return 0
+
+
+def _lower_ratchet(ratio_bp: int) -> tuple[int, int] | None:
+    """Rewrite the recorded ratchet down to the measured ratio (floor: the 5% cap)."""
+    import yaml
+
+    target = max(ratio_bp, TEST_RATIO_CAP_BP)
+    text = BUDGET_PATH.read_text()
+    raw = yaml.safe_load(text) or {}
+    entry = (raw.get("ratchet") or {}).get(RATCHET_METRIC)
+    if not isinstance(entry, dict) or not isinstance(entry.get("value"), int):
+        return None
+    if entry["value"] <= target:
+        return None
+    old = entry["value"]
+    match = _RATCHET_ENTRY.search(text)
+    if not match:
+        return None
+    block = re.sub(
+        r"(?m)^([ \t]+)value:[ \t]*\d+[ \t]*$", rf"\g<1>value: {target}", match.group(1), count=1
+    )
+    reason = f'"auto-lowered by --test-budget: ratio {_pct(target)}; cap {_pct(TEST_RATIO_CAP_BP)}"'
+    block = re.sub(r"(?m)^([ \t]+)reason:.*$", rf"\g<1>reason: {reason}", block, count=1)
+    updated = text[: match.start(1)] + block + text[match.end(1) :]
+    try:
+        BUDGET_PATH.write_text(updated)
+    except OSError:
+        return None
+    return old, target
 
 
 def write_budget(c: Census, reason: str) -> int:
@@ -475,15 +494,16 @@ def write_budget(c: Census, reason: str) -> int:
     payload = {
         "ceilings": {
             key: {
-                # test_lines is a floor as well as a ceiling: the operator rule allows none.
-                "value": (
-                    totals[key]
-                    if key == "test_lines"
-                    else totals[key] + math.ceil(totals[key] * CEILING_HEADROOM)
-                ),
+                "value": totals[key] + math.ceil(totals[key] * CEILING_HEADROOM),
                 "reason": reason.strip(),
             }
             for key in GATED_KEYS
+        },
+        "ratchet": {
+            RATCHET_METRIC: {
+                "value": max(totals[RATCHET_METRIC], TEST_RATIO_CAP_BP),
+                "reason": reason.strip(),
+            }
         },
         "reported": {
             key: {"value": totals[key], "reason": reason.strip()} for key in REPORTED_KEYS
@@ -505,7 +525,7 @@ def main() -> int:
     ap.add_argument(
         "--test-budget",
         action="store_true",
-        help="exit 1 only when test_lines exceeds its ceiling (the pre-push/CI blocker)",
+        help="exit 1 when the test ratio rises above its ratchet (the pre-push/CI blocker)",
     )
     ap.add_argument(
         "--write-budget",

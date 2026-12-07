@@ -44,9 +44,9 @@ repos:
         files: ^(portal/|config/|portal_wiki/|scripts/|deploy/|tests/)
         stages: [pre-push]
 
-      # Gate: test lines must not rise (operator rule) — the only complexity mode wired in.
+      # Gate: the test ratio must not rise above its recorded ratchet (operator rule).
       - id: test-budget
-        name: test budget (test lines must not rise)
+        name: test budget (test ratio within ratchet)
         language: system
         entry: uv run python3 scripts/complexity_report.py --test-budget
         pass_filenames: false

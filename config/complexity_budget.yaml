@@ -1,7 +1,8 @@
 # Complexity ceilings — operator-owned (B4: docs/DESIGN_ROOTS_REFINEMENT_20261020.md).
 # `ceilings` gate: --gate fails when a census total exceeds `value`; `reported` prints only.
+# `ratchet.test_ratio_bp` gates test_lines/tracked_lines (census .py lines), floor 5%.
 # Raising a ceiling is an operator decision: set `value` and a fresh `reason:` alongside it.
-# Rewritten only by scripts/complexity_report.py --write-budget --reason "<why>".
+# Rewritten only by --write-budget --reason "<why>", or by --test-budget when the ratio falls.
 ceilings:
   data_lines:
     value: 13370
@@ -18,9 +19,10 @@ ceilings:
   committed_blob_bytes:
     value: 1873616
     reason: "B4 initial ceiling: census 1784396 + 5% headroom (2026-10-20)"
-  test_lines:
-    value: 113869
-    reason: "2026-12-05 test reduction: ceiling equals the census after dropping format locks and mock-call rechecks"
+ratchet:
+  test_ratio_bp:
+    value: 1685
+    reason: "auto-lowered by --test-budget: ratio 16.85%; cap 5.00%"
 reported:
   prose:
     value: 60282
