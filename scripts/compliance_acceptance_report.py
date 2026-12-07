@@ -116,6 +116,75 @@ def applied_settings(rows: list[dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
+def _tool_calls(row: dict[str, Any]) -> str:
+    """Which reading path the turn took, from its own tool-call counts."""
+    calls = (row.get("turn") or {}).get("tool_calls") or {}
+    return ", ".join(f"{name}:{count}" for name, count in sorted(calls.items())) or "—"
+
+
+def _cited_detail(row: dict[str, Any]) -> str:
+    """The `cited_ids_resolve` detail: what grounded, or what failed to."""
+    for check in row.get("checks") or []:
+        if check.get("assertion") == "cited_ids_resolve":
+            detail = check.get("detail")
+            if isinstance(detail, list):
+                return "; ".join(str(item)[:70] for item in detail[:2]) or "—"
+            return str(detail)[:70]
+    return "—"
+
+
+def workspace_cells(rows: list[dict[str, Any]]) -> str:
+    """One row per workspace turn, run order visible (run 1 pays what later runs cache)."""
+    out = [
+        "| case | seat | run | verdict | wall s | prompt tok | tool calls | citations | failed |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    ordered = sorted(
+        rows, key=lambda r: (str(r.get("seat")), str(r.get("case")), int(r.get("run_index") or 0))
+    )
+    for row in ordered:
+        turn = row.get("turn") or {}
+        out.append(
+            f"| `{row['case']}` | `{row['seat']}` | {row.get('run_index')} | "
+            f"{'PASS' if row.get('passed') else 'FAIL'} | {turn.get('wall_s')} | "
+            f"{turn.get('prompt_tokens_high_water')} | {_tool_calls(row)} | "
+            f"{_cited_detail(row)} | {', '.join(row.get('failed_assertions') or []) or '—'} |"
+        )
+    return "\n".join(out)
+
+
+def workspace_summary(rows: list[dict[str, Any]]) -> str:
+    """Per seat × case, so two prompt arms of the same case read side by side."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault((str(row.get("seat")), str(row.get("case"))), []).append(row)
+    out = [
+        "| seat | case | runs | passed | wall s (run1 / median / max) | prompt tok (median) | "
+        "turns that read bounded |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for (seat, case), group in sorted(groups.items()):
+        walls = [float((r.get("turn") or {}).get("wall_s") or 0) for r in group]
+        tokens = [float((r.get("turn") or {}).get("prompt_tokens_high_water") or 0) for r in group]
+        run1 = next(
+            (
+                float((r.get("turn") or {}).get("wall_s") or 0)
+                for r in group
+                if r.get("run_index") == 1
+            ),
+            walls[0],
+        )
+        bounded = sum(
+            1 for r in group if "compliance_read" in ((r.get("turn") or {}).get("tool_calls") or {})
+        )
+        out.append(
+            f"| `{seat}` | `{case}` | {len(group)} | {sum(1 for r in group if r.get('passed'))} | "
+            f"{run1:.1f} / {statistics.median(walls):.1f} / {max(walls):.1f} | "
+            f"{int(statistics.median(tokens))} | {bounded}/{len(group)} |"
+        )
+    return "\n".join(out)
+
+
 def main() -> int:
     directories = [Path(a) for a in sys.argv[1:]]
     if not directories:
@@ -126,13 +195,20 @@ def main() -> int:
         rows.extend(load(directory))
     reader = [r for r in rows if r.get("adapter") == "reader"]
     legacy = [r for r in rows if r.get("adapter") == "legacy"]
+    workspace = [r for r in rows if r.get("adapter") == "workspace"]
 
-    print("## Per-case summary\n")
-    print(case_summary(reader))
-    print("\n## Applied settings, per seat\n")
-    print(applied_settings(reader))
-    print("\n## Every cell\n")
-    print(cell_table(reader))
+    if reader:
+        print("## Per-case summary\n")
+        print(case_summary(reader))
+        print("\n## Applied settings, per seat\n")
+        print(applied_settings(reader))
+        print("\n## Every cell\n")
+        print(cell_table(reader))
+    if workspace:
+        print("\n## Workspace seat, per case (the deployed conversation)\n")
+        print(workspace_summary(workspace))
+        print("\n## Workspace seat, every turn\n")
+        print(workspace_cells(workspace))
     if legacy:
         print("\n## Legacy adapter (`compliance_gaps`), same cases\n")
         print("| case | status | rows | section ids | wall s |")
