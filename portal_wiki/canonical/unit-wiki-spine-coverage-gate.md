@@ -27,7 +27,7 @@ tags:
 `portal/platform/wiki/coverage.py` implements the code→spine authority
 inversion: the guarantee that new code arrives documented, not just that
 documentation tracks code. It is the data source for `validate_system.py`'s
-check **BR** (spine coverage).
+check **BR** (spine coverage), which reports rather than blocking a push.
 
 ## Why
 

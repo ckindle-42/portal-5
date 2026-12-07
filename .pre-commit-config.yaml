@@ -1,5 +1,6 @@
-# Portal 5 pre-commit hooks. Install once: pip install pre-commit && pre-commit install
+# Portal 5 hooks. Install: pip install pre-commit && pre-commit install --hook-type pre-push
 # Run on all files ad hoc: pre-commit run --all-files
+# Blocking gates: unit suite, ruff, gitleaks, test budget, coding_task/ guard, raw-output guard.
 repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.21.2
@@ -26,12 +27,11 @@ repos:
         # pre-inference manifest. Keep lint enabled; skip only post-hoc format.
         exclude: ^tests/benchmarks/compliance_judgment_r1_experiment_v2\.py$
 
-      # Guard: full system validation (imports, routes, config, wiki claims,
-      # security-bench subsystem integrity, etc).
+      # Reports only — prints findings and the dated JSON report, cannot fail the push.
       # Takes ~60s, so it runs at push time (not per-commit) and only when
       # a change actually touches the surface it checks.
       - id: validate-system
-        name: system pre-flight (validate_system.py --skip-pytest)
+        name: system pre-flight, report only (validate_system.py --skip-pytest)
         language: system
         # `uv run`, not bare python3 — a bare `python3`/`pytest` on PATH can
         # resolve to an unrelated global interpreter (e.g. Homebrew) instead
@@ -42,6 +42,15 @@ repos:
         entry: scripts/prepush_validate.sh
         pass_filenames: false
         files: ^(portal/|config/|portal_wiki/|scripts/|deploy/|tests/)
+        stages: [pre-push]
+
+      # Gate: test lines must not rise (operator rule) — the only complexity mode wired in.
+      - id: test-budget
+        name: test budget (test lines must not rise)
+        language: system
+        entry: uv run python3 scripts/complexity_report.py --test-budget
+        pass_filenames: false
+        always_run: true
         stages: [pre-push]
 
       # Guard: raw run output stays outside the checkout (B6, R5). Bench/WFE/report

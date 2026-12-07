@@ -75,10 +75,7 @@ def _run_validator_json() -> dict[str, Any] | None:
         )
         if not result.stdout.strip():
             return None
-        # validate_system.py exits 1 whenever any check FAILs (main(): `return 1 if fails else 0`)
-        # — that's expected, not a run failure: the whole point of this axis is to surface those
-        # fails, so a nonzero returncode must not be treated as "absent". Only a genuinely empty/
-        # unparseable stdout (crash before the summary prints) should fall through to absent.
+        # validate_system.py exits 0 now (report-only); a nonzero returncode is never "absent".
         # validate_system.py --json emits one json.dumps(..., indent=2) block — pretty-printed,
         # multi-line — but some checks (e.g. lab dry-run) print non-JSON lines ahead of it that
         # aren't gated by emit_json. Taking just the last stdout line (the old approach) grabs a

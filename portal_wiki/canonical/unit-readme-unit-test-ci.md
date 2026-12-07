@@ -39,10 +39,13 @@ this host's `-n auto` started 14 workers, and parallel lane commits on the
 machine that serves the live stack starved memory until UAT shots received
 HTTP 503. Actions still uses `-n auto` on a runner that does not serve the
 stack. A live measurement on this host needs a quiet machine. See
-[[unit-known-limitations-host-measurement-contention]]. A heavier
-`validate-system` hook (`scripts/validate_system.py --skip-pytest`) runs at push
+[[unit-known-limitations-host-measurement-contention]]. `validate-system` hook (`scripts/validate_system.py --skip-pytest`) runs at push
 time when the change touches `portal/`, `config/`, `portal_wiki/`, `scripts/`,
-`deploy/` or `tests/`.
+`deploy/` or `tests/`. It reports only: it prints its findings and writes a dated
+JSON report under `$PORTAL_DATA_ROOT/reports/validate_system/`, and it never
+refuses a push. The checks that can block a commit, a push or CI are the unit
+suite, ruff lint and format, gitleaks, the test-budget gate (test lines must not
+rise), the no-tracked-`coding_task/` check and the raw-run-output guard.
 
 ## Why
 
