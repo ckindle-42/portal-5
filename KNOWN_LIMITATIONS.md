@@ -10,7 +10,7 @@ Supply builds briefs from this register, so a closed entry steers work the code 
 
 ---
 
-- **Status**: OPEN. `deploy/portal-5/docker-compose.yml` still sets `privileged: true` on `dind`.
+- **Status**: OPEN BY CHOICE. `deploy/portal-5/docker-compose.yml` still sets `privileged: true` on `dind`; the rootless alternative needs kernel user-namespace support this host lacks.
 
 - **ID**: P5-ROAD-SEC-001
 - **Description**: The `dind` (Docker-in-Docker) service in `deploy/portal-5/docker-compose.yml` runs with `privileged: true`. Docker-in-Docker cannot function without host kernel capabilities; the compose comment documents that `docker:dind-rootless` needs kernel user-namespace support unavailable in Docker Desktop's LinuxKit VM, so privileged DinD is accepted there. `mcp-sandbox` (port 8914) dispatches code execution through this DinD engine.
@@ -23,7 +23,7 @@ The isolation boundary on macOS lives in Docker Desktop's LinuxKit VM, so privil
 
 ---
 
-- **Status**: OPEN. Per-user concurrency is capped in `portal/platform/inference/router/concurrency.py`. There is no per-user requests-per-minute quota.
+- **Status**: OPEN BY CHOICE. Per-user concurrency is capped in `portal/platform/inference/router/concurrency.py`; there is no per-user requests-per-minute quota, deliberately left to a reverse proxy for a single-user deployment.
 
 - **ID**: P5-ROAD-031
 - **Description**: There is no per-user **rate** limiting (requests per minute) in the stack. In-flight concurrency is now namespaced per user: `portal/platform/inference/router/concurrency.py` keeps a per-Open-WebUI-user semaphore (`_user_semaphores`, `PORTAL5_DEFAULT_USER_CONCURRENCY`, default 5 — a quarter of the global cap, `0` turns the tier off) keyed on the SHA-256 of the `X-OpenWebUI-User-Id` header Open WebUI forwards, and `RequestSlot` acquires it between the API-key and workspace tiers. One user therefore cannot hold the fleet: the key tier never could distinguish users, because every Open WebUI chat shares the Pipeline API key. What remains open: a request-rate quota, and the fact that the identity is a forwarded header rather than an authenticated claim (locally that is the trust model; a hostile multi-tenant deployment is not what this platform is for). `streaming.py` documents that a slot is held for the entire multi-hop conversation, not per HTTP request, so the cap bounds concurrent conversations per user, not turns.
@@ -38,7 +38,7 @@ Concurrency slots protect the backend from oversubscription; the per-user tier g
 ## security-hf-cache model cache is a Docker volume on the main drive (2026-11-19)
 
 - **ID**: P5-DISK-001
-- **Status**: OPEN. Recorded 2026-11-19 after the main drive hit 142 MiB free and `./launch.sh rebuild` failed with ENOSPC.
+- **Status**: OPEN — needs a maintenance window for the compose change and the 13 GB migration. Recorded 2026-11-19 after the main drive hit 142 MiB free and `./launch.sh rebuild` failed with ENOSPC.
 - **Description**: The security MCP's HuggingFace model cache is a named Docker volume, not a data01 path: `deploy/portal-5/docker-compose.yml` mounts `security-hf-cache:/app/data/hf_cache` with `HF_HOME=/app/data/hf_cache`, so the cache lives inside `Docker.raw` on the main drive. Measured 2026-11-19 (`docker system df -v`): `portal-5_security-hf-cache` held **12.97 GB**. Cache volumes grow with model fetches and are never pruned by anything — `_disk_hygiene` in `scripts/lib/util.sh` deliberately never touches volumes (CLAUDE.md: never delete volumes or models) — so this is the same growth-on-the-main-drive class that filled the disk on 2026-11-19, minus the image-export leak (fixed: the sweep's exports now go to `/Volumes/data01/portal5_sweep_scratch/osv-image-scan`).
 - **Used by Portal**: yes — the security MCP (port 8919, CIRCL/VL model downloads). A sibling volume `portal-5_portal5-hf-cache` (0.5 GB, TTS/whisper) is the same pattern at a size that does not yet matter.
 - **Mitigation**: Moving the cache to data01 is a compose change (`security-hf-cache:/app/data/hf_cache` → a bind mount such as `/Volumes/data01/portal5_sweep_scratch`-style path under an env var), a data migration of the existing 13 GB, and a security-MCP restart — recorded, not applied here, because a 13 GB volume move is neither small nor safe to do blind. `./launch.sh backup`/`clean-all` semantics must be checked before any volume is moved.
@@ -50,7 +50,7 @@ The 2026-11-19 ENOSPC came from three main-drive growers at once (build cache, s
 ---
 
 - **ID**: P5-NPX-CACHE-001
-- **Status**: OPEN. Recorded 2026-11-19 from the 19:20 CST sweep (`~/.portal5/security/security_sweep_20261119.md`) and a read of every cache's root `package.json` under `~/.npm/_npx`.
+- **Status**: OPEN UPSTREAM. The pins have no newer upstream release to move to (checked 2026-11-19). Recorded 2026-11-19 from the 19:20 CST sweep (`~/.portal5/security/security_sweep_20261119.md`) and a read of every cache's root `package.json` under `~/.npm/_npx`.
 - **Description**: The sweep counts only the npx caches a current `config/portal.yaml` pin can launch: `_split_npx_caches` matches each cache's root dependency set against the pins' name + exact version (a floating pin matches by name), skips the rest, and the report's Inventory block lists every skipped cache with its root spec. On this host the three pins (`@modelcontextprotocol/server-filesystem@2.4.0`, `mcp-docker-server@1.0.1`, `@upstash/context7-mcp@4.7.3`) map to six caches and seven are skipped. Two pinned sources sit at the npm registry `latest` and still resolve CRITICAL transitives into their caches — `mcp-docker-server@1.0.1`: `proxy-addr 2.0.7` (GHSA-jqcg-44mw-7w3h, fixed 2.0.8) and `protobufjs 7.5.4` (GHSA-xq3m-2v4x-88gg, OSV lists 6.11.6); `@upstash/context7-mcp@4.7.3`: `proxy-addr 2.0.7` via express 5 (same GHSA). No newer upstream release exists to bump (registry `latest` equals each pin, checked 2026-11-19), so these stay open until upstream moves. Excluded from the count by the filter, recorded here so the exclusion is not silent: the two `promptfoo@^0.121.17` caches carry `mongoose 9.7.1` (GHSA-pcrw-h46h-c93h), `simple-git 3.36.0` (GHSA-x6jw-m9v5-85vh) and `@simple-git/argv-parser 1.1.1` (GHSA-v5rq-49vh-5v5c); promptfoo is the dev-only eval CLI (`pyproject.toml` dev extra), launched by an operator rather than a portal pin, so its caches leave the sweep's count with it.
 - **Used by Portal**: yes — the pins are the `filesystem`, `docker` and `context7` MCP fleet services; the filter is the sweep's own inventory step.
 - **Mitigation**: bump a pin when upstream publishes past the vulnerable transitives: the sweep re-counts a cache the moment a pin's name+version matches it, and the superseded cache drops out with the old pin. The promptfoo dev caches ride the dev-only eval lane; if evals ever become a production path, pin the CLI there and the same filter picks its cache up.
@@ -64,7 +64,7 @@ Round 2 pinned the npx MCP sources so a cache can be attributed to the pin that 
 ## Transitive DiskCache and Accelerate advisories — no untrusted input path (2026-10-21, re-verified 2026-11-19)
 
 - **ID**: P5-DEP-CVE-001
-- **Status**: NOT EXPOSED (re-verified 2026-11-19 by security sweep round 2).
+- **Status**: OPEN UPSTREAM — not exposed on current routes (re-verified 2026-11-19 by security sweep round 2); neither advisory has a fixed release.
 - **DiskCache (PYSEC-2026-2447 / CVE-2025-69872)**: `pysigma` uses `diskcache.Cache` in its ATT&CK and D3FEND tag validators under `~/.cache/pysigma/`. The detection MCP's `convert_sigma` and `validate_sigma` routes parse with `SigmaCollection.from_yaml`; they do not invoke those validators or expose the cache path. Exploitation requires an attacker to write a pickle into the cache before the service reads it — local filesystem write access that already implies host compromise. Still no fixed release upstream: diskcache 5.6.3 remains the latest version as of 2026-11-19. Re-evaluate if the MCP invokes those validators on untrusted rules or exposes a writable cache path.
 - **Accelerate (PYSEC-2026-3804 / CVE-2026-69112)**: Docling's RAG conversion accepts a document path through `DocumentConverter.convert`; the Portal route does not accept a model checkpoint or sharded index. Re-verified 2026-11-19: nothing in the installed docling 2.137 stack imports accelerate or calls the advisory's loader entry points load_checkpoint_in_model / load_checkpoint_and_dispatch (site-packages grep), so the vulnerable path is never reached. OSV still lists no fixed version (GHSA last_affected 1.14.0); accelerate 1.15.0/1.16.0 exist upstream but OSV does not mark them fixed, so the lock keeps 1.14.0 until OSV records a fix. Re-evaluate if users can supply model checkpoints or write to the model cache used by Docling.
 
@@ -75,7 +75,7 @@ Both packages are installed transitively, but their vulnerable inputs are not su
 ---
 
 - **ID**: P5-ENGINE-CORE-001
-- **Status**: OPEN hold, versions NEED LIVE PROOF. `scripts/engine_install_plan.py` still holds torch, transformers, diffusers, huggingface-hub, numpy, and mlx for the music, mflux, and video-mlx installers. The 2026-11-19 version pins (music torch 2.10.0, transformers 4.57.6, video-mlx transformers 5.3.0) are that run's freeze, not a constant in the repo. Re-read each engine venv with `uv pip freeze` before treating an advisory as still present.
+- **Status**: OPEN — held engine versions; closeout needs an operator maintenance window and live proof. `scripts/engine_install_plan.py` still holds torch, transformers, diffusers, huggingface-hub, numpy, and mlx for the music, mflux, and video-mlx installers. The 2026-11-19 version pins (music torch 2.10.0, transformers 4.57.6, video-mlx transformers 5.3.0) are that run's freeze, not a constant in the repo. Re-read each engine venv with `uv pip freeze` before treating an advisory as still present.
 - **Description**: The music, mflux and video-mlx installers hold each engine's core stack (torch, transformers, diffusers, huggingface-hub, numpy, mlx*) at the versions `uv pip freeze` reports for that venv, and apply sweep fixes only where the flagged version is the one installed there. The advisories the sweep flags against the held core therefore remain open until an operator deliberately bumps the engine: music holds `torch==2.10.0` (`GHSA-rrmf-rvhw-rf47` / `PYSEC-2026-139`, fixed 2.13.0) and `transformers==4.57.6` (`GHSA-xrqw-3rrv-vx5w` / `PYSEC-2026-3929`, fixed 5.10.0; an OSV query on 2026-11-19 returned 11 advisories for that version); video-mlx holds `transformers==5.3.0` (same advisories, fix 5.10.0; 5 advisories per OSV). mflux holds nothing vulnerable (torch 2.13.0 and transformers 5.16.1 already satisfy the fixes). Music additionally holds `mlx==0.30.6` from the ACE-Step lock, which contradicts the `mlx-audio==0.6.6` MiniMax fallback (requires `mlx>=0.32.4`): the installer refuses it loudly and leaves the fallback uninstalled.
 - **Used by Portal**: yes. `scripts/engine_install_plan.py` builds each installer's pip plan; `scripts/lib/services.sh` applies it for `install-music`, `install-mflux` and `install-video-mlx`.
 - **Mitigation**: an operator picks a maintenance window, checks the ACE-Step/ltx-2/mflux engine locks, and bumps the core stack as a deliberate engine change (not a sweep remediation), then re-runs the installer. Until then the music MiniMax fallback errors at job time (the worker catches the ImportError) and the torch/transformers advisories stay open in the held versions.
@@ -87,7 +87,7 @@ Round 3 proved the hold discipline works — services stayed loaded and core upg
 ---
 
 - **ID**: P5-ENGINE-TCC-001
-- **Status**: RUNNING 2026-10-22. oMLX serves from LaunchAgent `com.portal5.omlx` and the fixed `~/omlx-live/venv`. Wheel upgrades stay on that signed interpreter, which is what macOS keys `data01` access to. A release that loses model visibility still pages and rolls back.
+- **Status**: OPEN BY CHOICE. oMLX serves from LaunchAgent `com.portal5.omlx` and the fixed `~/omlx-live/venv`. Wheel upgrades stay on that signed interpreter, which is what macOS keys `data01` access to. A release that loses model visibility still pages and rolls back.
 - **Description**: macOS must grant each executable identity access to the external `data01` volume that holds the models. Homebrew's ad-hoc signed Python changes identity when the formula upgrades Python, so a new build can trigger another Allow popup. Pre-approval needs an MDM-installed privacy profile, which this host does not have.
 - **Mitigation**: Ollama runs from fixed `~/ollama-live/` with a stable Developer ID requirement. The oMLX installer uses a fixed `~/omlx-live/venv` backed by a Developer ID-signed ARM64 python.org framework interpreter, and the updater replaces only the package in a staged copy at that path. The interpreter path and signing identity therefore stay constant across oMLX wheel upgrades; the first post-cutover access and later releases still require model-count verification. `scripts/engine_autoupdate.py` compares model counts after a switch; a drop sends a high-priority Pushover request and waits 30 minutes before restoring the previous version and retrying the next day. `engine_contract_check.py` alerts the same way when a probe model vanishes after a manual upgrade. The 2026-10-22 updater run moved this host's Ollama from 0.40.5 to 0.40.8 and recorded `contract_rc` 0 (`updated` in `~/.portal5/engine_update.json`). `flint:40b-a2b-qat-int4` is installed on that release. The tag is not registered in `config/backends.yaml`.
 
@@ -99,7 +99,7 @@ An unattended update that silently leaves the engine blind to its models would t
 
 ## Ollama 0.40 `/api/ps` under-reports llamacpp-runner residents — the load guard unloads to measure (2026-10-21)
 
-- **Status**: OPEN. `LoadGuard._free_ollama` in `portal/platform/inference/load_guard.py` unloads idle residents because `/api/ps` size is not the child RSS. Whether 0.40 still under-reports by the 2026-10-21 ratio needs a live `/api/ps` versus process RSS read.
+- **Status**: OPEN. `LoadGuard._free_ollama` in `portal/platform/inference/load_guard.py` unloads idle residents because `/api/ps` size is not the child RSS. Whether 0.40 still under-reports by the 2026-10-21 ratio needs a live measurement: `/api/ps` versus process RSS.
 
 
 - **ID**: P5-LOADGUARD-PS-001
@@ -116,7 +116,7 @@ The reported size is engine bookkeeping, not an accounting of the child process,
 ## Load guard refused during an oMLX model swap (2026-10-22)
 
 - **ID**: P5-LOADGUARD-SWAP-001
-- **Status**: OPEN. A reported load is waited out. oMLX still exposes no unload signal.
+- **Status**: OPEN UPSTREAM. A reported load is waited out; oMLX still exposes no unload signal, so the remaining quiet-path race waits on the engine.
 - **Description**: On 2026-10-22 the load guard refused an Ollama cold load at once, with the reason "nothing in flight to wait for", while oMLX was mid-swap. A swap is not an in-flight pipeline request and not an idle resident the guard can free, so the quiet path treated the host as settled and returned HTTP 507 without waiting.
 - **First fix**: `1a32e66f` merges `9ff0deeb` (wait during engine model swaps). Admission waits while oMLX reports `is_loading` or `models_loading`, and keeps refusing at once only when those surfaces are clear and nothing is in flight.
 - **Rework**: `plan/guard-race` continues that wait so a transition the guard can see is not classified as quiet.
@@ -134,7 +134,7 @@ The quiet path exists so a load that cannot fit, and that nothing currently runn
 ## oMLX balanced memory-guard ceiling moves with free memory (2026-10-22)
 
 - **ID**: P5-OMLX-CEILING-001
-- **Status**: MITIGATED 2026-10-22. A fixed budget is available on both sides and neither is applied on this host: `LOAD_GUARD_CEILING_GB` in the Pipeline (unset budgets against the live ceiling), and oMLX's `custom` tier with `memory.memory_guard_custom_ceiling_gb` (host still runs `balanced`). The record is `coding_task/REPORT_OMLX_CEILING.md`.
+- **Status**: OPEN — a fixed budget is available on both sides and neither is applied on this host, so closing it is an operator decision and needs live proof on a quiet host: `LOAD_GUARD_CEILING_GB` in the Pipeline (unset budgets against the live ceiling), and oMLX's `custom` tier with `memory.memory_guard_custom_ceiling_gb` (host still runs `balanced`). The record is `coding_task/REPORT_OMLX_CEILING.md`.
 - **Description**: oMLX's `final_ceiling` under the balanced tier moves with host free memory. Across one night it ranged from 18 GB to 42 GB. The load guard takes headroom as that ceiling minus oMLX's residents, plus idle Ollama residents, minus the margin. The same large Ollama load can fit or be refused as the ceiling moves, with no change in this repo.
 - **Mitigation**: The guard budgets against `LOAD_GUARD_CEILING_GB` when it is set — a fixed cap on model memory (oMLX residents plus idle Ollama residents), so a given load gets the same verdict while the ceiling moves — and against oMLX's live `final_ceiling` when it is not. The cap covers Ollama admission only: oMLX's own guard never sees it, so a value above oMLX's normal ceiling lets oMLX fill the budget alone and the guard then refuses Ollama loads until an oMLX model is freed. oMLX's fixed figures cannot be substituted directly: the tier's static ceiling and physical total are maxima, and on 2026-10-22 balanced's `static_ceiling` (58.88 GiB) exceeded the live ceiling (40.21 GiB) by the 18.67 GiB of memory other processes held, so budgeting against it would readmit the 2026-10-07 load shape. The host-side equivalent is `memory_guard_tier: custom` with `memory.memory_guard_custom_ceiling_gb` pinned (40 GiB reproduces the quiet-host ceiling); `./launch.sh up` rewrites the tier to balanced (`launch.sh:54`) and `scripts/omlx_memory_tier.py` cannot set `custom`, so applying it is an operator decision. Live measurements of large Ollama loads still need a quiet host, and a fit recorded earlier in the night is stale while no fixed budget is set.
 - **Watching the movement (2026-10-22)**: the headroom the guard decided on and oMLX's live `final_ceiling` at that decision are now gauges — `portal5_load_guard_headroom_bytes` and `portal5_load_guard_ceiling_bytes`, last-decision values across Pipeline workers — charted on the Model Management dashboard (`config/grafana/dashboards/portal5_model_management.json`), so the ceiling's drift through the night is visible without a log dive. With a fixed `LOAD_GUARD_CEILING_GB` the headroom gauge stops moving with free memory while the ceiling gauge keeps recording oMLX's live figure; without one, both move together, and a refusal is judged against the headroom the gauge shows at that moment. The seat-fit report follows the same rule: `over_budget` is the live snapshot, and `never_fit` is asserted only against a fixed budget (2026-11-16: the same seat flipped in and out of `never_fit` as the ceiling moved 29–34 GiB in minutes).
@@ -145,23 +145,10 @@ The guard uses oMLX's ceiling as the host oracle because Ollama's own resident s
 
 ---
 
-## Parallel pre-commit unit workers starved live UAT (2026-10-22)
-
-- **ID**: P5-HOST-MEASURE-001
-- **Status**: MITIGATED 2026-10-22 for the hook (`2fd0da3a`) and for the UAT, acceptance, and seat-preflight entry points (`2182ae1e`). A live measurement still requires a quiet host; those runners now refuse to start when it is not.
-- **Description**: The pre-commit unit hook used `pytest -n auto`. On this host that started 14 workers. Lane worktrees committing at the same time each ran that hook on the machine that serves the live stack. Host memory fell until UAT shots received HTTP 503 from the memory gate.
-- **Mitigation**: `scripts/pytest_unit_with_tree_marker.py` caps the hook at `-n 4`. GitHub Actions keeps `-n auto` in `.github/workflows/unit-tests.yml` because that runner does not serve the live stack. `scripts/host_quiet.py` is the start gate for `scripts/uat_security.py`, `scripts/uat_engines.py`, `scripts/orchestration_acceptance.py`, and `scripts/seat_preflight.py`. `begin_run` samples pipeline load-plan headroom (else `vm_stat` free plus inactive), pipeline busy requests, and other heavy processes (a dispatch lane job, pytest/xdist, or a WFE/bench run). It blocks when the process scan fails, one of those processes is running, the pipeline reports an active request, or headroom is missing or below `UAT_MIN_HOST_HEADROOM_GIB` (default 1.5 GiB, the same floor the memory gate uses). `--force` records the overridden blockers and continues. `finish_run` attaches an end snapshot. Seat screens re-check transient blockers (pytest/xdist over the cap, low or missing headroom, an active WFE/bench PID) every 30 seconds for up to 20 minutes and skip the seat only after that wait; card, engine, and uncommitted-provider blockers fail the seat immediately. `uat_security.py`, `uat_engines.py`, and `orchestration_acceptance.py` still refuse at once unless `--wait-for-quiet` is set. The hook cap bounds one commit. This preflight is what stops a live shot from starting on a busy host. A WFE campaign that does not go through those entry points still needs the machine quiet on its own.
-
-## Why
-
-The unit suite is offline and mocked, so it looks safe to run beside a live eval. On this machine the workers still occupy the unified memory the load guard and oMLX's ceiling are measuring. A 503 during UAT then records host contention, which is a property of the night, not of the seat under test. Capping one hook bounds a single commit. The host-quiet preflight refuses the guarded runners when that contention is already visible. Several commits plus a campaign that does not use those runners still share the same pool, which is why a live number is only meaningful on a quiet host.
-
----
-
 ## oMLX prefix cache — a store is not a hit, another model wipes it, and auto fills the disk (2026-10-21)
 
 - **ID**: P5-OMLX-PREFIX-CACHE-001
-- **Status**: OPEN. Host measurement 2026-10-21, oMLX 0.7.2, M4 Pro, 64 GB. The pipeline does not rewrite the figure: `_omlx_request` sends the chat body on unchanged, so clients see the engine's usage object. Numbers and the paths where reuse did hold are in the archived 2026-10-21 engine prefix-cache measurement record.
+- **Status**: OPEN BY CHOICE. Host measurement 2026-10-21, oMLX 0.7.2, M4 Pro, 64 GB. The pipeline does not rewrite the figure: `_omlx_request` sends the chat body on unchanged, so clients see the engine's usage object. Numbers and the paths where reuse did hold are in the archived 2026-10-21 engine prefix-cache measurement record.
 - **Not a hit counter**: after a call, oMLX puts the length of the blocks it just saved into usage `cached_tokens`. opencode's cache.read is that saved length from the previous call. Reading either one as "tokens resumed" is wrong. First-token latency on a warm-looking seat still moved by more than an order of magnitude.
 - **Residency**: only one oMLX model stays loaded. Bringing another in unloads the current one and deep-resets every cache, including a prefix saved moments earlier. There is no error on the request that lost it.
 - **Disk**: the SSD directory defaults to ~/.omlx/cache. Leaving the max size on auto means half of free space, which on this volume grew to 189 GB. The 0.7.2 process then refused 166 GB of those blocks as incompatible with 0.7.0. The directory is capped at 64 GB. Budget roughly 38 MB typical and 231 MB at the 90th percentile for each 4096-token block, about 3–8 GB for a 64K-token agent session, and a 15–25 GB working set — the cap then covers something like 8–12 sessions.
@@ -175,7 +162,7 @@ The field is named as if it were a hit, and the client copies it into a read cou
 ---
 
 - **ID**: P5-OLLAMA-STREAM-ABORT-001
-- **Status**: OPEN upstream (ollama#18563; fix PRs #18571 / #14915 unmerged as of v0.40.8-rc0). The Pipeline now contains the failure on its own side.
+- **Status**: OPEN UPSTREAM (ollama#18563; fix PRs #18571 / #14915 unmerged as of v0.40.8-rc0). The Pipeline now contains the failure on its own side.
 - **Description**: Ollama's `qwen3coder` parser (`model/parsers/qwen3coder.go`, "qwen tool call parsing failed") aborts on a malformed tool call, and `server/routes.go` writes `{"error": ...}` as an NDJSON line *inside* the already-started HTTP 200 body. The OpenAI-compat layer cannot represent it: the stream ends with its content deltas but no finish chunk and no `[DONE]`, and a client that requires a `finish_reason` (opencode's `@ai-sdk/openai-compatible`) reports "OpenAI Chat stream ended without finish_reason". `nemotron35-lightning:code` (`PARSER nemotron-3.5-nano`) and the `PARSER qwen3.5` seats (`kat-coder-35b:code`, `qwen3.6-35b-a3b:q3code`) all delegate to that parser, so the three share it. It is rare but client-fatal: one event in the 2026-10-20 incident, one other on the box since 2026-10-19, and it did not retrigger in 6 valid live probes.
 - **What the Pipeline does now**: an `{"error": ...}` line seen after a stream has started — Ollama native NDJSON or an OpenAI `data: {"error": ...}` frame — closes the client stream well-formed: the message as assistant content, one `finish_reason: "stop"` chunk, then `data: [DONE]` (`router/streaming.py`, `ollama_native.native_stream_to_sse`). The hop is logged with the correlation id and counted as `portal_errors_total{error_type="backend_in_band_error"}`; it is not retried, and no non-streaming fallback answer is appended after the partial one. The non-streaming path raises the engine's error (HTTP 500 at the Ollama transport) instead of returning a 200 body with no `choices`.
 - **Mitigation (external, unchanged)**: `nemotron35-lightning:code-fix` on thebrain lowers the trigger rate (temperature 1.0 → 0.6, `top_k 20`) but cannot prove elimination; `:code` itself is untouched.
@@ -187,7 +174,7 @@ The error is generated server-side after headers are sent, so no HTTP status can
 ---
 
 - **ID**: P5-OLLAMA-V1-SAMPLING-001
-- **Status**: OPEN residuals. The /v1 sampling drop is closed: `OllamaNativeTransport` in `portal/platform/inference/ollama_native.py` serves Ollama from native `/api/chat`. Still open, in `portal/platform/inference/router/validation.py`: `tool_choice=required` does not force a call on Ollama, `keep_alive` is not forwarded, and production seats that ask for presence 1.5 still carry the `repeat_penalty: 1.05` substitute until a per-seat A/B.
+- **Status**: OPEN BY CHOICE — residual limits are deliberate or upstream. The /v1 sampling drop is closed: `OllamaNativeTransport` in `portal/platform/inference/ollama_native.py` serves Ollama from native `/api/chat`. Still open, in `portal/platform/inference/router/validation.py`: `tool_choice=required` does not force a call on Ollama, `keep_alive` is not forwarded, and production seats that ask for presence 1.5 still carry the `repeat_penalty: 1.05` substitute until a per-seat A/B.
 - **Description**: The pipeline sent each workspace's sampling inside `options`, which Ollama's `/v1/chat/completions` ignores entirely; `/v1` also has no field for `top_k`, `min_p` or `repeat_penalty`, and forces `temperature`/`top_p` to 1.0 when a request omits them (`FromChatRequest` in Ollama's `openai.go`). Every Ollama-served workspace therefore ran at temperature 1.0 / top_p 1.0 with the tag's baked top_k/min_p/repeat_penalty, never at its `config/portal.yaml` sampling; a `think: true` was dropped as well. Upstream declined to add the fields (ollama#11325, closed not-planned). Measured 2026-09-25 on 0.34.2 with extreme values (top_k=1 / min_p=1 collapse three seeds to one output only when honoured).
 - **Fix**: an httpx transport on the pipeline's shared client answers `/v1/chat/completions` for registered Ollama backends from `/api/chat` and returns the exact `/v1` response shape (parity-verified on text, tools, tool-result turns, non-thinking models and image parts — content, tool calls and prompt tokens identical). `scripts/engine_contract_check.py` re-proves delivery of every key through production's own request builders on each engine version change.
 - **Residual limits**: (1) `presence_penalty` was a no-op in Ollama's sampler through 0.34.x; it is applied since 0.35.0 and `scripts/engine_contract_check.py` now requires its delivery (2026-10-07, Ollama 0.40.0). The production Ollama seats whose card asks for presence 1.5 still carry the 2026-09-25 substitute `repeat_penalty: 1.05` (`docs/TASK_SEAT_SAMPLING_AB_V1.md`); the settings auditor now reports that as a card deviation (WARN), and moving a seat back to the card's presence value is a per-seat A/B, not a default; (2) Ollama has no `tool_choice` field: `"none"` and a named function are expressed through the offered tools list (since 2026-09-25), but `tool_choice=required` forcing has never applied on Ollama seats — the single-tool schema is what narrows the call; (3) `keep_alive` is deliberately NOT forwarded: `/v1` never delivered it, so every model has always been released on Ollama's server default, and turning on the pipeline's `-1` default would pin models oMLX cannot reclaim — an operator decision, not a bug fix. Measured 2026-10-21 on this M4 Pro: reuse of a growing prefix does hold when the runner stays resident (Ollama 0.40.5 on a Qwen3.6 hybrid, via llama.cpp context checkpoints; oMLX 0.7.2; the same traffic through the Pipeline; Ollama 0.40.8 MLX on Flint). An Ollama sidecar started with `OLLAMA_KEEP_ALIVE=0` restarts that runner on every request and the cache is gone. The measurement record is the archived 2026-10-21 prefix-cache measurement record.
@@ -199,7 +186,7 @@ The failure returned HTTP 200 on every request, so nothing in the stack could se
 ---
 
 - **ID**: P5-OLLAMA-OPTIONS-001
-- **Status**: OPEN. Ollama `/v1` ignores `options`. The pipeline already serves Ollama from native `/api/chat` and deliberately does not forward `num_ctx` (`portal/platform/inference/router/validation.py`: a runtime value shifted context). Baked `-ctx` tags remain the lever.
+- **Status**: OPEN BY CHOICE. Ollama `/v1` ignores `options`. The pipeline already serves Ollama from native `/api/chat` and deliberately does not forward `num_ctx` (`portal/platform/inference/router/validation.py`: a runtime value shifted context). Baked `-ctx` tags remain the lever.
 - **Description**: Ollama's OpenAI-compatible `/v1/chat/completions` endpoint ignores the `options` sub-object (VERIFY-1 probes, 2026-06). The pipeline still injects `options.num_ctx` (from each workspace's `context_limit`) and `options.num_batch` (fixed 2048) because a future Ollama version may honor them; `predict_limit` is mapped to top-level `max_tokens`, which IS honored. `_apply_workspace_settings` in `portal/platform/inference/router/validation.py` implements all three injections.
 - **Consequence**: `context_limit` per workspace (e.g. `auto-coding: 16384`) is not enforced through `/v1` — it must be baked into the model's Modelfile or set via `OLLAMA_CONTEXT_LENGTH`. `num_batch` injection is likewise inert.
 - **Mitigation proof**: Raw `granite4.1:30b` loaded at 131,072 tokens while `granite4.1:8b` loaded at the same default, so the security evaluation workspaces now use baked `granite4.1:30b-ctx16k` and `granite4.1:8b-ctx8k` tags (registered in `config/backends.yaml`; used by `portal/modules/security/core/blue_orchestrate.py` and `agentic_blue_eval.py`). Ollama then reports contexts 16,384 and 8,192 respectively. This mitigates the operated workspaces but does not resolve the general `/v1` limitation.
@@ -215,7 +202,7 @@ The `/v1` compatibility surface is convenient but drops the `options` object, so
 ## Ollama 0.40 model store — v2 manifests, hidden llamacpp builds, and the safe blob-deletion reference set (2026-10-28)
 
 - **ID**: P5-OLLAMA-STORE-001
-- **Status**: OPEN. The store layout is engine behaviour, not a Portal defect; what has to hold is the reference-set rule below.
+- **Status**: OPEN BY CHOICE. The store layout is engine behaviour, not a Portal defect; what has to hold is the reference-set rule below.
 - **Description**: Ollama 0.40 keeps tag manifests in BOTH stores: `manifests/` (v1 layout, regular files) and `manifests-v2/` (0.40, every entry a symlink into `blobs/`). 50 of the 104 tags `ollama list` shows have their only manifest in `manifests-v2/`, so a walk of `manifests/` alone sees about half the installed tags (measured 2026-10-28). The engine also writes hidden engine builds at `manifests/registry.ollama.ai/library/llamacpp/<sha>` that `ollama list` never shows — four on this store, carrying their own weights blobs of 2.3–18.4 GiB each. `<sha>` is the config-blob digest of the tag the build was made from; when the source tag is removed the build is orphaned and is not pruned on restart — all four builds here are orphaned (each `<sha>` names an existing config blob, and no installed tag in either store has that config digest), and they outlived the 2026-10-28 11:00 daemon restart, the oldest dating from 2026-10-06.
 - **Impact**: any blob-deletion pass that walks `manifests/` alone takes half the installed tags — and every blob only they name — for garbage. A manifests/-only walk deleted a live tag's weights on 2026-10-28 (rebuilt the same hour). The hidden llamacpp builds are a second blind spot: a tag-only reference set never sees their weights at all, and no restart reclaims them, so they accumulate.
 - **Mitigation**: the safe reference set for any blob deletion is the union of (a) every `FROM /…/blobs/sha256-…` line in `ollama show <tag> --modelfile` for each installed tag — tag-to-blob facts taken from Ollama itself — and (b) every digest named by any manifest file in BOTH stores. That union is what the tooling encodes: `scripts/model_upstream.py` deletes a blob only when `ollama show` and both manifest stores leave it unnamed (refcounted delete), feeding the models component of `scripts/check_updates.py` and the weekly replace in `scripts/model_autoupdate.py`. Tags that differ only by a baked `num_ctx` (`-ctxNk`) share one weights blob (verified across the gemma4 26b, granite4.1 30b and qwen3-coder 30b families), so per-tag size accounting double-counts and tag-similarity heuristics are unsafe.
@@ -228,7 +215,7 @@ Deletion is the one store operation that cannot be undone quietly: the file that
 ---
 
 - **ID**: P5-MLX-EVAL-004
-- **Status**: NEEDS LIVE PROOF. The stalls were seen on one connection during the MLX evaluation. No retry wrapper is committed under `scripts/`.
+- **Status**: OPEN — needs live proof. The stalls were seen on one connection during the MLX evaluation. No retry wrapper is committed under `scripts/`.
 
 - **Description**: During the MLX evaluation, several separate large downloads (each in the 18-26GB range) silently stalled mid-transfer for 30+ minutes with no error — the blob stopped growing with stale TCP close-wait sockets. It happened on both the official registry (`ollama pull`, via `./launch.sh pull-models`) and HuggingFace (`hf download`, the mechanism `scripts/lib/services.sh` uses for MLX model pulls), so it is a network/CDN reliability issue for large single-file transfers on this connection, not a tool-specific bug. No stalls appeared on smaller pulls.
 - **Mitigation**: A stall-detection wrapper (poll the blob size every 10s, kill and retry after 90s with no growth) recovered every case on retry. It is **not** a committed script — the codebase has no such wrapper today. If large-model pulls become a recurring pain point, promote this pattern into `scripts/`.
@@ -242,7 +229,7 @@ The platform's model-download path is plain `ollama pull` / `hf download` with n
 ### VL_TEXT_GATE — τ was fitted to an index the ingest doubled
 
 - **ID**: T2-RAG-TAU-001
-- **Status**: OPEN. Absolute τ is still the shipped mode (`VL_TEXT_GATE_MODE` default `absolute` in `portal/platform/retrieval/fusion.py`). The default value is **0.88**, not 0.72: EG2 text cosines sit higher, and the comment above the constant records that every τ at or above 0.88 scored the same on the EG2 sweep. 0.72 was the Qwen3-VL knee on the doubled index and does not transfer. Re-measure τ after any embedder, chunker, or figure-policy change. `P5-VL-RETR-002` was the older copy of this entry and is removed as a duplicate.
+- **Status**: OPEN — needs a live re-measure. Absolute τ is still the shipped mode (`VL_TEXT_GATE_MODE` default `absolute` in `portal/platform/retrieval/fusion.py`). The default value is **0.88**, not 0.72: EG2 text cosines sit higher, and the comment above the constant records that every τ at or above 0.88 scored the same on the EG2 sweep. 0.72 was the Qwen3-VL knee on the doubled index and does not transfer. Re-measure τ after any embedder, chunker, or figure-policy change. `P5-VL-RETR-002` was the older copy of this entry and is removed as a duplicate.
 - **Description**: Before SUBSTRATE_MIGRATION_V1, `kb_ingest` VL-embedded **every**
   rendered PDF page into the visual arm (O7). On the compliance eval corpus that
   was **435 page images, of which 419 (96%) were prose pages already covered by
@@ -336,7 +323,7 @@ a regression.
 ### CIP register — version divergence, Attachment-part shortfall, newer versions published
 
 - **ID**: T3-COMPLIANCE-REG-001
-- **Status**: items 1 and 2 RESOLVED; item 3 OPEN (documented). The engine
+- **Status**: OPEN UPSTREAM. Items 1 and 2 RESOLVED (2026-09-03); item 3 waits on NERC's published Implementation Plan enforcement dates. The engine
   flags what remains rather than serving stale data silently.
 - **Description**:
   1. **Register vs the old map (RESOLVED 2026-09-03).** The pre-existing
@@ -385,7 +372,7 @@ follow-on.
 ### CIP change pipeline — implicit-change detection recall ceiling
 
 - **ID**: T4-COMPLIANCE-CHANGE-001
-- **Status**: OPEN (documented). Phase 3 verification publishes false-negative
+- **Status**: OPEN BY CHOICE. Item 1 (attachment/prose obligations) is RESOLVED (2026-09-03); the remaining implicit-change class is an accepted recall ceiling. Phase 3 verification publishes false-negative
   and unmatched counts separately and does not assume the implementation plan is
   exhaustive; the rollup states the recall figure plainly.
 - **Description**: The change pipeline
@@ -423,7 +410,7 @@ that nothing changed in the register's extracted surface.
 ---
 
 - **ID**: HOST-MEMORY-SAFETY-W3-MCP
-- **Status**: OPEN. The production path is covered; the direct MCP-protocol path is not.
+- **Status**: OPEN BY CHOICE. The production path is covered; the direct MCP-protocol path is deliberately not.
 - **Description**: Client-disconnect cancellation (`TASK_HOST_MEMORY_SAFETY_V1` W3) lives in the compliance MCP's REST route `/tools/{tool_name}` (`invoke_tool`). The pipeline's tool registry and the acceptance harnesses call that route, so their abandoned calls stop within seconds. A client that speaks the MCP protocol itself (streamable HTTP, for example Claude Code's `portal-compliance` tools) goes through the MCP SDK's request handling, which does not bind the cancel token, so a long tool call it abandons runs to completion server-side.
 - **Mitigation**: The model calls such a run makes still pass through the pipeline's load guard, so a cold load cannot exceed host memory; the abandoned work only holds its model busy until it finishes.
 - **Revisit trigger**: a long compliance tool (`compliance_ask`, sweeps) becomes routinely called over the MCP protocol, or the SDK exposes a per-request cancellation hook the tool runner can bind to the same token.
@@ -436,7 +423,7 @@ The cancel token is bound where the tool is dispatched. The REST route is the on
 
 ### Voice Cloning Constraints
 
-- **Status**: OPEN. Cloning stays on Higgs in `scripts/mlx-speech.py`, Apple Silicon only, with no provenance watermark.
+- **Status**: OPEN BY CHOICE. Cloning stays on Higgs in `scripts/mlx-speech.py`, Apple Silicon only, with no provenance watermark.
 
 
 - **ID**: P5-SPEECH-CLONE-001
@@ -473,7 +460,7 @@ the limitations register.
 
 ### MiniMax-Music3 8-bit fallback — Apple Silicon, community license, text-to-music only
 
-- **Status**: OPEN. Text-to-music only, arm64 only. The 8-bit card's own peak is still the carried-over family figure, not a sample of this card.
+- **Status**: OPEN BY CHOICE. Text-to-music only, arm64 only. The 8-bit card's own peak is still the carried-over family figure, not a sample of this card.
 
 
 - **ID**: P5-MUSIC-MINIMAX-001
@@ -490,7 +477,7 @@ The license and the hardware limit still decide whether a fallback take is usabl
 ### ACE-Step 1.5 XL-Turbo — Apple Silicon only, tight memory envelope
 
 - **ID**: P5-MUSIC-ACESTEP-001
-- **Status**: The 2026-08-27 dual-daemon deployment (2B `acestep-v15-sft`, `music_ace_mcp.py` plus `acestep-api`, ports 8933/8934) is retired. Those files and launchd labels are gone. The replacement is one MCP (`music_mcp.py`, port 8912) that spawns ACE-Step 1.5 XL-Turbo (`use_mlx_dit`, LM backend `mlx`) per job. The engine is installed on this host and proven live: the 2026-11-19 media trace (`portal trace --section media`) generated a wav end-to-end, with system free memory falling to ~22% at the peak. Live enablement is `portal config show`, not this unit.
+- **Status**: OPEN BY CHOICE. The 2026-08-27 dual-daemon deployment (2B `acestep-v15-sft`, `music_ace_mcp.py` plus `acestep-api`, ports 8933/8934) is retired. Those files and launchd labels are gone. The replacement is one MCP (`music_mcp.py`, port 8912) that spawns ACE-Step 1.5 XL-Turbo (`use_mlx_dit`, LM backend `mlx`) per job. The engine is installed on this host and proven live: the 2026-11-19 media trace (`portal trace --section media`) generated a wav end-to-end, with system free memory falling to ~22% at the peak. Live enablement is `portal config show`, not this unit.
 - **Description**: Install is `./launch.sh install-music`, which pins `ace-step/ACE-Step-1.5` at `ca1e85fe9430179831e6bc6be790c332190a3866` and refuses non-arm64. Admission uses `music:acestep-xl-turbo` = 16 GB plus headroom. That figure is a research estimate, not a live sample. XL-Turbo download size cited for the installer is about 18.8 GB for `ACE-Step/acestep-v15-xl-turbo`; the LM and core-bundle sizes are not pinned. `mlx-audio==0.6.6` is installed into the same venv for the MiniMax fallback and has not been proven to coexist with the locked torch/mlx pins. No extra int8 quantization is applied.
 - **Impact**: A host that is not arm64 cannot run it, and a song job squeezes the box — the 2026-11-19 trace peaked with system free memory at ~22%.
 - **Mitigation**: Re-prove after any engine or admission change with `portal trace --section media --timeout 900` (published wav URL, 200 + bytes, idle RSS drops after the child exits), and keep large Ollama residents unloaded around a song job (`unit-HOWTO-media-memory-and-launch-order`).
@@ -502,7 +489,7 @@ The old two-process memory ceiling was specific to the 2B sft deployment and is 
 ---
 
 - **ID**: TASK_TRANSCRIBE_VIBEVOICE_PARAKEET_REPLACE
-- **Status**: OPEN. Sortformer v1 is a 4-speaker ceiling and speaker labels need the host MLX server. `scripts/mlx-transcribe.py`.
+- **Status**: OPEN BY CHOICE. Sortformer v1 is a 4-speaker ceiling and speaker labels need the host MLX server. `scripts/mlx-transcribe.py`.
 
 - **Two-stage, word-level merge.** `transcribe_with_speakers` = Parakeet-TDT-v3 transcript + Sortformer diarization (`mlx-community/diar_sortformer_4spk-v1-fp32`), merged by assigning each Parakeet word to the Sortformer speaker whose turn it overlaps. Fast: ~4s for a 2.5-min conversation on a warm model (Parakeet ~4s, Sortformer ~0.5s), plus a one-time model load.
 - **4-speaker ceiling.** The Sortformer v1 model tops out at 4 concurrent speakers; a 5+-person recording will misassign. `num_speakers` only *caps* the count (folding over-segmented speakers into the nearest kept one), it cannot raise the ceiling.
@@ -521,7 +508,7 @@ Splitting transcription (Parakeet) from diarization (Sortformer) instead of usin
 ---
 
 - **ID**: TASK-OWUI-AUDIO-DROP-001
-- **Status**: OPEN. `.env.example` raises the client timeout to 1800s. An OWUI-side tool ceiling can still drop the chat turn after the sidecars are written.
+- **Status**: OPEN UPSTREAM. `.env.example` raises the client timeout to 1800s. An OWUI-side tool ceiling can still drop the chat turn after the sidecars are written.
 
 - **OWUI internal tool-call ceiling.** Some OWUI builds enforce a hard internal timeout on tool execution that `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA` does not affect; `.env.example` sets that variable to 1800 but the OWUI-side ceiling can still fire. When it does, the model never sees the tool result — but the transcribe server has already written the JSON + Markdown + Word (`.docx`) sidecars to `~/AI_Output/generated/transcripts/`, so the transcript is not lost. For a file long enough to hit the ceiling, POST it straight to `http://localhost:8924/v1/audio/transcribe-with-speakers`.
 - **WEBUI_SECRET_KEY rotation invalidates OAuth tokens.** If `.env` is regenerated and the secret key changes, all MCP OAuth tools need re-authentication. The variable is set in `.env.example` with a placeholder.
@@ -548,7 +535,7 @@ The shared-workspace contract is the single path for user files, but the migrati
 ---
 
 - **ID**: P5-CAD-B3D-SESSION-001
-- **Status**: ACTIVE (by design)
+- **Status**: OPEN BY CHOICE — sessions are bound to the pipeline request by design.
 - **Description**: The `cad_*` tools run against an in-container `build123d-mcp` engine, and the CAD session handle is the pipeline request id: one isolated CAD session per request. Live session state (shapes registered with `show()`, variables) does not persist across chat turns or requests; the engine caps concurrent sessions (`CAD_B3D_MAX_SESSIONS`, default 4, LRU eviction by the bridge) and expires idle ones (`CAD_B3D_IDLE_TIMEOUT_S`, default 900 s).
 - **Impact**: A follow-up turn ("make the holes 5 mm") cannot `cad_execute` against the previous turn's live shape.
 - **Mitigation**: Continuity is carried by the saved artifacts: every `cad_finalize` publishes the build123d script (`script_url`) and the STEP; the model re-sends the (edited) script to `cad_build`. `generate_part` is stateless by construction.
@@ -560,7 +547,7 @@ Binding sessions to requests keeps the stateless-pipeline rule (CLAUDE.md rule 4
 ---
 
 - **ID**: P5-CAD-BREP-KERNEL-GAP-001
-- **Status**: ACTIVE — explicit errors, no silent degradation
+- **Status**: OPEN BY CHOICE — explicit errors, no silent degradation.
 - **Description**: `generate_part` renders the same JSON IR as `generate_scad` on the build123d BREP kernel, with SCAD-parity gates (volume, genus, bbox on the corpus). Two feature sets are not expressible and return `error_category: "kernel_gap"` pointing the model at `cad_build`: (1) Tier-B `linear_extrude`/`rotate_extrude` escape-hatch nodes (the IR has no 2D primitives, so the SCAD form is degenerate too); (2) a base carrying both `fillets` and `chamfers` (the second operation would select the first one's blended edges). `generate_scad` is unaffected.
 - **Vocabulary note**: polygon prisms, stepped/revolved bodies and L-brackets are now
   first-class bases (`prism`, `revolve`, `angle`) and are NOT gaps; they accept holes only.
@@ -575,7 +562,7 @@ Failing loudly at emit time keeps the model's correction loop honest: a silent a
 
 ---
 
-- **Status**: INTENTIONAL. Variance on the fixed CC-01 task is the signal.
+- **Status**: OPEN BY CHOICE. Variance on the fixed CC-01 task is the signal.
 
 - **ID**: P5-BENCH-001
 - **Description**: The CC-01 Asteroids challenge is the creative-coding benchmark wired across the `bench-` workspaces in `config/portal.yaml`, one identical task per model (ship rotation, thrust, bullet fire, asteroid split, level advance). The bench persona catalog (`config/personas/`) shares a single `prompt_template`, and `live/benchmarks/bench/prompts.py` documents that CC-01 deliberately uses the coding category so cross-bench numbers stay comparable even though creative coding is not every model's strength. Score variance on the fixed task is therefore the benchmark's purpose: it reflects model capability, not a test harness defect.
@@ -607,7 +594,7 @@ A hunt that reads one slice of a 266M-event index and reports its ranking as the
 ### Bully discovery scored its own answer key; blind, it rarely finds cross-source cousins (NARROWED)
 
 - **ID**: BULLY-DISCOVERY-TRUTH-LEAK-001
-- **Status**: NARROWED (2026-10-08). The leak is fixed, the value-less corpus is fixed, the
+- **Status**: OPEN (narrowed 2026-10-08). The leak is fixed, the value-less corpus is fixed, the
   source-dominated composite weighting is fixed (cousin-v2, B1; unit-mass cousin-v3, F1), and the thresholds are re-fit
   to the adopted space (B1.4). Still open: the retrieval axes surface a truth-related candidate
   for only 430/988 probes.
@@ -702,7 +689,7 @@ This limitation applies to the retained offline discovery and evaluation paths. 
 ### VL Retrieval Server (:8942) — Serial Inference Queue
 
 - **ID**: P5-VL-RETR-001
-- **Status**: OPEN — model calls remain serialized, so concurrent reranks wait for the single MLX worker.
+- **Status**: OPEN BY CHOICE — model calls remain serialized by design, so concurrent reranks wait for the single MLX worker.
 - **Description**: `scripts/vl-retrieval-server.py` serialises every model call behind one `asyncio.Lock`. Measured (`reports/runtime/HARDENING_V2_P4_MEASUREMENTS.md`, O2): N concurrent `kb_search` reranks form a strict FIFO queue — wall time ≈ N × single-call latency (N=2 → 17 s, N=3 → 28 s, N=5 → 46 s) — and **every request returns HTTP 200**, nothing is dropped. That queueing is intended: MLX/Metal cannot encode command buffers concurrently, so throughput is bounded by the one GPU stream regardless.
 - **RESOLVED (liveness half)**: the original defect was that the forward pass ran *inline on the event-loop thread*, so `mx.eval` held the GIL and `/health` / `/ready` blocked for the full length of a rerank (8–27 s, `ReadTimeout` at N=5) — a short-timeout launchd probe could false-negative and restart the server mid-rerank. Every MLX touch now runs on a **single persistent worker thread** (`_mx_pool`, `max_workers=1`, via `_run_mx`). The precedent that banned `run_in_executor` here was a *multi-worker* pool; one worker preserves the exact serialisation the inline path had while freeing the loop. Soak-verified: 49 requests over 330 s of mixed sequential + concurrent load, **0 failures, no Metal crash**, and `/health` p95 **4 ms** (was 8–27 s). `VL_MX_EXECUTOR=0` reverts to the inline path.
 - **Remaining**: concurrent callers still wait their turn — that is a GPU-throughput bound, not a bug. `/health` and `/stats` expose an `inflight` gauge so an operator can see queue depth. The service is launchd-supervised (`com.portal5.vl-retrieval`), which O1's `VL_MAX_REQUESTS` self-exit depends on.
@@ -716,9 +703,9 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### Compliance council — the seat F2 numbers are prompt-sensitive
 
 - **ID**: P5-CMPL-PROMPT-001
-- **Status**: OPEN — single-prompt F2 values remain unsuitable for close seat
-  comparisons, and the historical Y23 sweep does not cover the current roster.
-  Mistral was replaced by DeepSeek-R1 on 2026-09-26.
+- **Status**: OPEN — needs a live re-measure; single-prompt F2 values remain unsuitable
+  for close seat comparisons, and the historical Y23 sweep does not cover the current
+  roster. Mistral was replaced by DeepSeek-R1 on 2026-09-26.
 - **Description**: Y23 re-ran the 30-case judgment probe across four
   semantically-equivalent wordings of the seat system prompt for the D0-M
   roster. Two of those historical seats move more than their seat gaps:
@@ -801,25 +788,9 @@ holding a correct build hostage to a multi-hour eval.
 
 ---
 
-###### oMLX `Qwen3.8-27B-oQ4e-mtp` side-car — runaway reasoning was the chat template's `reasoning_effort` default (RESOLVED 2026-11-27)
-
-- **ID**: P5-OMLX-QWEN38-MTP-001
-- **Status**: RESOLVED (2026-11-27). The weights and Lightning MTP were never at fault; the Ollama GGUF stays registered as the seat's fallback.
-- **Root cause**: the checkpoint's `chat_template.jinja` line 47 defaults `reasoning_effort` to `xhigh` when a request omits it, injecting a 38-token "Reasoning effort is set to xhigh…" preamble whenever thinking is on. Ollama 0.40.18's `renderer=qwen3.8` emits no effort preamble when a request omits one. Same request to both engines: 169 vs 131 prompt tokens. Live A/B on 2026-11-27 15:37Z (quiet host, seat sampling 1.0/0.95/20, max_tokens 12000, MTP on): template default `xhigh` → `finish=stop` 0/3, 12,000 median tokens, 31 tok/s; `chat_template_kwargs reasoning_effort=medium` → 3/3, 8,144 median tokens, 38 tok/s; raw `/v1/completions` with the byte-exact Ollama prompt → 3/3, 6,774 median tokens, 38 tok/s. Full analysis: `docs/findings/QWEN38_MTP_RUNAWAY_ROOT_20261127.md`.
-- **Template audit (2026-11-27, `/Volumes/data01/omlx-models/*/chat_template.jinja`)**: only the Qwen3.8-27B* checkpoints carry the `xhigh` default — `Qwen3.8-27B-oQ4e-mtp`, `Qwen3.8-27B-4bit`, `Qwen3.8-27B-opencode-adapted`, `Qwen3.8-27B-pi-adapted`. Qwen3.5-9B-oQ4e-mtp, the gemma-4 and Nemotron conversions, Laguna, Tongyi, VulnLLM-R and the Inkling checkpoints do not (Inkling's `reasoning_effort` is a float knob, not a string tier — a blanket default in the request builder would break those seats, which is why the parity tier is per-model config).
-- **Fix**: per-model `reasoning_effort_default: medium` in `config/backends.yaml` on every declared entry of an affected checkpoint (`Qwen3.8-27B-oQ4e-mtp` in `omlx-coding`, `omlx-general` and `omlx-reasoning`, the `:opencode`/`:pi` LoRA profiles, and `Qwen3.8-27B-4bit`). `portal/platform/inference/router/validation.py` `_inject_omlx_options` applies it at the lowest precedence: a caller top-level `reasoning_effort`, a caller-supplied `chat_template_kwargs` effort, an explicit caller `"none"`, and a seat-declared workspace `reasoning_effort` all win; models without the template default get nothing. No model names in Python.
-- **Routing**: `auto-coding` serves the oMLX MTP seat again — `omlx-coding` (priority 10) shadows `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` to `Qwen3.8-27B-oQ4e-mtp`; the evaluated Ollama GGUF tag stays registered in `ollama-coding` as the seat's automatic fallback (same 96k window). `general-deep`, `auto-compliance`, and the `auto-coding::*` variants keep their serving unchanged.
-- **Guarded by**: `test_auto_coding_base_seat_restored_to_omlx_mtp_with_gguf_fallback` and `test_parity_default_and_precedence` in `tests/unit/test_omlx_backend.py`.
-
-#### Why
-
-The 2026-11-27 mitigation routed `auto-coding` to its Ollama GGUF arm because the oMLX side-car "failed to close its thinking block" — but the failure was a prompt divergence, not a model defect: the oMLX checkpoint's chat template silently upgrades unset `reasoning_effort` to `xhigh`, and under `xhigh` the model plans expansively inside `<think>` until the token budget dies. Rendering the same prompt the evaluated Ollama arm renders (the `medium` tier) restores `finish=stop` 3/3 at MTP speed (~38 tok/s vs ~12 on the GGUF), so the workaround is reverted and the limitation closes. The parity tier lives in `config/backends.yaml` — the file an operator edits to scale — because which checkpoints need it is a property of their shipped chat templates, discovered by the audit above; any newly imported checkpoint with the same default needs the same one-line declaration.
-
----
-
 ### Image / Video Generation Run Outside Docker (MLX, host layer)
 
-- **Status**: OPEN — generation still requires host-native MLX services and manual installation on Apple Silicon.
+- **Status**: OPEN BY CHOICE — generation requires host-native MLX services and manual installation on Apple Silicon.
 - **Description**: Image generation (MFLUX MCP, :8933) and video generation (video-mlx MCP, :8935) run host-native on the Apple Silicon MLX layer, not in Docker — a container cannot reach the Metal GPU. `_launch_install_mflux` / `_launch_install_video_mlx` in `scripts/lib/services.sh` set them up as launchd services (Apple Silicon only; no CPU/CUDA fallback). This replaced a ComfyUI-based path removed in TASK_IMAGE_VIDEO_OVERHAUL_V1 — Metal has no FP8, so ComfyUI's standard quantized checkpoints never ran here.
 - **Impact**: Manual engine setup is required on a fresh box outside `./launch.sh up` — `./launch.sh install-mflux` for image and `install-video-mlx` for video; module enablement lives in `config/portal.yaml` (`portal config show`, wiki `portal config show`). Video stays heavy, thermally punishing, preview-grade, ~4–6 s practical ceiling — the 2026-11-19 media trace measured the video worker at ~9 GB peak with system free memory ≥52%.
 - **Mitigation**: `./launch.sh install-mflux` / `install-video-mlx` handle setup on Apple Silicon.
@@ -833,7 +804,7 @@ The MLX generation servers sit alongside the other host-native MLX runtimes (spe
 ### phi4-reasoning:plus crashes Ollama's llama-server on this host — CONFIRMED NOT a corrupted download
 
 - **ID**: P5-MODEL-PHI4REASONING-001
-- **Status**: OPEN exclusion. `config/backends.yaml` still omits `phi4-reasoning:plus-ctx32k` from the reasoning group. Whether the abort still reproduces on the current Ollama build needs a live `ollama run` of that excluded tag.
+- **Status**: OPEN exclusion. `config/backends.yaml` still omits `phi4-reasoning:plus-ctx32k` from the reasoning group. Whether the abort still reproduces on the current Ollama build needs a live run of that excluded tag.
 - **Description**: `phi4-reasoning:plus` crashes Ollama's llama-server on this host — the runtime reports `llama-server process has terminated: signal: abort trap` on direct generation. `config/backends.yaml` records the confirmed exclusion: the `reasoning` group deliberately omits `phi4-reasoning:plus-ctx32k` with a comment saying the model crashes Ollama's llama-server on load and must not be made reachable from any production workspace until resolved upstream. This is a local Ollama/model-file incompatibility (llama.cpp device-memory-fitting at load on the Apple Silicon Metal backend), not a routing or pipeline bug.
 - **Root cause confirmed**: a full `ollama rm` plus re-pull of the base model and rebuild of the ctx-tagged variants reproduced the identical abort — not a corrupted download.
 - **Impact**: The `phi4stemanalyst` persona was re-identified generically: `config/personas/phi4stemanalyst.yaml` has no `model_pin` and documents the crash, serving `auto-reasoning`'s pool default (`DeepSeek-R1-0528-Qwen3-8B`) instead of Phi-4-reasoning-plus.
@@ -919,3 +890,12 @@ Removed entries. The surviving body is the open set. Evidence is a HEAD path or 
 | P5-FUT-PROMPT-GUARD-INLINE | resolved | `safety_guard.check_body` in `portal/platform/inference/router/handlers.py` calls `portal/platform/inference/router/safety_guard.py` before routing. |
 
 No security-investigator entry under `portal/modules/security/core/investigator/` is in this register, so none was rewritten.
+
+## Audit 2026-12-07
+
+Removed entries. The surviving body is the open set. Evidence is a HEAD path or a commit already named by the old entry.
+
+| ID | Verdict | Evidence |
+|---|---|---|
+| P5-HOST-MEASURE-001 | resolved | Hook capped at `-n 4` (`2fd0da3a`, `scripts/pytest_unit_with_tree_marker.py`); `scripts/host_quiet.py` gates the UAT, acceptance, and seat-preflight runners (`2182ae1e`). |
+| P5-OMLX-QWEN38-MTP-001 | resolved | Chat-template `reasoning_effort` default fixed (`bc66578fb`): `reasoning_effort_default: medium` in `config/backends.yaml`, applied in `portal/platform/inference/router/validation.py`; analysis in `docs/findings/QWEN38_MTP_RUNAWAY_ROOT_20261127.md`. |
