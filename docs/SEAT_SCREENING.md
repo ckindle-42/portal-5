@@ -69,7 +69,7 @@ scripts/seat_screen/kit_apply.py revert --repo /path/to/worktree
 ```
 
 A dry run of apply or revert renders that action into a temporary repository copy and runs
-`python -m tests.wfe.settings_audit --config-only` for `auto-coding`, `auto-spl`, and every
+`python -m live.wfe.settings_audit --config-only` for `auto-coding`, `auto-spl`, and every
 variant of those workspaces, including every seat the kit leaves applied. It does not
 write the target worktree. The screen runner does not start or stop the stack; its OpenCode
 dispatch can send the worker's requested model calls through the configured Portal provider.
@@ -111,7 +111,7 @@ scripts/seat_screen/probe_seat.py auto-coding::kit-qwen36-27b-b --think true
 The Pipeline must carry the `plan/think-budget` field: without it `thinking_budget` parses into
 the workspace dict but is never forwarded, so every `-b` seat silently runs uncapped. A `-b` row
 whose oMLX request trace has no `thinking_budget` is invalid. Each seat needs its own WFE plan
-row; no kit rows exist in `tests/wfe/workloads.yaml` yet.
+row; no kit rows exist in `live/wfe/workloads.yaml` yet.
 
 ## First result (2026-10-22)
 

@@ -32,7 +32,7 @@ versus a render that boots, so a band is believable only when both pass.
 
 The analyzers read `tests/UAT_RESULTS.md` rows and saved artifacts, drive each
 model through its bench workspace, run execution checks against the sandbox,
-and write timestamped matrices to `tests/benchmarks/results/`. Network-gated
+and write timestamped matrices to `live/benchmarks/results/`. Network-gated
 scenarios respect `SANDBOX_ALLOW_NETWORK`; the render lane needs `--artifacts`.
 
 ## Gotchas

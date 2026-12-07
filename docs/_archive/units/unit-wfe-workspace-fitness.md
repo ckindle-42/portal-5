@@ -4,15 +4,15 @@ kind: mixed
 title: "Workspace Fitness Evaluation (WFE) \u2014 real-use fleet validation harness"
 sources:
 - type: code
-  path: tests/wfe/settings_audit.py
+  path: live/wfe/settings_audit.py
 - type: code
-  path: tests/wfe/runner.py
+  path: live/wfe/runner.py
 - type: code
-  path: tests/wfe/**/*.py
+  path: live/wfe/**/*.py
 - type: code
   path: tests/_netguard/*.py
 - type: code
-  path: tests/wfe/prompt_surface.py
+  path: live/wfe/prompt_surface.py
 - type: doc
   path: docs/TASK_WORKSPACE_FITNESS_EVAL_V1.md
 - type: doc
@@ -136,7 +136,7 @@ first finished pair is Qwen3.8-27B oQ4e (`Qwen3.8-27B-oQ4e-mtp`). Arm A,
 
 ## Why
 
-The harness (`tests/wfe/`):
+The harness (`live/wfe/`):
 
 - `settings_audit.py` — zero-model-call verification of every
   workspace/persona/council-seat placement: installed, backends-registered,
@@ -265,7 +265,7 @@ The harness (`tests/wfe/`):
   OBSERVED: the transcript's own `tool_calls` and the receipt `compliance_ask`
   returned, never the JSON object a model writes about its own run. Three ways
   it previously reported a false PASS, each now a regression lock in
-  `tests/wfe/tests/`: `closure_complete is (not unread)` is TRUE when the model
+  `live/wfe/tests/`: `closure_complete is (not unread)` is TRUE when the model
   reports `false` with a non-empty unread list, so an explicitly incomplete
   closure passed as a satisfied one; citations were only scanned for
   `resolved is not True`, so an empty citation list passed every time; and
@@ -313,9 +313,9 @@ The harness (`tests/wfe/`):
 - `dimensions.yaml` — the 28-dimension coverage contract report.py reads.
 - `tools/build_compliance_suite.py` — regenerates compliance_agentic gold-
   stripped so the answer key cannot reach the model. `graded/` — hidden suites.
-- Suites under `tests/wfe/suites/`, workload map `tests/wfe/workloads.yaml`,
-  results `tests/wfe/results/`, checker/contract regression tests
-  `tests/wfe/tests/`.
+- Suites under `live/wfe/suites/`, workload map `live/wfe/workloads.yaml`,
+  results `live/wfe/results/`, checker/contract regression tests
+  `live/wfe/tests/`.
 - `routing_production.jsonl` is built by `build_routing_production.py` and has
   45 tasks / 15 screen. Its nine sensitive rows target auto-security (5),
   auto-creative (2), and auto-research (2). The four creative/research rows are
@@ -335,7 +335,7 @@ Phase 0; fitness matrix drives disposition decisions.
   does not offer (auto-compliance: `nerc_cip_requirement`, `compliance_ask`, …),
   and auto-compliance's output taxonomy conflicted with the suite's JSON labels.
   `workspace_context` appends the `WFE HARNESS TOOLS:` note from
-  `tests/wfe/prompt_surface.py`, naming the six-tool proxy surface and giving the
+  `live/wfe/prompt_surface.py`, naming the six-tool proxy surface and giving the
   user turn's output format precedence. Until 2026-10-12 pipeline mode sent
   `system_prompt_base` without the note, so the fix only reached direct-engine
   runs; `system_prompt_pipeline` now carries it. `wfe_prompt_surface_rebaseline_20261012`
@@ -380,8 +380,8 @@ Phase 0; fitness matrix drives disposition decisions.
   rule, C5 unit tests reach live services, C6 the jobs are not covered.
   `docs/WFE_ROOT_FIX_PROGRAM.md` splits the work into five parts, and
   `docs/WFE_ROOT_FIX_ACCEPTANCE.md` is its acceptance ledger. The decision rule
-  lives only in `tests/wfe/decision.py`, known-answer controls only in
-  `tests/wfe/controls.py`, and the unit-test offline boundary only in
+  lives only in `live/wfe/decision.py`, known-answer controls only in
+  `live/wfe/controls.py`, and the unit-test offline boundary only in
   `tests/_netguard/netguard.py`. Probe evidence stays diagnostic: no probe is
   decision-grade, and only pipeline-mode WFE rows can set a seat or a disposition.
 - **Identity, ledger and check HP (P1R, 2026-10-14).** The build that served each
@@ -390,7 +390,7 @@ Phase 0; fitness matrix drives disposition decisions.
   model_settings entry), frozen at every arm's preflight and re-checked after every
   row: a change blocks the arm or quarantines the row. A build that cannot be
   observed blocks the arm. `report --record` writes both sides' identity and the
-  incumbent into `tests/wfe/fitness_ledger.yaml`; check HP reads seats from
+  incumbent into `live/wfe/fitness_ledger.yaml`; check HP reads seats from
   portal.yaml's `model_hint` and flags a cell STALE when production now serves a
   different model or different content. The backfill decides restorability by asking
   the registry and comparing digests. Spec: `docs/WFE_ROOT_CAUSES_20261013.md`.
@@ -402,7 +402,7 @@ Phase 0; fitness matrix drives disposition decisions.
   looped under think-off and answered under think-on.
 - **Answer-key isolation.** The sandbox must never expose the suite files or
   `tests/compliance_probe/` or committed WFE receipts through `file_read` or
-  `repo_search`; `REPO_DENY_PREFIXES` in `tests/wfe/runner.py` enforces this.
+  `repo_search`; `REPO_DENY_PREFIXES` in `live/wfe/runner.py` enforces this.
 - **Loop attribution.** Before naming a model as the cause of a turn-cap loop,
   follow the protocol in [[unit-wfe-loop-attribution-protocol]].
 
@@ -422,7 +422,7 @@ Phase C ran both suites end to end (compliance `wfe_compliance_decision_20261016
 `wfe_data_decision_20261016*`; decisions in `docs/WFE_DECISION_AUTO_*_CFIX_20261016.md`). What it taught the
 instrument: an arm id can carry a variant label (`<tag>@<label>-<digest>`), which the candidate queue and the
 fitness report match by the bare tag; a determination task is attainable only when every fact its gold needs is
-reachable through the tools (`tests/wfe/e2e/compliance_attainability.py` proves that against the evaluation
+reachable through the tools (`live/wfe/e2e/compliance_attainability.py` proves that against the evaluation
 store, which now captures and anchors the register's standards); and an instruction may enumerate only values
 it defines. A seat's sampling is judged against its build provider's guidance (Unsloth first, then the vendor
 card): `settings_audit` fails a production seat that differs unless its `sampling_override` carries a reason and

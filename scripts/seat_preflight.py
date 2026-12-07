@@ -17,13 +17,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from live.wfe import settings_audit  # noqa: E402
 from portal.platform.inference.cluster_backends import BackendRegistry  # noqa: E402
 from portal.platform.inference.config import (  # noqa: E402
     effective_workspace,
     load_bench_workspaces_raw,
 )
 from scripts import host_quiet  # noqa: E402
-from tests.wfe import settings_audit  # noqa: E402
 
 CONTAINER_PIPELINE_HOSTS = {"pipeline", "portal-pipeline", "portal5-pipeline"}
 CONTAINER_METRICS_DIRS = {"/dev/shm/portal_metrics", "/tmp/portal_metrics"}

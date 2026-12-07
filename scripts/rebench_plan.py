@@ -23,20 +23,20 @@ REPORTS = DATA_ROOT / "reports"
 
 # category -> the command that benches it correctly (None = harness not built)
 CATEGORY_HARNESS_CMD: dict[str, str | None] = {
-    "cad": "python3 tests/benchmarks/bench_cad_probe.py",
-    "spl": "python3 tests/benchmarks/bench_spl_probe.py",
-    "compliance": "python3 tests/benchmarks/bench_compliance_probe.py",
-    "data": "python3 tests/benchmarks/bench_data_probe.py",
-    "general": "python3 -m tests.benchmarks.bench_tps --mode pipeline|direct",
-    "moe": "python3 -m tests.benchmarks.bench_tps --mode pipeline|direct",
-    "reasoning-explicit": "python3 tests/benchmarks/bench_reasoning_probe.py",
-    "vision": "python3 tests/benchmarks/bench_vision_probe.py",
-    "mtp-speculative": "python3 tests/benchmarks/bench_mtp_probe.py",
-    "abliterated": "python3 tests/benchmarks/bench_refusal_preservation_probe.py",
-    "long-context": "python3 tests/benchmarks/bench_long_context_probe.py",
-    "cua": "python3 tests/benchmarks/bench_fara_cua_probe.py",
-    "security-tooling": "python3 tests/benchmarks/bench_security_exec_probe.py",
-    "agent-toolcall": "python3 tests/benchmarks/bench_tool_use_probe.py",
+    "cad": "python3 live/benchmarks/bench_cad_probe.py",
+    "spl": "python3 live/benchmarks/bench_spl_probe.py",
+    "compliance": "python3 live/benchmarks/bench_compliance_probe.py",
+    "data": "python3 live/benchmarks/bench_data_probe.py",
+    "general": "python3 -m live.benchmarks.bench_tps --mode pipeline|direct",
+    "moe": "python3 -m live.benchmarks.bench_tps --mode pipeline|direct",
+    "reasoning-explicit": "python3 live/benchmarks/bench_reasoning_probe.py",
+    "vision": "python3 live/benchmarks/bench_vision_probe.py",
+    "mtp-speculative": "python3 live/benchmarks/bench_mtp_probe.py",
+    "abliterated": "python3 live/benchmarks/bench_refusal_preservation_probe.py",
+    "long-context": "python3 live/benchmarks/bench_long_context_probe.py",
+    "cua": "python3 live/benchmarks/bench_fara_cua_probe.py",
+    "security-tooling": "python3 live/benchmarks/bench_security_exec_probe.py",
+    "agent-toolcall": "python3 live/benchmarks/bench_tool_use_probe.py",
 }
 
 
@@ -92,7 +92,7 @@ def _render_category_step(by_cat: dict[str, list[dict]]) -> tuple[list[str], lis
     still_owed: list[str] = []
     for cat in sorted(by_cat, key=lambda c: -len(by_cat[c])):
         models = by_cat[cat]
-        cmd = CATEGORY_HARNESS_CMD.get(cat, "python3 -m tests.benchmarks.bench_tps")
+        cmd = CATEGORY_HARNESS_CMD.get(cat, "python3 -m live.benchmarks.bench_tps")
         gb = sum(e["gb"] for e in models)
         if cmd is None:
             still_owed.append(cat)

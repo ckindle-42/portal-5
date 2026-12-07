@@ -25,7 +25,7 @@ repos:
         types: [python]
         # This experiment driver is byte-frozen and hash-checked against its
         # pre-inference manifest. Keep lint enabled; skip only post-hoc format.
-        exclude: ^tests/benchmarks/compliance_judgment_r1_experiment_v2\.py$
+        exclude: ^live/benchmarks/compliance_judgment_r1_experiment_v2\.py$
 
       # Reports only — prints findings and the dated JSON report, cannot fail the push.
       # Takes ~60s, so it runs at push time (not per-commit) and only when
@@ -41,7 +41,7 @@ repos:
         # to files changed since merge-base with origin/main.
         entry: scripts/prepush_validate.sh
         pass_filenames: false
-        files: ^(portal/|config/|portal_wiki/|scripts/|deploy/|tests/)
+        files: ^(portal/|config/|portal_wiki/|scripts/|deploy/|tests/|live/)
         stages: [pre-push]
 
       # Gate: the test ratio must not rise above its recorded ratchet (operator rule).
@@ -60,7 +60,7 @@ repos:
         name: raw run output stays out of main
         language: system
         entry: bash scripts/check_no_raw_run_output.sh
-        files: ^(reports/|tests/benchmarks/results/|tests/wfe/results/)
+        files: ^(reports/|live/benchmarks/results/|live/wfe/results/)
         pass_filenames: true
 
       # Guard: coding_task/ local-only — refuse force-adds; pure untrack deletions pass.

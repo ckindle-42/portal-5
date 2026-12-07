@@ -84,7 +84,7 @@ def _process_kind(command: str) -> str | None:
         return "pytest/xdist"
     if any(name in {"run_arm.py", "wfe_sweep_unattended.sh"} for name in basenames):
         return "WFE/bench run"
-    if "tests.wfe.campaign" in lowered or "tests/wfe/campaign.py" in lowered:
+    if "live.wfe.campaign" in lowered or "live/wfe/campaign.py" in lowered:
         return "WFE/bench run"
     if any(name.startswith("bench_") and name.endswith(".py") for name in basenames):
         return "WFE/bench run"

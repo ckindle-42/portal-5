@@ -23,7 +23,7 @@ from typing import Any
 #: Measured on an isolated instance (fresh store per tool, quiescence before and after, then a
 #: store warmed by every other candidate): no model call, no table or file change, and an
 #: answer that does not depend on earlier calls. Re-run on the host with
-#: `python -m tests.wfe.e2e.compliance_classify`. Everything else is refused (403).
+#: `python -m live.wfe.e2e.compliance_classify`. Everything else is refused (403).
 VERIFIED_TOOLS = frozenset(
     {
         "compliance_answers",

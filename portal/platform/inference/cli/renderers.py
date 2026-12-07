@@ -1,6 +1,6 @@
 """``portal models apply-renderers`` — the renderer/parser repair the intake gate names.
 
-The WFE intake gate (``tests/wfe/settings_audit.py`` ``audit_renderer_gate``)
+The WFE intake gate (``live/wfe/settings_audit.py`` ``audit_renderer_gate``)
 refuses an installed tag whose RENDERER/PARSER are empty while
 ``config/ollama_modelfiles/renderers.yaml`` knows the pair for its
 architecture. This command applies that fix: it rebuilds the tag IN PLACE
@@ -117,7 +117,7 @@ def _fmt_ctx(num_ctx: int | None) -> str:
 def _gate_refusal(tag: str, show: dict[str, Any], table: dict[str, Any]) -> tuple[str, str] | None:
     """The (renderer, parser) the intake gate would refuse this tag for, else None.
 
-    Mirrors tests/wfe/settings_audit._audit_renderer_missing: both directives
+    Mirrors live/wfe/settings_audit._audit_renderer_missing: both directives
     empty, tag not under `allow`, and the table knows the architecture's pair."""
     ren, par = _renderer_parser(show)
     if ren or par or tag in (table.get("allow") or {}):

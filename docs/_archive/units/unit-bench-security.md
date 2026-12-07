@@ -4,11 +4,11 @@ kind: mixed
 title: "Bench security \u2014 backward-compat shim to security core"
 sources:
 - type: code
-  path: tests/benchmarks/bench_security.py
+  path: live/benchmarks/bench_security.py
   commit: 071aaf52
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench_security.py
+  path: live/benchmarks/bench_security.py
   equals: true
 confidence: high
 tags:

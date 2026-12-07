@@ -818,7 +818,7 @@ def check_workspace_cell(case: dict[str, Any], record: dict[str, Any]) -> list[d
 
 
 def environment(base_url: str) -> dict[str, Any]:
-    from tests.wfe.compliance_preflight import free_memory_mb
+    from live.wfe.compliance_preflight import free_memory_mb
 
     def get(path: str) -> Any:
         try:
@@ -1137,7 +1137,7 @@ def _acquire_campaign_lock() -> bool:
 
 def _preflight(seats: list[str], adapters: list[str], out_dir: Path) -> int:
     if adapters == ["workspace"]:
-        from tests.wfe.compliance_preflight import pin_v2
+        from live.wfe.compliance_preflight import pin_v2
 
         pin = pin_v2(seats)
         for seat in pin["seats"]:
@@ -1157,7 +1157,7 @@ def _preflight(seats: list[str], adapters: list[str], out_dir: Path) -> int:
             seat["go"] = not reasons
             seat["no_go_reasons"] = reasons
     else:
-        from tests.wfe.compliance_preflight import run
+        from live.wfe.compliance_preflight import run
 
         pin = run(seats)
     (out_dir / "preflight.json").write_text(json.dumps(pin, indent=1, default=str))

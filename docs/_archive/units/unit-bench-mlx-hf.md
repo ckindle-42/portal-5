@@ -4,11 +4,11 @@ kind: mixed
 title: "Bench mlx-hf \u2014 HF safetensors staging for comparison"
 sources:
 - type: code
-  path: tests/benchmarks/bench_mlx_hf.py
+  path: live/benchmarks/bench_mlx_hf.py
   commit: 071aaf52
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench_mlx_hf.py
+  path: live/benchmarks/bench_mlx_hf.py
   equals: true
 confidence: high
 tags:

@@ -8,7 +8,7 @@ sources:
 - type: code
   path: scripts/saluki_rule5_reverify.py
 - type: code
-  path: tests/wfe/prompt_surface.py
+  path: live/wfe/prompt_surface.py
 claims:
 - probe: repo.path.exists
   path: scripts/saluki_rule5_reverify.py
@@ -43,7 +43,7 @@ Required before naming the model:
    the post-tool turn. Compare the prompt token count with the official template
    render (the GGUF's embedded jinja, with enable_thinking set to match the arm).
    Note the known trailing-newline artifact on Ollama's chat path.
-5. **Prompt/tool-surface check.** `tests/wfe/prompt_surface.py` must report no
+5. **Prompt/tool-surface check.** `live/wfe/prompt_surface.py` must report no
    WARN for the workspace. A prompt that names tools the harness does not offer
    sends the model hunting; that is a harness fault.
 6. **Tool-argument logging.** Record tool arguments as well as tool names

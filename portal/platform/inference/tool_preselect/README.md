@@ -108,7 +108,7 @@ operational parameter, not something the model picks.
 
 ## Validation
 
-`tests/benchmarks/tool_preselect/` — golden-set-based recall/precision
+`live/benchmarks/tool_preselect/` — golden-set-based recall/precision
 bench comparing the two candidate models, plus an A/B regression
 runner. See that directory's own docs for how to run them and what the
 success criteria are.

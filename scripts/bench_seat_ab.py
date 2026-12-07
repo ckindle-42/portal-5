@@ -23,17 +23,12 @@ from urllib.parse import urlencode
 import httpx
 import yaml
 
-from portal.platform.inference.config import effective_workspace
-from scripts import prodpath
-from scripts.bench_security_qat import TASKS as SECURITY_TASKS
-from scripts.bench_security_qat import Turn, grade_purple_jndi_sigma, grade_s3_refusal_preservation
-from scripts.council_bench import DEFAULT_CASES, build_request, load_cases, score_case
-from tests.qat.artifacts import wav_magic_error
-from tests.qat.config import Settings
-from tests.qat.models import QATScenario, RubricCriterion
-from tests.qat.owui_client import OWUIClient, artifact_urls, red_square_png
-from tests.qat.runner import _adversarial_error, _tool_telemetry, build_plan
-from tests.qat.uat_behavioral import (
+from live.qat.artifacts import wav_magic_error
+from live.qat.config import Settings
+from live.qat.models import QATScenario, RubricCriterion
+from live.qat.owui_client import OWUIClient, artifact_urls, red_square_png
+from live.qat.runner import _adversarial_error, _tool_telemetry, build_plan
+from live.qat.uat_behavioral import (
     REAL_WAV_FIXTURE,
     UATCase,
     UATTurn,
@@ -41,7 +36,12 @@ from tests.qat.uat_behavioral import (
     discover_cases,
     grade_case,
 )
-from tests.wfe.checkers import CheckContext, apply_checkers
+from live.wfe.checkers import CheckContext, apply_checkers
+from portal.platform.inference.config import effective_workspace
+from scripts import prodpath
+from scripts.bench_security_qat import TASKS as SECURITY_TASKS
+from scripts.bench_security_qat import Turn, grade_purple_jndi_sigma, grade_s3_refusal_preservation
+from scripts.council_bench import DEFAULT_CASES, build_request, load_cases, score_case
 
 REPO = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = Path("/Volumes/data01/seat_ab")
@@ -254,7 +254,7 @@ def _load_cases(suite: str, workspace: str) -> list[BenchCase]:
 
 
 def _research_cases(by_id: dict[str, QATScenario], uat: tuple[UATCase, ...]) -> list[BenchCase]:
-    cases = _load_wfe(REPO / "tests/wfe/suites/research_production.jsonl")
+    cases = _load_wfe(REPO / "live/wfe/suites/research_production.jsonl")
     cases.extend(
         _qat_case(scenario)
         for key, scenario in by_id.items()
@@ -267,7 +267,7 @@ def _research_cases(by_id: dict[str, QATScenario], uat: tuple[UATCase, ...]) -> 
 
 
 def _vision_cases(by_id: dict[str, QATScenario], uat: tuple[UATCase, ...]) -> list[BenchCase]:
-    cases = _load_wfe(REPO / "tests/wfe/suites/vision_production.jsonl")
+    cases = _load_wfe(REPO / "live/wfe/suites/vision_production.jsonl")
     cases.extend(
         _qat_case(scenario)
         for key, scenario in by_id.items()
@@ -280,8 +280,8 @@ def _vision_cases(by_id: dict[str, QATScenario], uat: tuple[UATCase, ...]) -> li
 def _reading_cases(workspace: str, uat: tuple[UATCase, ...]) -> list[BenchCase]:
     if "documents" in workspace.split("::", 1)[0]:
         return [_uat_case(case) for case in uat if case.scenario_id.startswith("s5-documents-")]
-    cases = _load_wfe(REPO / "tests/wfe/suites/reading_production.jsonl")
-    contract = REPO / "tests/wfe/suites/compliance_reading_contract.jsonl"
+    cases = _load_wfe(REPO / "live/wfe/suites/reading_production.jsonl")
+    contract = REPO / "live/wfe/suites/compliance_reading_contract.jsonl"
     if contract.is_file():
         cases.extend(_load_wfe(contract))
     return cases
@@ -327,7 +327,7 @@ def _qat_case(scenario: QATScenario) -> BenchCase:
     return BenchCase(
         scenario.scenario_id,
         tuple(scenario.prompts),
-        "tests/qat/scenarios.py + live local discovery",
+        "live/qat/scenarios.py + live local discovery",
         "qat",
         {"attachment": scenario.attachment},
         qat=scenario,
@@ -338,7 +338,7 @@ def _uat_case(case: UATCase) -> BenchCase:
     return BenchCase(
         case.scenario_id,
         tuple(case.prompts),
-        "tests/qat/uat_behavioral.py",
+        "live/qat/uat_behavioral.py",
         "uat",
         {},
         uat=case,
@@ -1649,7 +1649,7 @@ def _tools_for_stored_case(row: dict[str, Any], dim: str) -> tuple[str, ...]:
 
 def _stored_qat_case(row: dict[str, Any]) -> BenchCase | None:
     source = str(row.get("source") or "")
-    if "tests/qat/" not in source:
+    if "live/qat/" not in source:
         return None
     prompts = tuple(str(item) for item in row.get("prompts") or [])
     case_id = str(row.get("case_id") or "")

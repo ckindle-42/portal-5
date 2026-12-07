@@ -4,7 +4,7 @@ Used by both bench_tps and the UAT driver to score response quality
 beyond raw TPS or keyword presence. A response gets quality_score in
 [0.0, 1.0] = (signals_found / signals_expected).
 
-Signals are tuned to the prompt library in tests/benchmarks/bench_tps.py
+Signals are tuned to the prompt library in live/benchmarks/bench_tps.py
 PROMPTS dict. If you change a category's prompt, update its signals here.
 
 A signal may be a string (exact substring match) or a tuple of strings
@@ -30,7 +30,7 @@ from portal.platform.data_loader import load_data
 def _verify_coding(response: str) -> float:
     """Run the coding answer against merge_intervals unit tests."""
     try:
-        from tests.benchmarks.capability_lib import (
+        from live.benchmarks.capability_lib import (
             extract_code_block,
             run_python_against_tests,
         )
@@ -76,7 +76,7 @@ def _verify_reasoning(response: str) -> float:
     - Wait time ≈ 12+ hrs or 700+ minutes
     """
     try:
-        from tests.benchmarks.capability_lib import (
+        from live.benchmarks.capability_lib import (
             extract_final_answer,
             numeric_answer_matches,
         )
@@ -102,7 +102,7 @@ _VERIFIERS: dict[str, Callable[[str], float]] = {
 
 QUALITY_SIGNALS: dict[str, list] = {
     k: [tuple(sig) if isinstance(sig, list) else sig for sig in v]
-    for k, v in load_data("tests/data", "quality_signals_quality_signals").items()
+    for k, v in load_data("live/data", "quality_signals_quality_signals").items()
 }
 
 

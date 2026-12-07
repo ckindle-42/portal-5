@@ -578,7 +578,7 @@ Failing loudly at emit time keeps the model's correction loop honest: a silent a
 - **Status**: INTENTIONAL. Variance on the fixed CC-01 task is the signal.
 
 - **ID**: P5-BENCH-001
-- **Description**: The CC-01 Asteroids challenge is the creative-coding benchmark wired across the `bench-` workspaces in `config/portal.yaml`, one identical task per model (ship rotation, thrust, bullet fire, asteroid split, level advance). The bench persona catalog (`config/personas/`) shares a single `prompt_template`, and `tests/benchmarks/bench/prompts.py` documents that CC-01 deliberately uses the coding category so cross-bench numbers stay comparable even though creative coding is not every model's strength. Score variance on the fixed task is therefore the benchmark's purpose: it reflects model capability, not a test harness defect.
+- **Description**: The CC-01 Asteroids challenge is the creative-coding benchmark wired across the `bench-` workspaces in `config/portal.yaml`, one identical task per model (ship rotation, thrust, bullet fire, asteroid split, level advance). The bench persona catalog (`config/personas/`) shares a single `prompt_template`, and `live/benchmarks/bench/prompts.py` documents that CC-01 deliberately uses the coding category so cross-bench numbers stay comparable even though creative coding is not every model's strength. Score variance on the fixed task is therefore the benchmark's purpose: it reflects model capability, not a test harness defect.
 - **Operator action**: Use bench scores as model-selection signal. A low CC-01 score against a reasoning-heavy model is expected, not a defect; a model that cannot clear a basic creative-coding bar should not be promoted into HTML-generation routing.
 
 ## Why
@@ -873,7 +873,7 @@ Removed entries. The surviving body is the open set. Evidence is a HEAD path or 
 | ID | Verdict | Evidence |
 |---|---|---|
 | P5-VL-RETR-002 | duplicate | Same gate as T2-RAG-TAU-001. Shipped default is 0.88 in `portal/platform/retrieval/fusion.py`. |
-| P5-HINT-FALLBACK-001 | resolved | `hint_unroutable` in `tests/wfe/settings_audit.py`. |
+| P5-HINT-FALLBACK-001 | resolved | `hint_unroutable` in `live/wfe/settings_audit.py`. |
 | P5-OMLX-QWEN3CODER-TOOLTEXT-001 | resolved | `salvage_text_tool_calls` in `portal/platform/inference/router/text_tool_calls.py`. |
 | P5-PIPELINE-HARDEN-001 | resolved | Fixes live in `portal/platform/inference/router/no_answer.py` and `portal/platform/inference/load_guard.py`. |
 | P5-SEC-META3-001 | resolved | Entry's own 2026-07-31 reconciliation; catalog text no longer lists the seven-scenario gap. |

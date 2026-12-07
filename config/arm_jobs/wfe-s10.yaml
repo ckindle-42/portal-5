@@ -16,19 +16,19 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.sweep_plan
+      - live.wfe.sweep_plan
       - "--out"
-      - tests/wfe/plans/sweep_from_queue_v1.yaml
+      - live/wfe/plans/sweep_from_queue_v1.yaml
     timeout_seconds: 600
     quiet_host: false
     outputs:
-      - tests/wfe/plans/sweep_from_queue_v1.yaml
+      - live/wfe/plans/sweep_from_queue_v1.yaml
   - id: screen
     argv:
       - scripts/wfe_campaign.sh
       - wfe_p5_screen_20261029
       - "--plan"
-      - tests/wfe/plans/sweep_from_queue_v1.yaml
+      - live/wfe/plans/sweep_from_queue_v1.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -42,25 +42,25 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - wfe_p5_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
   - id: confirm
     argv:
       - scripts/wfe_campaign.sh
       - wfe_p5_confirm_20261029
       - "--plan"
-      - tests/wfe/plans/sweep_from_queue_v1.yaml
+      - live/wfe/plans/sweep_from_queue_v1.yaml
       - "--tier"
       - confirm
       - "--advance"
-      - tests/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
+      - live/wfe/results/advance/advance_wfe_p5_screen_20261029.yaml
       - "--engine"
       - pipeline
     timeout_seconds: 129600
@@ -72,7 +72,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - wfe_p5_confirm_20261029
       - "--fitness"
@@ -81,14 +81,14 @@ steps:
     quiet_host: false
     outputs:
       - ~/AI_Output/portal-data/tests/wfe/results/campaigns/wfe_p5_confirm_20261029/fitness.json
-      - tests/wfe/fitness_ledger.yaml
+      - live/wfe/fitness_ledger.yaml
   - id: fitness-map
     argv:
       - uv
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--fitness-map"
       - "--write-map"
     timeout_seconds: 900

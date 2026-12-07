@@ -497,7 +497,7 @@ def _build_report(
 
     # Stamp
     try:
-        from tests.benchmarks.capability_lib import stamp_result_meta
+        from live.benchmarks.capability_lib import stamp_result_meta
 
         report = stamp_result_meta(report)
     except ImportError:
@@ -517,7 +517,7 @@ def _write_checkpoint(state: EngagementState, reason: str) -> Path:
     data["checkpoint_reason"] = reason
     data["checkpoint_at"] = time.time()
     try:
-        from tests.benchmarks.capability_lib import stamp_result_meta
+        from live.benchmarks.capability_lib import stamp_result_meta
 
         data = stamp_result_meta(data)
     except ImportError:

@@ -1,4 +1,4 @@
-"""Loader for tests/fixtures/coding_scenarios.yaml.
+"""Loader for live/fixtures/coding_scenarios.yaml.
 
 Mirrors tests/lib/compliance_fixtures.py — same ConcreteScenario type,
 same expand_scenarios() / run_assertions() interface — so the matrix
@@ -18,7 +18,7 @@ from tests.lib import coding_assertions as ca
 from tests.lib.compliance_fixtures import ConcreteScenario  # reuse type
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SCENARIOS_PATH = _REPO_ROOT / "tests" / "fixtures" / "coding_scenarios.yaml"
+SCENARIOS_PATH = _REPO_ROOT / "live" / "fixtures" / "coding_scenarios.yaml"
 PERSONAS_DIR = _REPO_ROOT / "config" / "personas"
 
 

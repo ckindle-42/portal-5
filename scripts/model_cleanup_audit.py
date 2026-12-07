@@ -39,7 +39,7 @@ OLLAMA_URL = "http://localhost:11434"
 
 CODE_SEARCH_GLOBS = ["config/*.yaml", "config/personas/*.yaml", "portal/**/*.py", "tests/**/*.py"]
 RESULT_SEARCH_GLOBS = [
-    "tests/benchmarks/results/**/*",
+    "live/benchmarks/results/**/*",
     "results/**/*",
     "tests/results/**/*",
     "portal/modules/security/core/results/candidates/**/*",
@@ -663,7 +663,7 @@ def main() -> int:
     result_files = read_globs_indexed(
         RESULT_SEARCH_GLOBS
         + [
-            str(DATA_ROOT / "tests/benchmarks/results/**/*"),
+            str(DATA_ROOT / "live/benchmarks/results/**/*"),
             str(DATA_ROOT / "reports/**/*"),
             str(DATA_ROOT / "docs/*RUN*.json"),
         ]

@@ -4,12 +4,12 @@ kind: what
 title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 Your Role"
 sources:
 - type: code
-  path: tests/benchmarks/bench/config.py
+  path: live/benchmarks/bench/config.py
 - type: code
   path: scripts/update_grafana_benchmarks.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/config.py
+  path: live/benchmarks/bench/config.py
   equals: true
 confidence: high
 tags:
@@ -18,9 +18,9 @@ tags:
 
 You are the **benchmark execution agent**, not the implementation agent. You
 execute the suite, diagnose failures, adjust the run, retry intelligently, and
-produce a Grafana dashboard update. Results go to `tests/benchmarks/results/`
+produce a Grafana dashboard update. Results go to `live/benchmarks/results/`
 as a timestamped JSON (`RESULTS_DIR` / `RESULTS_FILE` in
-`tests/benchmarks/bench/config.py`); the dashboard at
+`live/benchmarks/bench/config.py`); the dashboard at
 `config/grafana/dashboards/portal5_benchmarks.json` updates from that file via
 `scripts/update_grafana_benchmarks.py`.
 

@@ -1,4 +1,4 @@
-# Landing cases (tests.qat QATScenario data) — see tests/qat/README.md.
+# Landing cases (live.qat QATScenario data) — see live/qat/README.md.
 cases:
   - scenario_id: lc-token-limit-completion
     title: "Landing: a token-limited turn completes instead of failing"

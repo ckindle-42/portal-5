@@ -31,7 +31,7 @@ The persona-matrix workflow has no scheduled cron trigger. `persona_matrix_night
                                                      tests/portal5_persona_matrix.py --baseline-compare --regression-threshold 10
                                                               │
                                                               ▼
-                                                     tests/benchmarks/results/persona_matrix_<ws>_ci_<ts>.json   (uploaded artifact)
+                                                     live/benchmarks/results/persona_matrix_<ws>_ci_<ts>.json   (uploaded artifact)
                                                               │
                                                               ▼
                                                      tests/persona_matrix_diff.py vs baseline   (run log, no PR comment)

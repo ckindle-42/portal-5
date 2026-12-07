@@ -202,7 +202,7 @@ dev = [
     "mcp>=2.0.0,<3.0.0",  # cap receipt: see the `mcp` extra above
     "promptfoo>=0.1.4",    # PyPI wrapper around the promptfoo Node CLI (dev-only LLM quality evals)
     "duckdb>=1.1",  # hunt R2 suites import it at module level (CI installs .[dev] only)
-    "playwright>=1.50",  # QAT browser layer (tests/qat/browser_ui.py); `playwright install chromium` once per host
+    "playwright>=1.50",  # QAT browser layer (live/qat/browser_ui.py); `playwright install chromium` once per host
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.1.0",
@@ -245,7 +245,7 @@ dev = [
     # first seen 2026-10-20).
     "python-docx>=1.1.0",
     "python-pptx>=0.6.23",
-    # pillow is transitive via the feature extras but tests/wfe vision suite
+    # pillow is transitive via the feature extras but live/wfe vision suite
     # builds its gold PNGs with PIL at module scope, so test_wfe_vision_slice
     # fails collection under the dev-only extras CI installs.
     "pillow>=10.0.0",
@@ -282,20 +282,21 @@ target-version = "py312"
 line-length = 100
 force-exclude = true
 extend-exclude = [
-    "tests/fixtures/realuse_v1/**/*.py",
+    "live/fixtures/realuse_v1/**/*.py",
     "fixtures/realuse_v1/**/*.py",
     "tests/fixtures/cad_chain_part_17d0be.py",
 ]
 
 [tool.ruff.format]
-# Fixture READMEs under tests/fixtures/ embed Python code fences that ruff's
+# Fixture READMEs under tests/ and live/fixtures/ embed Python code fences that ruff's
 # markdown formatting (still experimental upstream; full support needs preview
 # mode) wants to reformat. They are corpus data, not project docs — keep their
 # bytes stable and the repo off the experimental formatter
 # (TASK_MYPY_STRICT_BASELINE_REMEDIATION_V1, Problem 2).
 exclude = [
     "tests/fixtures/**/*.md",
-    "tests/fixtures/realuse_v1/**/*.py",
+    "live/fixtures/**/*.md",
+    "live/fixtures/realuse_v1/**/*.py",
     "fixtures/realuse_v1/**/*.py",
     "tests/fixtures/cad_chain_part_17d0be.py",
 ]
@@ -310,20 +311,21 @@ max-complexity = 15
 [tool.ruff.lint.per-file-ignores]
 # SIM115: context-manager-for-open — file handles in tests are cleaned up by process
 "tests/**/*.py" = ["SIM115"]
+"live/**/*.py" = ["SIM115"]
 "portal/modules/security/tests/**/*.py" = ["SIM115"]
 "tests/portal5_persona_matrix.py" = ["F401", "F841"]
-"tests/benchmarks/bench_lab_exec.py" = ["SIM102"]
+"live/benchmarks/bench_lab_exec.py" = ["SIM102"]
 # scripts/_archive/: frozen, retired snapshots (see coding_task/TASK_ARCHIVE_RETIRED_MLX_SCRIPTS_V1.md)
 # — not maintained, not imported by live code; excluded rather than edited.
 "scripts/_archive/**/*.py" = ["E741", "N806", "B905", "SIM115"]
-"tests/benchmarks/bench_mbptl.py" = ["SIM102", "C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench_router.py" = ["B905", "C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench_router_conditions.py" = ["SIM102", "C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench_mbptl.py" = ["SIM102", "C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench_router.py" = ["B905", "C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench_router_conditions.py" = ["SIM102", "C90", "PLR0912", "PLR0915"]
 "portal/modules/security/core/__init__.py" = ["SIM102", "SIM105", "SIM117", "N806", "B023", "B007"]
 "portal/modules/compliance/core/determination.py" = ["SIM102"] # task payload is byte-for-byte contractual
 "scripts/materialize_compliance_v3.py" = ["C90", "PLR0912", "PLR0915"] # one transactional ingest orchestration
 "scripts/compliance_reliability_probe.py" = ["PLR0912", "PLR0915"] # diagnostic plus live-closeout orchestration
-"tests/benchmarks/coding_shootout_analyze.py" = ["B905", "B007", "C90", "PLR0912", "PLR0915"]
+"live/benchmarks/coding_shootout_analyze.py" = ["B905", "B007", "C90", "PLR0912", "PLR0915"]
 "tests/unit/test_persona_matrix_diff.py" = ["N803"]
 "tests/unit/test_document_mcp.py" = ["F401"]
 "tests/unit/test_pipeline.py" = ["E402"]
@@ -345,7 +347,7 @@ max-complexity = 15
 "portal/modules/security/core/blue.py" = ["SIM117", "C90", "PLR0912", "PLR0915"]
 "portal/modules/security/core/chain.py" = ["SIM117", "SIM105", "N806", "B023"]
 "portal/modules/security/core/scoring.py" = ["SIM103", "SIM102", "C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench_security.py" = ["SIM117", "SIM105"]
+"live/benchmarks/bench_security.py" = ["SIM117", "SIM105"]
 # streaming.py: pre-existing patterns — SIM102 nested-if (deliberate guard),
 # B905 zip strict= (Python 3.10 compat), N806 uppercase constants in function.
 "portal/platform/inference/router/streaming.py" = ["SIM102", "B905", "N806", "C90", "PLR0912", "PLR0915"]
@@ -412,10 +414,10 @@ max-complexity = 15
 "scripts/update_grafana_benchmarks.py" = ["C90", "PLR0912", "PLR0915"]
 "scripts/validation/security_bench.py" = ["C90", "PLR0912", "PLR0915"]
 "scripts/verify_proxmox_mcp.py" = ["C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench/cli.py" = ["C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench/measure.py" = ["C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench/runners.py" = ["C90", "PLR0912", "PLR0915"]
-"tests/benchmarks/bench_omlx_v3.py" = ["C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench/cli.py" = ["C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench/measure.py" = ["C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench/runners.py" = ["C90", "PLR0912", "PLR0915"]
+"live/benchmarks/bench_omlx_v3.py" = ["C90", "PLR0912", "PLR0915"]
 "tests/lib/coding_fixtures.py" = ["C90", "PLR0912", "PLR0915"]
 "tests/persona_matrix_diff.py" = ["C90", "PLR0912", "PLR0915"]
 "tests/recall_scorer.py" = ["C90", "PLR0912", "PLR0915"]
@@ -446,7 +448,7 @@ module = [
     "yara",
     # faster-whisper ships no py.typed marker and is absent from .[dev]-only venvs.
     "faster_whisper",
-    # Runtime-only benchmark harness helper: _data.py inserts tests/benchmarks on
+    # Runtime-only benchmark harness helper: _data.py inserts live/benchmarks on
     # sys.path and imports `bench_lab_exec` bare under try/except; it lives
     # outside the strict-checked portal tree (mypy can't resolve it).
     "bench_lab_exec",
@@ -455,14 +457,14 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "portal"]
-pythonpath = ["tests/benchmarks", "."]
+pythonpath = ["live/benchmarks", "."]
 asyncio_mode = "auto"
 # -v: show each test name + PASSED/FAILED/ERROR as it runs (no dots)
 # --tb=short: compact traceback on failures — enough to diagnose without wall of text
-# --ignore=tests/wfe/graded: those fixtures import the module a model writes in the WFE
+# --ignore=live/wfe/graded: those fixtures import the module a model writes in the WFE
 # sandbox; checkers.check_hidden_pytest copies them into its own tmp dir, so repo
 # collection never needs (or hides) them.
-addopts = "-v --tb=short --ignore=tests/wfe/graded"
+addopts = "-v --tb=short --ignore=live/wfe/graded"
 markers = [
     "browser: Playwright browser tests — require running frontends and 'playwright install chromium'",
     "timeout: Per-test timeout in seconds (decorative, enforced externally)",

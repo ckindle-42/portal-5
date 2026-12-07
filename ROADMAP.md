@@ -31,7 +31,7 @@ TASK_MODEL_REFRESH_V7 — Voxtral-Mini-4B-Realtime-2602, Voxtral-4B-TTS-2603, an
 Granite-Speech-4.1-2B — are recorded in `CHANGELOG.md` but are not registered in
 `config/portal.yaml`. The planned shootout would score WER, keyword F1, TTFT, and
 subjective Likert ratings and emit a Pareto frontier for the speech lane.
-`tests/benchmarks/bench_tps.py` is a text TPS harness and would not exercise
+`live/benchmarks/bench_tps.py` is a text TPS harness and would not exercise
 streaming ASR or TTS rendering.
 
 ## Why

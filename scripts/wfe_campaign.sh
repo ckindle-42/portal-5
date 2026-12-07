@@ -10,7 +10,7 @@
 #   ./scripts/wfe_campaign.sh wfe_full_20260908            # all arms, n=3
 #   ARMS_FILE=/tmp/arms.txt ./scripts/wfe_campaign.sh wfe_full_20260908
 #   REPEATS=5 ALL_SUITES=1 ./scripts/wfe_campaign.sh wfe_deep --arm <tag>
-#   ./scripts/wfe_campaign.sh wfe_s8 --plan tests/wfe/plans/s8_x.yaml --tier screen \
+#   ./scripts/wfe_campaign.sh wfe_s8 --plan live/wfe/plans/s8_x.yaml --tier screen \
 #       --engine pipeline                                  # job-friendly (no env needed)
 #   ./scripts/wfe_campaign.sh wfe_s8 --canary ...          # live canary: one row per arm
 #       (incumbent and challengers) per workload into <id>_canary, classified SETUP vs
@@ -100,7 +100,7 @@ if [ "${WFE_ENGINE:-}" = "pipeline" ] && [ -z "${PIPELINE_API_KEY:-}" ] \
     [ -n "$PIPELINE_API_KEY" ] && export PIPELINE_API_KEY
 fi
 
-# Canary mode: tests/wfe/canary.py owns the whole path — fixture staging, the
+# Canary mode: live/wfe/canary.py owns the whole path — fixture staging, the
 # conformance gate, one live row per arm per workload (incumbent first), the
 # SETUP/MODEL classification and per-arm identity gate, and the exit. One
 # repeat is implied; the sweeps' REPEATS policy does not apply.
@@ -108,7 +108,7 @@ if [ "${CANARY:-0}" = "1" ]; then
     [ -z "$PILOT_COUNT" ] || { echo "wfe-campaign: --pilot cannot be combined with --canary" >&2; exit 2; }
     PLAN_ARGS=()
     [ -n "${PLAN:-}" ] && PLAN_ARGS+=(--plan "$PLAN")
-    exec uv run python -m tests.wfe.canary \
+    exec uv run python -m live.wfe.canary \
         --campaign-id "$CAMPAIGN_ID" ${PLAN_ARGS[@]+"${PLAN_ARGS[@]}"} "$@"
 fi
 
@@ -132,7 +132,7 @@ if [ -z "$PILOT_COUNT" ] && [ "$REHEARSE" -eq 0 ] \
     for arg in "$@"; do [ "$arg" = "--dry-run" ] && dry_run=1; done
     if [ "$dry_run" -eq 0 ]; then
         pilot_rc=0
-        pilot_status=$(uv run python -m tests.wfe.campaign \
+        pilot_status=$(uv run python -m live.wfe.campaign \
             --campaign-id "$CAMPAIGN_ID" --pilot-floor-check 2>&1) || pilot_rc=$?
         if [ "$pilot_rc" -eq 0 ]; then
             echo "wfe-campaign: refusing sprint after below-floor pilot; pass --allow-below-floor to continue" >&2
@@ -165,7 +165,7 @@ echo "$(ts) CAMPAIGN ${CAMPAIGN_ID} repeats=${REPEATS} all_suites=${ALL_SUITES:-
 # Print the matrix, then materialise it. --dry-run only reports; --status is the
 # call that actually creates/appends the manifest, so its output is kept: a
 # materialisation failure here would otherwise be invisible for the whole sweep.
-uv run python -m tests.wfe.campaign \
+uv run python -m live.wfe.campaign \
     --campaign-id "$CAMPAIGN_ID" $REPEATS_FLAG $ALL_SUITES_FLAG $PLAN_FLAG \
     ${PILOT_FLAG[@]+"${PILOT_FLAG[@]}"} \
     ${REHEARSE_FLAG[@]+"${REHEARSE_FLAG[@]}"} \
@@ -181,7 +181,7 @@ for arg in "$@"; do
 done
 # Prompt paths must already be readable; a missing fixture otherwise burns the sweep.
 fixture_rc=0
-fixture_gate=$(uv run python -m tests.wfe.realuse_paths --preflight \
+fixture_gate=$(uv run python -m live.wfe.realuse_paths --preflight \
     $PLAN_FLAG $ALL_SUITES_FLAG "$@" 2>&1) || fixture_rc=$?
 printf '%s\n' "$fixture_gate" | tee -a "$PROGRESS_LOG"
 if [ "$fixture_rc" -ne 0 ]; then
@@ -192,10 +192,10 @@ fi
 # aside (<id>.stale_<utc>) so this opens fresh; one with measured rows keeps the gates'
 # refusal and this call's line is what the job's receipt shows.
 uv run python -c "
-from tests.wfe.campaign import archive_drifted_campaign
+from live.wfe.campaign import archive_drifted_campaign
 archive_drifted_campaign('${CAMPAIGN_ID}')
 " 2>&1 | tee -a "$PROGRESS_LOG"
-uv run python -m tests.wfe.campaign \
+uv run python -m live.wfe.campaign \
     --campaign-id "$CAMPAIGN_ID" $REPEATS_FLAG $ALL_SUITES_FLAG $PLAN_FLAG \
     ${PILOT_FLAG[@]+"${PILOT_FLAG[@]}"} \
     ${REHEARSE_FLAG[@]+"${REHEARSE_FLAG[@]}"} \
@@ -216,7 +216,7 @@ else
     # first hour, and each eviction leaves a larger inactive pool for the next arm.
     while IFS= read -r _line || [ -n "$_line" ]; do
         [ -n "$_line" ] && ARMS+=("$_line")
-    done < <(uv run python -m tests.wfe.campaign --list-arms $ALL_SUITES_FLAG $PLAN_FLAG \
+    done < <(uv run python -m live.wfe.campaign --list-arms $ALL_SUITES_FLAG $PLAN_FLAG \
         2>/dev/null | sed 's/^[[:space:]]*[0-9]*[[:space:]]*//' | grep -v '^$' \
         | uv run python -c "
 import json, sys, urllib.request
@@ -248,13 +248,13 @@ ARMS_FILE_FLAG=()
 
 # Serving conformance gate: refuse to spend hours measuring a misconfigured path. The
 # campaign's workspace(s) must audit clean on the engine that serves them, and every arm's
-# Ollama tag must carry its library template and clean stops (tests/wfe/settings_audit.py;
+# Ollama tag must carry its library template and clean stops (live/wfe/settings_audit.py;
 # the same audit is validate_system check HQ). WFE_SKIP_CONFORMANCE=1 is the escape hatch.
 if [ "${WFE_SKIP_CONFORMANCE:-0}" != "1" ]; then
     printf '%s\n' "${ARMS[@]}" > "${LOG_DIR}/arms.txt"
     gate=$(uv run python -c "
 import sys
-from tests.wfe import settings_audit as audit
+from live.wfe import settings_audit as audit
 args = sys.argv[1:]
 spaces = {args[i + 1] for i, a in enumerate(args[:-1]) if a == '--workspace'}
 arms = sorted({ln.strip().split('@', 1)[0] for ln in open('${LOG_DIR}/arms.txt') if ln.strip()})
@@ -276,10 +276,10 @@ print('CONFORMANCE', 'CLEAN' if not bad else f'{len(bad)} finding(s)')
     fi
 fi
 
-ARM_ORDER="$(uv run python -c 'import sys; from tests.wfe.campaign import CAMPAIGNS, load_manifest; print((load_manifest(CAMPAIGNS / sys.argv[1]).get("execution") or {}).get("arm_order", "sequential"))' "$CAMPAIGN_ID")"
+ARM_ORDER="$(uv run python -c 'import sys; from live.wfe.campaign import CAMPAIGNS, load_manifest; print((load_manifest(CAMPAIGNS / sys.argv[1]).get("execution") or {}).get("arm_order", "sequential"))' "$CAMPAIGN_ID")"
 if [ "$ARM_ORDER" = "interleaved" ]; then
     echo "$(ts) START interleaved arms" | tee -a "$PROGRESS_LOG"
-    uv run python -m tests.wfe.campaign \
+    uv run python -m live.wfe.campaign \
         --campaign-id "$CAMPAIGN_ID" $REPEATS_FLAG \
         --budget-s "$BUDGET_S" --max-turns "$MAX_TURNS" --debug-dir "$DEBUG_DIR" \
         $ALL_SUITES_FLAG $NOTIFY_FLAG $PLAN_FLAG \
@@ -296,7 +296,7 @@ for arm in "${ARMS[@]}"; do
     # Cheap reachability check before each arm — catches a dead Ollama before
     # burning an arm's worth of wall clock on connection errors.
     reachable=$(uv run python -c "
-from tests.wfe.campaign import ollama_reachable
+from live.wfe.campaign import ollama_reachable
 print(ollama_reachable())
 " < /dev/null 2>/dev/null | tail -1)
     if [ "$reachable" != "True" ]; then
@@ -304,7 +304,7 @@ print(ollama_reachable())
         # Record the stop so the finish verdict reports stopped, not complete.
         uv run python -c "
 import sys
-from tests.wfe.campaign import record_arm_stop
+from live.wfe.campaign import record_arm_stop
 record_arm_stop(*sys.argv[1:])
 " "${DATA_ROOT}/tests/wfe/results/campaigns/${CAMPAIGN_ID}" "$arm" "Ollama unreachable" \
             >> "$PROGRESS_LOG" 2>&1
@@ -312,7 +312,7 @@ record_arm_stop(*sys.argv[1:])
     fi
 
     echo "$(ts) START ${arm}" | tee -a "$PROGRESS_LOG"
-    uv run python -m tests.wfe.campaign \
+    uv run python -m live.wfe.campaign \
         --campaign-id "$CAMPAIGN_ID" \
         --arm "$arm" \
         $REPEATS_FLAG \
@@ -338,13 +338,13 @@ done
 fi
 
 echo "$(ts) CAMPAIGN FINISH" | tee -a "$PROGRESS_LOG"
-uv run python -m tests.wfe.campaign --campaign-id "$CAMPAIGN_ID" \
+uv run python -m live.wfe.campaign --campaign-id "$CAMPAIGN_ID" \
     ${PILOT_FLAG[@]+"${PILOT_FLAG[@]}"} ${REHEARSE_FLAG[@]+"${REHEARSE_FLAG[@]}"} \
     --status 2>&1 | tee -a "$PROGRESS_LOG"
-echo "report: uv run python -m tests.wfe.report --campaign ${CAMPAIGN_ID}" | tee -a "$PROGRESS_LOG"
+echo "report: uv run python -m live.wfe.report --campaign ${CAMPAIGN_ID}" | tee -a "$PROGRESS_LOG"
 # --finish is the last call so its single CAMPAIGN line is the script's final stdout
 # line and its code is the script's: a stopped campaign must not ride home as 0.
-uv run python -m tests.wfe.campaign --campaign-id "$CAMPAIGN_ID" \
+uv run python -m live.wfe.campaign --campaign-id "$CAMPAIGN_ID" \
     ${PILOT_FLAG[@]+"${PILOT_FLAG[@]}"} ${REHEARSE_FLAG[@]+"${REHEARSE_FLAG[@]}"} \
     --finish 2>&1 | tee -a "$PROGRESS_LOG"
 finish_rc=${PIPESTATUS[0]}

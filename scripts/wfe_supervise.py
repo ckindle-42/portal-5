@@ -38,8 +38,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from tests.wfe.campaign import CAMPAIGNS, health  # noqa: E402
-from tests.wfe.schema import INSTRUMENT_OUTCOMES, Outcome  # noqa: E402
+from live.wfe.campaign import CAMPAIGNS, health  # noqa: E402
+from live.wfe.schema import INSTRUMENT_OUTCOMES, Outcome  # noqa: E402
 
 #: Rows of one (arm, suite) before its pass rate is allowed to mean anything. The harness
 #: halts a bad *task kind* at 4; this is the cross-kind view, so it needs more evidence.

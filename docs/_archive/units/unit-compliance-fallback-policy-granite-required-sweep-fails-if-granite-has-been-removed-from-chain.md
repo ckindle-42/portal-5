@@ -27,7 +27,7 @@ The `--require` flag makes a sweep fail fast when a named model is absent from t
 python3 tests/portal5_persona_matrix.py \
     --backend ollama \
     --require granite4.1:8b,granite4.1:30b \
-    --output "tests/benchmarks/results/persona_matrix_granite_$(date -u +%Y%m%dT%H%M%SZ).json"
+    --output "live/benchmarks/results/persona_matrix_granite_$(date -u +%Y%m%dT%H%M%SZ).json"
 ```
 
 Both granite models are currently registered in the reasoning and general groups of `config/backends.yaml`, so the auto-compliance chain contains them; the sweep fails only if no remaining chain id contains the required substring. Comparison against baseline uses the real diff tool rather than a hand-rolled snippet:
@@ -35,7 +35,7 @@ Both granite models are currently registered in the reasoning and general groups
 ```bash
 python3 tests/persona_matrix_diff.py \
     <local-baseline>.json \
-    tests/benchmarks/results/persona_matrix_<NEW>.json --threshold 10
+    live/benchmarks/results/persona_matrix_<NEW>.json --threshold 10
 ```
 
 `compute_regressions` treats PASS-rate as PASS over PASS plus WARN plus FAIL per cell and flags a drop beyond the threshold in percentage points, default 10.0. The driver's `--baseline-compare` runs the same comparison inline and exits non-zero on regressions.

@@ -12,7 +12,7 @@ steps:
       - scripts/wfe_campaign.sh
       - gemma26b_vision_fallback_qat_ab_20261106
       - --plan
-      - tests/wfe/plans/gemma26b_qat_vision_fallbacks_20261106.yaml
+      - live/wfe/plans/gemma26b_qat_vision_fallbacks_20261106.yaml
       - --tier
       - realuse
       - --engine

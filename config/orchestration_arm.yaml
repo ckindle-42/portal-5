@@ -113,9 +113,9 @@ disciplines:
     procedures:
     - Read the failing source and tests, make the smallest fix, run the declared pytest
       check.
-    bite_suite: tests/wfe/suites/orchestration_test_fixing.jsonl
-    planner_suite: tests/wfe/orchestration/planner_suite.yaml
-    checker_suite: tests/wfe/orchestration/checker_suite.yaml
+    bite_suite: live/wfe/suites/orchestration_test_fixing.jsonl
+    planner_suite: live/wfe/orchestration/planner_suite.yaml
+    checker_suite: live/wfe/orchestration/checker_suite.yaml
     fast_context_budget_tokens: 32768
     pass_criteria:
       minimum_bite_pass_rate: 0.8

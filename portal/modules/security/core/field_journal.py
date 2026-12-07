@@ -40,7 +40,7 @@ def write_entry(entry: dict[str, Any]) -> Path:
     Stamped via stamp_result_meta if available.
     """
     try:
-        from tests.benchmarks.capability_lib import stamp_result_meta
+        from live.benchmarks.capability_lib import stamp_result_meta
 
         entry = stamp_result_meta(entry)
     except ImportError:

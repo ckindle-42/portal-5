@@ -1,6 +1,6 @@
 """Seat evidence: does the fitness ledger still describe what production serves?
 
-The ledger (tests/wfe/fitness_ledger.yaml) holds one cell per (model, workspace)
+The ledger (live/wfe/fitness_ledger.yaml) holds one cell per (model, workspace)
 written by `report --record`, and recording already refuses a campaign that did
 not run through the pipeline. This check is the standing counterpart: it fails a
 cell that cites a non-pipeline campaign, flags a cell whose model production no
@@ -20,7 +20,7 @@ import yaml
 from ._shared import REPO_ROOT
 from .registry import register
 
-LEDGER = Path(os.environ.get("WFE_FITNESS_LEDGER") or REPO_ROOT / "tests/wfe/fitness_ledger.yaml")
+LEDGER = Path(os.environ.get("WFE_FITNESS_LEDGER") or REPO_ROOT / "live/wfe/fitness_ledger.yaml")
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
 CAMPAIGNS = DATA_ROOT / "tests" / "wfe" / "results" / "campaigns"
 ROUTING = REPO_ROOT / "config" / "backends.yaml"
@@ -68,7 +68,7 @@ def _seats() -> dict[str, str]:
 def _served_today(workspace: str, model: str) -> str | None:
     """What production resolves this arm to now; None when it cannot be resolved."""
     try:
-        from tests.wfe.campaign import seat_primary
+        from live.wfe.campaign import seat_primary
     except Exception:  # pragma: no cover - the harness must import for this to mean anything
         return None
     try:
@@ -80,7 +80,7 @@ def _served_today(workspace: str, model: str) -> str | None:
 def _content_today(backend: str, model: str) -> tuple[str, str]:
     """The content id of the build that serves `model` now, or ("", why not)."""
     try:
-        from tests.wfe.campaign import observe_identity
+        from live.wfe.campaign import observe_identity
     except Exception as e:  # pragma: no cover
         return "", f"the harness does not import ({e})"
     ident, why = observe_identity(backend, model)
@@ -179,7 +179,7 @@ def check_wfe_fitness_ledger() -> tuple[str, str, list[dict[str, Any]]]:
     order=206,
 )
 def check_serving_conformance() -> tuple[str, str, list[dict[str, Any]]]:
-    """HQ. tests/wfe/settings_audit on the live fleet: each seat on the engine that actually
+    """HQ. live/wfe/settings_audit on the live fleet: each seat on the engine that actually
     serves it, plus template and stop hygiene on EVERY installed Ollama tag, so a model pulled
     for a bench or a challenger is checked the moment it lands rather than when a campaign
     trips over it (2026-10-18: ~30 raw-jinja tags, a wrong Laguna parser and bad stops were
@@ -187,7 +187,7 @@ def check_serving_conformance() -> tuple[str, str, list[dict[str, Any]]]:
     Ollama is not reachable (no live fleet to audit)."""
     import urllib.request
 
-    from tests.wfe import settings_audit as audit
+    from live.wfe import settings_audit as audit
 
     try:
         urllib.request.urlopen(f"{audit.OLLAMA}/api/version", timeout=3).read()
@@ -212,7 +212,7 @@ def check_serving_conformance() -> tuple[str, str, list[dict[str, Any]]]:
         return (
             "FAIL",
             f"{len(findings)} conformance finding(s) ({', '.join(kinds)}) — run "
-            "`uv run python -m tests.wfe.settings_audit` and fix them",
+            "`uv run python -m live.wfe.settings_audit` and fix them",
             subs,
         )
     return (

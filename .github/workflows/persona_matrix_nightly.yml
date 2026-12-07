@@ -35,6 +35,7 @@ on:
       - "config/backends.yaml"
       - "tests/lib/**"
       - "tests/fixtures/**"
+      - "live/fixtures/**"
       - "tests/portal5_persona_matrix.py"
 
 jobs:

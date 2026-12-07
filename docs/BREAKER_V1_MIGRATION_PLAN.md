@@ -37,7 +37,7 @@ accumulation:
 | Media: image/video/music, TTS, voice clone, transcription | `breaker/modules/media/`, host MFLUX (`:8933`), video-MLX (`:8935`), ACE-Step music (`:8912`), whisper (`:8915`), TTS (`:8916`), MLX speech (`:8918`), MLX transcribe (`:8924`) |
 | Documents / RAG / Memory / Sandbox / CAD | `breaker/modules/{documents,general}` + platform retrieval/memory/embedding; services: documents (`:8913`), RAG (`:8921`), memory (`:8920`), sandbox+DinD (`:8914`), CAD render (`:8926`) — note there is no `portal/modules/rag/` directory; RAG tooling lives in the RAG MCP service + `portal/platform/retrieval/` |
 | Observability | Prometheus (`:9090`, `breaker-prometheus`) + Grafana (`:3000`, `breaker-grafana`) + `config/prometheus/prometheus.yml` + 8 dashboards in `config/grafana/dashboards/` + `deploy/grafana/` |
-| Stage 5 Conversational OWUI UAT | `tests/qat/` (`uv run python -m tests.qat --stage uat`) — human-grade acceptance journeys with output-hygiene and verified-serving-model gates |
+| Stage 5 Conversational OWUI UAT | `live/qat/` (`uv run python -m live.qat --stage uat`) — human-grade acceptance journeys with output-hygiene and verified-serving-model gates |
 | Channel adapters | Telegram/Slack compose services → `breaker-telegram` / `breaker-slack`, package `breaker_channels/` |
 
 Full MCP/host fleet stays exactly as reserved in `.env.example` (roster authority:
@@ -64,8 +64,8 @@ CLAUDE.md "All Ports Are Reserved"); only the names change, never the numbers.
    `IN_SERVICE=False` pre-service downgrade (FAIL→WARN) stays until the V6 ACME
    acceptance gate passes (see §5.4).
 5. **Human-grade conversational UAT with verified serving-model gates.**
-   `tests/qat/` Stage 5 (`--stage uat`) plus `tests/wfe/settings_audit.py`
-   (`uv run python -m tests.wfe.settings_audit [--behavioral]`) — baked-context,
+   `live/qat/` Stage 5 (`--stage uat`) plus `live/wfe/settings_audit.py`
+   (`uv run python -m live.wfe.settings_audit [--behavioral]`) — baked-context,
    persona-pin and template-contract verification before any human journey counts.
 6. **Everything CLAUDE.md calls sacred stays sacred**: `config/backends.yaml` is the
    only operator scaling file; the Pipeline stays stateless; MCP servers stay
@@ -78,10 +78,10 @@ the audit, and each changes a line of the plan:
 
 | Brief said | Repo reality (verified) | Plan consequence |
 |---|---|---|
-| `tests/uat_adaptive/` to trim | **No such directory.** The retired suites are `tests/uat/` + `tests/acceptance/` (already gone; `tests/qat/README.md` records their retirement). What remains dated: `tests/UAT_*.md`, `tests/uat_corpus/` (2 files), `tests/PORTAL5_*_EXECUTE_*.md` | Trim list uses the real paths (§3.3) |
-| `tests/benchmarks/` is dead legacy | **Partially load-bearing.** `portal/modules/security/core/_data.py` (lines 30–99) and `portal/modules/security/core/matrix.py` (lines 479–551) import `bench_lab_exec` and `tests.benchmarks.bench.notify` at runtime; `pyproject.toml` `[tool.pytest.ini_options]` puts `tests/benchmarks` on `pythonpath` | Cannot drop wholesale. Split: keep `bench_lab_exec.py` + `bench/notify.py` (+ their imports), drop the one-off probes (§3.3) |
+| `tests/uat_adaptive/` to trim | **No such directory.** The retired suites are `tests/uat/` + `tests/acceptance/` (already gone; `live/qat/README.md` records their retirement). What remains dated: `tests/UAT_*.md`, `tests/uat_corpus/` (2 files), `tests/PORTAL5_*_EXECUTE_*.md` | Trim list uses the real paths (§3.3) |
+| `live/benchmarks/` is dead legacy | **Partially load-bearing.** `portal/modules/security/core/_data.py` (lines 30–99) and `portal/modules/security/core/matrix.py` (lines 479–551) import `bench_lab_exec` and `live.benchmarks.bench.notify` at runtime; `pyproject.toml` `[tool.pytest.ini_options]` puts `live/benchmarks` on `pythonpath` | Cannot drop wholesale. Split: keep `bench_lab_exec.py` + `bench/notify.py` (+ their imports), drop the one-off probes (§3.3) |
 | `lab_vulhub_fleet_sweep.py` to wire as the continuous hunter proof harness | **No such file anywhere in the repo** (only the brief mentions it). The Vulhub capture lane that exists is `scripts/hunt_bed/lab_purple_capture.py` (controlled live Vulhub purple-team capture, Splunk ingest via `ingest_native.py`, keys to `/Volumes/data01/hunt_keys/`) | §5.5 wires `scripts/hunt_bed/lab_purple_capture.py` as the continuous-hunter proof harness; if the operator meant a different planned script, that is a brief correction, not a repo gap |
-| "obsolete v6.1.0 docs" | **No file or doc names `v6.1.0`.** Closest real artifacts: compliance V6 closeout family — `scripts/verify_compliance_v2_closeout.py`, `scripts/verify_compliance_v6_closeout.py`, `tests/qat/scenarios.py` `IN_SERVICE=False` "pending the V6 ACME" annotations | Trim list targets the actual dated closeout/decision docs (§3.3) |
+| "obsolete v6.1.0 docs" | **No file or doc names `v6.1.0`.** Closest real artifacts: compliance V6 closeout family — `scripts/verify_compliance_v2_closeout.py`, `scripts/verify_compliance_v6_closeout.py`, `live/qat/scenarios.py` `IN_SERVICE=False` "pending the V6 ACME" annotations | Trim list targets the actual dated closeout/decision docs (§3.3) |
 
 ---
 
@@ -114,9 +114,9 @@ portal_channels/ telegram + slack adapters
 scripts/        167 top-level .py + lib/ lab/ hunt_bed/ compliance/ validation/ proofs/
                 prove_then_scale/ seat_screen/ omlx/ _archive/
 tests/          673 .py files total
-tests/unit/     331 .py files   tests/qat/  25 files   tests/wfe/ 224 files
+tests/unit/     331 .py files   live/qat/  25 files   live/wfe/ 224 files
 tests/security/ 96 files        tests/fixtures/ 191     tests/data/ 73
-tests/benchmarks/ 78 files, ~17,975 lines (partially load-bearing, §1.3)
+live/benchmarks/ 78 files, ~17,975 lines (partially load-bearing, §1.3)
 config/         portal.yaml 3,443 lines · backends.yaml 1,153 · bench_workspaces.yaml 757
                 personas/ 110 production YAMLs + bench/ 2 · grafana/ prometheus/ compliance/ security/
 deploy/         portal-5/ (compose yml 1,025 lines + lab yml + Dockerfile.openwebui)
@@ -148,8 +148,8 @@ Renaming surface: **842 files** in the repo currently contain `portal5` or `port
 | `deploy/launchd/` (13 plists), `deploy/grafana/`, `deploy/root/` | Host job templates, cost dashboard JSON, root helper + sudoers | rename §4.4 |
 | `scripts/lab/splunk_setup/` (17 files) | Splunk lab provisioner (app/, cli.py, conf.py, plan.py, host.py, reindex.py, rest.py, inventory.json) | — |
 | `scripts/hunt_bed/` (19 files) | Zero-signature proof harness: keys_*.py, ingest_{canonical,native}.py, prove_universal_blind.py, lab_purple_capture.py, score_*.py, graph_hunt.py, judged_hunt.py, observe.py, owui_proof.py | — |
-| `tests/unit/` (331 .py), `tests/qat/` (25 files) | Merge gate + conversational UAT suite | — |
-| `tests/wfe/` (224 files) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
+| `tests/unit/` (331 .py), `live/qat/` (25 files) | Merge gate + conversational UAT suite | — |
+| `live/wfe/` (224 files) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
 | `tests/security/` (96), `tests/fixtures/` (191), `tests/data/` (73), `tests/routing/`, `tests/lib/`, `tests/common.py`, `tests/conftest.py`, `tests/memory_guard.py`, `tests/expected_models.py` | Unit/QAT/WFE dependencies | — |
 | `launch.sh`, `scripts/lib/`, `scripts/validation/`, `scripts/ci_local.sh`, `scripts/validate_system.py`, `scripts/smoke_stream.sh`, `scripts/complexity_report.py` | Operator entrypoint + gate chain | — |
 | `Dockerfile.{pipeline,mcp,mcp.x86,dind,attack,binresearch,cad,pwsh}` | Image builds (renames inside, §4.2) | — |
@@ -181,8 +181,8 @@ Renaming surface: **842 files** in the repo currently contain `portal5` or `port
 | `coding_task/` except `WORKER_CONTRACT.md`, `CONTRACTS/` | 98 files total | Lane FINDING_*/REPORT_*/RUN_*.sh history belongs to Portal 5's process record; the standing worker contract + contracts are orchestrator infra and carry if the operator wants the same harness (note: `WORKER_CONTRACT.md` cites a `coding_task/BRIEF_TEMPLATE.md` that does not exist in the repo — recreate or drop the reference if carried) |
 | `docs/test_trim/` (12), `docs/reselection/` (2), `docs/reconciliation/` (1), `docs/history/` (1), `docs/archive/` (1), `docs/design/` (1), `docs/generated/` (2), `docs/wiki/` (2) | 22 files | Dated reconciliation/trim snapshots; regenerated on demand |
 | `docs/` root dated decision/eval snapshots: `DECISION_*_20261019.md` (3), `DESIGN_ENGINES_AND_PROMPTS_20261019.md`, `DESIGN_ROOTS_REFINEMENT_20261020.md`, `ENGINE_*_2026111*.md` (5), `FLEET_REVIEW_20261113.md`, `CAM_LDS_EXTRACTION_20261108.md`, `CORPUS_*_2026110*.md` (2), `COUNCIL_BENCH_20261019.md`, `GEMMA26B_QAT_CONSOLIDATION_20261106.md`, `HOST_MEMORY_SAFETY_V1_CLOSEOUT.md`, `EG2_FOLLOWUPS_AND_BULLY_ENGINE_V1_CLOSEOUT.md`, `HUNT_{JUDGE_RESULTS_20261112,KNOWLEDGE_S2_HANDOFF,P1_RESULTS_20261109,P3_RESEARCH_20261111}.md`, `LAB_REACHABILITY_DIAGNOSTIC_2026-06-30.md`, `SPINE_P0_ARCHIVE_RUN.md`, `BULLY_STATE_REVIEW_20261008.md`, `FINDING_ANCHOR_PROVENANCE_PHANTOM_PATH.md`, `ACCEPTANCE_RESULTS.md` | ~25 files | Point-in-time eval records; superseded by the closeout register `docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md` (which is KEEP — it is the authoritative disposition register) |
-| `tests/` root dated reports: `UAT_CATALOG_TRIAGE_2026-06-26.md`, `UAT_KNOWN_ISSUES_2026-06-27.md`, `UAT_RESULTS.md`, `UAT_RUN_LOG.md`, `ACCEPTANCE_EVIDENCE.md`, `EXEC_SEC_FULL_COVERAGE_V1.md`, `PORTAL5_BENCH_EXECUTE_V4.md`, `PORTAL5_BENCH_SEC_EXECUTE_V3.md`, `PORTAL5_CANDIDATE_EVAL_V1.md`, `PORTAL5_PERSONA_MATRIX_EXECUTE_V1.md`, `uat_dashboard.py`, `tests/uat_corpus/` (2 files), `tests/acceptance_corpus/` (8), `tests/compliance_probe/` (3), `tests/frontend/` (2), `tests/frontends/` (1), `tests/_netguard/` (2), `tests/toolpreselect/` (5 — verify zero imports first), `tests/scripts/` (3) | ~35 files | Superseded by `tests/qat/`; the retired `tests/uat/` + `tests/acceptance/` are already gone. **Gate:** before dropping any `tests/` subtree, grep `pytest`/`pythonpath` references — `tests/benchmarks` proved load-bearing (§1.3) |
-| `tests/benchmarks/` one-off probes & history — keep ONLY `bench_lab_exec.py`, `bench/notify.py`, `fixtures/`, `engine_h2h.yaml` (renamed refs), `capability_lib.py` (imported by probes still kept) | 78 files, ~18k lines → keep ~10 | `bench_lab_exec` + `tests.benchmarks.bench.notify` are runtime imports of `portal/modules/security/core/{_data,matrix}.py`. Drop `bench_*` one-offs, `results/`, `cad_gauntlet*`, `coding_shootout_analyze.py` only after a reference grep |
+| `tests/` root dated reports: `UAT_CATALOG_TRIAGE_2026-06-26.md`, `UAT_KNOWN_ISSUES_2026-06-27.md`, `UAT_RESULTS.md`, `UAT_RUN_LOG.md`, `ACCEPTANCE_EVIDENCE.md`, `EXEC_SEC_FULL_COVERAGE_V1.md`, `PORTAL5_BENCH_EXECUTE_V4.md`, `PORTAL5_BENCH_SEC_EXECUTE_V3.md`, `PORTAL5_CANDIDATE_EVAL_V1.md`, `PORTAL5_PERSONA_MATRIX_EXECUTE_V1.md`, `uat_dashboard.py`, `tests/uat_corpus/` (2 files), `tests/acceptance_corpus/` (8), `tests/compliance_probe/` (3), `tests/frontend/` (2), `tests/frontends/` (1), `tests/_netguard/` (2), `tests/toolpreselect/` (5 — verify zero imports first), `tests/scripts/` (3) | ~35 files | Superseded by `live/qat/`; the retired `tests/uat/` + `tests/acceptance/` are already gone. **Gate:** before dropping any `tests/` subtree, grep `pytest`/`pythonpath` references — `live/benchmarks` proved load-bearing (§1.3) |
+| `live/benchmarks/` one-off probes & history — keep ONLY `bench_lab_exec.py`, `bench/notify.py`, `fixtures/`, `engine_h2h.yaml` (renamed refs), `capability_lib.py` (imported by probes still kept) | 78 files, ~18k lines → keep ~10 | `bench_lab_exec` + `live.benchmarks.bench.notify` are runtime imports of `portal/modules/security/core/{_data,matrix}.py`. Drop `bench_*` one-offs, `results/`, `cad_gauntlet*`, `coding_shootout_analyze.py` only after a reference grep |
 | `scripts/_archive/` | frozen | Already the repo's own retirement ground (mlx-retired-3a0c58e, analyze_bench_v5, engine_h2h_20260924, bench_v5_ladders) |
 | `scripts/` one-off eval lanes (drop after grep): `bully_*` run/census scripts (17), `compliance_y2{1,3}_*`, `defensive_bully_*` (2), `dflash_ab.py`, `saluki_rule5_reverify.py`, `spine_p0_*` (3), `pending_verdicts_*` (3), `execute_pending_verdicts.py`, `collapse_snapshot.py`, `probe_single_part_live.py`, `retry_bully_sampled_window_entries.py`, `rebench_plan.py`, `remove_unused_models_20261115.sh`, `bench_supervisor.py` (verify no validator references), `arm_shadow_batch.py` | ~30 files | Point-in-time campaign harnesses. **Load-bearing and KEEP:** everything referenced by `launch.sh`, `scripts/validate_system.py`, `scripts/validation/registry.py` consumers, `scripts/ci_local.sh`, pre-commit/pre-push (`check_no_raw_run_output.sh`, `complexity_report.py`, `model_cleanup_audit.py`, `routing_regression.py`, `alias_census.py`, `project_compliance_sections.py`, `reconcile_security_arm.py`, `pending_verdicts_evidence.py` …), `scripts/OPERATOR_TOOLS.md`, and the WFE/QAT suites. The executor greps references per file before each drop |
 | `config/` planning deadwood: `BENCH_REWIRE_PLAN_V1.md`, `FOLLOWUP_REASONING_OVERHAUL_REMAINING_V1.md`, `PROPOSED_REASONING_OVERHAUL_V3.md`, `TASK_{OMLX_REASONING_POOL_REPAIR,REASONING_GROUP_OVERHAUL,ROUTER_POSTURE_GATE,WEB_SEARCH_RESILIENCE}_V1.md`, `PENDING_MODEL_VERDICTS.md`, `UNUSED_MODELS_2026{0721,0810,0811}.md`, `model_inventory.snapshot` (recapture) | ~11 files | Planning/proposal residue; the closeout register supersedes the UNUSED/verdict series |
@@ -220,7 +220,7 @@ issues.)
 | `pyproject.toml [tool.hatch.build.targets.wheel] packages = ["portal_channels", "portal_mcp", "portal", "portal_wiki"]` | same four, `breaker_*` | line 270 |
 | `uv run portal …` / `python -m portal.platform.…` CLI invocations (42 call sites across `launch.sh`, `scripts/`, `docs/`) | `uv run breaker …` / `python -m breaker.platform.…` | `launch.sh` (11 `cli` invocations: lines 201/371/373/407/457/461/550–593 …) + scripts + docs |
 | `python -m portal.platform.inference.cli` | `python -m breaker.platform.inference.cli` | `launch.sh`, `scripts/native-mcp-service.sh`, host plist templates |
-| `pyproject.toml [tool.pytest.ini_options] pythonpath`, `tests/conftest.py`, `tests/wfe/`, `scripts/hunt_bed/prove_universal_blind.py` (`from portal.modules.security.core.hunt…`) | `breaker.…` | all test/harness imports |
+| `pyproject.toml [tool.pytest.ini_options] pythonpath`, `tests/conftest.py`, `live/wfe/`, `scripts/hunt_bed/prove_universal_blind.py` (`from portal.modules.security.core.hunt…`) | `breaker.…` | all test/harness imports |
 | `Dockerfile.pipeline` COPY lines 25–30 (`portal/__init__.py`, `portal/platform/`, `portal/modules/eval/persona_matrix/prompts/`) + `groupadd -r portal && useradd -r -g portal portal` (lines 38–39) | `breaker/…`, `breaker` user | also `Dockerfile.mcp`, `Dockerfile.attack` (`/opt/portal5-attack.contract.json`, `verify-portal5-attack`), `Dockerfile.binresearch`, `Dockerfile.pwsh`, `Dockerfile.mcp.x86` |
 | `uv run mypy portal/` gate | `uv run mypy breaker/` | `CLAUDE.md`, `scripts/ci_local.sh`, pre-commit config |
 | Ruff per-file ignore paths (`pyproject.toml` lines 306–356: `scripts/_archive/**`, `portal_mcp/**`, …) | rewrite any `portal*` path | config only |
@@ -392,7 +392,7 @@ Audited debt: `uv run mypy scripts/` today **aborts** (duplicate module
 `portal/` source itself is mypy-clean (0 findings in `portal/**`), but the debt already
 leaks into the `uv run mypy portal/` gate run via import-following — 582 findings, all
 in `scripts/` + `tests/` modules portal imports (`scripts/validation/*` 196+
-105+57+51+…, `tests/wfe/settings_audit.py`, `scripts/lab_targets.py`). Plan for the cut:
+105+57+51+…, `live/wfe/settings_audit.py`, `scripts/lab_targets.py`). Plan for the cut:
 
 1. Add `__init__.py` where duplicate-module detection demands it (or run mypy with
    `--explicit-package-bases` permanently in `scripts/ci_local.sh`).
@@ -414,12 +414,12 @@ Audited state: the flag is defined at `scripts/validation/compliance_acceptance.
 (`IN_SERVICE = False`, single definition site) and consumed by
 `scripts/validation/compliance_data_truth.py` (lines 52–55: FAIL downgrades to WARN),
 `scripts/validation/compliance_currency.py` (lines 61–64), and
-`tests/qat/scenarios.py` (lines 6/36: "auto-compliance runs smoke turns only … pending
+`live/qat/scenarios.py` (lines 6/36: "auto-compliance runs smoke turns only … pending
 the V6 ACME" — scenario id `compliance_smoke`, workspaces `auto-compliance` /
 `auto-compliance::reading`). Readiness gate before flipping to `IN_SERVICE = True`:
 
 1. `uv run bash scripts/run_compliance_acceptance.sh` — full acceptance green (not the
-   smoke-turn subset `tests/qat` runs pre-service).
+   smoke-turn subset `live/qat` runs pre-service).
 2. `uv run python scripts/nerc_autosync.py --emit-change-report` — register change
    report emitted; state at `data/private/nerc_autosync_state.json` fresh.
 3. `uv run python scripts/validation/compliance_currency.py` — every register
@@ -427,12 +427,12 @@ the V6 ACME" — scenario id `compliance_smoke`, workspaces `auto-compliance` /
 4. `uv run python scripts/validation/compliance_data_truth.py` — data-truth grade ≥ its
    registered threshold with the FAIL→WARN downgrade *removed* (flip the flag, re-run,
    compare).
-5. `uv run python -m tests.qat --scenario compliance_smoke` (compliance lane, tagged
-   `in_service_false`) plus `uv run python -m tests.qat --stage uat` compliance
+5. `uv run python -m live.qat --scenario compliance_smoke` (compliance lane, tagged
+   `in_service_false`) plus `uv run python -m live.qat --stage uat` compliance
    journeys green.
 6. Only then flip `IN_SERVICE = True` at `scripts/validation/compliance_acceptance.py:60`,
    delete the downgrade branches in the two validators, and update the
-   `tests/qat/scenarios.py` annotations. The flip is a Breaker-Phase-6 item, **after**
+   `live/qat/scenarios.py` annotations. The flip is a Breaker-Phase-6 item, **after**
    the V6 ACME gate — it is an acceptance decision, not a rename.
 
 ### 5.5 Continuous hunter proof harness (the existing Vulhub lane)
@@ -536,7 +536,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 
 - [ ] P3.1 For each candidate drop: `grep -rn "<basename>" breaker/ config/ scripts/
       tests/ launch.sh pyproject.toml` — zero load-bearing hits before `git rm`.
-      (`tests/benchmarks` proves the rule: keep `bench_lab_exec.py`, `bench/notify.py`,
+      (`live/benchmarks` proves the rule: keep `bench_lab_exec.py`, `bench/notify.py`,
       `fixtures/`, `engine_h2h.yaml`, `capability_lib.py`.)
 - [ ] P3.2 Confirm `pythonpath` in `pyproject.toml` still resolves; `uv run pytest
       tests/unit/ -q` green after every removal batch.
@@ -573,10 +573,10 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 | V3 | `uv run mypy breaker/` (and `scripts/` per §5.3) | `Success: no issues` |
 | V4 | `python3 scripts/complexity_report.py --gate` | no gated total over ceiling |
 | V5 | `bash scripts/ci_local.sh` | green |
-| V6 | `uv run python -m tests.wfe.settings_audit --behavioral` | every incumbent seat passes (baked context, persona pins, template honors `tools`/`think`) |
-| V7 | `uv run python -m tests.qat --dry-run` then full `uv run python -m tests.qat` (stages 0→4) | all stages pass; live OWUI discovery from `config/breaker.yaml` |
+| V6 | `uv run python -m live.wfe.settings_audit --behavioral` | every incumbent seat passes (baked context, persona pins, template honors `tools`/`think`) |
+| V7 | `uv run python -m live.qat --dry-run` then full `uv run python -m live.qat` (stages 0→4) | all stages pass; live OWUI discovery from `config/breaker.yaml` |
 | V8 | `uv run python scripts/nerc_autosync.py --emit-change-report` + `uv run python scripts/validation/compliance_currency.py` | register current; pre-service downgrade still WARN-only unless §5.4 checklist done |
-| V9 | `uv run python -m tests.qat --stage uat` | Stage 5 conversational OWUI UAT green (human-grade journeys, output hygiene, verified serving model) |
+| V9 | `uv run python -m live.qat --stage uat` | Stage 5 conversational OWUI UAT green (human-grade journeys, output hygiene, verified serving model) |
 | V10 | `uv run python scripts/hunt_bed/prove_universal_blind.py --all-proof --keys-dir /Volumes/data01/hunt_keys` | blind hunt smoke: proof indexes scored, zero keys read by the hunter, verdicts match the R3 baseline receipts |
 | V11 | Leftover-reference sweep (P2.10 command) | only intentional historical hits remain |
 | V12 | `launchctl list | grep -c com.breaker` / `grep com.portal5` | breaker agents loaded; portal5 agents booted out (Phase 7) |
@@ -603,7 +603,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 1. **Compose project name flip** orphans nothing (fresh volumes are *intended*), but a
    stale `PORTAL_*` export in the operator's shell can silently point Breaker tooling
    at Portal-5 state — Phase 2.5 must end with `env | grep -i portal` empty on the host.
-2. **`tests/benchmarks` imports** (§1.3): dropping it wholesale breaks the security
+2. **`live/benchmarks` imports** (§1.3): dropping it wholesale breaks the security
    matrix at runtime, not at import time (guarded by try/except — the failure mode is
    silent synthetic defaults, the worst kind). The reference grep in Phase 3.1 is
    load-bearing.

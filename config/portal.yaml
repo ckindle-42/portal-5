@@ -150,9 +150,9 @@ orchestration_arm:
       data_class: local-only
       procedures:
         - Read the failing source and tests, make the smallest fix, run the declared pytest check.
-      bite_suite: tests/wfe/suites/orchestration_test_fixing.jsonl
-      planner_suite: tests/wfe/orchestration/planner_suite.yaml
-      checker_suite: tests/wfe/orchestration/checker_suite.yaml
+      bite_suite: live/wfe/suites/orchestration_test_fixing.jsonl
+      planner_suite: live/wfe/orchestration/planner_suite.yaml
+      checker_suite: live/wfe/orchestration/checker_suite.yaml
       fast_context_budget_tokens: 32768
       pass_criteria:
         minimum_bite_pass_rate: 0.80
@@ -2781,7 +2781,7 @@ workspaces:
       0.9/0.8 vs Aquila 0.3 and tongyi 0.4; synthesis 5.0/4.5 vs 2.5/2.1; faster
       avg latency). Aquila's own 2026-08-13 promotion (60 vs 40 factuality) no
       longer holds on the current qset; tongyi verification run also failed its
-      lane instrument (0.4). Evidence: tests/benchmarks/results/
+      lane instrument (0.4). Evidence: live/benchmarks/results/
       research_probe_20260907T030136Z.json + research_probe_20260907T032401Z.json.
       Reversible one-line hint swap.
     # 2026-09-25: sampling set to the nex-n2 card (by purpose); prior values + A/B: docs/TASK_SEAT_SAMPLING_AB_V1.md

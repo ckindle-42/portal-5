@@ -16,7 +16,7 @@ sources:
 - type: code
   path: portal/platform/inference/ollama_native.py
 - type: code
-  path: tests/wfe/settings_audit.py
+  path: live/wfe/settings_audit.py
 claims:
 - probe: repo.symbol.exists
   path: config/portal.yaml

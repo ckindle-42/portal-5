@@ -5,7 +5,7 @@ The router model is the pipeline's LLM_ROUTER_MODEL env, not a request parameter
 campaign cannot swap it. This calls the production classifier path directly: the real prompt
 (`routing._build_router_prompt`) and payload (`routing._router_payload`: temperature 0,
 grammar-enforced JSON, 64-token cap, num_ctx 2048), changing only `model`. Each row is
-scored against `tests/wfe/suites/routing_production.jsonl` (expected workspace = the
+scored against `live/wfe/suites/routing_production.jsonl` (expected workspace = the
 task's routed_workspace checker). Latency is reported against the pipeline's deadline
 (LLM_ROUTER_TIMEOUT_MS, default 2000 ms): a reply after the deadline is a fallback to
 keyword routing in production, so it counts as a miss here too.
@@ -26,7 +26,7 @@ from pathlib import Path
 from portal.platform.inference.router import routing
 
 REPO = Path(__file__).resolve().parents[1]
-SUITE = REPO / "tests/wfe/suites/routing_production.jsonl"
+SUITE = REPO / "live/wfe/suites/routing_production.jsonl"
 OLLAMA = os.environ.get("OLLAMA_HOST_URL", "http://localhost:11434")
 DEADLINE_MS = int(os.environ.get("LLM_ROUTER_TIMEOUT_MS", "2000"))
 

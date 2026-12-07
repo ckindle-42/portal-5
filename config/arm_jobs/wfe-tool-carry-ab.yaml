@@ -33,7 +33,7 @@ steps:
       - scripts/wfe_campaign.sh
       - realuse_toolcarry_off_20261105
       - "--plan"
-      - tests/wfe/plans/realuse_v1_tool_carry_ab.yaml
+      - live/wfe/plans/realuse_v1_tool_carry_ab.yaml
       - "--tier"
       - realuse
       - "--engine"
@@ -58,7 +58,7 @@ steps:
       - scripts/wfe_campaign.sh
       - realuse_toolcarry_on_20261105
       - "--plan"
-      - tests/wfe/plans/realuse_v1_tool_carry_ab.yaml
+      - live/wfe/plans/realuse_v1_tool_carry_ab.yaml
       - "--tier"
       - realuse
       - "--engine"
@@ -79,15 +79,15 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - realuse_toolcarry_off_20261105
       - "--out-dir"
-      - tests/wfe/results/advance
+      - live/wfe/results/advance
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/WFE_FITNESS_REPORT_realuse_toolcarry_off_20261105.md
+      - live/wfe/results/advance/WFE_FITNESS_REPORT_realuse_toolcarry_off_20261105.md
       - ~/AI_Output/portal-data/tests/wfe/results/campaigns/realuse_toolcarry_off_20261105/report.json
   - id: off-judge-council
     argv:
@@ -95,7 +95,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.judge_council
+      - live.wfe.judge_council
       - "--campaign"
       - realuse_toolcarry_off_20261105
     timeout_seconds: 900
@@ -106,15 +106,15 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - realuse_toolcarry_on_20261105
       - "--out-dir"
-      - tests/wfe/results/advance
+      - live/wfe/results/advance
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/WFE_FITNESS_REPORT_realuse_toolcarry_on_20261105.md
+      - live/wfe/results/advance/WFE_FITNESS_REPORT_realuse_toolcarry_on_20261105.md
       - ~/AI_Output/portal-data/tests/wfe/results/campaigns/realuse_toolcarry_on_20261105/report.json
   - id: on-judge-council
     argv:
@@ -122,7 +122,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.judge_council
+      - live.wfe.judge_council
       - "--campaign"
       - realuse_toolcarry_on_20261105
     timeout_seconds: 900

@@ -104,9 +104,9 @@ WEEK = dt.timedelta(days=7)
 # wfe_campaign.sh / wfe_supervise cover the seconds between arms (only bash is alive then) and
 # the gap between a chained screen and its confirm.
 BUSY_PATTERNS = (
-    " -m tests.qat",
-    "tests.wfe.campaign",
-    "tests.wfe.runner",
+    " -m live.qat",
+    "live.wfe.campaign",
+    "live.wfe.runner",
     "wfe_campaign.sh",
     "wfe_supervise",
     "bench_tps",

@@ -35,7 +35,7 @@ from portal.modules.orchestration.queue import QueueLedger, QueueRun
 _CANARY_SETUP = re.compile(r"^CANARY\s+\S+:\s+SETUP\b", re.MULTILINE)
 _SECURITY_KIND = re.compile(r"\b(security|compliance|detection)\b", re.IGNORECASE)
 _PATH_RE = re.compile(r"(?:[\w.+-]+/)+[\w.+-]+\.[\w.+-]+")
-_AUTO_PREFIXES = ("tests/wfe/", "tests/wfe/plans/", "config/arm_jobs/", "coding_task/")
+_AUTO_PREFIXES = ("live/wfe/", "live/wfe/plans/", "config/arm_jobs/", "coding_task/")
 _VERDICT_TAGS = frozenset(
     {
         "merged",
@@ -59,7 +59,6 @@ _GATE_COMMANDS = (
         "-m",
         "pytest",
         "tests/unit",
-        "tests/wfe/tests",
         "-q",
         "-p",
         "no:cacheprovider",

@@ -5,12 +5,12 @@ title: "PORTAL5_BENCH_EXECUTE_V4 \u2014 Autonomous Monitoring Loop \u2014 requir
   \ default"
 sources:
 - type: code
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
 - type: code
-  path: tests/benchmarks/bench/runners.py
+  path: live/benchmarks/bench/runners.py
 claims:
 - probe: repo.path.exists
-  path: tests/benchmarks/bench/cli.py
+  path: live/benchmarks/bench/cli.py
   equals: true
 confidence: high
 tags:
@@ -28,7 +28,7 @@ load, and nobody notices until the wakeup checks.
 
 The bench is deliberately slow: it unloads each Ollama model and waits for
 Metal to drain before loading the next (`_wait_metal_drain` in
-`tests/benchmarks/bench/lifecycle.py`) so TPS numbers are not skewed by
+`live/benchmarks/bench/lifecycle.py`) so TPS numbers are not skewed by
 resident-model reuse. A multi-hour unattended run therefore cannot self-heal;
 a wakeup loop is what turns a stalled overnight run into a diagnosed, resumed
 one. This is why the V4 prompt made the loop a required default rather than a

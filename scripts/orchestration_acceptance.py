@@ -63,13 +63,13 @@ _SCHEMA = {
     "additionalProperties": False,
 }
 
-# WFE coordination. tests/wfe/run_arm.py writes the PID file; the unattended
-# sweep runs `python -m tests.wfe.campaign` directly, so the process table is
+# WFE coordination. live/wfe/run_arm.py writes the PID file; the unattended
+# sweep runs `python -m live.wfe.campaign` directly, so the process table is
 # the only reliable signal for that mode.
 WFE_PID_FILE = Path("/tmp/portal5-memory-safety-test-pids")
 WFE_PROCESS_PATTERNS = (
-    "tests.wfe.campaign",
-    "tests/wfe/run_arm.py",
+    "live.wfe.campaign",
+    "live/wfe/run_arm.py",
     "wfe_sweep_unattended.sh",
 )
 

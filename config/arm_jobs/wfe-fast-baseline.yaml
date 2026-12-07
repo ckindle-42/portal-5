@@ -14,7 +14,7 @@ steps:
       - scripts/wfe_campaign.sh
       - s8_fast_baseline_20261029
       - "--plan"
-      - tests/wfe/plans/s8_fast_incumbent_baseline_20261029.yaml
+      - live/wfe/plans/s8_fast_incumbent_baseline_20261029.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -28,7 +28,7 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - s8_fast_baseline_20261029
     timeout_seconds: 900

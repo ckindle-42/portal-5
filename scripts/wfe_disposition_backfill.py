@@ -27,7 +27,7 @@ variant, and the base is what the registry is asked about.
 
 A removal that is not restorable is recorded in the receipt
 (`${PORTAL_DATA_ROOT}/docs/WFE_DISPOSITION_BACKFILL_20261014.json`) only: since P5-B1 (2026-10-18)
-`tests/wfe/candidate_queue.yaml` holds live candidates solely, so no dead row can
+`live/wfe/candidate_queue.yaml` holds live candidates solely, so no dead row can
 contribute a NO_DECISION disposition to the fitness map. `--write` honours that:
 its queue step prunes closeout rows and never adds one back.
 
@@ -263,7 +263,7 @@ def render_at_risk(report: dict) -> str:
         f" verified as the measured build, {r.get('differs', 0)} where the registry now serves a"
         f" different build, {r.get('unrecorded', 0)} with no recorded digest). Unrestorable:"
         f" {r.get('unrestorable', 0)}, recorded in `{_receipt_ref()}` only;"
-        f" `tests/wfe/candidate_queue.yaml` holds live candidates (P5-B1).",
+        f" `live/wfe/candidate_queue.yaml` holds live candidates (P5-B1).",
         "",
     ]
     return "\n".join(lines)

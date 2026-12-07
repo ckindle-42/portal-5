@@ -188,7 +188,7 @@ def _load_candidate_eval_results() -> list[dict]:
     """candidate-eval (security intent) writes to
     portal/modules/security/core/results/candidates/cand_*.json — a directory
     cmd_analyze() never looked at (it only globs RESULTS_DIR under
-    tests/benchmarks/results/), and in a per-scenario shape, not
+    live/benchmarks/results/), and in a per-scenario shape, not
     {"model","quality_score"}. Load every cand_*.json (latest timestamp per
     candidate tag wins — this also self-corrects for stray --dry-run artifacts,
     which sort earlier than a real --lab-exec run for the same candidate), and
@@ -328,9 +328,9 @@ def cmd_plan() -> int:
         if inc:
             seen_incumbent.add(inc)
         if probe == "bench_repair":
-            lines.append(f"python3 tests/benchmarks/bench_repair.py --models {','.join(tags)}")
+            lines.append(f"python3 live/benchmarks/bench_repair.py --models {','.join(tags)}")
         else:
-            lines.append(f"python3 tests/benchmarks/{probe}.py {cand_models} {inc_flag}".rstrip())
+            lines.append(f"python3 live/benchmarks/{probe}.py {cand_models} {inc_flag}".rstrip())
         lines.append("")
     out = REPORTS / "intent_eval_run.sh"
     REPORTS.mkdir(parents=True, exist_ok=True)

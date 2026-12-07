@@ -21,7 +21,7 @@ The frontends test package is a namespace marker for frontend-specific test
 helpers. It exists to record the platform decision that Open WebUI is the
 sole supported GUI frontend. The legacy UAT driver helpers (`tests/uat`)
 were retired; OWUI-driven test coverage now lives in the self-contained
-`tests/qat` suite.
+`live/qat` suite.
 
 ## Why
 

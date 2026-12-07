@@ -16,7 +16,7 @@ steps:
       - scripts/wfe_campaign.sh
       - seat_card_screen_20261029
       - "--plan"
-      - tests/wfe/plans/seat_card_sampling_ab_20261029.yaml
+      - live/wfe/plans/seat_card_sampling_ab_20261029.yaml
       - "--tier"
       - screen
       - "--engine"
@@ -32,15 +32,15 @@ steps:
       - run
       - python
       - "-m"
-      - tests.wfe.report
+      - live.wfe.report
       - "--campaign"
       - seat_card_screen_20261029
       - "--screen-out"
-      - tests/wfe/results/advance/advance_seat_card_screen_20261029.yaml
+      - live/wfe/results/advance/advance_seat_card_screen_20261029.yaml
     timeout_seconds: 900
     quiet_host: false
     outputs:
-      - tests/wfe/results/advance/advance_seat_card_screen_20261029.yaml
+      - live/wfe/results/advance/advance_seat_card_screen_20261029.yaml
 stop_conditions:
   on_failure: stop
   max_job_minutes: 840

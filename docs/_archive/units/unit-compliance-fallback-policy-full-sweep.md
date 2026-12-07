@@ -22,7 +22,7 @@ A full sweep runs every model in the auto-compliance chain against every applica
 
 ```bash
 python3 tests/portal5_persona_matrix.py \
-    --output "tests/benchmarks/results/persona_matrix_$(date -u +%Y%m%dT%H%M%SZ).json"
+    --output "live/benchmarks/results/persona_matrix_$(date -u +%Y%m%dT%H%M%SZ).json"
 ```
 
 Internally `run_sweep` resolves the chain with `chain_models_for_workspace`, loads the compliance personas, evicts Ollama models between cells, and returns a `portal5.persona_matrix.v1` report. `cli.py` returns exit code 1 when any cell has a FAIL (exit 2 when a baseline comparison also reports regressions), so a dirty sweep is visible to a shell.

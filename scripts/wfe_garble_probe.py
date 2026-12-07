@@ -7,7 +7,7 @@ were in the request (10/10), where the Ollama GGUF and granite-4.1-30b-4bit were
 request by pointing the pipeline's OMLX_URL at a logging proxy; this is a direct-engine
 DIAGNOSTIC, never row evidence.
 
-    uv run python scripts/wfe_garble_probe.py tests/wfe/fixtures/granite8b_mxfp8_zwsp_hop2_request.json \
+    uv run python scripts/wfe_garble_probe.py live/wfe/fixtures/granite8b_mxfp8_zwsp_hop2_request.json \
         --engine omlx --model granite-4.1-8b-mxfp8 -n 10
     uv run python scripts/wfe_garble_probe.py <request.json> --engine ollama --model granite4.1:8b-ctx16k
 """

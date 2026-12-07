@@ -26,7 +26,7 @@ import importlib
 import json
 from pathlib import Path
 
-probe = importlib.import_module("tests.benchmarks.bench_judgment_probe_v6")
+probe = importlib.import_module("live.benchmarks.bench_judgment_probe_v6")
 
 REPO = Path(__file__).resolve().parents[1]
 RUN = REPO / "coding_task/v9_compliance/private/runs/D0_20260906T185401Z"

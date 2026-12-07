@@ -252,7 +252,7 @@ The keyword scorer exists so the router model is never a hard dependency of serv
 
 ### Three-Tier Router Models
 
-Three router tiers are documented in `.env.example` and the header of routing.py. PRIMARY is `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M` — 82.2% accuracy, about 840ms warm latency, roughly 5.3GB, and the default `LLM_ROUTER_MODEL`. STANDBY is `llama3.2:3b` (75.3%, about 433ms, roughly 2GB). FALLBACK is `qwen2.5:1.5b` (67.1%, about 339ms, roughly 1GB). Switch tiers by setting `LLM_ROUTER_MODEL` and dropping `LLM_ROUTER_TIMEOUT_MS` to 500 for standby/fallback. The accuracy figures trace to `tests/benchmarks/bench_router.py`'s `GOLDEN_SET`.
+Three router tiers are documented in `.env.example` and the header of routing.py. PRIMARY is `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M` — 82.2% accuracy, about 840ms warm latency, roughly 5.3GB, and the default `LLM_ROUTER_MODEL`. STANDBY is `llama3.2:3b` (75.3%, about 433ms, roughly 2GB). FALLBACK is `qwen2.5:1.5b` (67.1%, about 339ms, roughly 1GB). Switch tiers by setting `LLM_ROUTER_MODEL` and dropping `LLM_ROUTER_TIMEOUT_MS` to 500 for standby/fallback. The accuracy figures trace to `live/benchmarks/bench_router.py`'s `GOLDEN_SET`.
 
 #### Why
 
@@ -408,13 +408,13 @@ A missing router model is a warm-up cost, not an outage — the pipeline degrade
 
 ### Router Benchmarks
 
-Router accuracy is re-measurable after any model or fleet change. `tests/benchmarks/bench_router.py` scores candidate models against the `GOLDEN_SET` of 73 test cases and writes a results JSON; `tests/benchmarks/bench_router_conditions.py` measures the companion-model cold-load conditions that affect warm latency. A typical invocation is:
+Router accuracy is re-measurable after any model or fleet change. `live/benchmarks/bench_router.py` scores candidate models against the `GOLDEN_SET` of 73 test cases and writes a results JSON; `live/benchmarks/bench_router_conditions.py` measures the companion-model cold-load conditions that affect warm latency. A typical invocation is:
 
 ```bash
-OLLAMA_URL=http://localhost:11434 python3 tests/benchmarks/bench_router.py
+OLLAMA_URL=http://localhost:11434 python3 live/benchmarks/bench_router.py
 ```
 
-Results land in `tests/benchmarks/results/`, and the published PRIMARY/STANDBY/FALLBACK accuracy figures in `.env.example` trace back to this bench.
+Results land in `live/benchmarks/results/`, and the published PRIMARY/STANDBY/FALLBACK accuracy figures in `.env.example` trace back to this bench.
 
 #### Why
 
@@ -431,7 +431,7 @@ manifold`, `build123d: true`. If `engine` is false, `cad_*` calls return `engine
 `generate_scad`/`render_*` keep working; check the container logs and `CAD_B3D_*` in `.env`
 (`.env.example` has the knobs). Rebuild after any CAD code or `config/` change:
 `cd deploy/portal-5 && docker compose build mcp-cad-render && docker compose up -d --no-deps
-mcp-cad-render`. Evaluate CAD changes with `tests/benchmarks/bench_cad_gauntlet_v2.py --arm
+mcp-cad-render`. Evaluate CAD changes with `live/benchmarks/bench_cad_gauntlet_v2.py --arm
 key=workspace` (sealed grader; run one at a time). Details: `portal/modules/cad/PLATFORM.md`.
 
 ## Live Config References

@@ -135,7 +135,7 @@ new 20; nothing else about it changed.
    operator's to decide (that FAIL cleared 2026-09-25: supergemma4 re-verified
    `supports_tools: true`, so the pipeline now offers purpleteam-exec its tools;
    the next lab UAT must confirm the live exec loop). Use the benign probe set (the colour, arithmetic and
-   weather-tool probes in `tests/wfe/settings_audit.py`) for template checks.
+   weather-tool probes in `live/wfe/settings_audit.py`) for template checks.
    Run the security bench directly in the main session (not a subagent).
 5. **Before blaming a model:** render its template, raw-generate, and compare
    with what the engine returned. Most past "model failures" were engine,
@@ -168,13 +168,13 @@ new 20; nothing else about it changed.
 
 ```bash
 set -a; source .env; set +a          # PIPELINE_API_KEY
-WFE_ENGINE=pipeline uv run python -m tests.wfe.campaign --plan tests/wfe/plans/<plan>.yaml --dry-run
-WFE_ENGINE=pipeline uv run python -m tests.wfe.campaign --plan tests/wfe/plans/<plan>.yaml --smoke --arm <incumbent model>
-WFE_ENGINE=pipeline uv run python -m tests.wfe.campaign --plan tests/wfe/plans/<plan>.yaml \
-    --campaign-id <id> --debug-dir tests/wfe/results/debug/<id> --notify
+WFE_ENGINE=pipeline uv run python -m live.wfe.campaign --plan live/wfe/plans/<plan>.yaml --dry-run
+WFE_ENGINE=pipeline uv run python -m live.wfe.campaign --plan live/wfe/plans/<plan>.yaml --smoke --arm <incumbent model>
+WFE_ENGINE=pipeline uv run python -m live.wfe.campaign --plan live/wfe/plans/<plan>.yaml \
+    --campaign-id <id> --debug-dir live/wfe/results/debug/<id> --notify
 ```
 
-What pipeline mode does (tests/wfe/runner.py `_build_pipeline`):
+What pipeline mode does (live/wfe/runner.py `_build_pipeline`):
 
 - Sends what Open WebUI sends: the **workspace id** as `model`, the persona
   system prompt (the pipeline adds `system_prompt_append`), no `max_tokens`
@@ -203,10 +203,10 @@ calls, 36.5 s), served model confirmed from the trace.
 
 ## B — A/B campaigns (in this order)
 
-Template: `tests/wfe/plans/s2_laguna_rerun_omlx.yaml` (incumbent = seat as
+Template: `live/wfe/plans/s2_laguna_rerun_omlx.yaml` (incumbent = seat as
 served now; `prior` arm; optional `think` arm). Copy it per seat into
-`tests/wfe/plans/s2_<seat>.yaml`, taking `home` and `discovery` from
-`tests/wfe/workloads.yaml` (or the lane table in the parent task), n=3. Always
+`live/wfe/plans/s2_<seat>.yaml`, taking `home` and `discovery` from
+`live/wfe/workloads.yaml` (or the lane table in the parent task), n=3. Always
 `--dry-run` first.
 
 **Decide by purpose** (parent task, Method §5):

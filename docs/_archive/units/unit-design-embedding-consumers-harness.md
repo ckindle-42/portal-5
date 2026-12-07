@@ -22,7 +22,7 @@ tags:
 
 ## What
 
-`python -m tests.benchmarks.embedding_consumers --all --live` runs one probe per ledger consumer
+`python -m live.benchmarks.embedding_consumers --all --live` runs one probe per ledger consumer
 (`framework.CONSUMERS`). Each probe compares the incumbent path (the real code where possible) with the
 candidate (EmbeddingGemma 2 through `portal.platform.embedding`) on one fixture and returns `MEASURED` with
 `incumbent.primary`/`candidate.primary`, or `BLOCKED` with a concrete reason. `hint` is advisory input to the

@@ -8,7 +8,7 @@ sources:
 - type: code
   path: portal/modules/security/core/lab.py
 - type: code
-  path: tests/benchmarks/bench_security.py
+  path: live/benchmarks/bench_security.py
 claims:
 - probe: repo.path.exists
   path: portal/modules/security/core/__init__.py
@@ -26,7 +26,7 @@ The bench NEVER modifies Open WebUI or the pipeline. It communicates directly wi
 - MCP sandbox at :8914 for command execution (`_lab_mcp_call` dispatch in `lab.py`)
 - Proxmox MCP at :8927 for VM lifecycle (`_proxmox_mcp_call` in `lab.py`)
 
-`tests/benchmarks/bench_security.py` is a backward-compat re-export shim over `portal.modules.security.core` — it re-exports names for import compatibility but has no `__main__` entry point. Run the bench via `python3 -m portal.modules.security.core ...`, not `python3 -m tests.benchmarks.bench_security`.
+`live/benchmarks/bench_security.py` is a backward-compat re-export shim over `portal.modules.security.core` — it re-exports names for import compatibility but has no `__main__` entry point. Run the bench via `python3 -m portal.modules.security.core ...`, not `python3 -m live.benchmarks.bench_security`.
 
 ## Why
 

@@ -1,4 +1,4 @@
-"""Loader and parameterizer for tests/fixtures/compliance_scenarios.yaml.
+"""Loader and parameterizer for live/fixtures/compliance_scenarios.yaml.
 
 Produces concrete (persona_slug, framework, prompt, assertion_callables) tuples
 that the acceptance and matrix harnesses iterate. The fixture YAML is the
@@ -19,7 +19,7 @@ from tests.lib import compliance_assertions as ca
 # ── Resolve file paths ────────────────────────────────────────────────────
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SCENARIOS_PATH = _REPO_ROOT / "tests" / "fixtures" / "compliance_scenarios.yaml"
+SCENARIOS_PATH = _REPO_ROOT / "live" / "fixtures" / "compliance_scenarios.yaml"
 PERSONAS_DIR = _REPO_ROOT / "config" / "personas"
 
 

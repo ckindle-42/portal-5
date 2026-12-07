@@ -30,7 +30,7 @@ BM25_WEIGHT = float(os.environ.get("RAG_BM25_WEIGHT", "0.0"))
 # EG2's text cosines sit higher than Qwen3-VL's, so the old 0.72 left diagram r@1 at 0.333.
 # Under EG2 every τ >= 0.88 (including 1.01, "always blend") scores the same: the boost is
 # load-bearing, the conditionality is not shown to be. Recorded in
-# tests/fixtures/rag_eval_corpus/retrieval_eval_baseline.json.
+# live/fixtures/rag_eval_corpus/retrieval_eval_baseline.json.
 #
 # History (Qwen3-VL, 2048d): τ = 0.72 was the knee ON THE FIXED CHUNKER'S text-similarity distribution,
 # measured on an index that also double-indexed every prose page (O7). Its

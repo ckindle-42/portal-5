@@ -56,7 +56,7 @@ next rebuild).
 image Architecture = arm64 · container uname -m = aarch64
 build123d 0.11.1 · vtk 9.7.1 · OCP.cpython-311-aarch64-linux-gnu.so
 build123d-mcp 0.3.90 · OpenSCAD 2026.10.05.nightly (--backend CGAL|Manifold)
-tests/benchmarks/cad_gauntlet_v2_oracles.py: 8/8 oracle parts PASS (machine=aarch64)
+live/benchmarks/cad_gauntlet_v2_oracles.py: 8/8 oracle parts PASS (machine=aarch64)
 ```
 
 ## Tool surface

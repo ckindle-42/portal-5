@@ -12,7 +12,7 @@ steps:
       - scripts/wfe_campaign.sh
       - gemma26b_documents_qat_ab_20261106
       - --plan
-      - tests/wfe/plans/realuse_v1_documents_qat_omlx.yaml
+      - live/wfe/plans/realuse_v1_documents_qat_omlx.yaml
       - --tier
       - realuse
       - --engine

@@ -93,7 +93,7 @@ def assert_no_truncation_or_placeholders(response: str) -> AssertionResult:
 
 
 _LANGUAGE_SIGNATURES: dict[str, tuple[str, ...]] = {
-    k: tuple(v) for k, v in load_data("tests/data", "coding_assertions_language_signatures").items()
+    k: tuple(v) for k, v in load_data("live/data", "coding_assertions_language_signatures").items()
 }
 
 

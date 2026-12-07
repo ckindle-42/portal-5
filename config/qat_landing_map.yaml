@@ -1,4 +1,4 @@
-# Landing QAT map: landed change -> QAT cases. Fields in tests/qat/README.md.
+# Landing QAT map: landed change -> QAT cases. Fields in live/qat/README.md.
 version: 1
 
 exclusions:

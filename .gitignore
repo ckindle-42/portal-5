@@ -48,6 +48,7 @@ venv/
  volumes/
  data/
  !tests/data/
+ !live/data/
  .claude/
 
 # Agent task files
@@ -55,9 +56,8 @@ coding_task/
 
 # Bench results moved out of main (B6): raw output lives under $PORTAL_DATA_ROOT.
 # The directories keep a README pointer only.
-tests/fixtures/audio/*
-# WFE audio_production clips are tracked fixtures (build_audio_production.py; `say` output is not byte-stable).
-!tests/fixtures/audio/aud-*.wav
+live/fixtures/audio/*
+!live/fixtures/audio/aud-*.wav
 
 # Stage 2 propose/prove staged diffs + report — working dir, not source
 portal/modules/security/core/stage2_proposals/
@@ -182,7 +182,7 @@ data/compliance/backups/
 /.opencode/
 
 # Screen advance lists written by Jarvis Local jobs (generated, not instrument)
-tests/wfe/results/advance/
+live/wfe/results/advance/
 
 # Security sweep machine state: digest-keyed Docker scan cache + delta findings
 # state (raw run output — check_no_raw_run_output keeps *.json out of main)

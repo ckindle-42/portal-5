@@ -4,14 +4,14 @@ kind: why
 title: "ADMIN_GUIDE \u2014 Router Benchmarks"
 sources:
 - type: code
-  path: tests/benchmarks/bench_router.py
+  path: live/benchmarks/bench_router.py
 - type: code
-  path: tests/benchmarks/bench_router_conditions.py
+  path: live/benchmarks/bench_router_conditions.py
 - type: code
   path: .env.example
 claims:
 - probe: repo.symbol.exists
-  path: tests/benchmarks/bench_router.py
+  path: live/benchmarks/bench_router.py
   symbol: GOLDEN_SET
   equals: true
 confidence: high
@@ -22,13 +22,13 @@ tags:
 
 ---
 
-Router accuracy is re-measurable after any model or fleet change. `tests/benchmarks/bench_router.py` scores candidate models against the `GOLDEN_SET` of 73 test cases and writes a results JSON; `tests/benchmarks/bench_router_conditions.py` measures the companion-model cold-load conditions that affect warm latency. A typical invocation is:
+Router accuracy is re-measurable after any model or fleet change. `live/benchmarks/bench_router.py` scores candidate models against the `GOLDEN_SET` of 73 test cases and writes a results JSON; `live/benchmarks/bench_router_conditions.py` measures the companion-model cold-load conditions that affect warm latency. A typical invocation is:
 
 ```bash
-OLLAMA_URL=http://localhost:11434 python3 tests/benchmarks/bench_router.py
+OLLAMA_URL=http://localhost:11434 python3 live/benchmarks/bench_router.py
 ```
 
-Results land in `tests/benchmarks/results/`, and the published PRIMARY/STANDBY/FALLBACK accuracy figures in `.env.example` trace back to this bench.
+Results land in `live/benchmarks/results/`, and the published PRIMARY/STANDBY/FALLBACK accuracy figures in `.env.example` trace back to this bench.
 
 ## Why
 

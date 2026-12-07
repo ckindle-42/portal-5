@@ -25,7 +25,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 _JOB_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 _STEP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
-_WFE_MODULE = re.compile(r"^tests\.wfe(\.[A-Za-z_][A-Za-z0-9_]*)+$")
+_WFE_MODULE = re.compile(r"^live\.wfe(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 _PYTHON = "python"
 REPORT_FIELDS = frozenset(
     {
@@ -441,11 +441,11 @@ def _validate_argv(argv: tuple[str, ...], repo_root: Path) -> None:
     first = argv[0]
     if first == "uv":
         if len(argv) < 4 or argv[1:3] != ("run", _PYTHON):
-            raise ValueError("step argv outside the allowlist: use `uv run python -m tests.wfe...`")
+            raise ValueError("step argv outside the allowlist: use `uv run python -m live.wfe...`")
         target = argv[3]
         if target == "-m":
             if len(argv) < 5 or not _valid_wfe_module(argv[4]):
-                raise ValueError("step argv outside the allowlist: -m must name a tests.wfe module")
+                raise ValueError("step argv outside the allowlist: -m must name a live.wfe module")
             return
         _script_file(target, repo_root, executable=False)
         return

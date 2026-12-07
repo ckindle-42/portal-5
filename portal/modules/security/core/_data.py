@@ -28,9 +28,9 @@ from portal.platform.data_loader import load_data
 _log = logging.getLogger(__name__)
 
 # Ensure benchmarks dir is importable so bench_lab_exec can be found regardless
-# of how this module is invoked. bench_lab_exec.py stays at tests/benchmarks/
+# of how this module is invoked. bench_lab_exec.py stays at live/benchmarks/
 # (outside the RBP engine's move to portal/modules/security/core/).
-_BENCH_DIR = str(Path(__file__).resolve().parents[4] / "tests" / "benchmarks")
+_BENCH_DIR = str(Path(__file__).resolve().parents[4] / "live" / "benchmarks")
 if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
 
@@ -96,7 +96,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 
 try:
-    from tests.benchmarks.bench.notify import (
+    from live.benchmarks.bench.notify import (
         _send_bench_notification as _send_bench_notification,
     )
 except ImportError:

@@ -8,7 +8,7 @@ sources:
 - type: code
   path: portal/platform/inference/router/routing.py
 - type: code
-  path: tests/benchmarks/bench/measure.py
+  path: live/benchmarks/bench/measure.py
 claims:
 - probe: repo.path.exists
   path: portal/platform/inference/cluster_backends.py
@@ -22,7 +22,7 @@ tags:
 
 - `cluster_backends.py` — the TTL-cached backend candidate list (`get_backend_candidates`), cache invalidation on health changes, and the cache-first fast path with unknown-id clamping.
 - `router/routing.py` — reuse of the shared `httpx` client by the LLM router and the pre-compiled `_KEYWORD_CACHE` in the keyword scorer.
-- `tests/benchmarks/bench/measure.py` — the module-level reusable bench `httpx.Client` (`_get_bench_client`).
+- `live/benchmarks/bench/measure.py` — the module-level reusable bench `httpx.Client` (`_get_bench_client`).
 
 The common theme is turning per-request work into import-time or first-use work: candidate lists, keyword dicts, and HTTP connection pools are each built once and reused across the steady-state request path.
 
