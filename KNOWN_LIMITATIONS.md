@@ -598,7 +598,13 @@ A hunt that reads one slice of a 266M-event index and reports its ranking as the
 - **Status**: OPEN (narrowed 2026-10-08). The leak is fixed, the value-less corpus is fixed, the
   source-dominated composite weighting is fixed (cousin-v2, B1; unit-mass cousin-v3, F1), and the thresholds are re-fit
   to the adopted space (B1.4). Still open: the retrieval axes surface a truth-related candidate
-  for only 430/988 probes.
+  for only 430/988 probes (410/988 re-measured 2026-12-07 at k=8 on main).
+- **Measured 2026-12-07 — coverage is not the bottleneck, ranking is**: widening discovery
+  retrieval to k=32 (lane gen-limitations-portal-5-f5c4f5b0, not landed) raised coverage
+  410 → 560/988 but lowered correct discoveries in nearly every arm (base 136 → 124,
+  values_fallback_base 189 → 169, adopted F1 unit 216 → 215; live EG2 embedder, specimen
+  corpus v3; receipts `~/AI_Output/review/experiments/bully_discovery_k{8,32}/b1_summary.json`).
+  The next lever is how the engine ranks a candidate set that already holds the truth.
 - **Leak**: `independent_truth_related` judges a discovery correct when probe and reference share
   a `data.yml` ATT&CK technique or a scenario family. Both of those labels sat in the probe's
   `engine_view.telemetry_view` (`attack_mappings`, `context_topology.family`, which is
