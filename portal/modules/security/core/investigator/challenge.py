@@ -257,15 +257,19 @@ def _hostile_majority(says: str, steps: list[Record]) -> str:
 
 
 def _where(hostile: int, ordinary: int, roster: int, steps: list[Record], says: str) -> str:
-    """Count step outcomes first, using the case-level vote only to settle a step tie."""
+    """Count step outcomes first, but decide when their majority conflicts with the case vote."""
     if not roster:
         return "unchallenged"
     if roster < 2:
         return "decide"
     step_hostile, step_ordinary = _step_votes(steps, says)
     if step_hostile > step_ordinary:
+        if ordinary > roster // 2:
+            return "decide"
         return _hostile_majority(says, steps)
     if step_ordinary > step_hostile:
+        if hostile > roster // 2:
+            return "decide"
         return "ordinary"
     if hostile > roster // 2:
         return _hostile_majority(says, steps)
