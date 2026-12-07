@@ -21,6 +21,7 @@ from .spl_estate import count
 from .spl_guard import READ_ONLY, check
 
 DAY = 86_400.0
+MIN_HISTORY_SECONDS = 7 * DAY
 MAX_HISTORY_SECONDS = 30 * DAY
 POLL_SECONDS = 0.25
 CALL_SECONDS = 10.0
@@ -69,7 +70,7 @@ _INDEX_IN = re.compile(r"(?<![\w.])index\s+IN\s*(\([^()]*\))", re.IGNORECASE)
 _WHERE = re.compile(r"(?<![\w.=])where(?![\w.=])", re.IGNORECASE)
 _BY = re.compile(r"(?<![\w.=])by(?![\w.=])", re.IGNORECASE)
 _GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, hosts and volumes, and states the time range in force.
-- A free trace counts matches in the window and in up to 30 days before it. before_days counts distinct earlier UTC days with matches.
+- A free trace counts matches in the window and over the raw-event lookback (the window length with a {history_min}-day minimum and {history_max}-day cap). before_days counts distinct earlier UTC days with matches.
 - The time range is set for you: the window plus the history before it, and every search is held inside it. An inline `earliest=`/`latest=` is accepted (one range per search; relative, `now`, epoch, or a written date, with no zone read as UTC) and held inside that range; within it, narrower is `| where _time>=...`. The answer says when a request was narrowed.
 - A search without a leading command reads raw events and extracts their fields; results come newest first and `_raw` is the whole event. Learn a source's field names by reading a few events: `index=X sourcetype=Y | head 5`. The columns are the field names.
 - `| tstats` is far faster than `| stats` because it reads the index only, so it sees only index-time fields (index, host, source, sourcetype, _time unless the estate indexed more). A field it cannot see gives 0 rows and no error. Use tstats to find where and when, then a search to read.
@@ -205,8 +206,8 @@ def _search_text(text: str) -> str:
 
 
 def _history(window: Window) -> float:
-    """How far before the window the model may read: the window's own length, one day to thirty."""
-    return min(max(window.end - window.start, DAY), MAX_HISTORY_SECONDS)
+    """Raw-event lookback uses the window length, with a seven-day minimum and thirty-day cap."""
+    return min(max(window.end - window.start, MIN_HISTORY_SECONDS), MAX_HISTORY_SECONDS)
 
 
 def _check_window(window: Window) -> None:
@@ -573,6 +574,8 @@ class SplunkEvidence(EvidenceSource):
             rows=max_rows,
             chars=f"{max_chars:,}",
             commands=" ".join(sorted(READ_ONLY)),
+            history_min=f"{MIN_HISTORY_SECONDS / DAY:g}",
+            history_max=f"{MAX_HISTORY_SECONDS / DAY:g}",
         )
         self._seen: dict[tuple[str, str], list[str]] = {}
         self._part_hosts: set[str] | None = None

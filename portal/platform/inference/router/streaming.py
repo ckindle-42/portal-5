@@ -50,7 +50,10 @@ from portal.platform.inference.router.backend_introspect import (
     make_room_for_omlx,
 )
 from portal.platform.inference.router.cad_conversion import _recover_cad_conversion
-from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
+from portal.platform.inference.router.compliance_quotes import (
+    ComplianceQuotes,
+    is_compliance_workspace,
+)
 from portal.platform.inference.router.context_budget import (
     REFUSAL_PREFIX,
     ContextOverflowError,
@@ -1312,7 +1315,7 @@ async def _tool_loop_frames(
     client_tools_only: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """The tool loop's frames, closed with the usage frame the client asked for."""
-    quotes = ComplianceQuotes() if workspace_id == "auto-compliance" else None
+    quotes = ComplianceQuotes() if is_compliance_workspace(workspace_id) else None
     frames = _tool_loop_frames_impl(
         backend_url,
         body,

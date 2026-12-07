@@ -13,8 +13,8 @@ builder is the ONE delivery path both reader-facing tools use:
   resolved to CIP-003 first; the evidence sat in CIP-005 documents).
 
 Payload order (D-DT-8's design): (a) the standard — the resolved
-requirements' normative text, every Part, from the governing anchors, no fixed
-body (it is readable on request through ``compliance_read``); (b) the
+requirements' governing text, Measures, and Guidelines and Technical Basis
+from their current anchors, each labelled with its source; (b) the
 operator's document set for that standard — the filing folder ∪ documents
 whose own traceability appendix names the standard (the DD2 ADDRESSES
 assertions make the second half a store lookup) — whole, in document order,
@@ -57,6 +57,15 @@ STRIPPED_ROLES = frozenset({"TABLE_OF_CONTENTS"})
 
 _STD_TOKEN_RE = re.compile(r"CIP-\d{2,3}(?:-\d+(?:\.\d+)?[a-z]?)?")
 _ID_STANDARD_RE = re.compile(r"^(CIP-\d{2,3}(?:-\d+(?:\.\d+)?[a-z]?)?)")
+_FAMILY_RE = re.compile(r"^(CIP-\d{2,3})")
+#: the ``R<n>`` token of a register id; an Attachment node has none
+_REQ_NUMBER_RE = re.compile(r"(?:^|\s)R(\d+)(?=\s|$)")
+_STANDARD_RELATION_ORDER = {"governing": 0, "measure": 1, "technical_basis": 2}
+_STANDARD_RELATION_LABELS = {
+    "governing": "Governing text",
+    "measure": "Measures (examples, not binding duty)",
+    "technical_basis": "Guidelines and Technical Basis / Technical Rationale (interpretive, not duty)",
+}
 
 
 def _standard_of(requirement_id: str) -> str:
@@ -65,6 +74,12 @@ def _standard_of(requirement_id: str) -> str:
     has no R token), so the prefix is matched, never split."""
     match = _ID_STANDARD_RE.match(requirement_id)
     return match.group(1) if match else requirement_id
+
+
+def _family_of(requirement_id: str) -> str:
+    """Family of a register id or addressed standard (``CIP-003``), version ignored."""
+    match = _FAMILY_RE.match(requirement_id)
+    return match.group(1).upper() if match else requirement_id
 
 
 def build(
@@ -170,16 +185,17 @@ def _build_from_ids(
     predict_limit: int,
     served_ceiling: int | None,
 ) -> dict[str, Any]:
-    standard_text = _standard_side(repo, requirement_ids)
+    standard_sections = _standard_sections(repo, requirement_ids)
     notes = _notes_side(repo, requirement_ids)
     facts = _traceability_facts(repo, requirement_ids)
     documents = _document_set(repo, standards)
 
     budget_tokens = max(0, context_limit - predict_limit - PERSONA_TOOLS_RESERVE_TOKENS)
+    standard_text, included_standard_count, deferred_standard_sections, used = (
+        _price_standard_sections(standard_sections, notes, facts, budget_tokens)
+    )
     included: list[dict[str, Any]] = []
     deferred: list[dict[str, Any]] = []
-    # (a)+(c)+(d) always travel; the walk adds whole documents until the budget
-    used = _estimate(standard_text + notes + facts)
     # same-standard folder documents first (then traceability-named), keeping
     # operator notes and traceability facts immediately after the standard text
     folder_prefixes = tuple(
@@ -213,6 +229,8 @@ def _build_from_ids(
         "standards": standards,
         "resolution": detail,
         "text": text,
+        "standard_sections_included": included_standard_count,
+        "standard_sections_deferred": deferred_standard_sections,
         "documents_included": included,
         "documents_deferred": deferred,
         "notes_count": notes.count("\n[") if notes else 0,
@@ -227,11 +245,13 @@ def _build_from_ids(
             "fits": used <= budget_tokens,
         },
         "note": (
-            "the dual-document payload: the standard's normative text first, then "
-            "the operator's own documents for that standard, every section labelled "
-            "[document § heading] (section id); answer from what this returns and "
-            "support each claim by quoting, in double quotes, the exact words it "
-            "rests on. VSL (Violation Severity Level) tables are not included here; "
+            "the dual-document payload: the standard's governing text, Measures, "
+            "and Guidelines and Technical Basis first, each labelled with its source; "
+            "then the operator's own documents for that standard, every section labelled "
+            "[document § heading] (section id). Named deferred sections were not read; "
+            "use compliance_read for their listed section ids. Support each claim by "
+            "quoting the exact words it rests on. VSL (Violation Severity Level) tables "
+            "are not included here; "
             "if the question asks how bad, how severe, or what the severity/VSL of "
             "gaps are, call compliance_search for the requirement's VSL table "
             "before answering."
@@ -267,15 +287,9 @@ def _resolve_by_address(repo: Any, ref: str) -> dict[str, Any]:
     register_set = set(register)
     if parsed.part:
         if standard not in register_set:
-            matches = [rid for rid in register if rid.endswith(f" Part {parsed.part}")]
-            hint = (
-                "; retry compliance_context(mode='material', ref=...) with an exact ref from "
-                f"matching_refs: {', '.join(matches)}"
-                if matches
-                else ""
-            )
+            matches = _rank_part_matches(register, parsed)
             return {
-                "error": f"{standard!r} is not in the register{hint}",
+                "error": _ambiguous_part_message(standard, parsed, matches),
                 "resolved": False,
                 "requirement_ids": [],
                 "standards": [],
@@ -337,6 +351,70 @@ def _resolve_by_address(repo: Any, ref: str) -> dict[str, Any]:
         "standards": [standard_only],
         "detail": "addressed standard: every requirement",
     }
+
+
+def _requirement_number(requirement_id: str) -> str:
+    """The ``R<n>`` a register id sits under; ``''`` for an Attachment node."""
+    match = _REQ_NUMBER_RE.search(requirement_id)
+    return match.group(1) if match else ""
+
+
+def _rank_part_matches(register: list[str], parsed: Any) -> list[str]:
+    """Register ids carrying the addressed Part, the request's own family then requirement first."""
+    pool = [rid for rid in register if rid.endswith(f" Part {parsed.part}")]
+    family = _family_of(parsed.standard)
+    requirement = str(parsed.requirement or "")
+
+    def tier(requirement_id: str) -> tuple[int, int]:
+        same_requirement = (
+            0 if requirement and _requirement_number(requirement_id) == requirement else 1
+        )
+        return (_family_of(requirement_id) != family, same_requirement)
+
+    return sorted(pool, key=tier)
+
+
+def _ambiguous_part_message(standard: str, parsed: Any, matches: list[str]) -> str:
+    """Rejection for an addressed Part the register lacks: names the ambiguity, states the ranking."""
+    part = f"Part {parsed.part}"
+    if not matches:
+        return f"{standard!r} is not in the register and no requirement in it carries a {part}"
+    families: list[str] = []
+    for requirement_id in matches:
+        family = _family_of(requirement_id)
+        if family not in families:
+            families.append(family)
+    named = _family_of(standard)
+    ambiguity = (
+        f"{part} is ambiguous across {len(families)} standards ({', '.join(sorted(families))})"
+        if len(families) > 1
+        else f"{part} is carried only by {families[0]}"
+    )
+    named_refs = [rid for rid in matches if _family_of(rid) == named]
+    if named_refs:
+        count = len(named_refs)
+        under = ""
+        if parsed.requirement:
+            hits = [rid for rid in named_refs if _requirement_number(rid) == parsed.requirement]
+            under = (
+                f", {len(hits)} of them under Requirement {parsed.requirement}"
+                if hits
+                else f", none of them under Requirement {parsed.requirement}"
+            )
+        ranked = (
+            f"matching_refs is ranked with the {count} {named} {'ref' if count == 1 else 'refs'} "
+            f"first{under}, the other standards after"
+        )
+    else:
+        ranked = (
+            f"matching_refs holds no {named} ref for it, so it lists the standards that do, "
+            "nearest requirement first"
+        )
+    return (
+        f"{standard!r} is not in the register; {ambiguity}. {ranked}. Retry "
+        "compliance_context(mode='material', ref=...) with a ref from matching_refs whose "
+        "standard the question is about, exactly as listed."
+    )
 
 
 def _resolve_by_query(repo: Any, query: str) -> dict[str, Any]:
@@ -429,42 +507,140 @@ def _current_standard(repo: Any, standard_number: str) -> str | None:
 # ── payload sides ────────────────────────────────────────────────────────────
 
 
-def _standard_side(repo: Any, requirement_ids: list[str]) -> str:
-    """(a) the standard: every resolved Part's normative text, requirement by
-    requirement, from the CURRENT governing anchor spans. No fixed body."""
+def _standard_sections(repo: Any, requirement_ids: list[str]) -> list[dict[str, Any]]:
+    """Return current governing, Measures, and interpretive spans with source labels."""
+    spans: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+    for row in _selected_standard_rows(repo, requirement_ids):
+        key = (str(row[1]), str(row[3]), int(row[4]), int(row[5]))
+        entry = spans.setdefault(
+            key,
+            {
+                "revision_id": key[0],
+                "relation": key[1],
+                "requirement_ids": [],
+                "section_ids": [],
+                "sources": [],
+                "start": key[2],
+                "end": key[3],
+            },
+        )
+        for field, value in (("requirement_ids", str(row[0])), ("section_ids", str(row[2]))):
+            if value not in entry[field]:
+                entry[field].append(value)
+        source = (
+            str(row[11] or row[10] or "NERC CIP source"),
+            str(row[9] or row[8] or row[10] or "source section"),
+        )
+        if source not in entry["sources"]:
+            entry["sources"].append(source)
+    return _render_standard_sections(repo, list(spans.values()), requirement_ids)
+
+
+def _selected_standard_rows(repo: Any, requirement_ids: list[str]) -> list[Any]:
+    """Select current anchored spans, falling back to the latest available revision."""
+    if not requirement_ids:
+        return []
     from portal.modules.compliance.core.section_index import _governing_revisions
 
-    governing = _governing_revisions(repo, "US")
-    cache: dict[str, str] = {}
-    spans: dict[str, tuple[str, int, int]] = {}
+    marks = ",".join("?" for _ in requirement_ids)
     rows = repo._conn.execute(
-        "select requirement_id, revision_id, char_start, char_end from requirement_sections"
-        " where relation='governing'"
+        """SELECT rs.requirement_id, rs.revision_id, rs.section_id, rs.relation,
+                  rs.char_start, rs.char_end, r.effective_date, r.retrieved_at,
+                  s.title, s.heading_path, s.path, d.title
+           FROM requirement_sections rs
+           JOIN document_revisions r ON r.revision_id = rs.revision_id
+           JOIN source_documents d ON d.logical_id = r.logical_id
+           JOIN source_sections s ON s.section_id = rs.section_id
+           WHERE rs.requirement_id IN ("""
+        + marks
+        + ") AND rs.relation IN ('governing', 'measure', 'technical_basis')"
+        " ORDER BY rs.requirement_id, rs.relation, r.effective_date, r.retrieved_at, rs.char_start",
+        tuple(requirement_ids),
     ).fetchall()
-    for requirement_id, revision_id, char_start, char_end in rows:
-        requirement_id = str(requirement_id)
-        if requirement_id in spans:
-            continue
-        if revision_id in governing:
-            spans[requirement_id] = (str(revision_id), int(char_start), int(char_end))
-        else:
-            spans.setdefault(requirement_id, (str(revision_id), int(char_start), int(char_end)))
-    blocks: list[str] = []
-    last_requirement: str | None = None
+    current_revisions = _governing_revisions(repo, "US")
+    grouped: dict[tuple[str, str], list[Any]] = {}
+    for row in rows:
+        grouped.setdefault((str(row[0]), str(row[3])), []).append(row)
+    selected: list[Any] = []
     for requirement_id in requirement_ids:
-        requirement, _, part = requirement_id.partition(" Part ")
-        if requirement != last_requirement:
-            blocks.append(f"== {requirement} ==")
-            last_requirement = requirement
-        span = spans.get(requirement_id)
-        if not span:
+        for relation in _STANDARD_RELATION_ORDER:
+            candidates = grouped.get((requirement_id, relation), [])
+            current = [row for row in candidates if str(row[1]) in current_revisions]
+            if current:
+                selected.extend(current)
+            elif candidates:
+                latest = max(candidates, key=lambda row: (str(row[6] or ""), str(row[7] or "")))
+                selected.extend(row for row in candidates if row[1] == latest[1])
+    return selected
+
+
+def _render_standard_sections(
+    repo: Any, spans: list[dict[str, Any]], requirement_ids: list[str]
+) -> list[dict[str, Any]]:
+    """Render anchored spans with their relation, address, and source citation."""
+    spans.sort(
+        key=lambda span: (
+            min(requirement_ids.index(ref) for ref in span["requirement_ids"]),
+            _STANDARD_RELATION_ORDER[span["relation"]],
+            span["start"],
+        )
+    )
+    text_cache: dict[str, str] = {}
+    sections: list[dict[str, Any]] = []
+    for entry in spans:
+        revision_id = entry["revision_id"]
+        if revision_id not in text_cache:
+            text_cache[revision_id] = repo.get_document_text(revision_id) or ""
+        source_text = text_cache[revision_id][entry["start"] : entry["end"]].strip()
+        if not source_text:
             continue
-        if span[0] not in cache:
-            cache[span[0]] = repo.get_document_text(span[0]) or ""
-        text = cache[span[0]][span[1] : span[2]].strip()
-        if text:
-            blocks.append(f"{requirement_id}: {text}" if part else text)
-    return "\n".join(blocks)
+        sources = "; ".join(f"{document} § {heading}" for document, heading in entry["sources"])
+        scope = ", ".join(entry["requirement_ids"])
+        ids = ", ".join(entry["section_ids"])
+        label = _STANDARD_RELATION_LABELS[entry["relation"]]
+        block = f"[{label} for {scope}; source: {sources}; section_id: {ids}]\n{source_text}"
+        sections.append(
+            {
+                "relation": entry["relation"],
+                "requirement_ids": entry["requirement_ids"],
+                "section_ids": entry["section_ids"],
+                "document": sources,
+                "heading": "; ".join(heading for _, heading in entry["sources"]),
+                "tokens": _estimate(block),
+                "text": block,
+            }
+        )
+    return sections
+
+
+def _price_standard_sections(
+    sections: list[dict[str, Any]], notes: str, facts: str, budget_tokens: int
+) -> tuple[str, int, list[dict[str, Any]], int]:
+    """Keep standard spans whole and name any span that exceeds the remaining budget."""
+    included: list[str] = []
+    deferred: list[dict[str, Any]] = []
+    for section in sections:
+        candidate = "\n\n".join([*included, section["text"], *[v for v in (notes, facts) if v]])
+        if _estimate(candidate) <= budget_tokens:
+            included.append(section["text"])
+        else:
+            deferred.append(_deferred_section(section))
+    standard_text = "\n\n".join(included)
+    used = _estimate("\n\n".join(block for block in (standard_text, notes, facts) if block))
+    return standard_text, len(included), deferred, used
+
+
+def _deferred_section(section: dict[str, Any]) -> dict[str, Any]:
+    """Name a complete standard span omitted by the material budget."""
+    return {
+        "relation": section["relation"],
+        "requirement_ids": section["requirement_ids"],
+        "document": section["document"],
+        "heading": section["heading"],
+        "section_ids": section["section_ids"],
+        "estimated_tokens": section["tokens"],
+        "read_instruction": "Read each listed section_id with compliance_read; this span was not clipped.",
+    }
 
 
 def _notes_side(repo: Any, requirement_ids: list[str]) -> str:

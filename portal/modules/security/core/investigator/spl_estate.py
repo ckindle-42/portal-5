@@ -67,7 +67,8 @@ def _sums(tally: Mapping[tuple[str, str], int]) -> dict[str, int]:
 def _head(window: Window, earliest: float) -> str:
     days = (window.start - earliest) / DAY
     return (
-        f"Estate census. Searchable range {_stamp(earliest)} .. {_stamp(window.end)} = the window "
+        f"Estate census. Raw-event lookback floor in force: {days:.1f} days before the window. "
+        f"Searchable range {_stamp(earliest)} .. {_stamp(window.end)} = the window "
         f"{_stamp(window.start)} .. {_stamp(window.end)} plus {days:.1f} days of history before it "
         f"(epoch {earliest:.0f} .. {window.end:.0f}). Later events are not visible."
     )

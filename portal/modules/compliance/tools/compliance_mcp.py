@@ -1981,18 +1981,11 @@ def compliance_context(
     ``compliance_read`` (or ``compliance_requirement``) call away.
 
     ``mode=material``: THE DUAL-DOCUMENT PAYLOAD (DATA_TRUTH Amendment 1
-    DD3) — a question is a dual-document request, so this returns (a) the
-    resolved requirement's normative text, every Part, from the governing
-    anchors (no fixed body — ``compliance_read`` it on request), (b) the
-    operator's own documents for that standard — filing folder plus every
-    document whose traceability appendix names the standard — whole, in
-    document order, structure stripped, every section labelled
-    ``[document § heading] (section_id)``, (c) the operator's notes, and (d)
-    the operator's traceability facts as labelled declarations. Priced against
-    the declared window before it is returned: a document that does not fit
-    whole is deferred and listed by title with a ``compliance_read``
-    instruction — nothing is clipped and the engine is never allowed to
-    truncate.
+    DD3) — this returns the resolved requirement's governing text, Measures,
+    and Guidelines and Technical Basis from current anchors, each labelled
+    with its source, followed by the operator's own documents for that
+    standard. Operator documents travel whole; standard spans and documents
+    that do not fit the declared window are named as deferred, never clipped.
 
     ``mode=packet`` assembles full text — the requirement and its lead-in,
     every Part row, the Measures, the Guidelines and Technical Basis, the
@@ -2026,13 +2019,15 @@ def compliance_context(
                     "mode": "material_routed",
                     "ref": ref,
                     "window": payload["window"],
+                    "standard_sections_deferred": payload["standard_sections_deferred"],
+                    "documents_deferred": payload["documents_deferred"],
                     "note": (
                         f"the payload for {ref} needs {payload['window']['estimated_tokens']} "
                         "tokens against a "
                         f"{payload['window']['context_limit']}-token route ceiling; nothing "
-                        "was clipped or summarised. Read it per Part: "
-                        "compliance_context(mode=material, ref=<part ref>) for each ref, "
-                        "or compliance_read(ref) for any section."
+                        "was clipped or summarised. Deferred standard section ids and operator "
+                        "documents are listed in this response; read the listed ids with "
+                        "compliance_read or use a Part-sized material request."
                     ),
                 }
             return payload
@@ -2099,7 +2094,9 @@ def compliance_context(
         ]
         payload["note"] = (
             "index only — no text is in this payload; read any id with compliance_read, "
-            "or fetch requirement+Measures+GTB with compliance_requirement; "
+            "or fetch register text and temporal metadata with compliance_requirement; "
+            "Measures and Guidelines and Technical Basis are listed here and included in "
+            "mode=material when anchored; "
             "mode=packet assembles full text to an explicit budget"
         )
         return payload

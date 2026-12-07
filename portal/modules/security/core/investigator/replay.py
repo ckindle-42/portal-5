@@ -199,6 +199,9 @@ def replay(record: Record) -> Record:
         raise RuntimeError("replay differs from the completion digest")
     return {
         "id": record["id"],
+        "code": record.get("code"),
+        "engine": record.get("engine"),
+        "seat_settings": record.get("seat_settings"),
         "replay": "re-derived consistently",
         "queries": len([r for r in restored["results"] if r.get("kind", "query") == "query"]),
         "sessions": len(restored["sessions"]),

@@ -895,7 +895,8 @@ def _run_workspace_cell(
     if thread is None:
         thread = WorkspaceThread(client, record["workspace"], router_base_url())
         threads[thread_key] = thread
-    turn = thread.turn(str(case["question"]).strip())
+    question = f"For {case['ref']}: {str(case['question']).strip()}"
+    turn = thread.turn(question)
     record["turn"] = turn
     record["thread_length_messages"] = len(thread.messages)
     record["served_model"] = turn.get("served_model", "")
