@@ -20,6 +20,7 @@ Package version: **8.0.0**
 | detection | yes |
 | documents | yes |
 | eval | no |
+| extractor_ab | no |
 | general | yes |
 | icsot | yes |
 | image | yes |

@@ -235,6 +235,13 @@ rules:
       - "p0-execute-preflight"
       - "s1-hardening"
 
+  - id: module-extractor-ab
+    description: "DOC1 extractor A/B harness — offline evaluation; the live check is a real harness run"
+    globs:
+      - "portal/modules/extractor_ab/**"
+    extra_commands:
+      - "PORTAL_ENABLE_EXTRACTOR_AB=1 uv run python -m portal.modules.extractor_ab --skip-mineru --limit 1 --out coding_task/scratch/extractor_ab/live-check"
+
   - id: deploy-and-launch
     description: "Compose stack, Dockerfiles, launch.sh"
     globs:

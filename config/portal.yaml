@@ -34,6 +34,9 @@ modules:
     enabled: true
   eval:
     enabled: false
+  # DOC1 extractor A/B harness — evaluation only, off until proven live.
+  extractor_ab:
+    enabled: false
   general:
     enabled: true
   icsot:
