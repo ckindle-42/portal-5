@@ -2389,7 +2389,7 @@
       "compliance_mappings",
       "compliance_note",
       "compliance_notes",
-      "compliance_orphans",
+      "compliance_orphans", "compliance_oscal_export",
       "compliance_read",
       "compliance_requirement",
       "compliance_review_decide",

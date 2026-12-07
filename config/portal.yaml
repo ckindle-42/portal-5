@@ -3103,6 +3103,7 @@ workspaces:
     - compliance_search
     - compliance_orphans
     - compliance_mappings
+    - compliance_oscal_export
     - compliance_scope
     - compliance_route
     - compliance_review_list
