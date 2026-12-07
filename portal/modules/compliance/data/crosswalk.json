@@ -1,41 +1,6990 @@
 {
-  "source": "OLIR-style crosswalk seed (partial). Not the official NIST OLIR — a curated high-confidence subset for orientation. Verify against the current NIST CSF 2.0 -> SP 800-53 Rev5 OLIR before relying on a mapping for an audit.",
-  "coverage": "partial-seed",
-  "mappings": {
-    "csf_2_0:GV.OC-03": {"nist_800_53": ["PM-8", "PM-9", "PL-2"]},
-    "csf_2_0:GV.RM-01": {"nist_800_53": ["PM-9", "RA-1"]},
-    "csf_2_0:GV.SC-01": {"nist_800_53": ["SR-1", "PM-30"]},
-    "csf_2_0:GV.SC-04": {"nist_800_53": ["SR-6", "SR-3"]},
-    "csf_2_0:GV.SC-07": {"nist_800_53": ["SR-3", "SR-5", "SR-6", "SR-11"]},
-    "csf_2_0:ID.AM-01": {"nist_800_53": ["CM-8", "PM-5"]},
-    "csf_2_0:ID.AM-02": {"nist_800_53": ["CM-8", "CM-7"]},
-    "csf_2_0:ID.AM-05": {"nist_800_53": ["CP-2", "RA-2", "SC-6"]},
-    "csf_2_0:ID.RA-01": {"nist_800_53": ["CA-2", "CA-7", "RA-3", "RA-5"]},
-    "csf_2_0:ID.RA-05": {"nist_800_53": ["RA-2", "RA-3", "PM-16"]},
-    "csf_2_0:ID.RA-06": {"nist_800_53": ["CA-5", "RA-7"]},
-    "csf_2_0:PR.AA-01": {"nist_800_53": ["IA-2", "IA-4", "IA-5", "IA-8"]},
-    "csf_2_0:PR.AA-02": {"nist_800_53": ["IA-4", "IA-5"]},
-    "csf_2_0:PR.AA-03": {"nist_800_53": ["IA-2", "IA-3"]},
-    "csf_2_0:PR.AA-05": {"nist_800_53": ["AC-2", "AC-3", "AC-5", "AC-6"]},
-    "csf_2_0:PR.AA-06": {"nist_800_53": ["PE-2", "PE-3", "PE-6"]},
-    "csf_2_0:PR.DS-01": {"nist_800_53": ["SC-28", "MP-4"]},
-    "csf_2_0:PR.DS-02": {"nist_800_53": ["SC-8", "SC-12", "SC-13"]},
-    "csf_2_0:PR.DS-10": {"nist_800_53": ["SC-28", "SI-16"]},
-    "csf_2_0:PR.PS-01": {"nist_800_53": ["CM-2", "CM-6", "CM-7"]},
-    "csf_2_0:PR.PS-02": {"nist_800_53": ["SI-2", "CM-3", "RA-5"]},
-    "csf_2_0:PR.PS-04": {"nist_800_53": ["AU-2", "AU-6", "AU-11", "AU-12"]},
-    "csf_2_0:PR.PS-05": {"nist_800_53": ["SI-3", "SI-4", "SC-18"]},
-    "csf_2_0:PR.IR-01": {"nist_800_53": ["AC-4", "SC-7"]},
-    "csf_2_0:DE.CM-01": {"nist_800_53": ["SI-4", "AU-6", "AU-12"]},
-    "csf_2_0:DE.CM-03": {"nist_800_53": ["AC-2", "AU-6", "AU-12"]},
-    "csf_2_0:DE.CM-09": {"nist_800_53": ["CM-3", "SI-7", "RA-5"]},
-    "csf_2_0:DE.AE-02": {"nist_800_53": ["AU-6", "IR-4", "SI-4"]},
-    "csf_2_0:DE.AE-03": {"nist_800_53": ["AU-6", "IR-5", "SI-4"]},
-    "csf_2_0:RS.MA-01": {"nist_800_53": ["IR-1", "IR-4", "IR-8"]},
-    "csf_2_0:RS.AN-03": {"nist_800_53": ["AU-7", "IR-4"]},
-    "csf_2_0:RS.CO-02": {"nist_800_53": ["IR-6"]},
-    "csf_2_0:RS.MI-01": {"nist_800_53": ["IR-4"]},
-    "csf_2_0:RC.RP-01": {"nist_800_53": ["CP-2", "CP-9", "CP-10", "IR-4"]},
-    "csf_2_0:RC.CO-03": {"nist_800_53": ["IR-6", "IR-7"]}
+ "schema_version": 2,
+ "coverage": "pinned published-source edges",
+ "retrieved_at": "2026-12-07T05:25:52Z",
+ "frameworks": [
+  "csf_1_1",
+  "csf_2_0",
+  "nerc_cip",
+  "nist_800_53"
+ ],
+ "source_edge_counts": {
+  "nerc_csf_1_1": 324,
+  "nist_csf_2_0_800_53": 737,
+  "nist_csf_2_0_to_1_1": 185
+ },
+ "excluded_source_references": {
+  "reason": "family-only NIST references are not control-level edges",
+  "source": "nist_csf_2_0_800_53",
+  "columns": [
+   "csf_id",
+   "family_reference",
+   "source_row"
+  ],
+  "count": 3,
+  "items": [
+   [
+    "GV.OC-03",
+    "PT",
+    7
+   ],
+   [
+    "PR.IR-03",
+    "CP",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "IR",
+    125
+   ]
+  ]
+ },
+ "sources": {
+  "nerc_csf_1_1": {
+   "name": "NERC CIP to CSF v1.1 OLIR",
+   "source_note": "NERC's published OLIR workbook maps NIST CSF v1.1 elements to CIP requirements.",
+   "url": "https://www.nerc.com/comm/RSTC_Reliability_Guidelines/NIST%20CSF%20to%20NERC%20CIP%20OLIR%20Mapping.xlsx",
+   "file": "nerc-csf-olir.xlsx",
+   "sha256": "f8c0b7a8da487d59dd74d7fda1c7164b6570e02153127507c20d689109d3339e",
+   "sheet": "Relationships by CSF",
+   "from_framework": "csf_1_1",
+   "to_framework": "nerc_cip",
+   "relation": "direct",
+   "edge_columns": [
+    "from_id",
+    "to_id",
+    "relationship",
+    "strength_of_relationship",
+    "source_row"
+   ],
+   "retrieved_at": "2026-12-07T05:25:12Z",
+   "pinned_snapshot_sha256": "f8c0b7a8da487d59dd74d7fda1c7164b6570e02153127507c20d689109d3339e"
+  },
+  "nist_csf_2_0_to_1_1": {
+   "name": "NIST CSF v1.1 to CSF 2.0 OLIR mapping",
+   "source_note": "NIST's published OLIR mapping bridges CSF 2.0 focal elements to CSF v1.1 references.",
+   "url": "https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/CSFv1.1_to_CSFv2.0_CROSSWALK_20240220.xlsx",
+   "file": "csf11-csf20-olir.xlsx",
+   "sha256": "3c0f2edc9206a828f6795241af2cf6e2bf390522ca97ff01dfc5156f5d9e52a4",
+   "sheet": "Relationships",
+   "from_framework": "csf_2_0",
+   "to_framework": "csf_1_1",
+   "relation": "direct",
+   "edge_columns": [
+    "from_id",
+    "to_id",
+    "source_row"
+   ],
+   "retrieved_at": "2026-12-07T05:25:12Z",
+   "pinned_snapshot_sha256": "3c0f2edc9206a828f6795241af2cf6e2bf390522ca97ff01dfc5156f5d9e52a4"
+  },
+  "nist_csf_2_0_800_53": {
+   "name": "NIST CSF 2.0 Reference Tool informative references export",
+   "source_note": "NIST's Reference Tool export is informative; its workbook labels the export user-generated and does not assign a relation type.",
+   "url": "https://csrc.nist.gov/extensions/nudp/services/json/csf/download?olirids=all",
+   "file": "nist-csf2-informative-references.xlsx",
+   "sha256": "5896abf2c2e10cec933432ad4314a84bca091b9ea4cb6061bb6cd7f49b353e9a",
+   "sheet": "CSF 2.0",
+   "from_framework": "csf_2_0",
+   "to_framework": "nist_800_53",
+   "relation": "direct",
+   "relationship": "related/intersecting",
+   "relationship_note": "Implementation label; NIST publishes no relation type.",
+   "edge_columns": [
+    "from_id",
+    "to_id",
+    "source_row"
+   ],
+   "retrieved_at": "2026-12-07T05:25:52Z",
+   "pinned_snapshot_sha256": "5896abf2c2e10cec933432ad4314a84bca091b9ea4cb6061bb6cd7f49b353e9a",
+   "pinned_content_sha256": "c3e7d07df4b3ed62a7bd9dd3b1ad8b04045718a78be042eb88eb6126066d0b69"
   }
+ },
+ "edge_rows": {
+  "nerc_csf_1_1": [
+   [
+    "ID.AM-1",
+    "CIP-002-5.1A R1",
+    "superset of",
+    8,
+    4
+   ],
+   [
+    "ID.AM-1",
+    "CIP-002-5.1A R2",
+    "intersects with",
+    5,
+    5
+   ],
+   [
+    "ID.AM-2",
+    "CIP-002-5.1A R1",
+    "superset of",
+    8,
+    6
+   ],
+   [
+    "ID.AM-2",
+    "CIP-002-5.1A R2",
+    "intersects with",
+    5,
+    7
+   ],
+   [
+    "ID.AM-2",
+    "CIP-010-4 R1",
+    "subset of",
+    8,
+    8
+   ],
+   [
+    "ID.AM-3",
+    "CIP-002-5.1A R1",
+    "intersects with",
+    2,
+    9
+   ],
+   [
+    "ID.AM-3",
+    "CIP-005-7 R2",
+    "intersects with",
+    5,
+    10
+   ],
+   [
+    "ID.AM-3",
+    "CIP-012-1 R1",
+    "intersects with",
+    5,
+    11
+   ],
+   [
+    "ID.AM-4",
+    "CIP-002-5.1A R1",
+    "intersects with",
+    5,
+    12
+   ],
+   [
+    "ID.AM-4",
+    "CIP-002-5.1A R2",
+    "intersects with",
+    2,
+    13
+   ],
+   [
+    "ID.AM-4",
+    "CIP-005-7 R1",
+    "intersects with",
+    5,
+    14
+   ],
+   [
+    "ID.AM-5",
+    "CIP-002-5.1A R1",
+    "superset of",
+    5,
+    15
+   ],
+   [
+    "ID.AM-6",
+    "CIP-003-8 R3",
+    "superset of",
+    2,
+    16
+   ],
+   [
+    "ID.AM-6",
+    "CIP-003-8 R4",
+    "superset of",
+    2,
+    17
+   ],
+   [
+    "ID.AM-6",
+    "CIP-004-6 R2",
+    "intersects with",
+    2,
+    18
+   ],
+   [
+    "ID.AM-6",
+    "CIP-004-6 R4",
+    "intersects with",
+    2,
+    19
+   ],
+   [
+    "ID.AM-6",
+    "CIP-004-7 R2",
+    "intersects with",
+    2,
+    20
+   ],
+   [
+    "ID.AM-6",
+    "CIP-004-7 R4",
+    "intersects with",
+    2,
+    21
+   ],
+   [
+    "ID.BE-1",
+    "CIP-013-2 R1",
+    "intersects with",
+    8,
+    23
+   ],
+   [
+    "ID.BE-1",
+    "CIP-013-2 R2",
+    "intersects with",
+    2,
+    24
+   ],
+   [
+    "ID.BE-1",
+    "CIP-013-2 R3",
+    "intersects with",
+    2,
+    25
+   ],
+   [
+    "ID.BE-2",
+    "CIP-013-2 R1",
+    "intersects with",
+    2,
+    26
+   ],
+   [
+    "ID.BE-2",
+    "CIP-013-2 R2",
+    "intersects with",
+    2,
+    27
+   ],
+   [
+    "ID.BE-2",
+    "CIP-013-2 R3",
+    "intersects with",
+    2,
+    28
+   ],
+   [
+    "ID.BE-3",
+    "CIP-004-6 R2",
+    "intersects with",
+    2,
+    29
+   ],
+   [
+    "ID.BE-3",
+    "CIP-004-7 R2",
+    "intersects with",
+    2,
+    30
+   ],
+   [
+    "ID.BE-4",
+    "CIP-002-5.1A R1",
+    "superset of",
+    5,
+    31
+   ],
+   [
+    "ID.BE-4",
+    "CIP-002-5.1A R2",
+    "superset of",
+    2,
+    32
+   ],
+   [
+    "ID.BE-5",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    33
+   ],
+   [
+    "ID.BE-5",
+    "CIP-009-6 R1",
+    "intersects with",
+    2,
+    34
+   ],
+   [
+    "ID.GV-1",
+    "CIP-003-8 R1",
+    "intersects with",
+    8,
+    36
+   ],
+   [
+    "ID.GV-1",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    37
+   ],
+   [
+    "ID.GV-1",
+    "CIP-004-6 R2",
+    "intersects with",
+    2,
+    38
+   ],
+   [
+    "ID.GV-1",
+    "CIP-004-7 R2",
+    "intersects with",
+    2,
+    39
+   ],
+   [
+    "ID.GV-2",
+    "CIP-003-8 R3",
+    "superset of",
+    2,
+    40
+   ],
+   [
+    "ID.GV-2",
+    "CIP-003-8 R4",
+    "superset of",
+    2,
+    41
+   ],
+   [
+    "ID.GV-3",
+    "CIP-003-8 R1",
+    "intersects with",
+    2,
+    42
+   ],
+   [
+    "ID.GV-4",
+    "CIP-003-8 R1",
+    "intersects with",
+    5,
+    43
+   ],
+   [
+    "ID.RA-1",
+    "CIP-007-6 R2",
+    "intersects with",
+    2,
+    45
+   ],
+   [
+    "ID.RA-1",
+    "CIP-014-3 R4",
+    "intersects with",
+    8,
+    46
+   ],
+   [
+    "ID.RA-2",
+    "CIP-007-6 R2",
+    "intersects with",
+    2,
+    47
+   ],
+   [
+    "ID.RA-2",
+    "CIP-014-3 R4",
+    "subset of",
+    8,
+    48
+   ],
+   [
+    "ID.RA-3",
+    "CIP-007-6 R4",
+    "intersects with",
+    5,
+    49
+   ],
+   [
+    "ID.RA-3",
+    "CIP-014-3 R4",
+    "intersects with",
+    8,
+    50
+   ],
+   [
+    "ID.RA-4",
+    "CIP-002-5.1A R1",
+    "superset of",
+    2,
+    51
+   ],
+   [
+    "ID.RA-4",
+    "CIP-002-5.1A R2",
+    "superset of",
+    2,
+    52
+   ],
+   [
+    "ID.RA-5",
+    "CIP-007-6 R2",
+    "intersects with",
+    2,
+    53
+   ],
+   [
+    "ID.RA-5",
+    "CIP-010-4 R3",
+    "intersects with",
+    2,
+    54
+   ],
+   [
+    "ID.RA-5",
+    "CIP-013-2 R1",
+    "intersects with",
+    5,
+    55
+   ],
+   [
+    "ID.RA-5",
+    "CIP-013-2 R2",
+    "intersects with",
+    5,
+    56
+   ],
+   [
+    "ID.RA-5",
+    "CIP-013-2 R3",
+    "intersects with",
+    2,
+    57
+   ],
+   [
+    "ID.RA-5",
+    "CIP-014-3 R4",
+    "intersects with",
+    8,
+    58
+   ],
+   [
+    "ID.RA-6",
+    "CIP-007-6 R2",
+    "intersects with",
+    2,
+    59
+   ],
+   [
+    "ID.RA-6",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    60
+   ],
+   [
+    "ID.RA-6",
+    "CIP-010-4 R3",
+    "intersects with",
+    2,
+    61
+   ],
+   [
+    "ID.RA-6",
+    "CIP-013-2 R1",
+    "intersects with",
+    8,
+    62
+   ],
+   [
+    "ID.RA-6",
+    "CIP-014-3 R5",
+    "intersects with",
+    8,
+    63
+   ],
+   [
+    "ID.RM-1",
+    "CIP-013-2 R1",
+    "superset of",
+    5,
+    65
+   ],
+   [
+    "ID.SC-1",
+    "CIP-013-2 R1",
+    "intersects with",
+    8,
+    69
+   ],
+   [
+    "ID.SC-1",
+    "CIP-013-2 R2",
+    "intersects with",
+    8,
+    70
+   ],
+   [
+    "ID.SC-1",
+    "CIP-013-2 R3",
+    "intersects with",
+    8,
+    71
+   ],
+   [
+    "ID.SC-2",
+    "CIP-013-2 R1",
+    "intersects with",
+    8,
+    72
+   ],
+   [
+    "ID.SC-2",
+    "CIP-013-2 R2",
+    "intersects with",
+    8,
+    73
+   ],
+   [
+    "ID.SC-2",
+    "CIP-013-2 R3",
+    "intersects with",
+    2,
+    74
+   ],
+   [
+    "ID.SC-3",
+    "CIP-013-2 R1",
+    "intersects with",
+    5,
+    75
+   ],
+   [
+    "ID.SC-3",
+    "CIP-013-2 R2",
+    "intersects with",
+    2,
+    76
+   ],
+   [
+    "ID.SC-3",
+    "CIP-014-3 R6",
+    "intersects with",
+    5,
+    77
+   ],
+   [
+    "PR.AC-1",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    82
+   ],
+   [
+    "PR.AC-1",
+    "CIP-004-6 R4",
+    "intersects with",
+    5,
+    83
+   ],
+   [
+    "PR.AC-1",
+    "CIP-004-6 R5",
+    "intersects with",
+    5,
+    84
+   ],
+   [
+    "PR.AC-1",
+    "CIP-004-7 R4",
+    "intersects with",
+    5,
+    85
+   ],
+   [
+    "PR.AC-1",
+    "CIP-004-7 R5",
+    "intersects with",
+    5,
+    86
+   ],
+   [
+    "PR.AC-1",
+    "CIP-007-6 R5",
+    "intersects with",
+    2,
+    87
+   ],
+   [
+    "PR.AC-2",
+    "CIP-003-8 R2",
+    "superset of",
+    8,
+    88
+   ],
+   [
+    "PR.AC-2",
+    "CIP-004-6 R4",
+    "intersects with",
+    5,
+    89
+   ],
+   [
+    "PR.AC-2",
+    "CIP-004-6 R5",
+    "intersects with",
+    5,
+    90
+   ],
+   [
+    "PR.AC-2",
+    "CIP-004-7 R4",
+    "intersects with",
+    5,
+    91
+   ],
+   [
+    "PR.AC-2",
+    "CIP-004-7 R5",
+    "intersects with",
+    5,
+    92
+   ],
+   [
+    "PR.AC-2",
+    "CIP-004-7 R6",
+    "subset of",
+    8,
+    93
+   ],
+   [
+    "PR.AC-2",
+    "CIP-006-6 R1",
+    "superset of",
+    8,
+    94
+   ],
+   [
+    "PR.AC-2",
+    "CIP-006-6 R2",
+    "superset of",
+    5,
+    95
+   ],
+   [
+    "PR.AC-3",
+    "CIP-003-8 R2",
+    "superset of",
+    5,
+    96
+   ],
+   [
+    "PR.AC-3",
+    "CIP-004-6 R4",
+    "subset of",
+    2,
+    97
+   ],
+   [
+    "PR.AC-3",
+    "CIP-004-6 R5",
+    "subset of",
+    2,
+    98
+   ],
+   [
+    "PR.AC-3",
+    "CIP-004-7 R4",
+    "subset of",
+    2,
+    99
+   ],
+   [
+    "PR.AC-3",
+    "CIP-004-7 R5",
+    "subset of",
+    2,
+    100
+   ],
+   [
+    "PR.AC-3",
+    "CIP-005-7 R1",
+    "superset of",
+    8,
+    101
+   ],
+   [
+    "PR.AC-3",
+    "CIP-005-7 R2",
+    "superset of",
+    8,
+    102
+   ],
+   [
+    "PR.AC-3",
+    "CIP-005-7 R3",
+    "superset of",
+    8,
+    103
+   ],
+   [
+    "PR.AC-3",
+    "CIP-013-2 R1",
+    "intersects with",
+    5,
+    104
+   ],
+   [
+    "PR.AC-4",
+    "CIP-004-6 R4",
+    "superset of",
+    8,
+    105
+   ],
+   [
+    "PR.AC-4",
+    "CIP-004-6 R5",
+    "intersects with",
+    2,
+    106
+   ],
+   [
+    "PR.AC-4",
+    "CIP-004-7 R4",
+    "superset of",
+    8,
+    107
+   ],
+   [
+    "PR.AC-4",
+    "CIP-004-7 R5",
+    "intersects with",
+    2,
+    108
+   ],
+   [
+    "PR.AC-4",
+    "CIP-005-7 R1",
+    "superset of",
+    5,
+    109
+   ],
+   [
+    "PR.AC-4",
+    "CIP-005-7 R3",
+    "superset of",
+    5,
+    110
+   ],
+   [
+    "PR.AC-4",
+    "CIP-007-6 R5",
+    "intersects with",
+    2,
+    111
+   ],
+   [
+    "PR.AC-4",
+    "CIP-004-7 R6",
+    "superset of",
+    5,
+    112
+   ],
+   [
+    "PR.AC-5",
+    "CIP-005-7 R1",
+    "intersects with",
+    5,
+    113
+   ],
+   [
+    "PR.AC-6",
+    "CIP-004-6 R3",
+    "intersects with",
+    2,
+    114
+   ],
+   [
+    "PR.AC-6",
+    "CIP-004-7 R3",
+    "intersects with",
+    2,
+    115
+   ],
+   [
+    "PR.AC-7",
+    "CIP-005-7 R1",
+    "intersects with",
+    2,
+    116
+   ],
+   [
+    "PR.AC-7",
+    "CIP-005-7 R2",
+    "intersects with",
+    5,
+    117
+   ],
+   [
+    "PR.AC-7",
+    "CIP-005-7 R3",
+    "intersects with",
+    5,
+    118
+   ],
+   [
+    "PR.AC-7",
+    "CIP-007-6 R5",
+    "intersects with",
+    5,
+    119
+   ],
+   [
+    "PR.AT-1",
+    "CIP-003-8 R2",
+    "superset of",
+    5,
+    121
+   ],
+   [
+    "PR.AT-1",
+    "CIP-004-6 R1",
+    "superset of",
+    5,
+    122
+   ],
+   [
+    "PR.AT-1",
+    "CIP-004-6 R2",
+    "superset of",
+    8,
+    123
+   ],
+   [
+    "PR.AT-1",
+    "CIP-004-7 R1",
+    "superset of",
+    5,
+    124
+   ],
+   [
+    "PR.AT-1",
+    "CIP-004-7 R2",
+    "superset of",
+    8,
+    125
+   ],
+   [
+    "PR.AT-2",
+    "CIP-003-8 R2",
+    "intersects with",
+    5,
+    126
+   ],
+   [
+    "PR.AT-2",
+    "CIP-004-6 R1",
+    "intersects with",
+    2,
+    127
+   ],
+   [
+    "PR.AT-2",
+    "CIP-004-6 R2",
+    "subset of",
+    5,
+    128
+   ],
+   [
+    "PR.AT-2",
+    "CIP-004-7 R1",
+    "intersects with",
+    2,
+    129
+   ],
+   [
+    "PR.AT-2",
+    "CIP-004-7 R2",
+    "subset of",
+    5,
+    130
+   ],
+   [
+    "PR.AT-3",
+    "CIP-004-6 R1",
+    "intersects with",
+    2,
+    131
+   ],
+   [
+    "PR.AT-3",
+    "CIP-004-6 R2",
+    "subset of",
+    2,
+    132
+   ],
+   [
+    "PR.AT-3",
+    "CIP-004-7 R1",
+    "intersects with",
+    2,
+    133
+   ],
+   [
+    "PR.AT-3",
+    "CIP-004-7 R2",
+    "subset of",
+    2,
+    134
+   ],
+   [
+    "PR.AT-3",
+    "CIP-013-2 R1",
+    "intersects with",
+    5,
+    135
+   ],
+   [
+    "PR.AT-3",
+    "CIP-013-2 R2",
+    "intersects with",
+    5,
+    136
+   ],
+   [
+    "PR.AT-4",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    137
+   ],
+   [
+    "PR.AT-4",
+    "CIP-003-8 R3",
+    "superset of",
+    5,
+    138
+   ],
+   [
+    "PR.AT-4",
+    "CIP-003-8 R4",
+    "superset of",
+    5,
+    139
+   ],
+   [
+    "PR.AT-4",
+    "CIP-004-6 R1",
+    "intersects with",
+    2,
+    140
+   ],
+   [
+    "PR.AT-4",
+    "CIP-004-6 R2",
+    "subset of",
+    2,
+    141
+   ],
+   [
+    "PR.AT-4",
+    "CIP-004-7 R1",
+    "intersects with",
+    2,
+    142
+   ],
+   [
+    "PR.AT-4",
+    "CIP-004-7 R2",
+    "subset of",
+    2,
+    143
+   ],
+   [
+    "PR.AT-5",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    144
+   ],
+   [
+    "PR.AT-5",
+    "CIP-004-6 R1",
+    "intersects with",
+    2,
+    145
+   ],
+   [
+    "PR.AT-5",
+    "CIP-004-6 R2",
+    "subset of",
+    5,
+    146
+   ],
+   [
+    "PR.AT-5",
+    "CIP-004-7 R1",
+    "intersects with",
+    2,
+    147
+   ],
+   [
+    "PR.AT-5",
+    "CIP-004-7 R2",
+    "subset of",
+    5,
+    148
+   ],
+   [
+    "PR.AT-5",
+    "CIP-006-6 R2",
+    "intersects with",
+    2,
+    149
+   ],
+   [
+    "PR.DS-1",
+    "CIP-011-2 R1",
+    "intersects with",
+    8,
+    151
+   ],
+   [
+    "PR.DS-1",
+    "CIP-011-2 R2",
+    "intersects with",
+    8,
+    152
+   ],
+   [
+    "PR.DS-1",
+    "CIP-011-3 R1",
+    "intersects with",
+    8,
+    153
+   ],
+   [
+    "PR.DS-1",
+    "CIP-011-3 R2",
+    "intersects with",
+    8,
+    154
+   ],
+   [
+    "PR.DS-2",
+    "CIP-005-7 R2",
+    "superset of",
+    5,
+    155
+   ],
+   [
+    "PR.DS-2",
+    "CIP-011-2 R1",
+    "intersects with",
+    8,
+    156
+   ],
+   [
+    "PR.DS-2",
+    "CIP-011-3 R1",
+    "intersects with",
+    8,
+    157
+   ],
+   [
+    "PR.DS-2",
+    "CIP-012-1 R1",
+    "superset of",
+    8,
+    158
+   ],
+   [
+    "PR.DS-3",
+    "CIP-011-2 R2",
+    "superset of",
+    5,
+    159
+   ],
+   [
+    "PR.DS-3",
+    "CIP-011-3 R2",
+    "superset of",
+    5,
+    160
+   ],
+   [
+    "PR.DS-5",
+    "CIP-005-7 R1",
+    "intersects with",
+    5,
+    162
+   ],
+   [
+    "PR.DS-5",
+    "CIP-005-7 R2",
+    "intersects with",
+    2,
+    163
+   ],
+   [
+    "PR.DS-5",
+    "CIP-007-6 R4",
+    "intersects with",
+    2,
+    164
+   ],
+   [
+    "PR.DS-5",
+    "CIP-011-2 R1",
+    "intersects with",
+    5,
+    165
+   ],
+   [
+    "PR.DS-5",
+    "CIP-011-2 R2",
+    "intersects with",
+    8,
+    166
+   ],
+   [
+    "PR.DS-5",
+    "CIP-011-3 R1",
+    "intersects with",
+    5,
+    167
+   ],
+   [
+    "PR.DS-5",
+    "CIP-011-3 R2",
+    "intersects with",
+    8,
+    168
+   ],
+   [
+    "PR.DS-5",
+    "CIP-012-1 R1",
+    "intersects with",
+    5,
+    169
+   ],
+   [
+    "PR.DS-6",
+    "CIP-010-4 R1",
+    "superset of",
+    8,
+    170
+   ],
+   [
+    "PR.DS-6",
+    "CIP-011-2 R1",
+    "intersects with",
+    2,
+    171
+   ],
+   [
+    "PR.DS-6",
+    "CIP-011-3 R1",
+    "intersects with",
+    2,
+    172
+   ],
+   [
+    "PR.DS-6",
+    "CIP-013-2 R1",
+    "superset of",
+    8,
+    173
+   ],
+   [
+    "PR.DS-7",
+    "CIP-010-4 R1",
+    "intersects with",
+    5,
+    174
+   ],
+   [
+    "PR.IP-1",
+    "CIP-010-4 R1",
+    "superset of",
+    8,
+    177
+   ],
+   [
+    "PR.IP-1",
+    "CIP-010-4 R2",
+    "intersects with",
+    2,
+    178
+   ],
+   [
+    "PR.IP-3",
+    "CIP-010-4 R1",
+    "intersects with",
+    8,
+    180
+   ],
+   [
+    "PR.IP-4",
+    "CIP-009-6 R1",
+    "intersects with",
+    8,
+    181
+   ],
+   [
+    "PR.IP-4",
+    "CIP-009-6 R2",
+    "intersects with",
+    8,
+    182
+   ],
+   [
+    "PR.IP-5",
+    "CIP-003-8 R1",
+    "intersects with",
+    5,
+    183
+   ],
+   [
+    "PR.IP-5",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    184
+   ],
+   [
+    "PR.IP-6",
+    "CIP-011-2 R2",
+    "intersects with",
+    8,
+    185
+   ],
+   [
+    "PR.IP-6",
+    "CIP-011-3 R2",
+    "intersects with",
+    8,
+    186
+   ],
+   [
+    "PR.IP-7",
+    "CIP-008-6 R3",
+    "intersects with",
+    2,
+    187
+   ],
+   [
+    "PR.IP-8",
+    "CIP-008-6 R3",
+    "intersects with",
+    2,
+    188
+   ],
+   [
+    "PR.IP-9",
+    "CIP-003-8 R2",
+    "superset of",
+    8,
+    189
+   ],
+   [
+    "PR.IP-9",
+    "CIP-008-6 R1",
+    "superset of",
+    8,
+    190
+   ],
+   [
+    "PR.IP-9",
+    "CIP-008-6 R3",
+    "superset of",
+    8,
+    191
+   ],
+   [
+    "PR.IP-9",
+    "CIP-009-6 R1",
+    "superset of",
+    8,
+    192
+   ],
+   [
+    "PR.IP-9",
+    "CIP-009-6 R3",
+    "superset of",
+    8,
+    193
+   ],
+   [
+    "PR.IP-10",
+    "CIP-008-6 R2",
+    "superset of",
+    8,
+    194
+   ],
+   [
+    "PR.IP-10",
+    "CIP-009-6 R2",
+    "superset of",
+    8,
+    195
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-6 R2",
+    "intersects with",
+    2,
+    196
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-6 R3",
+    "intersects with",
+    8,
+    197
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-6 R4",
+    "intersects with",
+    2,
+    198
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-6 R5",
+    "intersects with",
+    5,
+    199
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-7 R2",
+    "intersects with",
+    2,
+    200
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-7 R3",
+    "intersects with",
+    8,
+    201
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-7 R4",
+    "intersects with",
+    2,
+    202
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-7 R5",
+    "intersects with",
+    5,
+    203
+   ],
+   [
+    "PR.IP-11",
+    "CIP-004-7 R6",
+    "intersects with",
+    2,
+    204
+   ],
+   [
+    "PR.IP-12",
+    "CIP-007-6 R2",
+    "superset of",
+    2,
+    205
+   ],
+   [
+    "PR.IP-12",
+    "CIP-010-4 R3",
+    "intersects with",
+    8,
+    206
+   ],
+   [
+    "PR.MA-1",
+    "CIP-006-6 R3",
+    "intersects with",
+    8,
+    208
+   ],
+   [
+    "PR.MA-2",
+    "CIP-005-7 R3",
+    "intersects with",
+    5,
+    209
+   ],
+   [
+    "PR.MA-2",
+    "CIP-006-6 R3",
+    "intersects with",
+    2,
+    210
+   ],
+   [
+    "PR.PT-1",
+    "CIP-006-6 R1",
+    "superset of",
+    5,
+    212
+   ],
+   [
+    "PR.PT-1",
+    "CIP-006-6 R2",
+    "superset of",
+    2,
+    213
+   ],
+   [
+    "PR.PT-1",
+    "CIP-007-6 R4",
+    "superset of",
+    8,
+    214
+   ],
+   [
+    "PR.PT-2",
+    "CIP-003-8 R2",
+    "intersects with",
+    5,
+    215
+   ],
+   [
+    "PR.PT-2",
+    "CIP-007-6 R1",
+    "intersects with",
+    8,
+    216
+   ],
+   [
+    "PR.PT-2",
+    "CIP-010-4 R4",
+    "intersects with",
+    8,
+    217
+   ],
+   [
+    "PR.PT-3",
+    "CIP-007-6 R1",
+    "equal to",
+    8,
+    218
+   ],
+   [
+    "PR.PT-4",
+    "CIP-005-7 R1",
+    "superset of",
+    8,
+    219
+   ],
+   [
+    "PR.PT-4",
+    "CIP-005-7 R2",
+    "superset of",
+    5,
+    220
+   ],
+   [
+    "PR.PT-4",
+    "CIP-005-7 R3",
+    "superset of",
+    2,
+    221
+   ],
+   [
+    "PR.PT-4",
+    "CIP-006-6 R1",
+    "intersects with",
+    5,
+    222
+   ],
+   [
+    "PR.PT-4",
+    "CIP-012-1 R1",
+    "intersects with",
+    5,
+    223
+   ],
+   [
+    "DE.AE-2",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    228
+   ],
+   [
+    "DE.AE-2",
+    "CIP-005-7 R1",
+    "intersects with",
+    2,
+    229
+   ],
+   [
+    "DE.AE-2",
+    "CIP-007-6 R4",
+    "intersects with",
+    5,
+    230
+   ],
+   [
+    "DE.AE-2",
+    "CIP-008-6 R1",
+    "intersects with",
+    5,
+    231
+   ],
+   [
+    "DE.AE-2",
+    "CIP-008-6 R2",
+    "intersects with",
+    8,
+    232
+   ],
+   [
+    "DE.AE-2",
+    "CIP-008-6 R4",
+    "intersects with",
+    2,
+    233
+   ],
+   [
+    "DE.AE-2",
+    "CIP-014-3 R5",
+    "intersects with",
+    5,
+    234
+   ],
+   [
+    "DE.AE-3",
+    "CIP-007-6 R4",
+    "intersects with",
+    2,
+    235
+   ],
+   [
+    "DE.AE-4",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    236
+   ],
+   [
+    "DE.AE-4",
+    "CIP-008-6 R1",
+    "intersects with",
+    5,
+    237
+   ],
+   [
+    "DE.AE-4",
+    "CIP-008-6 R2",
+    "intersects with",
+    8,
+    238
+   ],
+   [
+    "DE.AE-4",
+    "CIP-008-6 R4",
+    "intersects with",
+    2,
+    239
+   ],
+   [
+    "DE.AE-4",
+    "CIP-014-3 R5",
+    "intersects with",
+    5,
+    240
+   ],
+   [
+    "DE.AE-5",
+    "CIP-007-6 R4",
+    "subset of",
+    2,
+    241
+   ],
+   [
+    "DE.AE-5",
+    "CIP-007-6 R5",
+    "subset of",
+    5,
+    242
+   ],
+   [
+    "DE.CM-1",
+    "CIP-005-7 R1",
+    "superset of",
+    5,
+    244
+   ],
+   [
+    "DE.CM-2",
+    "CIP-003-8 R2",
+    "intersects with",
+    5,
+    245
+   ],
+   [
+    "DE.CM-2",
+    "CIP-006-6 R1",
+    "superset of",
+    5,
+    246
+   ],
+   [
+    "DE.CM-2",
+    "CIP-006-6 R2",
+    "intersects with",
+    2,
+    247
+   ],
+   [
+    "DE.CM-2",
+    "CIP-014-3 R5",
+    "intersects with",
+    5,
+    248
+   ],
+   [
+    "DE.CM-3",
+    "CIP-006-6 R1",
+    "superset of",
+    5,
+    249
+   ],
+   [
+    "DE.CM-3",
+    "CIP-007-6 R4",
+    "subset of",
+    5,
+    250
+   ],
+   [
+    "DE.CM-3",
+    "CIP-007-6 R5",
+    "subset of",
+    5,
+    251
+   ],
+   [
+    "DE.CM-4",
+    "CIP-003-8 R2",
+    "superset of",
+    8,
+    252
+   ],
+   [
+    "DE.CM-4",
+    "CIP-007-6 R3",
+    "subset of",
+    8,
+    253
+   ],
+   [
+    "DE.CM-4",
+    "CIP-007-6 R4",
+    "subset of",
+    5,
+    254
+   ],
+   [
+    "DE.CM-4",
+    "CIP-010-4 R4",
+    "intersects with",
+    5,
+    255
+   ],
+   [
+    "DE.CM-5",
+    "CIP-003-8 R2",
+    "intersects with",
+    2,
+    256
+   ],
+   [
+    "DE.CM-5",
+    "CIP-007-6 R3",
+    "intersects with",
+    2,
+    257
+   ],
+   [
+    "DE.CM-5",
+    "CIP-010-4 R2",
+    "intersects with",
+    5,
+    258
+   ],
+   [
+    "DE.CM-5",
+    "CIP-010-4 R4",
+    "intersects with",
+    2,
+    259
+   ],
+   [
+    "DE.CM-6",
+    "CIP-005-7 R1",
+    "intersects with",
+    2,
+    260
+   ],
+   [
+    "DE.CM-6",
+    "CIP-005-7 R2",
+    "intersects with",
+    5,
+    261
+   ],
+   [
+    "DE.CM-6",
+    "CIP-005-7 R3",
+    "intersects with",
+    5,
+    262
+   ],
+   [
+    "DE.CM-6",
+    "CIP-006-6 R1",
+    "superset of",
+    5,
+    263
+   ],
+   [
+    "DE.CM-6",
+    "CIP-007-6 R4",
+    "intersects with",
+    5,
+    264
+   ],
+   [
+    "DE.CM-6",
+    "CIP-007-6 R5",
+    "subset of",
+    2,
+    265
+   ],
+   [
+    "DE.CM-6",
+    "CIP-013-2 R1",
+    "intersects with",
+    2,
+    266
+   ],
+   [
+    "DE.CM-7",
+    "CIP-003-8 R2",
+    "superset of",
+    5,
+    267
+   ],
+   [
+    "DE.CM-7",
+    "CIP-005-7 R1",
+    "intersects with",
+    5,
+    268
+   ],
+   [
+    "DE.CM-7",
+    "CIP-005-7 R3",
+    "intersects with",
+    5,
+    269
+   ],
+   [
+    "DE.CM-7",
+    "CIP-006-6 R1",
+    "superset of",
+    2,
+    270
+   ],
+   [
+    "DE.CM-7",
+    "CIP-007-6 R3",
+    "intersects with",
+    2,
+    271
+   ],
+   [
+    "DE.CM-7",
+    "CIP-007-6 R4",
+    "intersects with",
+    5,
+    272
+   ],
+   [
+    "DE.CM-7",
+    "CIP-007-6 R5",
+    "intersects with",
+    2,
+    273
+   ],
+   [
+    "DE.CM-7",
+    "CIP-010-4 R2",
+    "intersects with",
+    2,
+    274
+   ],
+   [
+    "DE.CM-7",
+    "CIP-010-4 R4",
+    "intersects with",
+    5,
+    275
+   ],
+   [
+    "DE.CM-8",
+    "CIP-010-4 R3",
+    "intersects with",
+    8,
+    276
+   ],
+   [
+    "DE.DP-1",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    278
+   ],
+   [
+    "DE.DP-1",
+    "CIP-008-6 R1",
+    "subset of",
+    8,
+    279
+   ],
+   [
+    "DE.DP-2",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    280
+   ],
+   [
+    "DE.DP-2",
+    "CIP-005-7 R1",
+    "intersects with",
+    2,
+    281
+   ],
+   [
+    "DE.DP-2",
+    "CIP-007-6 R3",
+    "intersects with",
+    5,
+    282
+   ],
+   [
+    "DE.DP-2",
+    "CIP-007-6 R4",
+    "intersects with",
+    5,
+    283
+   ],
+   [
+    "DE.DP-2",
+    "CIP-008-6 R1",
+    "intersects with",
+    5,
+    284
+   ],
+   [
+    "DE.DP-2",
+    "CIP-014-3 R5",
+    "intersects with",
+    5,
+    285
+   ],
+   [
+    "DE.DP-3",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    286
+   ],
+   [
+    "DE.DP-3",
+    "CIP-006-6 R3",
+    "superset of",
+    5,
+    287
+   ],
+   [
+    "DE.DP-3",
+    "CIP-008-6 R2",
+    "subset of",
+    5,
+    288
+   ],
+   [
+    "DE.DP-3",
+    "CIP-014-3 R5",
+    "intersects with",
+    2,
+    289
+   ],
+   [
+    "DE.DP-4",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    290
+   ],
+   [
+    "DE.DP-4",
+    "CIP-008-6 R1",
+    "intersects with",
+    5,
+    291
+   ],
+   [
+    "DE.DP-4",
+    "CIP-008-6 R4",
+    "intersects with",
+    5,
+    292
+   ],
+   [
+    "DE.DP-4",
+    "CIP-014-3 R5",
+    "intersects with",
+    5,
+    293
+   ],
+   [
+    "DE.DP-5",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    294
+   ],
+   [
+    "DE.DP-5",
+    "CIP-008-6 R3",
+    "intersects with",
+    5,
+    295
+   ],
+   [
+    "DE.DP-5",
+    "CIP-014-3 R5",
+    "intersects with",
+    2,
+    296
+   ],
+   [
+    "RS.AN-1",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    299
+   ],
+   [
+    "RS.AN-1",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    300
+   ],
+   [
+    "RS.AN-1",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    301
+   ],
+   [
+    "RS.AN-1",
+    "CIP-014-3 R5",
+    "intersects with",
+    2,
+    302
+   ],
+   [
+    "RS.AN-2",
+    "CIP-008-6 R1",
+    "subset of",
+    2,
+    303
+   ],
+   [
+    "RS.AN-2",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    304
+   ],
+   [
+    "RS.AN-2",
+    "CIP-008-6 R4",
+    "subset of",
+    8,
+    305
+   ],
+   [
+    "RS.AN-3",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    306
+   ],
+   [
+    "RS.AN-3",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    307
+   ],
+   [
+    "RS.AN-3",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    308
+   ],
+   [
+    "RS.AN-3",
+    "CIP-008-6 R4",
+    "intersects with",
+    5,
+    309
+   ],
+   [
+    "RS.AN-3",
+    "CIP-009-6 R1",
+    "intersects with",
+    2,
+    310
+   ],
+   [
+    "RS.AN-4",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    311
+   ],
+   [
+    "RS.AN-4",
+    "CIP-008-6 R1",
+    "intersects with",
+    8,
+    312
+   ],
+   [
+    "RS.AN-4",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    313
+   ],
+   [
+    "RS.AN-5",
+    "CIP-007-6 R2",
+    "superset of",
+    8,
+    314
+   ],
+   [
+    "RS.AN-5",
+    "CIP-010-4 R3",
+    "intersects with",
+    8,
+    315
+   ],
+   [
+    "RS.AN-5",
+    "CIP-010-4 R4",
+    "intersects with",
+    5,
+    316
+   ],
+   [
+    "RS.AN-5",
+    "CIP-013-2 R1",
+    "intersects with",
+    5,
+    317
+   ],
+   [
+    "RS.CO-1",
+    "CIP-004-6 R2",
+    "subset of",
+    5,
+    319
+   ],
+   [
+    "RS.CO-1",
+    "CIP-004-7 R2",
+    "subset of",
+    5,
+    320
+   ],
+   [
+    "RS.CO-1",
+    "CIP-008-6 R1",
+    "intersects with",
+    8,
+    321
+   ],
+   [
+    "RS.CO-1",
+    "CIP-008-6 R3",
+    "intersects with",
+    8,
+    322
+   ],
+   [
+    "RS.CO-2",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    323
+   ],
+   [
+    "RS.CO-2",
+    "CIP-008-6 R1",
+    "intersects with",
+    5,
+    324
+   ],
+   [
+    "RS.CO-2",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    325
+   ],
+   [
+    "RS.CO-2",
+    "CIP-008-6 R4",
+    "equal to",
+    8,
+    326
+   ],
+   [
+    "RS.CO-3",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    327
+   ],
+   [
+    "RS.CO-3",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    328
+   ],
+   [
+    "RS.CO-3",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    329
+   ],
+   [
+    "RS.CO-3",
+    "CIP-008-6 R3",
+    "intersects with",
+    8,
+    330
+   ],
+   [
+    "RS.CO-3",
+    "CIP-008-6 R4",
+    "intersects with",
+    8,
+    331
+   ],
+   [
+    "RS.CO-4",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    332
+   ],
+   [
+    "RS.CO-4",
+    "CIP-008-6 R1",
+    "intersects with",
+    2,
+    333
+   ],
+   [
+    "RS.CO-4",
+    "CIP-008-6 R2",
+    "intersects with",
+    5,
+    334
+   ],
+   [
+    "RS.IM-1",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    337
+   ],
+   [
+    "RS.IM-1",
+    "CIP-008-6 R3",
+    "equal to",
+    8,
+    338
+   ],
+   [
+    "RS.IM-2",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    339
+   ],
+   [
+    "RS.IM-2",
+    "CIP-008-6 R3",
+    "intersects with",
+    8,
+    340
+   ],
+   [
+    "RS.MI-1",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    342
+   ],
+   [
+    "RS.MI-1",
+    "CIP-008-6 R1",
+    "subset of",
+    2,
+    343
+   ],
+   [
+    "RS.MI-1",
+    "CIP-008-6 R2",
+    "subset of",
+    5,
+    344
+   ],
+   [
+    "RS.MI-2",
+    "CIP-003-8 R2",
+    "subset of",
+    2,
+    345
+   ],
+   [
+    "RS.MI-2",
+    "CIP-008-6 R1",
+    "subset of",
+    2,
+    346
+   ],
+   [
+    "RS.MI-2",
+    "CIP-008-6 R2",
+    "subset of",
+    5,
+    347
+   ],
+   [
+    "RS.MI-3",
+    "CIP-007-6 R2",
+    "superset of",
+    8,
+    348
+   ],
+   [
+    "RS.MI-3",
+    "CIP-010-4 R3",
+    "intersects with",
+    8,
+    349
+   ],
+   [
+    "RS.MI-3",
+    "CIP-010-4 R4",
+    "intersects with",
+    5,
+    350
+   ],
+   [
+    "RS.RP-1",
+    "CIP-008-6 R2",
+    "intersects with",
+    8,
+    352
+   ],
+   [
+    "RS.RP-1",
+    "CIP-008-6 R3",
+    "intersects with",
+    2,
+    353
+   ],
+   [
+    "RC.CO-3",
+    "CIP-009-6 R1",
+    "intersects with",
+    5,
+    358
+   ],
+   [
+    "RC.CO-3",
+    "CIP-009-6 R3",
+    "intersects with",
+    5,
+    359
+   ],
+   [
+    "RC.IM-1",
+    "CIP-009-6 R3",
+    "subset of",
+    8,
+    361
+   ],
+   [
+    "RC.IM-2",
+    "CIP-009-6 R3",
+    "subset of",
+    8,
+    362
+   ],
+   [
+    "RC.RP-1",
+    "CIP-009-6 R1",
+    "intersects with",
+    5,
+    364
+   ],
+   [
+    "RC.RP-1",
+    "CIP-009-6 R2",
+    "intersects with",
+    8,
+    365
+   ]
+  ],
+  "nist_csf_2_0_to_1_1": [
+   [
+    "GV",
+    "ID.GV",
+    2
+   ],
+   [
+    "GV.OC",
+    "ID.BE",
+    3
+   ],
+   [
+    "GV.OC-01",
+    "ID.BE-2",
+    4
+   ],
+   [
+    "GV.OC-01",
+    "ID.BE-3",
+    5
+   ],
+   [
+    "GV.OC-02",
+    "ID.SC-2",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "ID.GV-2",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "ID.GV-3",
+    8
+   ],
+   [
+    "GV.OC-04",
+    "ID.BE-4",
+    9
+   ],
+   [
+    "GV.OC-04",
+    "ID.BE-5",
+    10
+   ],
+   [
+    "GV.OC-05",
+    "ID.BE-1",
+    11
+   ],
+   [
+    "GV.OC-05",
+    "ID.BE-4",
+    12
+   ],
+   [
+    "GV.RM",
+    "ID.RM",
+    13
+   ],
+   [
+    "GV.RM-01",
+    "ID.RM-1",
+    14
+   ],
+   [
+    "GV.RM-02",
+    "ID.RM-2",
+    15
+   ],
+   [
+    "GV.RM-02",
+    "ID.RM-3",
+    16
+   ],
+   [
+    "GV.RM-03",
+    "ID.GV-4",
+    17
+   ],
+   [
+    "GV.RM-04",
+    "ID.RM-2",
+    18
+   ],
+   [
+    "GV.RM-05",
+    "ID.SC-1",
+    19
+   ],
+   [
+    "GV.RM-06",
+    "ID.RM-1",
+    20
+   ],
+   [
+    "GV.SC",
+    "ID.SC",
+    22
+   ],
+   [
+    "GV.SC-01",
+    "ID.SC-1",
+    23
+   ],
+   [
+    "GV.SC-02",
+    "ID.AM-6",
+    24
+   ],
+   [
+    "GV.SC-03",
+    "ID.SC-2",
+    25
+   ],
+   [
+    "GV.SC-04",
+    "ID.SC-2",
+    27
+   ],
+   [
+    "GV.SC-05",
+    "ID.SC-3",
+    28
+   ],
+   [
+    "GV.SC-06",
+    "ID.SC-1",
+    29
+   ],
+   [
+    "GV.SC-07",
+    "ID.SC-2",
+    30
+   ],
+   [
+    "GV.SC-07",
+    "ID.SC-4",
+    31
+   ],
+   [
+    "GV.SC-08",
+    "ID.SC-5",
+    32
+   ],
+   [
+    "GV.SC-09",
+    "ID.SC-1",
+    33
+   ],
+   [
+    "GV.SC-10",
+    "ID.SC-1",
+    34
+   ],
+   [
+    "GV.RR",
+    "ID.GV-2",
+    35
+   ],
+   [
+    "GV.RR-02",
+    "ID.AM-6",
+    37
+   ],
+   [
+    "GV.RR-02",
+    "ID.GV-2",
+    38
+   ],
+   [
+    "GV.RR-02",
+    "DE.DP-1",
+    39
+   ],
+   [
+    "GV.RR-03",
+    "ID.RM-1",
+    40
+   ],
+   [
+    "GV.RR-04",
+    "PR.IP-11",
+    41
+   ],
+   [
+    "GV.PO",
+    "ID.GV-1",
+    42
+   ],
+   [
+    "GV.PO-01",
+    "ID.GV-1",
+    43
+   ],
+   [
+    "GV.PO-02",
+    "ID.GV-1",
+    44
+   ],
+   [
+    "ID",
+    "ID",
+    49
+   ],
+   [
+    "ID.AM",
+    "ID.AM",
+    50
+   ],
+   [
+    "ID.AM-01",
+    "ID.AM-1",
+    51
+   ],
+   [
+    "ID.AM-02",
+    "ID.AM-2",
+    52
+   ],
+   [
+    "ID.AM-03",
+    "ID.AM-3",
+    53
+   ],
+   [
+    "ID.AM-03",
+    "DE.AE-1",
+    54
+   ],
+   [
+    "ID.AM-04",
+    "ID.AM-4",
+    55
+   ],
+   [
+    "ID.AM-05",
+    "ID.AM-5",
+    56
+   ],
+   [
+    "ID.AM-08",
+    "PR.DS-3",
+    58
+   ],
+   [
+    "ID.AM-08",
+    "PR.IP-2",
+    59
+   ],
+   [
+    "ID.AM-08",
+    "PR.MA-1",
+    60
+   ],
+   [
+    "ID.AM-08",
+    "PR.MA-2",
+    61
+   ],
+   [
+    "ID.AM-08",
+    "PR.IP-6",
+    62
+   ],
+   [
+    "ID.AM-08",
+    "PR.DS",
+    63
+   ],
+   [
+    "ID.RA",
+    "ID.RA",
+    64
+   ],
+   [
+    "ID.RA-01",
+    "ID.RA-1",
+    65
+   ],
+   [
+    "ID.RA-01",
+    "PR.IP-12",
+    66
+   ],
+   [
+    "ID.RA-01",
+    "DE.CM-8",
+    67
+   ],
+   [
+    "ID.RA-02",
+    "ID.RA-2",
+    68
+   ],
+   [
+    "ID.RA-03",
+    "ID.RA-3",
+    69
+   ],
+   [
+    "ID.RA-04",
+    "ID.RA-4",
+    70
+   ],
+   [
+    "ID.RA-05",
+    "ID.RA-5",
+    71
+   ],
+   [
+    "ID.RA-06",
+    "ID.RA-6",
+    72
+   ],
+   [
+    "ID.RA-06",
+    "RS.MI-3",
+    73
+   ],
+   [
+    "ID.RA-07",
+    "PR.IP-3",
+    74
+   ],
+   [
+    "ID.RA-08",
+    "RS.AN-5",
+    75
+   ],
+   [
+    "ID.RA-09",
+    "PR.DS-8",
+    76
+   ],
+   [
+    "ID.RA-10",
+    "ID.SC-2",
+    77
+   ],
+   [
+    "ID.RA-10",
+    "ID.SC-4",
+    78
+   ],
+   [
+    "ID.IM",
+    "RS.IM",
+    79
+   ],
+   [
+    "ID.IM",
+    "RC.IM",
+    80
+   ],
+   [
+    "ID.IM",
+    "PR.IP-7",
+    81
+   ],
+   [
+    "ID.IM",
+    "DE.DP-5",
+    82
+   ],
+   [
+    "ID.IM-02",
+    "ID.SC-5",
+    84
+   ],
+   [
+    "ID.IM-02",
+    "PR.IP-10",
+    85
+   ],
+   [
+    "ID.IM-02",
+    "DE.DP-3",
+    86
+   ],
+   [
+    "ID.IM-03",
+    "PR.IP-7",
+    87
+   ],
+   [
+    "ID.IM-03",
+    "PR.IP-8",
+    88
+   ],
+   [
+    "ID.IM-03",
+    "DE.DP-5",
+    89
+   ],
+   [
+    "ID.IM-03",
+    "RS.IM-1",
+    90
+   ],
+   [
+    "ID.IM-03",
+    "RS.IM-2",
+    91
+   ],
+   [
+    "ID.IM-03",
+    "RC.IM-1",
+    92
+   ],
+   [
+    "ID.IM-03",
+    "RC.IM-2",
+    93
+   ],
+   [
+    "ID.IM-04",
+    "PR.IP-9",
+    94
+   ],
+   [
+    "ID.IM-04",
+    "RS.IM-1",
+    95
+   ],
+   [
+    "ID.IM-04",
+    "RC.IM-1",
+    96
+   ],
+   [
+    "ID.IM-04",
+    "PR.IP-10",
+    97
+   ],
+   [
+    "PR",
+    "PR",
+    98
+   ],
+   [
+    "PR.AA",
+    "PR.AC",
+    99
+   ],
+   [
+    "PR.AA-01",
+    "PR.AC-1",
+    100
+   ],
+   [
+    "PR.AA-02",
+    "PR.AC-6",
+    101
+   ],
+   [
+    "PR.AA-03",
+    "PR.AC-3",
+    102
+   ],
+   [
+    "PR.AA-03",
+    "PR.AC-7",
+    103
+   ],
+   [
+    "PR.AA-05",
+    "PR.AC-1",
+    105
+   ],
+   [
+    "PR.AA-05",
+    "PR.AC-3",
+    106
+   ],
+   [
+    "PR.AA-05",
+    "PR.AC-4",
+    107
+   ],
+   [
+    "PR.AA-06",
+    "PR.AC-2",
+    108
+   ],
+   [
+    "PR.AA-06",
+    "PR.PT-4",
+    109
+   ],
+   [
+    "PR.AT",
+    "PR.AT",
+    110
+   ],
+   [
+    "PR.AT-01",
+    "PR.AT-1",
+    111
+   ],
+   [
+    "PR.AT-01",
+    "PR.AT-3",
+    112
+   ],
+   [
+    "PR.AT-01",
+    "RS.CO-1",
+    113
+   ],
+   [
+    "PR.AT-02",
+    "PR.AT-2",
+    114
+   ],
+   [
+    "PR.AT-02",
+    "PR.AT-3",
+    115
+   ],
+   [
+    "PR.AT-02",
+    "PR.AT-4",
+    116
+   ],
+   [
+    "PR.AT-02",
+    "PR.AT-5",
+    117
+   ],
+   [
+    "PR.DS",
+    "PR.DS",
+    118
+   ],
+   [
+    "PR.DS-01",
+    "PR.DS-1",
+    119
+   ],
+   [
+    "PR.DS-01",
+    "PR.DS-5",
+    120
+   ],
+   [
+    "PR.DS-01",
+    "PR.DS-6",
+    121
+   ],
+   [
+    "PR.DS-01",
+    "PR.PT-2",
+    122
+   ],
+   [
+    "PR.DS-02",
+    "PR.DS-2",
+    123
+   ],
+   [
+    "PR.DS-02",
+    "PR.DS-5",
+    124
+   ],
+   [
+    "PR.DS-10",
+    "PR.DS-5",
+    125
+   ],
+   [
+    "PR.DS-11",
+    "PR.IP-4",
+    126
+   ],
+   [
+    "PR.PS-01",
+    "PR.IP-1",
+    128
+   ],
+   [
+    "PR.PS-01",
+    "PR.IP-3",
+    129
+   ],
+   [
+    "PR.PS-01",
+    "PR.PT-2",
+    130
+   ],
+   [
+    "PR.PS-01",
+    "PR.PT-3",
+    131
+   ],
+   [
+    "PR.PS-02",
+    "PR.IP-12",
+    132
+   ],
+   [
+    "PR.PS-02",
+    "PR.MA-2",
+    133
+   ],
+   [
+    "PR.PS-03",
+    "PR.MA-1",
+    134
+   ],
+   [
+    "PR.PS-03",
+    "PR.DS-3",
+    135
+   ],
+   [
+    "PR.PS-04",
+    "PR.PT-1",
+    136
+   ],
+   [
+    "PR.PS-06",
+    "PR.IP-2",
+    138
+   ],
+   [
+    "PR.IR-01",
+    "PR.AC-3",
+    140
+   ],
+   [
+    "PR.IR-01",
+    "PR.AC-5",
+    141
+   ],
+   [
+    "PR.IR-01",
+    "PR.DS-7",
+    142
+   ],
+   [
+    "PR.IR-01",
+    "PR.PT-4",
+    143
+   ],
+   [
+    "PR.IR-02",
+    "PR.IP-5",
+    144
+   ],
+   [
+    "PR.IR-03",
+    "PR.PT-5",
+    145
+   ],
+   [
+    "PR.IR-04",
+    "PR.DS-4",
+    146
+   ],
+   [
+    "DE",
+    "DE",
+    147
+   ],
+   [
+    "DE.CM",
+    "DE.CM",
+    148
+   ],
+   [
+    "DE.CM-01",
+    "DE.CM-1",
+    149
+   ],
+   [
+    "DE.CM-01",
+    "DE.CM-4",
+    150
+   ],
+   [
+    "DE.CM-01",
+    "DE.CM-5",
+    151
+   ],
+   [
+    "DE.CM-01",
+    "DE.CM-7",
+    152
+   ],
+   [
+    "DE.CM-02",
+    "DE.CM-2",
+    153
+   ],
+   [
+    "DE.CM-03",
+    "DE.CM-3",
+    154
+   ],
+   [
+    "DE.CM-03",
+    "DE.CM-7",
+    155
+   ],
+   [
+    "DE.CM-06",
+    "DE.CM-6",
+    156
+   ],
+   [
+    "DE.CM-06",
+    "DE.CM-7",
+    157
+   ],
+   [
+    "DE.CM-09",
+    "PR.DS-6",
+    158
+   ],
+   [
+    "DE.CM-09",
+    "PR.DS-8",
+    159
+   ],
+   [
+    "DE.CM-09",
+    "DE.CM-4",
+    160
+   ],
+   [
+    "DE.CM-09",
+    "DE.CM-5",
+    161
+   ],
+   [
+    "DE.CM-09",
+    "DE.CM-7",
+    162
+   ],
+   [
+    "DE.AE",
+    "DE.AE",
+    163
+   ],
+   [
+    "DE.AE",
+    "DE.DP-2",
+    164
+   ],
+   [
+    "DE.AE-02",
+    "DE.AE-2",
+    165
+   ],
+   [
+    "DE.AE-03",
+    "DE.AE-3",
+    166
+   ],
+   [
+    "DE.AE-04",
+    "DE.AE-4",
+    167
+   ],
+   [
+    "DE.AE-06",
+    "DE.DP-4",
+    168
+   ],
+   [
+    "DE.AE-07",
+    "DE.AE-3",
+    169
+   ],
+   [
+    "DE.AE-08",
+    "DE.AE-5",
+    170
+   ],
+   [
+    "RS",
+    "RS",
+    171
+   ],
+   [
+    "RS.MA",
+    "RS.RP",
+    172
+   ],
+   [
+    "RS.MA-01",
+    "RS.RP-1",
+    173
+   ],
+   [
+    "RS.MA-01",
+    "RS.CO-4",
+    174
+   ],
+   [
+    "RS.MA-02",
+    "RS.AN-1",
+    175
+   ],
+   [
+    "RS.MA-02",
+    "RS.AN-2",
+    176
+   ],
+   [
+    "RS.MA-03",
+    "RS.AN-4",
+    177
+   ],
+   [
+    "RS.MA-03",
+    "RS.AN-2",
+    178
+   ],
+   [
+    "RS.MA-04",
+    "RS.AN-2",
+    179
+   ],
+   [
+    "RS.MA-04",
+    "RS.CO-4",
+    180
+   ],
+   [
+    "RS.AN",
+    "RS.AN",
+    182
+   ],
+   [
+    "RS.AN-03",
+    "RS.AN-3",
+    183
+   ],
+   [
+    "RS.AN-06",
+    "RS.AN-3",
+    184
+   ],
+   [
+    "RS.CO",
+    "RS.CO",
+    187
+   ],
+   [
+    "RS.CO-02",
+    "RS.CO-2",
+    188
+   ],
+   [
+    "RS.CO-02",
+    "RS.CO-3",
+    189
+   ],
+   [
+    "RS.CO-03",
+    "RS.CO-3",
+    190
+   ],
+   [
+    "RS.CO-03",
+    "RS.CO-5",
+    191
+   ],
+   [
+    "RS.MI",
+    "RS.MI",
+    192
+   ],
+   [
+    "RS.MI-01",
+    "RS.MI-1",
+    193
+   ],
+   [
+    "RS.MI-02",
+    "RS.MI-2",
+    194
+   ],
+   [
+    "RC",
+    "RC",
+    195
+   ],
+   [
+    "RC.RP",
+    "RC.RP",
+    196
+   ],
+   [
+    "RC.RP-01",
+    "RC.RP-1",
+    197
+   ],
+   [
+    "RC.RP-02",
+    "RC.RP-1",
+    198
+   ],
+   [
+    "RC.CO",
+    "RC.CO",
+    203
+   ],
+   [
+    "RC.CO-03",
+    "RC.CO-3",
+    204
+   ],
+   [
+    "RC.CO-04",
+    "RC.CO-1",
+    205
+   ],
+   [
+    "RC.CO-04",
+    "RS.CO-2",
+    206
+   ]
+  ],
+  "nist_csf_2_0_800_53": [
+   [
+    "GV.OC-01",
+    "PM-11",
+    5
+   ],
+   [
+    "GV.OC-02",
+    "PM-9",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "PM-18",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "PM-30",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "SR-3",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "SR-5",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "SR-6",
+    6
+   ],
+   [
+    "GV.OC-02",
+    "SR-8",
+    6
+   ],
+   [
+    "GV.OC-03",
+    "AC-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "AT-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "AU-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "CA-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "CM-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "CP-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "IA-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "IR-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "MA-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "MP-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PE-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PL-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PM-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PS-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PT-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "RA-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "SA-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "SC-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "SI-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "SR-1",
+    7
+   ],
+   [
+    "GV.OC-03",
+    "PM-28",
+    7
+   ],
+   [
+    "GV.OC-04",
+    "PM-8",
+    8
+   ],
+   [
+    "GV.OC-04",
+    "PM-11",
+    8
+   ],
+   [
+    "GV.OC-04",
+    "CP-2.8",
+    8
+   ],
+   [
+    "GV.OC-04",
+    "PM-30.1",
+    8
+   ],
+   [
+    "GV.OC-04",
+    "RA-9",
+    8
+   ],
+   [
+    "GV.OC-05",
+    "PM-11",
+    9
+   ],
+   [
+    "GV.OC-05",
+    "PM-30",
+    9
+   ],
+   [
+    "GV.OC-05",
+    "RA-7",
+    9
+   ],
+   [
+    "GV.OC-05",
+    "SA-9",
+    9
+   ],
+   [
+    "GV.OC-05",
+    "SR-5",
+    9
+   ],
+   [
+    "GV.RM-01",
+    "PM-9",
+    11
+   ],
+   [
+    "GV.RM-01",
+    "RA-7",
+    11
+   ],
+   [
+    "GV.RM-01",
+    "SR-2",
+    11
+   ],
+   [
+    "GV.RM-02",
+    "PM-9",
+    12
+   ],
+   [
+    "GV.RM-03",
+    "PM-3",
+    13
+   ],
+   [
+    "GV.RM-03",
+    "PM-9",
+    13
+   ],
+   [
+    "GV.RM-03",
+    "PM-30",
+    13
+   ],
+   [
+    "GV.RM-03",
+    "RA-7",
+    13
+   ],
+   [
+    "GV.RM-03",
+    "SA-24",
+    13
+   ],
+   [
+    "GV.RM-03",
+    "SR-2",
+    13
+   ],
+   [
+    "GV.RM-04",
+    "PM-9",
+    14
+   ],
+   [
+    "GV.RM-04",
+    "PM-28",
+    14
+   ],
+   [
+    "GV.RM-04",
+    "PM-30",
+    14
+   ],
+   [
+    "GV.RM-04",
+    "SR-2",
+    14
+   ],
+   [
+    "GV.RM-05",
+    "PM-9",
+    15
+   ],
+   [
+    "GV.RM-05",
+    "PM-30",
+    15
+   ],
+   [
+    "GV.RM-06",
+    "PM-9",
+    16
+   ],
+   [
+    "GV.RM-06",
+    "PM-18",
+    16
+   ],
+   [
+    "GV.RM-06",
+    "PM-28",
+    16
+   ],
+   [
+    "GV.RM-06",
+    "PM-30",
+    16
+   ],
+   [
+    "GV.RM-06",
+    "RA-3",
+    16
+   ],
+   [
+    "GV.RM-07",
+    "PM-9",
+    17
+   ],
+   [
+    "GV.RM-07",
+    "PM-18",
+    17
+   ],
+   [
+    "GV.RM-07",
+    "PM-28",
+    17
+   ],
+   [
+    "GV.RM-07",
+    "PM-30",
+    17
+   ],
+   [
+    "GV.RM-07",
+    "RA-3",
+    17
+   ],
+   [
+    "GV.RR-01",
+    "PM-2",
+    19
+   ],
+   [
+    "GV.RR-01",
+    "PM-19",
+    19
+   ],
+   [
+    "GV.RR-01",
+    "PM-23",
+    19
+   ],
+   [
+    "GV.RR-01",
+    "PM-24",
+    19
+   ],
+   [
+    "GV.RR-01",
+    "PM-29",
+    19
+   ],
+   [
+    "GV.RR-02",
+    "PM-2",
+    20
+   ],
+   [
+    "GV.RR-02",
+    "PM-13",
+    20
+   ],
+   [
+    "GV.RR-02",
+    "PM-19",
+    20
+   ],
+   [
+    "GV.RR-02",
+    "PM-23",
+    20
+   ],
+   [
+    "GV.RR-02",
+    "PM-24",
+    20
+   ],
+   [
+    "GV.RR-02",
+    "PM-29",
+    20
+   ],
+   [
+    "GV.RR-03",
+    "PM-3",
+    21
+   ],
+   [
+    "GV.RR-04",
+    "PM-13",
+    22
+   ],
+   [
+    "GV.RR-04",
+    "PS-1",
+    22
+   ],
+   [
+    "GV.RR-04",
+    "PS-7",
+    22
+   ],
+   [
+    "GV.RR-04",
+    "PS-9",
+    22
+   ],
+   [
+    "GV.PO-01",
+    "AC-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "AT-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "AU-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "CA-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "CM-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "CP-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "IA-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "IR-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "MA-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "MP-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "PE-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "PL-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "PM-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "PS-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "PT-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "RA-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "SA-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "SC-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "SI-1",
+    24
+   ],
+   [
+    "GV.PO-01",
+    "SR-1",
+    24
+   ],
+   [
+    "GV.PO-02",
+    "AC-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "AT-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "AU-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "CA-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "CM-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "CP-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "IA-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "IR-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "MA-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "MP-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "PE-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "PL-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "PM-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "PS-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "PT-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "RA-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "SA-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "SC-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "SI-1",
+    25
+   ],
+   [
+    "GV.PO-02",
+    "SR-1",
+    25
+   ],
+   [
+    "GV.OV-01",
+    "AC-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "AT-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "AU-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "CA-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "CM-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "CP-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "IA-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "IR-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "MA-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "MP-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PE-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PL-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PM-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PS-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PT-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "RA-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "SA-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "SC-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "SI-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "SR-1",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PM-9",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PM-18",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PM-30",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "PM-31",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "RA-7",
+    27
+   ],
+   [
+    "GV.OV-01",
+    "SR-6",
+    27
+   ],
+   [
+    "GV.OV-02",
+    "PM-9",
+    28
+   ],
+   [
+    "GV.OV-02",
+    "PM-19",
+    28
+   ],
+   [
+    "GV.OV-02",
+    "PM-30",
+    28
+   ],
+   [
+    "GV.OV-02",
+    "PM-31",
+    28
+   ],
+   [
+    "GV.OV-02",
+    "RA-7",
+    28
+   ],
+   [
+    "GV.OV-02",
+    "SR-6",
+    28
+   ],
+   [
+    "GV.OV-03",
+    "PM-4",
+    29
+   ],
+   [
+    "GV.OV-03",
+    "PM-6",
+    29
+   ],
+   [
+    "GV.OV-03",
+    "RA-7",
+    29
+   ],
+   [
+    "GV.OV-03",
+    "SR-6",
+    29
+   ],
+   [
+    "GV.SC-01",
+    "PM-30",
+    31
+   ],
+   [
+    "GV.SC-01",
+    "SR-2",
+    31
+   ],
+   [
+    "GV.SC-01",
+    "SR-3",
+    31
+   ],
+   [
+    "GV.SC-02",
+    "SR-2",
+    32
+   ],
+   [
+    "GV.SC-02",
+    "SR-3",
+    32
+   ],
+   [
+    "GV.SC-02",
+    "SR-5",
+    32
+   ],
+   [
+    "GV.SC-03",
+    "AC-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "AT-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "AU-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "CA-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "CM-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "CP-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "IA-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "IR-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "MA-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "MP-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PE-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PL-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PM-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PS-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PT-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "RA-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SA-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SC-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SI-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SR-1",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PM-9",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PM-18",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PM-30",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "PM-31",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SR-2",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "SR-3",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "RA-3",
+    33
+   ],
+   [
+    "GV.SC-03",
+    "RA-7",
+    33
+   ],
+   [
+    "GV.SC-04",
+    "RA-9",
+    34
+   ],
+   [
+    "GV.SC-04",
+    "SA-9",
+    34
+   ],
+   [
+    "GV.SC-04",
+    "SR-6",
+    34
+   ],
+   [
+    "GV.SC-05",
+    "SA-4",
+    35
+   ],
+   [
+    "GV.SC-05",
+    "SA-9",
+    35
+   ],
+   [
+    "GV.SC-05",
+    "SR-3",
+    35
+   ],
+   [
+    "GV.SC-05",
+    "SR-5",
+    35
+   ],
+   [
+    "GV.SC-05",
+    "SR-6",
+    35
+   ],
+   [
+    "GV.SC-05",
+    "SR-10",
+    35
+   ],
+   [
+    "GV.SC-06",
+    "SA-4",
+    36
+   ],
+   [
+    "GV.SC-06",
+    "SA-9",
+    36
+   ],
+   [
+    "GV.SC-06",
+    "SR-5",
+    36
+   ],
+   [
+    "GV.SC-06",
+    "SR-6",
+    36
+   ],
+   [
+    "GV.SC-07",
+    "RA-9",
+    37
+   ],
+   [
+    "GV.SC-07",
+    "SA-4",
+    37
+   ],
+   [
+    "GV.SC-07",
+    "SA-9",
+    37
+   ],
+   [
+    "GV.SC-07",
+    "SR-3",
+    37
+   ],
+   [
+    "GV.SC-07",
+    "SR-6",
+    37
+   ],
+   [
+    "GV.SC-08",
+    "SA-4",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "SA-9",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "SR-2",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "SR-3",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "SR-8",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "CP-1",
+    38
+   ],
+   [
+    "GV.SC-08",
+    "IR-1",
+    38
+   ],
+   [
+    "GV.SC-09",
+    "PM-9",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "PM-19",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "PM-28",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "PM-30",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "PM-31",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "RA-3",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "RA-7",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SA-4",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SA-9",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SR-2",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SR-3",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SR-5",
+    39
+   ],
+   [
+    "GV.SC-09",
+    "SR-6",
+    39
+   ],
+   [
+    "GV.SC-10",
+    "PM-31",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "RA-3",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "RA-5",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "RA-7",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SA-4",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SA-9",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SR-2",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SR-3",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SR-5",
+    40
+   ],
+   [
+    "GV.SC-10",
+    "SR-6",
+    40
+   ],
+   [
+    "ID.AM-01",
+    "CM-8",
+    44
+   ],
+   [
+    "ID.AM-01",
+    "PM-5",
+    44
+   ],
+   [
+    "ID.AM-02",
+    "AC-20",
+    45
+   ],
+   [
+    "ID.AM-02",
+    "CM-8",
+    45
+   ],
+   [
+    "ID.AM-02",
+    "PM-5",
+    45
+   ],
+   [
+    "ID.AM-02",
+    "SA-5",
+    45
+   ],
+   [
+    "ID.AM-02",
+    "SA-9",
+    45
+   ],
+   [
+    "ID.AM-03",
+    "AC-4",
+    46
+   ],
+   [
+    "ID.AM-03",
+    "CA-3",
+    46
+   ],
+   [
+    "ID.AM-03",
+    "CA-9",
+    46
+   ],
+   [
+    "ID.AM-03",
+    "PL-2",
+    46
+   ],
+   [
+    "ID.AM-03",
+    "PL-8",
+    46
+   ],
+   [
+    "ID.AM-03",
+    "PM-7",
+    46
+   ],
+   [
+    "ID.AM-04",
+    "AC-20",
+    47
+   ],
+   [
+    "ID.AM-04",
+    "SA-9",
+    47
+   ],
+   [
+    "ID.AM-04",
+    "SR-2",
+    47
+   ],
+   [
+    "ID.AM-05",
+    "RA-3",
+    48
+   ],
+   [
+    "ID.AM-05",
+    "RA-9",
+    48
+   ],
+   [
+    "ID.AM-05",
+    "RA-2",
+    48
+   ],
+   [
+    "ID.AM-07",
+    "CM-12",
+    50
+   ],
+   [
+    "ID.AM-07",
+    "CM-13",
+    50
+   ],
+   [
+    "ID.AM-07",
+    "SI-12",
+    50
+   ],
+   [
+    "ID.AM-08",
+    "CM-9",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "CM-13",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "MA-2",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "MA-6",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "PL-2",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "PM-22",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "PM-23",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SA-3",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SA-4",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SA-8",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SA-22",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SI-12",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SI-18",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SR-5",
+    51
+   ],
+   [
+    "ID.AM-08",
+    "SR-12",
+    51
+   ],
+   [
+    "ID.RA-01",
+    "CA-2",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "CA-7",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "CA-8",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "RA-3",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "RA-5",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "SA-11.2",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "SA-15.7",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "SA-15.8",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "SI-4",
+    53
+   ],
+   [
+    "ID.RA-01",
+    "SI-5",
+    53
+   ],
+   [
+    "ID.RA-02",
+    "SI-5",
+    54
+   ],
+   [
+    "ID.RA-02",
+    "PM-15",
+    54
+   ],
+   [
+    "ID.RA-02",
+    "PM-16",
+    54
+   ],
+   [
+    "ID.RA-03",
+    "PM-12",
+    55
+   ],
+   [
+    "ID.RA-03",
+    "PM-16",
+    55
+   ],
+   [
+    "ID.RA-03",
+    "RA-3",
+    55
+   ],
+   [
+    "ID.RA-03",
+    "SI-5",
+    55
+   ],
+   [
+    "ID.RA-04",
+    "PM-9",
+    56
+   ],
+   [
+    "ID.RA-04",
+    "PM-11",
+    56
+   ],
+   [
+    "ID.RA-04",
+    "RA-2",
+    56
+   ],
+   [
+    "ID.RA-04",
+    "RA-3",
+    56
+   ],
+   [
+    "ID.RA-04",
+    "RA-8",
+    56
+   ],
+   [
+    "ID.RA-04",
+    "RA-9",
+    56
+   ],
+   [
+    "ID.RA-05",
+    "PM-16",
+    57
+   ],
+   [
+    "ID.RA-05",
+    "RA-2",
+    57
+   ],
+   [
+    "ID.RA-05",
+    "RA-3",
+    57
+   ],
+   [
+    "ID.RA-05",
+    "RA-7",
+    57
+   ],
+   [
+    "ID.RA-06",
+    "PM-9",
+    58
+   ],
+   [
+    "ID.RA-06",
+    "PM-18",
+    58
+   ],
+   [
+    "ID.RA-06",
+    "PM-30",
+    58
+   ],
+   [
+    "ID.RA-06",
+    "RA-7",
+    58
+   ],
+   [
+    "ID.RA-07",
+    "CA-7",
+    59
+   ],
+   [
+    "ID.RA-07",
+    "CM-3",
+    59
+   ],
+   [
+    "ID.RA-07",
+    "CM-4",
+    59
+   ],
+   [
+    "ID.RA-08",
+    "RA-5",
+    60
+   ],
+   [
+    "ID.RA-09",
+    "SA-4",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SA-5",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SA-10",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SA-11",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SA-15",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SA-17",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SI-7",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SR-5",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SR-6",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SR-10",
+    61
+   ],
+   [
+    "ID.RA-09",
+    "SR-11",
+    61
+   ],
+   [
+    "ID.RA-10",
+    "SR-6",
+    62
+   ],
+   [
+    "ID.IM-01",
+    "AC-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "AT-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "AU-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CA-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CM-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CP-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "IA-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "IR-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "MA-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "MP-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PE-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PL-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PM-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PS-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PT-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "RA-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SA-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SC-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SI-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SR-1",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CA-2",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CA-5",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CA-7",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CA-8",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "CP-2",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "IR-4",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "IR-8",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "PL-2",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "RA-3",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "RA-5",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "RA-7",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SA-8",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SA-11",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SA-17.6",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SI-2",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SI-4",
+    64
+   ],
+   [
+    "ID.IM-01",
+    "SR-5",
+    64
+   ],
+   [
+    "ID.IM-02",
+    "AC-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "AT-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "AU-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CA-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CM-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CP-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "IA-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "IR-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "MA-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "MP-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PE-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PL-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PM-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PS-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PT-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "RA-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SA-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SC-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SI-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SR-1",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CA-2",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CA-5",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CA-7",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CA-8",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CP-2",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "CP-4",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "IR-3",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "IR-4",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "IR-8",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PL-2",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PM-4",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "PM-31",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "RA-3",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "RA-5",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "RA-7",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SA-8",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SA-11",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SI-2",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SI-4",
+    65
+   ],
+   [
+    "ID.IM-02",
+    "SR-5",
+    65
+   ],
+   [
+    "ID.IM-03",
+    "AC-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "AT-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "AU-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CA-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CM-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CP-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "IA-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "IR-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "MA-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "MP-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PE-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PL-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PM-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PS-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PT-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "RA-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SA-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SC-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SI-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SR-1",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CA-2",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CA-5",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CA-7",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CA-8",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "CP-2",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "IR-4",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "IR-8",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PL-2",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PM-4",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "PM-31",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "RA-3",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "RA-5",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "RA-7",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SA-4",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SA-8",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SA-11",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SI-2",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SI-4",
+    66
+   ],
+   [
+    "ID.IM-03",
+    "SR-5",
+    66
+   ],
+   [
+    "ID.IM-04",
+    "CP-2",
+    67
+   ],
+   [
+    "ID.IM-04",
+    "IR-8",
+    67
+   ],
+   [
+    "ID.IM-04",
+    "PL-2",
+    67
+   ],
+   [
+    "ID.IM-04",
+    "SR-2",
+    67
+   ],
+   [
+    "PR.AA-01",
+    "AC-1",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "AC-2",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "AC-14",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-1",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-2",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-3",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-4",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-5",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-6",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-7",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-8",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-9",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-10",
+    92
+   ],
+   [
+    "PR.AA-01",
+    "IA-11",
+    92
+   ],
+   [
+    "PR.AA-02",
+    "IA-12",
+    93
+   ],
+   [
+    "PR.AA-03",
+    "AC-7",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "AC-12",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-2",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-3",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-5",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-7",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-8",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-9",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-10",
+    94
+   ],
+   [
+    "PR.AA-03",
+    "IA-11",
+    94
+   ],
+   [
+    "PR.AA-04",
+    "IA-13",
+    95
+   ],
+   [
+    "PR.AA-05",
+    "AC-1",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-2",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-3",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-5",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-6",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-10",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-16",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-17",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-18",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-19",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "AC-24",
+    96
+   ],
+   [
+    "PR.AA-05",
+    "IA-13",
+    96
+   ],
+   [
+    "PR.AA-06",
+    "PE-2",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-3",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-4",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-5",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-6",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-8",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-18",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-19",
+    97
+   ],
+   [
+    "PR.AA-06",
+    "PE-20",
+    97
+   ],
+   [
+    "PR.AT-01",
+    "AT-2",
+    99
+   ],
+   [
+    "PR.AT-01",
+    "AT-3",
+    99
+   ],
+   [
+    "PR.AT-02",
+    "AT-3",
+    100
+   ],
+   [
+    "PR.DS-01",
+    "CA-3",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "CP-9",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "MP-8",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-4",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-7",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-12",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-13",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-28",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-32",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-39",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SC-43",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SI-3",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SI-4",
+    105
+   ],
+   [
+    "PR.DS-01",
+    "SI-7",
+    105
+   ],
+   [
+    "PR.DS-02",
+    "AU-16",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "CA-3",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-4",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-7",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-8",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-11",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-12",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-13",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-16",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-40",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SC-43",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SI-3",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SI-4",
+    106
+   ],
+   [
+    "PR.DS-02",
+    "SI-7",
+    106
+   ],
+   [
+    "PR.DS-10",
+    "AC-2",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "AC-3",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "AC-4",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "AU-9",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "AU-13",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "CA-3",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "CP-9",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SA-8",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-4",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-7",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-11",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-13",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-24",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-32",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-39",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-40",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SC-43",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SI-3",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SI-4",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SI-7",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SI-10",
+    113
+   ],
+   [
+    "PR.DS-10",
+    "SI-16",
+    113
+   ],
+   [
+    "PR.DS-11",
+    "CP-6",
+    114
+   ],
+   [
+    "PR.DS-11",
+    "CP-9",
+    114
+   ],
+   [
+    "PR.PS-01",
+    "CM-1",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-2",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-3",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-4",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-5",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-6",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-7",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-8",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-9",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-10",
+    116
+   ],
+   [
+    "PR.PS-01",
+    "CM-11",
+    116
+   ],
+   [
+    "PR.PS-02",
+    "CM-11",
+    117
+   ],
+   [
+    "PR.PS-02",
+    "MA-3.6",
+    117
+   ],
+   [
+    "PR.PS-02",
+    "SA-10.1",
+    117
+   ],
+   [
+    "PR.PS-02",
+    "SI-2",
+    117
+   ],
+   [
+    "PR.PS-02",
+    "SI-7",
+    117
+   ],
+   [
+    "PR.PS-03",
+    "CM-7.9",
+    118
+   ],
+   [
+    "PR.PS-03",
+    "SA-10.3",
+    118
+   ],
+   [
+    "PR.PS-03",
+    "SC-3.1",
+    118
+   ],
+   [
+    "PR.PS-03",
+    "SC-39.1",
+    118
+   ],
+   [
+    "PR.PS-03",
+    "SC-49",
+    118
+   ],
+   [
+    "PR.PS-03",
+    "SC-51",
+    118
+   ],
+   [
+    "PR.PS-04",
+    "AU-2",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "AU-3",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "AU-6",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "AU-7",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "AU-11",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "AU-12",
+    119
+   ],
+   [
+    "PR.PS-04",
+    "SA-15.13",
+    119
+   ],
+   [
+    "PR.PS-05",
+    "CM-7.2",
+    120
+   ],
+   [
+    "PR.PS-05",
+    "CM-7.4",
+    120
+   ],
+   [
+    "PR.PS-05",
+    "CM-7.5",
+    120
+   ],
+   [
+    "PR.PS-05",
+    "SC-34",
+    120
+   ],
+   [
+    "PR.PS-06",
+    "SA-3",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-8",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-10",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-11",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-15",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-15.13",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-17",
+    121
+   ],
+   [
+    "PR.PS-06",
+    "SA-24",
+    121
+   ],
+   [
+    "PR.IR-01",
+    "AC-3",
+    123
+   ],
+   [
+    "PR.IR-01",
+    "AC-4",
+    123
+   ],
+   [
+    "PR.IR-01",
+    "SC-4",
+    123
+   ],
+   [
+    "PR.IR-01",
+    "SC-5",
+    123
+   ],
+   [
+    "PR.IR-01",
+    "SC-7",
+    123
+   ],
+   [
+    "PR.IR-02",
+    "CP-2",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-9",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-10",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-11",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-12",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-13",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-14",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-15",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-18",
+    124
+   ],
+   [
+    "PR.IR-02",
+    "PE-23",
+    124
+   ],
+   [
+    "PR.IR-03",
+    "SA-8",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SA-24",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SC-6",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SC-24",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SC-36",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SC-39",
+    125
+   ],
+   [
+    "PR.IR-03",
+    "SI-13",
+    125
+   ],
+   [
+    "PR.IR-04",
+    "CP-6",
+    126
+   ],
+   [
+    "PR.IR-04",
+    "CP-7",
+    126
+   ],
+   [
+    "PR.IR-04",
+    "CP-8",
+    126
+   ],
+   [
+    "PR.IR-04",
+    "PM-3",
+    126
+   ],
+   [
+    "PR.IR-04",
+    "PM-9",
+    126
+   ],
+   [
+    "DE.CM-01",
+    "AC-2",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "AU-12",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "CA-7",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "CM-3",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "SC-5",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "SC-7",
+    160
+   ],
+   [
+    "DE.CM-01",
+    "SI-4",
+    160
+   ],
+   [
+    "DE.CM-02",
+    "CA-7",
+    161
+   ],
+   [
+    "DE.CM-02",
+    "PE-3",
+    161
+   ],
+   [
+    "DE.CM-02",
+    "PE-6",
+    161
+   ],
+   [
+    "DE.CM-02",
+    "PE-20",
+    161
+   ],
+   [
+    "DE.CM-03",
+    "AC-2",
+    162
+   ],
+   [
+    "DE.CM-03",
+    "AU-12",
+    162
+   ],
+   [
+    "DE.CM-03",
+    "AU-13",
+    162
+   ],
+   [
+    "DE.CM-03",
+    "CA-7",
+    162
+   ],
+   [
+    "DE.CM-03",
+    "CM-10",
+    162
+   ],
+   [
+    "DE.CM-03",
+    "CM-11",
+    162
+   ],
+   [
+    "DE.CM-06",
+    "CA-7",
+    165
+   ],
+   [
+    "DE.CM-06",
+    "PS-7",
+    165
+   ],
+   [
+    "DE.CM-06",
+    "SA-4",
+    165
+   ],
+   [
+    "DE.CM-06",
+    "SA-9",
+    165
+   ],
+   [
+    "DE.CM-06",
+    "SI-4",
+    165
+   ],
+   [
+    "DE.CM-09",
+    "AC-4",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "AC-9",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "AU-12",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "CA-7",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "CM-3",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "CM-6",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "CM-10",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "CM-11",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "SC-34",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "SC-35",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "SI-4",
+    168
+   ],
+   [
+    "DE.CM-09",
+    "SI-7",
+    168
+   ],
+   [
+    "DE.AE-02",
+    "AU-6",
+    171
+   ],
+   [
+    "DE.AE-02",
+    "CA-7",
+    171
+   ],
+   [
+    "DE.AE-02",
+    "IR-4",
+    171
+   ],
+   [
+    "DE.AE-02",
+    "SI-4",
+    171
+   ],
+   [
+    "DE.AE-03",
+    "AU-6",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "CA-7",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "PM-16",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "IR-4",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "IR-5",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "IR-8",
+    172
+   ],
+   [
+    "DE.AE-03",
+    "SI-4",
+    172
+   ],
+   [
+    "DE.AE-04",
+    "PM-9",
+    173
+   ],
+   [
+    "DE.AE-04",
+    "PM-11",
+    173
+   ],
+   [
+    "DE.AE-04",
+    "PM-18",
+    173
+   ],
+   [
+    "DE.AE-04",
+    "PM-28",
+    173
+   ],
+   [
+    "DE.AE-04",
+    "PM-30",
+    173
+   ],
+   [
+    "DE.AE-06",
+    "IR-4",
+    175
+   ],
+   [
+    "DE.AE-06",
+    "PM-15",
+    175
+   ],
+   [
+    "DE.AE-06",
+    "PM-16",
+    175
+   ],
+   [
+    "DE.AE-06",
+    "RA-4",
+    175
+   ],
+   [
+    "DE.AE-06",
+    "RA-10",
+    175
+   ],
+   [
+    "DE.AE-07",
+    "PM-16",
+    176
+   ],
+   [
+    "DE.AE-07",
+    "RA-3",
+    176
+   ],
+   [
+    "DE.AE-07",
+    "RA-10",
+    176
+   ],
+   [
+    "DE.AE-08",
+    "IR-4",
+    177
+   ],
+   [
+    "DE.AE-08",
+    "IR-8",
+    177
+   ],
+   [
+    "RS.MA-01",
+    "IR-6",
+    187
+   ],
+   [
+    "RS.MA-01",
+    "IR-7",
+    187
+   ],
+   [
+    "RS.MA-01",
+    "IR-8",
+    187
+   ],
+   [
+    "RS.MA-01",
+    "SR-3",
+    187
+   ],
+   [
+    "RS.MA-01",
+    "SR-8",
+    187
+   ],
+   [
+    "RS.MA-02",
+    "IR-4",
+    188
+   ],
+   [
+    "RS.MA-02",
+    "IR-5",
+    188
+   ],
+   [
+    "RS.MA-02",
+    "IR-6",
+    188
+   ],
+   [
+    "RS.MA-03",
+    "IR-4",
+    189
+   ],
+   [
+    "RS.MA-03",
+    "IR-5",
+    189
+   ],
+   [
+    "RS.MA-03",
+    "IR-6",
+    189
+   ],
+   [
+    "RS.MA-04",
+    "IR-4",
+    190
+   ],
+   [
+    "RS.MA-04",
+    "IR-5",
+    190
+   ],
+   [
+    "RS.MA-04",
+    "IR-6",
+    190
+   ],
+   [
+    "RS.MA-04",
+    "IR-7",
+    190
+   ],
+   [
+    "RS.MA-05",
+    "IR-4",
+    191
+   ],
+   [
+    "RS.MA-05",
+    "IR-8",
+    191
+   ],
+   [
+    "RS.AN-03",
+    "AU-7",
+    195
+   ],
+   [
+    "RS.AN-03",
+    "IR-4",
+    195
+   ],
+   [
+    "RS.AN-03",
+    "SI-2.7",
+    195
+   ],
+   [
+    "RS.AN-06",
+    "AU-7",
+    198
+   ],
+   [
+    "RS.AN-06",
+    "IR-4",
+    198
+   ],
+   [
+    "RS.AN-06",
+    "IR-6",
+    198
+   ],
+   [
+    "RS.AN-07",
+    "AU-7",
+    199
+   ],
+   [
+    "RS.AN-07",
+    "IR-4",
+    199
+   ],
+   [
+    "RS.AN-07",
+    "IR-6",
+    199
+   ],
+   [
+    "RS.AN-08",
+    "IR-4",
+    200
+   ],
+   [
+    "RS.AN-08",
+    "IR-8",
+    200
+   ],
+   [
+    "RS.AN-08",
+    "RA-3",
+    200
+   ],
+   [
+    "RS.AN-08",
+    "RA-7",
+    200
+   ],
+   [
+    "RS.CO-02",
+    "IR-4",
+    203
+   ],
+   [
+    "RS.CO-02",
+    "IR-6",
+    203
+   ],
+   [
+    "RS.CO-02",
+    "IR-7",
+    203
+   ],
+   [
+    "RS.CO-02",
+    "SR-3",
+    203
+   ],
+   [
+    "RS.CO-02",
+    "SR-8",
+    203
+   ],
+   [
+    "RS.CO-03",
+    "IR-4",
+    204
+   ],
+   [
+    "RS.CO-03",
+    "IR-6",
+    204
+   ],
+   [
+    "RS.CO-03",
+    "IR-7",
+    204
+   ],
+   [
+    "RS.CO-03",
+    "SR-3",
+    204
+   ],
+   [
+    "RS.CO-03",
+    "SR-8",
+    204
+   ],
+   [
+    "RS.MI-01",
+    "IR-4",
+    208
+   ],
+   [
+    "RS.MI-02",
+    "IR-4",
+    209
+   ],
+   [
+    "RC.RP-01",
+    "CP-10",
+    219
+   ],
+   [
+    "RC.RP-01",
+    "IR-4",
+    219
+   ],
+   [
+    "RC.RP-01",
+    "IR-8",
+    219
+   ],
+   [
+    "RC.RP-02",
+    "CP-10",
+    220
+   ],
+   [
+    "RC.RP-02",
+    "IR-4",
+    220
+   ],
+   [
+    "RC.RP-02",
+    "IR-8",
+    220
+   ],
+   [
+    "RC.RP-03",
+    "CP-2",
+    221
+   ],
+   [
+    "RC.RP-03",
+    "CP-4",
+    221
+   ],
+   [
+    "RC.RP-03",
+    "CP-9",
+    221
+   ],
+   [
+    "RC.RP-04",
+    "PM-8",
+    222
+   ],
+   [
+    "RC.RP-04",
+    "PM-9",
+    222
+   ],
+   [
+    "RC.RP-04",
+    "PM-11",
+    222
+   ],
+   [
+    "RC.RP-04",
+    "IR-1",
+    222
+   ],
+   [
+    "RC.RP-04",
+    "IR-8",
+    222
+   ],
+   [
+    "RC.RP-05",
+    "CP-10",
+    223
+   ],
+   [
+    "RC.RP-06",
+    "IR-4",
+    224
+   ],
+   [
+    "RC.RP-06",
+    "IR-8",
+    224
+   ],
+   [
+    "RC.CO-03",
+    "IR-4",
+    228
+   ],
+   [
+    "RC.CO-03",
+    "IR-6",
+    228
+   ],
+   [
+    "RC.CO-03",
+    "SR-8",
+    228
+   ],
+   [
+    "RC.CO-04",
+    "CP-2",
+    229
+   ],
+   [
+    "RC.CO-04",
+    "IR-4",
+    229
+   ]
+  ]
+ }
 }

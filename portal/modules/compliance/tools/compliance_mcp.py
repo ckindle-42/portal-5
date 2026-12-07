@@ -59,7 +59,7 @@ _port = int(os.environ.get("COMPLIANCE_MCP_PORT") or os.environ.get("MCP_PORT", 
 mcp = MCPServer(
     "compliance",
     instructions="Authoritative compliance control lookup — NIST SP 800-53 Rev5, CSF 2.0, "
-    "a NERC CIP requirement map, an OLIR-style crosswalk seed, and a CIP-007-6 R2 "
+    "a NERC CIP requirement map, a sourced crosswalk, and a CIP-007-6 R2 "
     "patch-evidence bridge into vulnintel. Every control carries an id + source for citation.",
 )
 
@@ -391,6 +391,11 @@ def nerc_cip_requirement(
         known_at=known_at,
         include_dual_document=include_dual_document,
     )
+    if result.get("found") and result.get("parts"):
+        requirement_ids = sorted(
+            {resolved for part in result["parts"] if (resolved := _part_requirement_id(part))}
+        )
+        result = {**result, "crosswalk": _nerc_requirement_crosswalk(requirement_ids)}
     if result.get("found") and result.get("granularity") == "exact" and len(result["parts"]) == 1:
         part = result["parts"][0]
         return {
@@ -407,38 +412,241 @@ def nerc_cip_requirement(
     return result
 
 
+def _part_requirement_id(part: dict[str, Any]) -> str | None:
+    if part.get("standard") and part.get("requirement"):
+        return f"{part['standard']} {part['requirement']}".upper()
+    match = re.match(r"^(CIP-\d{3}-[\w.]+)\s+(R\d+)\b", str(part.get("id", "")).upper())
+    return f"{match.group(1)} {match.group(2)}" if match else None
+
+
 @mcp.tool()
 def map_frameworks(
     control_id: str, from_fw: str = "csf_2_0", to_fw: str = "nist_800_53"
 ) -> dict[str, Any]:
-    """Cross-framework mapping for a control id (via the bundled OLIR-style crosswalk seed).
-
-    Handles both directions: csf_2_0 -> nist_800_53 is a direct lookup;
-    nist_800_53 -> csf_2_0 is resolved by reverse index.
-    """
+    """Return cited direct or derived paths in the bundled sourced crosswalk."""
     try:
-        xwalk = _catalog("crosswalk")
-        mappings = xwalk.get("mappings", {})
-        cid = control_id.strip().upper()
-        key = f"{from_fw}:{cid}"
-        mapped = mappings.get(key, {}).get(to_fw, [])
-        if not mapped:
-            # reverse: the crosswalk is stored csf-keyed, so find every
-            # `to_fw:<x>` entry whose `from_fw` list contains cid
-            mapped = sorted(
-                stored.split(":", 1)[1]
-                for stored, tgt in mappings.items()
-                if stored.startswith(f"{to_fw}:") and cid in tgt.get(from_fw, [])
-            )
-        return {
-            "from": key,
-            "to_framework": to_fw,
-            "mapped": mapped,
-            "coverage": xwalk.get("coverage", "partial-seed"),
-            "note": xwalk.get("source", ""),
-        }
+        return _map_frameworks_result(control_id, from_fw, to_fw)
     except Exception as e:  # noqa: BLE001
         return {"error": str(e)}
+
+
+def _crosswalk_graph(
+    xwalk: dict[str, Any],
+) -> tuple[
+    dict[tuple[str, str], list[tuple[dict[str, Any], bool]]],
+    dict[str, set[str]],
+]:
+    cached = _cache.get("_crosswalk_graph")
+    if isinstance(cached, dict) and cached.get("source") is xwalk:
+        return cached["graph"], cached["ids"]
+    edges = _crosswalk_edges(xwalk)
+    graph: dict[tuple[str, str], list[tuple[dict[str, Any], bool]]] = collections.defaultdict(list)
+    ids = {
+        framework: set(_crosswalk_catalog_ids(framework))
+        for framework in xwalk.get("frameworks", [])
+    }
+    for edge in edges:
+        left = (str(edge["from"]["framework"]), str(edge["from"]["id"]).upper())
+        right = (str(edge["to"]["framework"]), str(edge["to"]["id"]).upper())
+        graph[left].append((edge, True))
+        graph[right].append((edge, False))
+        ids.setdefault(left[0], set()).add(left[1])
+        ids.setdefault(right[0], set()).add(right[1])
+    _cache["_crosswalk_graph"] = {"source": xwalk, "graph": graph, "ids": ids}
+    return graph, ids
+
+
+def _crosswalk_edges(xwalk: dict[str, Any]) -> list[dict[str, Any]]:
+    edges = []
+    for source_key, rows in xwalk.get("edge_rows", {}).items():
+        source = xwalk.get("sources", {}).get(source_key, {})
+        columns = source.get("edge_columns", [])
+        for values in rows:
+            row = dict(zip(columns, values, strict=True))
+            edge = {
+                "from": {"framework": source["from_framework"], "id": row["from_id"]},
+                "to": {"framework": source["to_framework"], "id": row["to_id"]},
+                "relation": source["relation"],
+                "relationship": row.get("relationship", source.get("relationship")),
+                "relationship_note": source.get("relationship_note"),
+                "strength_of_relationship": row.get("strength_of_relationship"),
+                "source": source_key,
+                "source_name": source["name"],
+                "source_note": source.get("source_note"),
+                "source_url": source["url"],
+                "source_sha256": source["sha256"],
+                "source_sheet": source["sheet"],
+                "source_row": row["source_row"],
+                "retrieved_at": source["retrieved_at"],
+            }
+            edges.append(edge)
+    return edges
+
+
+def _crosswalk_catalog_ids(framework: str) -> set[str]:
+    cache_key = f"_crosswalk_catalog_ids:{framework}"
+    if cache_key not in _cache:
+        if framework in _FRAMEWORKS:
+            ids = {str(control).upper() for control in _controls(framework)}
+        elif framework == "nerc_cip":
+            register = _catalog("nerc_cip_register")
+            ids = {
+                f"{node['standard']} {node['requirement']}".upper()
+                for node in register.get("nodes", [])
+            }
+        else:
+            ids = set()
+        _cache[cache_key] = ids
+    return cast("set[str]", _cache[cache_key])
+
+
+def _crosswalk_paths(
+    xwalk: dict[str, Any], from_fw: str, control_id: str, to_fw: str
+) -> list[tuple[tuple[str, str], list[tuple[dict[str, Any], bool]]]]:
+    frameworks = set(xwalk.get("frameworks", []))
+    if from_fw not in frameworks or to_fw not in frameworks:
+        raise ValueError(f"framework not held in sourced crosswalk: {from_fw} -> {to_fw}")
+    start = (from_fw, control_id.strip().upper())
+    graph, ids = _crosswalk_graph(xwalk)
+    if start[1] not in ids.get(from_fw, set()):
+        raise ValueError(f"control not held for {from_fw}: {start[1]}")
+    if from_fw == to_fw:
+        raise ValueError("from_fw and to_fw must differ")
+    pending: list[
+        tuple[
+            tuple[str, str],
+            list[tuple[dict[str, Any], bool]],
+            set[tuple[str, str]],
+        ]
+    ] = [(start, [], {start})]
+    matches: list[tuple[tuple[str, str], list[tuple[dict[str, Any], bool]]]] = []
+    while pending:
+        node, path, visited = pending.pop(0)
+        if len(path) >= 3:
+            continue
+        for edge, forward in graph.get(node, []):
+            side = "to" if forward else "from"
+            other = (str(edge[side]["framework"]), str(edge[side]["id"]).upper())
+            if other in visited:
+                continue
+            next_path = [*path, (edge, forward)]
+            if other[0] == to_fw:
+                matches.append((other, next_path))
+            else:
+                pending.append((other, next_path, {*visited, other}))
+    return matches
+
+
+def _crosswalk_citation(edge: dict[str, Any], forward: bool) -> dict[str, Any]:
+    return {
+        "source": edge["source"],
+        "source_name": edge["source_name"],
+        "source_note": edge.get("source_note"),
+        "source_url": edge["source_url"],
+        "source_sha256": edge["source_sha256"],
+        "source_sheet": edge["source_sheet"],
+        "source_row": edge["source_row"],
+        "retrieved_at": edge["retrieved_at"],
+        "relation": edge["relation"],
+        "relationship": edge.get("relationship"),
+        "strength_of_relationship": edge.get("strength_of_relationship"),
+        "relationship_note": edge.get("relationship_note"),
+        "source_direction": f"{edge['from']['framework']}:{edge['from']['id']} -> "
+        f"{edge['to']['framework']}:{edge['to']['id']}",
+        "traversal": "forward" if forward else "reverse",
+    }
+
+
+def _crosswalk_path_result(
+    from_node: tuple[str, str],
+    to_node: tuple[str, str],
+    path: list[tuple[dict[str, Any], bool]],
+) -> dict[str, Any]:
+    nerc_edge = next((edge for edge, _ in path if edge.get("source") == "nerc_csf_1_1"), None)
+    nist_reference = any(edge.get("source") == "nist_csf_2_0_800_53" for edge, _ in path)
+    relationship = (
+        nerc_edge.get("relationship")
+        if nerc_edge and len(path) == 1
+        else "related/intersecting"
+        if nist_reference and len(path) == 1
+        else None
+    )
+    strength = nerc_edge.get("strength_of_relationship") if nerc_edge else None
+    sources = [_crosswalk_citation(edge, forward) for edge, forward in path]
+    from_catalog = _crosswalk_catalog_ids(from_node[0])
+    to_catalog = _crosswalk_catalog_ids(to_node[0])
+    return {
+        "from": f"{from_node[0]}:{from_node[1]}",
+        "to": f"{to_node[0]}:{to_node[1]}",
+        "relation": "direct" if len(path) == 1 else "derived",
+        "relationship": relationship,
+        "relationship_basis": (
+            "published relationship is attached to its source edge"
+            if len(path) > 1
+            else "published NERC OLIR relationship"
+            if nerc_edge is not None
+            else "implementation label; NIST publishes no relation type"
+            if nist_reference
+            else "no relationship type published"
+        ),
+        "strength_of_relationship": strength,
+        "strength_scope": "NERC OLIR source edge only" if nerc_edge else None,
+        "source": sources,
+        "from_resolution": "bundled_catalog"
+        if from_node[1] in from_catalog
+        else "published_source_only",
+        "to_resolution": "bundled_catalog" if to_node[1] in to_catalog else "published_source_only",
+    }
+
+
+def _map_frameworks_result(control_id: str, from_fw: str, to_fw: str) -> dict[str, Any]:
+    xwalk = _catalog("crosswalk")
+    cid = control_id.strip().upper()
+    key = f"{from_fw}:{cid}"
+    paths = _crosswalk_paths(xwalk, from_fw, cid, to_fw)
+    edges = [_crosswalk_path_result((from_fw, cid), node, path) for node, path in paths]
+    return {
+        "from": key,
+        "to_framework": to_fw,
+        "mapped": sorted({edge["to"].split(":", 1)[1] for edge in edges}),
+        "edges": edges,
+        "status": "sourced_edges" if edges else "no_sourced_edge",
+        "coverage": xwalk.get("coverage", "unavailable"),
+        "note": "Each edge cites its source row; derived paths contain every source edge.",
+    }
+
+
+def _nerc_requirement_crosswalk(requirement_ids: list[str]) -> dict[str, Any]:
+    targets = ("csf_1_1", "csf_2_0", "nist_800_53")
+    entries: list[dict[str, Any]] = []
+    for requirement_id in requirement_ids:
+        mapped: list[dict[str, Any]] = []
+        for target in targets:
+            try:
+                mapped.append(_map_frameworks_result(requirement_id, "nerc_cip", target))
+            except ValueError as error:
+                if "not held" not in str(error):
+                    raise
+                mapped.append(
+                    {
+                        "from": f"nerc_cip:{requirement_id}",
+                        "to_framework": target,
+                        "mapped": [],
+                        "edges": [],
+                        "status": "no_sourced_edge",
+                        "note": "No sourced mapping is held for this requirement id.",
+                    }
+                )
+        entries.append(
+            {"requirement_id": requirement_id, "scope": "requirement", "targets": mapped}
+        )
+    has_edges = any(target.get("edges") for entry in entries for target in entry["targets"])
+    return {
+        "scope": "requirement",
+        "status": "sourced_edges" if has_edges else "no_sourced_edge",
+        "requirements": entries,
+        "note": "Part queries inherit only the source requirement mapping; no Part-level claim is made.",
+    }
 
 
 @mcp.tool()

@@ -6,9 +6,8 @@ obligations live in prose / an Attachment). The temporal model is
 requirement *is enforceable*, true independent of when we ingested it —
 `graph_memory`'s `first_seen` / `last_seen` schema is deliberately NOT reused.
 
-`nerc_cip_map.json` is rebuilt as a *derived* crosswalk from this register plus
-the pre-existing advisory `related_800_53` seed. `nerc_cip_requirement()` keeps
-its signature and answers at Part granularity.
+`nerc_cip_map.json` is rebuilt as a derived register view. Published sourced
+crosswalk edges are stored separately in `data/crosswalk.json`.
 
 Serialised to `portal/modules/compliance/data/nerc_cip_register.json` — NERC
 standards are public record, so the verbatim register is committable (unlike the
@@ -368,24 +367,7 @@ def write_register(reg: Register, path: Path | str = REGISTER_PATH) -> None:
 
 
 def derive_crosswalk(reg: Register, path: Path | str = DERIVED_MAP_PATH) -> dict[str, Any]:
-    """Rebuild nerc_cip_map.json as a *derived* view: one entry per register
-    node, carrying the verbatim text and (where the pre-existing seed had one)
-    the advisory 800-53 crosswalk. The seed's superseded versions (CIP-003-8,
-    CIP-012-1) are dropped — the register is the source of truth for versions."""
-    seed = {}
-    p = Path(path)
-    if p.exists():
-        with __import__("contextlib").suppress(Exception):
-            seed = json.loads(p.read_text(encoding="utf-8")).get("requirements", {})
-    # seed keys are "CIP-007-6 R2" — map R-level 800-53 hints onto our nodes
-    seed_by_r = {}
-    for k, val in seed.items():
-        m = re.match(r"(CIP-\d{3}-[\w.]+)\s+(R\d+)", k)
-        if m:
-            seed_by_r[(m.group(1).upper().replace("5.1A", "5.1a"), m.group(2))] = val.get(
-                "related_800_53", []
-            )
-
+    """Rebuild the register-only view without the former advisory mapping seed."""
     out: dict[str, dict[str, Any]] = {}
     for n in reg.nodes:
         out[n.id] = {
@@ -396,15 +378,14 @@ def derive_crosswalk(reg: Register, path: Path | str = DERIVED_MAP_PATH) -> dict
             "lifecycle_state": n.lifecycle_state,
             "valid_from": n.valid_from,
             "valid_to": n.valid_to,
-            "related_800_53": seed_by_r.get((n.standard, n.requirement), []),
         }
     payload = {
         "source": "DERIVED from portal/modules/compliance/data/nerc_cip_register.json "
         "(NERC CIP standards, verbatim). Do not hand-edit — run "
         "`python -m portal.modules.compliance.core.cip_register build`.",
-        "note": "related_800_53 is the pre-existing advisory crosswalk seed, "
-        "R-level, not an official OLIR. Verify against the current enforceable "
-        "version on nerc.com for audit use.",
+        "note": "This derived view contains NERC CIP register records only. Published sourced "
+        "crosswalk edges are held in portal/modules/compliance/data/crosswalk.json and are "
+        "returned by nerc_cip_requirement; the former advisory list is removed.",
         "lifecycle_source": reg.lifecycle_source,
         "requirements": out,
     }
