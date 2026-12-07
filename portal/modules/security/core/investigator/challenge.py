@@ -240,6 +240,13 @@ def _broken(step: Record) -> bool:
     return bool(step["contradict"] > step["support"])
 
 
+def _step_votes(steps: list[Record], says: str) -> tuple[int, int]:
+    """Count the evidence-backed step outcomes by the case's hostile and ordinary sides."""
+    support = sum(_holds(step) for step in steps)
+    contradict = sum(_broken(step) for step in steps)
+    return (support, contradict) if says == "hostile" else (contradict, support)
+
+
 def _hostile_majority(says: str, steps: list[Record]) -> str:
     """A hostile claim needs half its steps held. An ordinary claim acts when any step is broken."""
     if says == "ordinary":
@@ -250,11 +257,16 @@ def _hostile_majority(says: str, steps: list[Record]) -> str:
 
 
 def _where(hostile: int, ordinary: int, roster: int, steps: list[Record], says: str) -> str:
-    """A split vote or one session goes to a person. A hostile majority then follows the claim's says."""
+    """Count step outcomes first, using the case-level vote only to settle a step tie."""
     if not roster:
         return "unchallenged"
-    if roster < 2 or (hostile and ordinary):
+    if roster < 2:
         return "decide"
+    step_hostile, step_ordinary = _step_votes(steps, says)
+    if step_hostile > step_ordinary:
+        return _hostile_majority(says, steps)
+    if step_ordinary > step_hostile:
+        return "ordinary"
     if hostile > roster // 2:
         return _hostile_majority(says, steps)
     if ordinary > roster // 2:
