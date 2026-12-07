@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import time
 import uuid
 from collections.abc import Callable
@@ -46,6 +47,21 @@ _CHALLENGE = {
     "max_cases": 12,
     "search_parallel": 3,
 }
+_SEAT_SETTINGS = (
+    "model_hint",
+    "context_limit",
+    "predict_limit",
+    "reasoning_effort",
+    "think",
+    "emits_reasoning",
+    "temperature",
+    "top_p",
+    "top_k",
+    "min_p",
+    "repeat_penalty",
+    "presence_penalty",
+    "seed",
+)
 
 
 def _challenge() -> Record:
@@ -63,6 +79,27 @@ def _workspace() -> str:
     config = Path(__file__).resolve().parents[5] / "config" / "portal.yaml"
     workspaces = yaml.safe_load(config.read_text())["workspaces"]
     return str(workspaces["security-reviewer"]["tool_model_defaults"]["investigation_start"])
+
+
+def _code_commit() -> str:
+    root = Path(__file__).resolve().parents[5]
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError("could not record the investigation's source commit") from exc
+    return result.stdout.strip()
+
+
+def _seat_settings(workspace: str) -> Record:
+    from portal.platform.inference.model_addressing import workspaces  # noqa: PLC0415
+
+    config = workspaces().get(workspace) or {}
+    return {key: config[key] for key in _SEAT_SETTINGS if key in config}
 
 
 def splunk_source(indexes: tuple[str, ...] | None = None) -> SplunkEvidence:
@@ -148,6 +185,7 @@ def new_record(
             "indexes name Splunk indexes; a recorded DuckDB estate is already one source"
         )
     workspace = _workspace()
+    settings_for_seat = _seat_settings(workspace)
     settings = dict(_challenge() if challenge is None else challenge)
     if model and model not in (workspace, "default"):
         raise ValueError(f"The configured investigation workspace is {workspace!r}")
@@ -165,6 +203,9 @@ def new_record(
         "max_parts": parts,
         "parallel": parallel,
         "workspace": workspace,
+        "code": _code_commit(),
+        "engine": None,
+        "seat_settings": {workspace: settings_for_seat},
         "challenge": settings,
         "follow": dict(FOLLOW_DEFAULTS if follow is None else follow),
         "search_parallel": int(settings.get("search_parallel") or 1),
@@ -183,9 +224,22 @@ def directory(run_id: str) -> Path:
     if uuid.UUID(hex=run_id).hex != run_id:
         raise ValueError("invalid investigation id")
     output = Path(os.getenv("AI_OUTPUT_DIR", str(Path.home() / "AI_Output")))
-    return (
-        Path(os.getenv("PORTAL_INVESTIGATOR_DIR", str(output / "review/investigations"))) / run_id
-    )
+    stores = [
+        output / "review/investigations",
+        output / "review/experiments/investigations",
+        Path.home() / "AI_Output/review/investigations",
+        Path.home() / "AI_Output/review/experiments/investigations",
+        Path("/Volumes/data01/portal5_hunt/investigations"),
+    ]
+    configured = os.getenv("PORTAL_INVESTIGATOR_DIR")
+    if configured:
+        stores.append(Path(configured).expanduser())
+    unique = list(dict.fromkeys(path.expanduser().absolute() for path in stores))
+    for store in unique:
+        path = store / run_id
+        if (path / "record.json").is_file():
+            return path
+    return unique[0] / run_id
 
 
 def _save(path: Path, record: Record) -> None:
@@ -246,7 +300,7 @@ def create(
     return run_id
 
 
-def _pipeline(workspace: str) -> Complete:
+def _pipeline(workspace: str, record: Record) -> Complete:
     url = f"{_default_base_url()}/v1/chat/completions"
     key = _setting("PIPELINE_API_KEY")
     headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -257,7 +311,16 @@ def _pipeline(workspace: str) -> Complete:
 
     def complete(messages: list[Record], tools: list[Record], slot: int = 0) -> Record:
         if not pinned:
-            pinned.append(_seat_pin(workspace))
+            pin, engine = _seat_pin(workspace)
+            pinned.append(pin)
+            record.setdefault("seat_settings", {})[workspace] = _seat_settings(workspace)
+            record.setdefault("seats", {})[workspace] = {
+                "backend": pin,
+                "engine": engine,
+                "settings": record["seat_settings"][workspace],
+            }
+            if workspace == record["workspace"]:
+                record["engine"] = engine
         body: Record = {
             "model": workspace,
             "stream": False,
@@ -294,13 +357,13 @@ def _seats(record: Record) -> Complete:
     def complete(messages: list[Record], tools: list[Record], slot: int = 0) -> Record:
         workspace = _seat_of(record, slot)
         if workspace not in made:
-            made[workspace] = _pipeline(workspace)
+            made[workspace] = _pipeline(workspace, record)
         return made[workspace](messages, tools, slot)
 
     return complete
 
 
-def _seat_pin(workspace: str) -> str | None:
+def _seat_pin(workspace: str) -> tuple[str | None, str | None]:
     """The backend that is this seat's own engine: healthy, routed to it, serving its hint itself."""
     from portal.platform.inference.model_addressing import (  # noqa: PLC0415
         workspace_model_hint,
@@ -309,7 +372,7 @@ def _seat_pin(workspace: str) -> str | None:
 
     hint = workspace_model_hint(workspace)
     if not hint:
-        return None
+        return None, None
     key = _setting("PIPELINE_API_KEY")
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
@@ -319,7 +382,7 @@ def _seat_pin(workspace: str) -> str | None:
         response.raise_for_status()
         data = response.json().get("data") or []
     except (httpx.HTTPError, ValueError, AttributeError):
-        return None
+        return None, None
     groups = set(workspace_routing_groups(workspace))
     serving = [
         backend
@@ -328,7 +391,13 @@ def _seat_pin(workspace: str) -> str | None:
     ]
     routed = [backend for backend in serving if backend.get("group") in groups]
     chosen = (routed or serving)[:1]
-    return str(chosen[0]["id"]) if chosen and chosen[0].get("id") else None
+    if not chosen:
+        return None, None
+    backend = chosen[0]
+    return (
+        str(backend["id"]) if backend.get("id") else None,
+        str(backend["type"]) if backend.get("type") else None,
+    )
 
 
 def _source(record: Record, path: Path) -> EvidenceSource:

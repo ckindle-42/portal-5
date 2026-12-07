@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
 from typing import Any
@@ -255,6 +256,15 @@ def _same_model_line(record: Record) -> str:
         f"{len(same)} of {len(answered)} answering challengers answered as {_plain(model)}, the "
         "investigator's own model: that part of the check is one model's reading."
     )
+
+
+def _receipt_line(record: Record) -> str:
+    if not any(key in record for key in ("code", "engine", "seat_settings")):
+        return ""
+    code = record.get("code") or "not recorded"
+    engine = record.get("engine") or "unknown"
+    settings = json.dumps(record.get("seat_settings") or {}, sort_keys=True, separators=(",", ":"))
+    return f"Run receipt: code {code}; engine {engine}; seat settings {settings}."
 
 
 def _broken_steps(verdict: Record) -> list[int]:
@@ -655,6 +665,8 @@ def front_page(record: Record, view: Record | None = None) -> str:
     findings = _findings_page(record)
     by_number = {finding["number"]: finding for finding in record.get("findings") or []}
     sections: list[str] = []
+    if line := _receipt_line(record):
+        sections.extend([line, ""])
     if line := _same_model_line(record):
         sections.extend([line, ""])
     action = [verdict for verdict in verdicts if verdict["where"] == "act"]
