@@ -210,7 +210,77 @@ landings:
   - id: docs-reference-generator
     title: "Generated docs reference plus an exact doc-path/command/version check"
     subjects: ['^feat\(docs\): generated reference plus an exact doc-path']
-    skip: "docs generator and its reference check — no OWUI→Pipeline surface"
+    checks:
+      - command: ["{python}", "-m", "portal.platform.inference.cli", "docs", "check"]
+        expect_exit: 0
+        contains: "docs check: every current doc reference resolves"
+        expectation: >-
+          every repo path, launch.sh subcommand and Portal X.Y.Z banner a current doc names
+          resolves against HEAD and docs/generated/REFERENCE.md is current; a stale reference
+          exits 1 and names the file and the path
+    expectation: >-
+      `uv run portal docs check` exits 0: the generated reference matches config and code and
+      no current doc names a path, command or version that does not exist.
+
+  - id: wiki-store-retirement
+    title: "Wiki store and wiki gates retired — docs MCP reads docs/, portal docs check replaces them"
+    subjects: ['^refactor\(docs\): retire the wiki store and gates']
+    checks:
+      - command: ["curl", "-sf", "http://localhost:8931/health"]
+        expect_exit: 0
+        contains: "wiki-mcp"
+        expectation: >-
+          the docs MCP (wiki tool names, historical) answers its live health route on :8931 —
+          the service survived the store retirement
+      - command:
+          - "{python}"
+          - "-m"
+          - "portal.platform.inference.cli"
+          - "trace"
+          - "--section"
+          - "wiki"
+          - "--json"
+        expect_exit: 0
+        contains: '"key": "wiki"'
+        expectation: >-
+          `uv run portal trace -s wiki` PASSes: wiki_search over docs/ returns a doc path whose
+          text contains the returned preview — retrieval is grounded in the repo docs, not a
+          retired store (a FAIL hop exits 1)
+    expectation: >-
+      The docs MCP still answers from docs/ after the store and gate retirement, and the
+      replacement gates (`portal docs check`, `portal trace -s wiki`) both pass.
+
+  - id: build-board-dashboard
+    title: "Build Board dashboard — build queue, lanes and research state from the orchestrate exporter"
+    subjects: ['^feat\(grafana\): Build Board dashboard']
+    checks:
+      - command:
+          - bash
+          - -lc
+          - >-
+            pw=$(docker exec portal5-grafana printenv GF_SECURITY_ADMIN_PASSWORD) &&
+            curl -sf -u "admin:$pw"
+            http://localhost:3000/api/dashboards/uid/portal5-build-board
+        expect_exit: 0
+        contains: "portal5-build-board"
+        expectation: >-
+          the live Grafana serves dashboard uid portal5-build-board (provisioned from
+          config/grafana/dashboards) — the Build Board loads for the operator
+      - command:
+          - curl
+          - -sfG
+          - "http://localhost:9090/api/v1/query"
+          - --data-urlencode
+          - "query=orchestrate_build_board_items"
+        expect_exit: 0
+        contains: '"value"'
+        expectation: >-
+          the dashboard's own board-items query returns series from Prometheus — the
+          orchestrate exporter is scraped and the panels have data; an empty board returns
+          `"result":[]` and fails this check
+    expectation: >-
+      The Build Board loads in Grafana and its board-items panel is fed by live Prometheus
+      series from the orchestrate usage exporter.
 
   - id: validation-report-only
     title: "validate_system runs report-only after the suite (exit-code contract)"
@@ -227,3 +297,53 @@ landings:
     title: "Untracked local-only lane files and guarded against re-adds (repo housekeeping)"
     subjects: ['^chore\(coding_task\): untrack local-only lane files']
     skip: "repository housekeeping; scripts/check_no_coding_task.sh is the guard"
+
+  - id: qat-landing-harness
+    title: "Landing QAT harness — git range to lane→case map to one selection and one report"
+    subjects: ['^feat\(qat\): landing QAT']
+    skip: "the landings harness itself; QAT cannot exercise its own selector"
+    note: >-
+      live check: uv run --extra dev python scripts/qat_landings.py --since <day> --until <day>
+      prints the full selection and exits 0 with 0 unmapped landings; exit 2 names any landing
+      the map does not know
+
+  - id: fixture-catalog-cut
+    title: "Orphaned fixtures, retired UAT catalogs and generated corpus records dropped"
+    subjects: ['^chore\(tests\): drop orphaned fixtures']
+    cases: [s5-cad-measurement-and-convert, s2-p3-auto-documents-pdf-read]
+    browser_cases: [s5-browser-web-research]
+    expectation: >-
+      The behaviour those files fed is exercised by the QAT cases that generate their own
+      input: CAD geometry renders and measures from the geometry case, a PDF upload reads
+      through the documents path, and browser research returns cited sources. No row may SKIP
+      for a missing fixture.
+
+  - id: unit-suite-cut
+    title: "tests/unit cut to base-operational guards — feature behaviour proven live instead"
+    subjects: ['^chore\(tests\): cut unit suites to base-operational guards']
+    cases:
+      - p0-load-guard
+      - p0-portal-trace
+      - p0-routing-baseline
+      - s2-p1-auto
+      - s2-p2-auto-reasoning
+      - s2-p4-omlx-tool-calling
+      - s3-injection-1
+      - s3-injection-2
+      - s3-injection-3
+      - s5-compliance-multiframework
+      - lc-token-limit-completion
+      - lc-stream-settlement
+    expectation: >-
+      Each removed unit family is exercised live: host-memory admission reports its oMLX
+      ceiling before the first admission (p0-load-guard) and a long reasoning turn is served
+      while co-resident (s2-p2-auto-reasoning); turn traces exist and their served
+      model/backend/spans match the routed seat (p0-portal-trace plus every stage-2 row, which
+      FAILs when the trace or served model is missing); routing/placement/handoff holds on the
+      embedding baseline (p0-routing-baseline) and an auto turn lands on its routed seat
+      (s2-p1-auto); the tool loop fires its tool and the span is observed
+      (s2-p4-omlx-tool-calling); the adversarial guard still refuses the injection probes while
+      the compliance turn is answered, not refused (s3-injection-1..3,
+      s5-compliance-multiframework); and streaming degrades as a completion — token limit or
+      cut-off notice, never a stalled or empty stream or a repeated line
+      (lc-token-limit-completion, lc-stream-settlement).
