@@ -275,6 +275,9 @@ def _image_edit_plan(  # noqa: C901, PLR0912, PLR0915 -- one planner keeps Wazuh
             consider(path, ref, ref)
     files = [*work.glob("Dockerfile*")]
     files.extend((work / "deploy").rglob("Dockerfile*"))
+    # Open WebUI moves only through image_security_update.py --bump (data backup + rollback;
+    # its DB migrations are one-way). The weekly pin job must not touch its release pin.
+    files = [f for f in files if f.name != "Dockerfile.openwebui"]
     for path in files:
         lines = path.read_text().splitlines()
         args = {}

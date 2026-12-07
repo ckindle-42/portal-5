@@ -5,7 +5,7 @@
 # cryptography stays <51 while msal (Open WebUI's Microsoft auth) caps it there — 1.39.0,
 # 2026-12-07; drop the cap when msal allows 51. 50.0.2 has no advisories.
 # The import check below catches an MCP SDK/Open WebUI API mismatch.
-ARG OPENWEBUI_VERSION=v0.14.0
+ARG OPENWEBUI_VERSION=v0.13.5
 FROM ghcr.io/open-webui/open-webui:${OPENWEBUI_VERSION}
 
 RUN pip install --no-cache-dir --upgrade pip setuptools \
