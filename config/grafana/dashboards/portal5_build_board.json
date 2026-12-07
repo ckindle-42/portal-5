@@ -1,0 +1,1284 @@
+{
+ "uid": "portal5-build-board",
+ "title": "Portal 5 \u2014 Build Board",
+ "tags": [
+  "portal5",
+  "orchestrate",
+  "build-board"
+ ],
+ "schemaVersion": 38,
+ "version": 1,
+ "editable": true,
+ "refresh": "30s",
+ "time": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "description": "One always-current view of the work: everything researched, revived or proposed, and where each item stands. Every query reads a metric the usage exporter emits. The snapshot-age stat is the honesty check: it turns amber over 120 s and red over 300 s. Per-item detail is the exporter's capped orchestrate_build_board_item series.",
+ "panels": [
+  {
+   "type": "row",
+   "id": 100,
+   "title": "Top screen \u2014 snapshot age, counts by state, source and plan",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false
+  },
+  {
+   "id": 101,
+   "type": "stat",
+   "title": "Exporter snapshot age",
+   "description": "orchestrate_exporter_snapshot_age_seconds plus time since the last scrape, so a dead exporter keeps ageing instead of freezing. Green under 120 s, amber 120\u2013300 s, red over 300 s.",
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "orchestrate_exporter_snapshot_age_seconds + (time() - timestamp(orchestrate_exporter_snapshot_age_seconds))",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "decimals": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#199e70",
+        "value": null
+       },
+       {
+        "color": "#e8a03e",
+        "value": 120
+       },
+       {
+        "color": "#d95926",
+        "value": 300
+       }
+      ]
+     },
+     "noValue": "STALE \u2014 no scrape"
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 102,
+   "type": "stat",
+   "title": "Queued",
+   "description": "sum(orchestrate_build_board_items{state=\"queued\"}) \u2014 backlog rows plus ranked research entries not yet materialised.",
+   "gridPos": {
+    "x": 3,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"queued\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5794F2"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 103,
+   "type": "stat",
+   "title": "Running",
+   "description": "sum(orchestrate_build_board_items{state=\"running\"}) \u2014 live lanes by the exporter's own job snapshot.",
+   "gridPos": {
+    "x": 6,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"running\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#3987e5"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 104,
+   "type": "stat",
+   "title": "In review",
+   "description": "sum(orchestrate_build_board_items{state=\"review\"}) \u2014 finished lanes with no accept/reject verdict yet.",
+   "gridPos": {
+    "x": 9,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"review\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#e8a03e"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 105,
+   "type": "stat",
+   "title": "Landed (7d)",
+   "description": "sum(orchestrate_build_board_items{state=\"landed\"}) \u2014 accepted in the board's 7-day active window.",
+   "gridPos": {
+    "x": 12,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"landed\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#199e70"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 106,
+   "type": "stat",
+   "title": "Rejected (7d)",
+   "description": "sum(orchestrate_build_board_items{state=\"rejected\"}) \u2014 lane rejects plus generator refusals in the active window.",
+   "gridPos": {
+    "x": 15,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"rejected\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#d95926"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 107,
+   "type": "stat",
+   "title": "Obsolete (7d)",
+   "description": "sum(orchestrate_build_board_items{state=\"obsolete\"}) \u2014 generated then dropped before a lane ran it.",
+   "gridPos": {
+    "x": 18,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items{state=\"obsolete\"}) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#8e8e8e"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 108,
+   "type": "stat",
+   "title": "Active items",
+   "description": "sum(orchestrate_build_board_items) \u2014 every row on the board: queued, running, in review, landed, rejected or obsolete.",
+   "gridPos": {
+    "x": 21,
+    "y": 1,
+    "w": 3,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(orchestrate_build_board_items) or vector(0)",
+     "instant": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "#5794F2"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value",
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "type": "row",
+   "id": 109,
+   "title": "By source and plan",
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false
+  },
+  {
+   "id": 110,
+   "type": "barchart",
+   "title": "Items by source \u2014 stacked by state",
+   "description": "orchestrate_build_board_items summed per source and state. State colours are the same on every panel. research_shortlist includes ranked note entries that have not become a backlog row yet; those are counted queued.",
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "QUEUED",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"queued\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "queued"
+    },
+    {
+     "refId": "RUNNING",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"running\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "running"
+    },
+    {
+     "refId": "REVIEW",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"review\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "review"
+    },
+    {
+     "refId": "LANDED",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"landed\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "landed"
+    },
+    {
+     "refId": "REJECTED",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"rejected\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "rejected"
+    },
+    {
+     "refId": "OBSOLETE",
+     "expr": "sum by (source) (orchestrate_build_board_items{state=\"obsolete\"})",
+     "instant": true,
+     "format": "table",
+     "legendFormat": "obsolete"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true
+      },
+      "renameByName": {
+       "Value #QUEUED": "queued",
+       "Value #RUNNING": "running",
+       "Value #REVIEW": "review",
+       "Value #LANDED": "landed",
+       "Value #REJECTED": "rejected",
+       "Value #OBSOLETE": "obsolete"
+      }
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "queued"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#5794F2"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "running"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3987e5"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "review"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e8a03e"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "landed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#199e70"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "rejected"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#d95926"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "obsolete"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#8e8e8e"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "orientation": "vertical",
+    "stacking": "normal",
+    "showValue": "auto",
+    "xField": "source",
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 111,
+   "type": "barchart",
+   "title": "Running lanes by plan",
+   "description": "sum by (plan) (orchestrate_lane_running) \u2014 the exporter's live lane series. Seat is the tier label; the active-items table below carries it per row.",
+   "gridPos": {
+    "x": 12,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (plan) (orchestrate_lane_running)",
+     "instant": true,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true
+      },
+      "renameByName": {}
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 85,
+      "gradientMode": "none"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "queued"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#5794F2"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "running"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3987e5"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "review"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e8a03e"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "landed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#199e70"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "rejected"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#d95926"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "obsolete"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#8e8e8e"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "orientation": "vertical",
+    "stacking": "none",
+    "showValue": "auto",
+    "xField": "plan",
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "type": "row",
+   "id": 112,
+   "title": "Active items and lane outcomes",
+   "gridPos": {
+    "x": 0,
+    "y": 14,
+    "w": 24,
+    "h": 1
+   },
+   "collapsed": false
+  },
+  {
+   "id": 113,
+   "type": "table",
+   "title": "Active items \u2014 id, kind, source, state, plan, age",
+   "description": "orchestrate_build_board_item joined to orchestrate_build_board_age_seconds. Capped to the newest 300 rows and the board's 7-day active window; queued and running rows are never aged out. Plan/seat are the lane's when it has run.",
+   "gridPos": {
+    "x": 0,
+    "y": 15,
+    "w": 24,
+    "h": 12
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "orchestrate_build_board_item",
+     "instant": true,
+     "format": "table"
+    },
+    {
+     "refId": "B",
+     "expr": "orchestrate_build_board_age_seconds",
+     "instant": true,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true
+      },
+      "indexByName": {
+       "id": 0,
+       "kind": 1,
+       "source": 2,
+       "state": 3,
+       "repo": 4,
+       "plan": 5,
+       "seat": 6,
+       "Value #B": 7
+      },
+      "renameByName": {
+       "id": "Id",
+       "kind": "Kind",
+       "source": "Source",
+       "state": "State",
+       "repo": "Repo",
+       "plan": "Plan",
+       "seat": "Seat",
+       "Value #B": "Age (s)"
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "State",
+        "desc": false
+       },
+       {
+        "field": "Age (s)",
+        "desc": false
+       }
+      ]
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Id"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 300
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Kind"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Source"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 140
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Repo"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Plan"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Seat"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "State"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 100
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "queued": {
+            "text": "queued",
+            "color": "#5794F2",
+            "index": 0
+           },
+           "running": {
+            "text": "running",
+            "color": "#3987e5",
+            "index": 1
+           },
+           "review": {
+            "text": "review",
+            "color": "#e8a03e",
+            "index": 2
+           },
+           "landed": {
+            "text": "landed",
+            "color": "#199e70",
+            "index": 3
+           },
+           "rejected": {
+            "text": "rejected",
+            "color": "#d95926",
+            "index": 4
+           },
+           "obsolete": {
+            "text": "obsolete",
+            "color": "#8e8e8e",
+            "index": 5
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Age (s)"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 114,
+   "type": "timeseries",
+   "title": "Lane outcomes over time \u2014 24h and 7d by verdict",
+   "description": "orchestrate_build_board_lane_outcomes, one line per verdict and window. The exporter recomputes the trailing windows from registry run timestamps; a flat line means no new run finished.",
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (verdict) (orchestrate_build_board_lane_outcomes{window=\"24h\"})",
+     "legendFormat": "24h \u00b7 {{verdict}}"
+    },
+    {
+     "refId": "B",
+     "expr": "sum by (verdict) (orchestrate_build_board_lane_outcomes{window=\"7d\"})",
+     "legendFormat": "7d \u00b7 {{verdict}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "decimals": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*accept.*"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#199e70"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*reject.*"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#d95926"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*(unknown|unjudged).*"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e8a03e"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 115,
+   "type": "table",
+   "title": "Research notes \u2014 ranked entries by state",
+   "description": "orchestrate_build_board_research_items: every numbered entry under a note's ranked/roadmap/shortlist heading, counted by the state its work item reached. Entries not yet materialised into a backlog row are queued.",
+   "gridPos": {
+    "x": 12,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "orchestrate_build_board_research_items",
+     "instant": true,
+     "format": "table"
+    }
+   ],
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true
+      },
+      "indexByName": {
+       "repo": 0,
+       "note": 1,
+       "state": 2,
+       "Value": 3
+      },
+      "renameByName": {
+       "repo": "Repo",
+       "note": "Note",
+       "state": "State",
+       "Value": "Entries"
+      }
+     }
+    },
+    {
+     "id": "sortBy",
+     "options": {
+      "sort": [
+       {
+        "field": "Note",
+        "desc": false
+       },
+       {
+        "field": "State",
+        "desc": false
+       }
+      ]
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Repo"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Note"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 300
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "State"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 100
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "queued": {
+            "text": "queued",
+            "color": "#5794F2",
+            "index": 0
+           },
+           "running": {
+            "text": "running",
+            "color": "#3987e5",
+            "index": 1
+           },
+           "review": {
+            "text": "review",
+            "color": "#e8a03e",
+            "index": 2
+           },
+           "landed": {
+            "text": "landed",
+            "color": "#199e70",
+            "index": 3
+           },
+           "rejected": {
+            "text": "rejected",
+            "color": "#d95926",
+            "index": 4
+           },
+           "obsolete": {
+            "text": "obsolete",
+            "color": "#8e8e8e",
+            "index": 5
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Entries"
+      },
+      "properties": [
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  }
+ ]
+}
