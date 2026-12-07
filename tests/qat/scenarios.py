@@ -10,7 +10,7 @@ disabled scenarios so they are visible, never silently skipped.
 
 from __future__ import annotations
 
-from .config import Discovery, Settings, workspace_tools_for
+from .config import REPO_ROOT, Discovery, Settings, _load_yaml, workspace_tools_for
 from .models import QATScenario, RubricCriterion
 
 STAGE2_PHASES: tuple[str, ...] = (
@@ -110,6 +110,8 @@ def build_registry(settings: Settings, discovery: Discovery) -> list[QATScenario
     )
     for builder in builders:
         scenarios.extend(builder(settings, discovery))
+    cases = REPO_ROOT / "config/qat_landing_cases.yaml"
+    scenarios.extend(QATScenario(**row) for row in _load_yaml(cases)["cases"])
     return sorted(scenarios, key=lambda s: s.cascade_key())
 
 

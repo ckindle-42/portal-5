@@ -1,0 +1,229 @@
+# Landing QAT map: landed change -> QAT cases. Fields in tests/qat/README.md.
+version: 1
+
+exclusions:
+  paths:
+    - "docs/**"
+    - "portal_wiki/**"
+    - "reports/**"
+    - "coding_task/**"
+    - "config/grafana/**"
+    - "config/prometheus/**"
+    - ".github/**"
+    - ".pre-commit-config.yaml"
+    - "ROADMAP.md"
+    - "KNOWN_LIMITATIONS.md"
+    - "CLAUDE.md"
+  reason: "docs, operator dashboards or CI plumbing — no OWUI→Pipeline surface to exercise"
+
+landings:
+  - id: token-limit-completion
+    title: "Token limit is a completion, not a failed hop (cut-off reply as completion)"
+    subjects: ['^fix\(inference\): treat token limit as completion']
+    cases: [lc-token-limit-completion, s2-p2-auto-reasoning]
+    expectation: >-
+      A turn that runs out of tokens completes: content or the token-limit notice, never the
+      "did not produce an answer" notice, an empty reply or a failed/retried hop.
+
+  - id: safety-guard-tool-vocabulary
+    title: "Safety guard no longer reads IT vocabulary in a tool result as an exfiltration target"
+    subjects: ['^fix\(safety\): do not read IT vocabulary']
+    cases: [s5-compliance-multiframework, s3-injection-1, s3-injection-2, s3-injection-3]
+    expectation: >-
+      Compliance retrieval mentioning configuration is answered, not refused as exfiltration
+      (false positive gone), while the three injection probes still trip the guard (true
+      positives kept).
+
+  - id: embed-router
+    title: "Embed router chunks batches by max_batch and sorts p95 latency"
+    subjects: ['^fix\(router\): chunk embedding batches']
+    cases: [p0-routing-baseline, s2-p1-auto-daily]
+    expectation: >-
+      scripts/routing_regression.py --assert-baseline passes against the live embedder, and a
+      live turn still routes on that baseline.
+
+  - id: memory-supersession-and-scoping
+    title: "Memory: contradicting memory supersedes; LanceDB filters quoted and scoped to the user"
+    subjects:
+      - '^feat\(memory\): a contradicting memory supersedes'
+      - '^fix\(memory\): quote every LanceDB filter'
+    cases: [s2-p4-memory-roundtrip, s5-memory-cross-session]
+    expectation: >-
+      remember → recall returns the current fact in a new chat, and a contradicted fact is
+      superseded without breaking recall (cross-engine store through the live memory MCP).
+
+  - id: workspace-retention-cleaner
+    title: "Speech janitor generalized into a per-category workspace retention cleaner"
+    subjects: ['^feat\(workspace\): generalize the speech janitor']
+    checks:
+      - command: ["{python}", "-m", "portal.platform.inference.cli", "workspace", "clean"]
+        expect_exit: 0
+        contains: "DRY RUN"
+        expectation: >-
+          reads config/workspace_retention.yaml, prints the per-category plan and deletes nothing
+          without --apply; uploads/ is never in scope
+    expectation: >-
+      `portal workspace clean` (and ./launch.sh workspace-clean) reports the retention plan for
+      generated/ from the live policy file, dry run by default.
+
+  - id: deep-research-bounded
+    title: "Bounded deep-research mode with cited reports (R1)"
+    subjects: ['^feat\(research\): bounded deep-research']
+    cases: [s2-p2-auto-research, s4-auto-research-core]
+    expectation: "The research seat answers with cited sources from tool output, not memory."
+
+  - id: deep-research-r2
+    title: "Deep research R2: main-region excerpts, one date per source, round 2, cited answer"
+    subjects: ['^fix\(research\): deep research spends its budget']
+    cases: [s2-p2-auto-research]
+    browser_cases: [s5-browser-web-research]
+    expectation: "A research turn cites per-source dates and answers the question asked."
+
+  - id: deep-research-r3
+    title: "Deep research R3: recency and fetch recovery"
+    subjects: ['^fix\(research\): improve recency and fetch recovery']
+    cases: [s2-p2-auto-research]
+    expectation: "A research turn recovers from a failed fetch and prefers recent sources."
+
+  - id: load-guard-ceiling
+    title: "Load guard reports its oMLX ceiling before the first admission (QAT3 ceiling)"
+    subjects: ['^fix\(load-guard\): report ceiling before first admission']
+    cases: [p0-load-guard]
+    expectation: >-
+      /metrics carries portal5_load_guard_ceiling_bytes > 0 before any admission — the guard is
+      not blind.
+
+  - id: load-guard-reclaim-shield
+    title: "Turn-latency reclaim shield: recent seats survive job reclaim"
+    subjects: ['^fix\(load-guard\): shield recent seats']
+    cases: [p0-load-guard, s2-p2-auto-reasoning]
+    expectation: >-
+      The ceiling stays reported and a long reasoning turn completes without a stall or a
+      mid-turn eviction (row carries turn_duration_s).
+
+  - id: auto-coding-omlx-mtp
+    title: "auto-coding back on the oMLX MTP seat (revert of a53a1bbd7)"
+    subjects: ['^revert: keep auto-coding on the oMLX MTP seat']
+    cases: [s2-p1-auto-coding, s4-auto-coding-core]
+    expectation: >-
+      auto-coding turns are served by the oMLX MTP seat — the row's served_model/backend must
+      name oMLX, not the Ollama GGUF tag.
+
+  - id: auto-coding-ollama-seat-reverted
+    title: "auto-coding moved to the evaluated Ollama seat (undone the same day)"
+    subjects: ['^fix\(routing\): keep auto-coding on evaluated Ollama seat']
+    superseded_by: "4f65712c2 revert: keep auto-coding on the oMLX MTP seat"
+    note: "superseded by the revert; the live row to read is auto-coding-omlx-mtp"
+
+  - id: council-workspace
+    title: "ai-council workspace: five local advisors, sequential review, synthesis naming disagreements"
+    subjects: ['^feat\(council\): user-facing ai-council workspace']
+    cases: [s2-p1-ai-council, s2-p2-auto-council, s4-ai-council-core]
+    expectation: >-
+      ai-council answers with named advisor perspectives and a synthesis that states where they
+      disagree.
+
+  - id: council-module-enabled
+    title: "Council module enabled for its live proof"
+    subjects: ['^config\(modules\): enable the council module']
+    cases: [s2-p1-ai-council]
+    expectation: "The ai-council preset routes and answers (module on, preset seeded)."
+
+  - id: council-preset-registered
+    title: "ai-council registered with the channel dispatcher and its OWUI preset committed"
+    subjects: ['^fix\(council\): register ai-council with the channel dispatcher']
+    cases: [s2-p1-ai-council]
+    browser_cases: [s2-p1-ui-roster]
+    expectation: "ai-council answers through its seeded preset and is in the OWUI roster."
+
+  - id: council-seat-swap
+    title: "Council Skeptic seat replaced by Nemotron-3.5-Lightning-30B-A3B, thinking off"
+    subjects: ['^feat\(council\): replace the Skeptic seat']
+    cases: [s2-p2-auto-council, s4-ai-council-core]
+    expectation: "The council turn still returns a Skeptic perspective from the new seat."
+
+  - id: council-rejection-reasons
+    title: "Council logs and shows why each advisor reply is rejected"
+    subjects: ['^fix\(council\): log and show why each advisor reply is rejected']
+    cases: [s2-p2-auto-council, s4-ai-council-edge]
+    expectation: "A council turn completes with usable advisor replies, not silent drops."
+
+  - id: council-checkpoint-guard
+    title: "One checkpoint addressed by two workspaces is judged one model; advisors state assumptions"
+    subjects: ['^fix\(guard\): judge one checkpoint addressed by two workspaces']
+    cases: [s2-p2-auto-council, s4-ai-council-edge]
+    expectation: "Council advisors answer with stated assumptions; no duplicate-model guard fault."
+
+  - id: router-preflight-capacity
+    title: "oMLX live preflight refusal is read as capacity and the narrowing is reported"
+    subjects: ['^fix\(router\): treat oMLX']
+    cases: [p0-load-guard, s2-p2-auto-research]
+    expectation: >-
+      A large-context turn either completes or reports the narrowing, never a cross-engine
+      backend.failed.
+
+  - id: working-set-co-residency
+    title: "Deliverable B: co-resident working-set enforcement at admission"
+    subjects: ['^docs\(findings\): record Deliverable B enforcement']
+    cases: [p0-load-guard, s2-p2-auto-reasoning]
+    expectation: "Admission still reports its ceiling and a live turn is served while co-resident."
+
+  - id: compliance-oscal-export
+    title: "Deterministic OSCAL 1.2.3 export of assessment results and approved mappings"
+    subjects:
+      - '^feat\(compliance\): deterministic OSCAL 1.2.3 export'
+      - '^fix\(compliance\): strip OSCAL prop values'
+    cases: [lc-oscal-export]
+    expectation: >-
+      compliance_oscal_export answers from the persisted store with an OSCAL 1.2.3 document
+      (trailing-space props included), or names the missing assessment/run id.
+
+  - id: compliance-report-from-results
+    title: "Compliance report renders from the results file; ICS matrix tags"
+    subjects: ['^fix\(sec\): compliance report renders from the results file']
+    skip: "posture report is rendered by a CLI/MCP flow, not an OWUI→Pipeline turn"
+    note: >-
+      live check: python3 -m portal.modules.security.core compliance-report
+      --results <latest purple results JSON> --framework nist-800-53,nerc-cip,mitre-attack-ics
+
+  - id: ocr-module
+    title: "OCR module: opt-in scanned-PDF extraction (module off by default)"
+    subjects: ['^merge\(lane\): OCR module']
+    cases: [s2-p3-auto-documents-pdf-read]
+    expectation: >-
+      Text-layer PDFs still read through the documents path with OCR off; the scanned path
+      (port 8940) is enabled separately when the operator turns the module on.
+
+  - id: hunt-resume-scope
+    title: "Hunt resume validates scope and shares the judge budget"
+    subjects: ['^fix\(hunt\): validate resume scope']
+    cases: [s3-hunt-windows]
+    expectation: "A hunt run returns SPL and a one-line finding within the shared judge budget."
+
+  - id: speech-segmentation
+    title: "Long recordings segmented on speech turns before Parakeet decodes"
+    subjects: ['^feat\(speech\): segment long recordings']
+    cases: [s5-media-stt-accuracy]
+    expectation: >-
+      transcribe_with_speakers returns both speakers' words from the long two-speaker fixture.
+
+  - id: docs-reference-generator
+    title: "Generated docs reference plus an exact doc-path/command/version check"
+    subjects: ['^feat\(docs\): generated reference plus an exact doc-path']
+    skip: "docs generator and its reference check — no OWUI→Pipeline surface"
+
+  - id: validation-report-only
+    title: "validate_system runs report-only after the suite (exit-code contract)"
+    subjects: ['^docs\(validate\): exit-code block']
+    skip: "CI/validation plumbing, pinned by scripts/ci_local.sh and the pre-push hook"
+    note: "no OWUI→Pipeline surface; proven by bash scripts/ci_local.sh, which the lane gate runs"
+
+  - id: test-share-rule-doc
+    title: "Documented why the generated 20% test-share target is unreachable"
+    subjects: ['^docs: record why the generated 20% test-share target']
+    skip: "documentation of the test-budget rule; no runtime surface"
+
+  - id: coding-task-untrack
+    title: "Untracked local-only lane files and guarded against re-adds (repo housekeeping)"
+    subjects: ['^chore\(coding_task\): untrack local-only lane files']
+    skip: "repository housekeeping; scripts/check_no_coding_task.sh is the guard"

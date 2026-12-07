@@ -1,0 +1,38 @@
+# Landing cases (tests.qat QATScenario data) — see tests/qat/README.md.
+cases:
+  - scenario_id: lc-token-limit-completion
+    title: "Landing: a token-limited turn completes instead of failing"
+    stage: 2
+    phase: landings
+    tier: 210
+    model_slug: auto-reasoning
+    kind: chat
+    prompts:
+      - >-
+        Write out in full, one per line, the first 400 Fibonacci numbers in decimal.
+        No commentary, no summary, no ellipsis.
+    expected: >-
+      The turn completes: real content, or the router's token-limit notice. Never the
+      "did not produce an answer" notice, an empty reply, or a failed/retried hop.
+    timeout_s: 480.0
+    tags: [landing]
+  - scenario_id: lc-oscal-export
+    title: "Landing: OSCAL 1.2.3 export through the compliance MCP"
+    stage: 2
+    phase: landings
+    tier: 211
+    model_slug: auto-compliance
+    kind: chat
+    prompts:
+      - >-
+        Use compliance_oscal_export with include_mappings true and max_evidence_chars 2000.
+        Report the returned oscal-version and how many results and mappings it exported. If the
+        call is refused because the store holds no assessment, name the missing record exactly.
+    tools: ["server:mcp:portal_documents", "server:mcp:portal_rag", "server:mcp:portal_research"]
+    function_calling: true
+    expected_tools: [compliance_oscal_export]
+    expected: >-
+      The exporter answers from the persisted store with an OSCAL 1.2.3 document, or names the
+      missing assessment/run id; a tool crash or a silent non-answer fails this row.
+    timeout_s: 600.0
+    tags: [landing, compliance]
