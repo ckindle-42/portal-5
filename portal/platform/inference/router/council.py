@@ -51,7 +51,10 @@ def _apply_think(payload: dict[str, Any], think: bool | str | None, backend_type
     (this module skips the pipeline's own ``_inject_omlx_options`` /
     ``_inject_ollama_options`` translation entirely — see the module docstring
     on why that's a known gap). A bare ``"think"`` key is correct for Ollama's
-    native ``/api/chat`` but oMLX ignores it silently: no error, no
+    native ``/api/chat`` but ``chat_url`` is ``/v1/chat/completions``, whose
+    compat layer drops it; the suppressing form it honours is
+    ``reasoning_effort: "none"`` (validation._inject_ollama_options, verified
+    live 2026-09-12). oMLX ignores ``think`` silently: no error, no
     ``reasoning_content`` field, and the model still reasons — straight into
     ``content``, corrupting the JSON this council depends on. Verified live
     2026-09-26 (a bare ``think:false`` to oMLX's DeepSeek-R1 conversion left
@@ -67,6 +70,9 @@ def _apply_think(payload: dict[str, Any], think: bool | str | None, backend_type
         payload["chat_template_kwargs"] = ctk
     else:
         payload["think"] = think
+        # /v1 drops `think`; "none" is the only reasoning_effort value it honours as off.
+        if think is False or (isinstance(think, str) and think.lower() == "false"):
+            payload["reasoning_effort"] = "none"
 
 
 _REVIEW_CONTRACT = """
