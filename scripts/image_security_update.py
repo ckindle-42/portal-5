@@ -239,6 +239,14 @@ def _revision(ref: str) -> str:
     return r.stdout.strip()[:12] if r.returncode == 0 else ""
 
 
+def _wheels(ref: str) -> str:
+    """The image's installed Python packages. Same upstream revision with different
+    wheels is a hardening change (Dockerfile.openwebui patches) and must still swap —
+    12-07: authlib 1.9.1 sat unapplied because only the revision was compared."""
+    r = _docker("run", "--rm", "--entrypoint", "pip", ref, "list", "--format=freeze", timeout=300)
+    return r.stdout if r.returncode == 0 else ""
+
+
 def _data_shell(script: str) -> bool:
     """Run `script` in a throwaway container sharing Open WebUI's volumes (works
     while it is stopped), with the backup dir at /b."""
@@ -371,7 +379,7 @@ def _apply_pinned(previous: str, dry_run: bool, proposal: str = "") -> tuple[boo
     # Inherited from the upstream base; a derived build without it is tracked by release.
     old_rev = _revision(old_id)
     rev = _revision(pinned) or release
-    if new_id == old_id or (old_rev and old_rev == rev):
+    if new_id == old_id or (old_rev and old_rev == rev and _wheels(old_id) == _wheels(new_id)):
         note = f"; {proposal}" if proposal else ""
         return True, f"open-webui: current ({rev}){note}"
 
