@@ -92,17 +92,15 @@ Return exactly one JSON object and no Markdown:
   repository state, test results, citations, requirements, or user constraints;
   an assumption you need is stated as an assumption, never as the user's.
 - Every substantive finding must identify the evidence or the assumption it rests on.
-- SUPPORT: proceed as proposed. Minor or optional findings (style, nice-to-haves,
-  follow-ups that do not block) are listed as findings but do not change the
-  recommendation.
-- REVISE: use only when at least one finding must be fixed before proceeding. Name it.
-- REJECT: should not proceed in this form; the premise is wrong, the risk outweighs the benefit,
-  or no revision of this proposal fixes the core problem.
-- ABSTAIN: only when the request is outside your assigned review, or asks nothing you can
-  assess at all. A question with unstated constraints is still assessable.
-- The material may be a question rather than a proposal. Answer it: treat the option it leans
-  toward as the proposal — SUPPORT is sound, REVISE is sound with the changes you name, REJECT
-  is unsound — and put the assumptions you adopt in missing_evidence or conditions_to_change.
+- The material may be a question, decision, plan, comparison, or draft. Judge what it asks.
+- SUPPORT: the request or proposal is sound as given; no change is required. A question
+  that can be answered as asked without material conditions is a SUPPORT.
+- REVISE: it is sound only with the changes or conditions you name. A missing constraint
+  is such a change: state the assumption, answer under it, and name it in the finding.
+- REJECT: the premise is wrong, the risk outweighs the benefit, or no revision fixes it.
+- ABSTAIN: only when the material is empty or unreadable, or the request is outside your
+  assigned review. Missing context never justifies ABSTAIN; a high-severity missing-context
+  finding is a REVISE, not an ABSTAIN.
 - Choose the recommendation that follows from your own highest-severity finding.
   A low-severity finding alone never forces REVISE.
 - Prefer a few actionable findings over generic commentary.
@@ -184,16 +182,22 @@ class CouncilCompletion:
     model: str
 
 
+def _unfenced(text: str) -> str:
+    """A reply with a leading code fence and its closing fence removed."""
+    candidate = text.strip()
+    if not candidate.startswith("```"):
+        return candidate
+    lines = candidate.splitlines()
+    if lines:
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
 def _json_object(text: str) -> dict[str, Any] | None:
     """Extract one JSON object from plain text or a fenced model response."""
-    candidate = text.strip()
-    if candidate.startswith("```"):
-        lines = candidate.splitlines()
-        if lines:
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        candidate = "\n".join(lines).strip()
+    candidate = _unfenced(text)
     try:
         value = json.loads(candidate)
     except json.JSONDecodeError:
@@ -217,6 +221,19 @@ def _json_object(text: str) -> dict[str, Any] | None:
                 return value
         index = candidate.find("{", index + 1)
     return first
+
+
+def _json_error_detail(text: str) -> str:
+    """The first JSON decode failure of a reply that held no object, with its position."""
+    candidate = _unfenced(text)
+    start = candidate.find("{")
+    if start < 0:
+        return " (no '{' in reply)"
+    try:
+        json.loads(candidate[start:])
+    except json.JSONDecodeError as exc:
+        return f" (json error at position {start + exc.pos}: {exc.msg})"
+    return ""
 
 
 def parse_opinion(member: dict[str, Any], text: str, *, error: str = "") -> CouncilOpinion:
@@ -787,6 +804,96 @@ def _reply_head(text: str, limit: int = 200) -> str:
     return " ".join(text.split())[:limit]
 
 
+def _reply_diagnostic(result: _EngineCall, max_tokens: int) -> str:
+    """Why a seat reply is not a valid vote: empty, truncated, thinking-only, parse or schema."""
+    if not result.called:
+        return result.error or "engine call failed"
+    choices = result.data.get("choices")
+    finish = ""
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        finish = str(choices[0].get("finish_reason") or "")
+    text = result.text
+    if not text.strip():
+        from portal.platform.inference.router.trace import (  # noqa: PLC0415
+            normalize_engine_timings,
+        )
+
+        timings = normalize_engine_timings(result.data or {})
+        reasoning = int(timings.get("reasoning_tokens") or 0)
+        if reasoning:
+            return (
+                f"thinking-only: {reasoning} reasoning tokens, empty answer, "
+                f"finish_reason={finish or 'none'}, budget={max_tokens}"
+            )
+        return f"empty answer: finish_reason={finish or 'none'}, budget={max_tokens}"
+    payload = _json_object(text)
+    if payload is None:
+        detail = "no JSON object" + _json_error_detail(text)
+    else:
+        recommendation = str(payload.get("recommendation", "")).strip()
+        detail = f"schema: recommendation {recommendation!r} not one of {sorted(_RECOMMENDATIONS)}"
+    if finish == "length":
+        return f"truncated at budget {max_tokens} (finish_reason=length); {detail}"
+    return detail
+
+
+def _nonparticipation_reason(opinion: CouncilOpinion) -> str:
+    """Why a seat casts no decision vote, in one line; empty when it participated."""
+    if opinion.skipped:
+        return f"skipped ({opinion.skip_reason})"
+    if not opinion.valid:
+        return opinion.error or "invalid reply"
+    if opinion.recommendation != "ABSTAIN":
+        return ""
+    why = opinion.strongest_objection or (
+        opinion.missing_evidence[0] if opinion.missing_evidence else ""
+    )
+    stated = f": {_reply_head(str(why), 160)}" if why else ""
+    return f"abstained (valid JSON, no recommendation){stated}"
+
+
+def _log_advisor_outcome(
+    member: dict[str, Any], model: str, opinion: CouncilOpinion, result: _EngineCall
+) -> None:
+    """One INFO line per seat with no decision vote; never the user's content."""
+    reason = _nonparticipation_reason(opinion)
+    if not reason:
+        return
+    logger.info(
+        "Council advisor no vote: seat=%s role=%s model=%s reason=%s reply_len=%d head=%r",
+        opinion.member_id,
+        opinion.label,
+        model,
+        reason,
+        len(result.text),
+        _reply_head(result.text, 300),
+    )
+
+
+def _seat_report(opinions: list[CouncilOpinion]) -> str:
+    """User-visible bullets for every seat that casts no decision vote."""
+    lines = [
+        f"- **{opinion.label or opinion.member_id}** [{opinion.member_id}]: "
+        f"{_nonparticipation_reason(opinion)}"
+        for opinion in opinions
+        if not opinion.participated
+    ]
+    return "### Advisor participation\n" + "\n".join(lines) if lines else ""
+
+
+def _with_seat_report(content: str, opinions: list[CouncilOpinion]) -> str:
+    """Put the seat report under the answer's Evidence heading, or at the end."""
+    report = _seat_report(opinions)
+    if not report:
+        return content
+    heading = "## Evidence and findings"
+    index = content.find(heading)
+    if index < 0:
+        return f"{content}\n\n{report}"
+    end = index + len(heading)
+    return f"{content[:end]}\n\n{report}{content[end:]}"
+
+
 async def _repair_reply(
     member: dict[str, Any],
     *,
@@ -797,17 +904,18 @@ async def _repair_reply(
     council: dict[str, Any],
 ) -> CouncilOpinion | None:
     """One strict re-ask when a seat answered in prose instead of the JSON contract."""
-    _, think = _seat_predict(member, council, workspace_id)
+    seat_max_tokens, think = _seat_predict(member, council, workspace_id)
+    model = str(member.get("model", ""))
     result = await _post_model(
-        model=str(member.get("model", "")),
+        model=model,
         system=f"{member.get('system', '')}\n\n{_REVIEW_CONTRACT}".strip(),
         user=(
             f"## REVIEW MATERIAL\n\n{review_material}\n\n"
-            "## YOUR PREVIOUS REPLY (rejected: not one JSON object)\n\n"
+            "## YOUR PREVIOUS REPLY (rejected: no valid JSON contract)\n\n"
             f"{_reply_head(previous, 900)}\n\n"
             "Restate your opinion as exactly one JSON object matching the contract. No prose."
         ),
-        max_tokens=_REPAIR_MAX_TOKENS,
+        max_tokens=max(seat_max_tokens, _REPAIR_MAX_TOKENS),
         sampling={"temperature": 0.0},
         think=think,
         workspace_id=workspace_id,
@@ -817,7 +925,12 @@ async def _repair_reply(
     if not result.called or result.error:
         return None
     opinion = parse_opinion(member, result.text)
-    return opinion if opinion.valid else None
+    if opinion.valid:
+        _log_advisor_outcome(member, model, opinion, result)
+        return opinion
+    opinion.error = _reply_diagnostic(result, max(seat_max_tokens, _REPAIR_MAX_TOKENS))
+    _log_advisor_outcome(member, model, opinion, result)
+    return None
 
 
 async def _call_reviewer(
@@ -830,14 +943,15 @@ async def _call_reviewer(
 ) -> tuple[CouncilOpinion, _EngineCall]:
     model = str(member.get("model", ""))
     if _http_client is None:
-        return (
-            parse_opinion(member, "", error="pipeline HTTP client is not initialized"),
-            _EngineCall(error="pipeline HTTP client is not initialized"),
-        )
+        opinion = parse_opinion(member, "", error="pipeline HTTP client is not initialized")
+        _log_advisor_outcome(member, model, opinion, _EngineCall(error=opinion.error))
+        return opinion, _EngineCall(error=opinion.error)
     backend = _backend_for_model(registry, workspace_id, model)
     if backend is None:
         error = f"configured model is unavailable: {model}"
-        return parse_opinion(member, "", error=error), _EngineCall(error=error)
+        opinion = parse_opinion(member, "", error=error)
+        _log_advisor_outcome(member, model, opinion, _EngineCall(error=error))
+        return opinion, _EngineCall(error=error)
 
     # A thinking-capable model can spend the whole budget reasoning, returning
     # an empty opinion. Per-seat think overrides the workspace flag.
@@ -855,18 +969,15 @@ async def _call_reviewer(
         role=f"reviewer {member.get('id')}",
     )
     if result.error:
-        return parse_opinion(member, "", error=result.error), result
+        opinion = parse_opinion(member, "", error=result.error)
+        _log_advisor_outcome(member, model, opinion, result)
+        return opinion, result
     opinion = parse_opinion(member, result.text)
     if opinion.valid:
+        _log_advisor_outcome(member, model, opinion, result)
         return opinion, result
-    logger.warning(
-        "Council reviewer %s returned no valid vote: model=%s error=%s chars=%d head=%r",
-        member.get("id"),
-        model,
-        opinion.error,
-        len(result.text),
-        _reply_head(result.text),
-    )
+    opinion.error = _reply_diagnostic(result, max_tokens)
+    _log_advisor_outcome(member, model, opinion, result)
     repaired = await _repair_reply(
         member,
         review_material=review_material,
@@ -969,8 +1080,8 @@ async def _synthesize(
             f"Participation: {aggregate.participating}/{aggregate.roster}; "
             f"votes: {aggregate.votes}.\n\n"
         )
-        return prefix + text, result
-    return _fallback_markdown(aggregate, opinions, settled), result
+        return prefix + _with_seat_report(text, opinions), result
+    return _with_seat_report(_fallback_markdown(aggregate, opinions, settled), opinions), result
 
 
 def _remember(
