@@ -959,7 +959,7 @@ services:
 
   # ── Prometheus — Metrics collection ──────────────────────────────────────
   prometheus:
-    image: prom/prometheus:v3.13.5
+    image: prom/prometheus:v3.16.0
     container_name: portal5-prometheus
     restart: unless-stopped
     ports:
@@ -978,7 +978,7 @@ services:
 
   # ── Grafana — Metrics dashboards ────────────────────────────────────────
   grafana:
-    image: grafana/grafana:13.2.7
+    image: grafana/grafana:13.3.2
     container_name: portal5-grafana
     restart: unless-stopped
     ports:
@@ -1010,7 +1010,7 @@ services:
   # Internal network only (no host port, rule 7); its container :8081 is
   # unrelated to the host MLX proxy :8081. Healthcheck ships in the image.
   grafana-image-renderer:
-    image: grafana/grafana-image-renderer:v5.12.8
+    image: grafana/grafana-image-renderer:v5.12.12
     container_name: portal5-grafana-image-renderer
     restart: unless-stopped
     environment:
