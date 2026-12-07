@@ -90,7 +90,7 @@ env -i \
   ruff check .
   ruff format --check .
   bash scripts/check_no_coding_task.sh
-  # Test budget: test lines must not rise. The only complexity mode that blocks.
+  # Test budget: test ratio within its recorded ratchet (only blocking complexity mode).
   python3 scripts/complexity_report.py --test-budget
   # Report only (prints findings + the dated JSON report); never fails the build.
   python3 scripts/validate_system.py --skip-pytest || true

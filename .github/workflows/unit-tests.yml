@@ -68,7 +68,7 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
-      - name: Test budget (test lines must not rise)
+      - name: Test budget (test ratio within ratchet)
         run: python scripts/complexity_report.py --test-budget
 
 
