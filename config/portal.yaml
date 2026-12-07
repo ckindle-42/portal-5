@@ -2675,6 +2675,8 @@ workspaces:
       - id: skeptic
         label: Skeptic
         model: DeepSeek-R1-0528-Qwen3-8B-4bit
+        # Cannot suppress its reasoning (auto-council note below) — 515 reasoning tokens on 2026-12-06.
+        max_tokens: 4096
         system: >-
           Find weak assumptions, failure modes, counterexamples, risks, and missing evidence.
           Make the strongest case against the current direction.
@@ -3625,7 +3627,8 @@ workspaces:
     enable_web_search: false
 working_sets:
   compliance-interactive:
-    mode: co_resident
+    # Both members resolve to one Qwen3.8-27B-oQ4e-mtp checkpoint (16.60 GiB): serialize, not co-reside.
+    mode: yield
     workspaces:
       - auto-compliance
       - compliance-mapping::qwen38

@@ -60,7 +60,7 @@ def check_co_resident_fit() -> tuple[str, str, list[dict]]:
     unknown: list[str] = []
     for set_id in sets:
         row = rows.get(str(set_id))
-        mode = str(row.get("mode") if row else sets[set_id].mode)
+        mode = str(sets[set_id].mode)  # the declaration being pushed, not the deployed copy
         fits = None if row is None else row.get("fits")
         projected = None if row is None else row.get("projected_gib")
         budget = None if row is None else row.get("budget_gib")
