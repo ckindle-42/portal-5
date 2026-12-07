@@ -6,14 +6,18 @@
 ARG OPENWEBUI_VERSION=v0.13.5
 FROM ghcr.io/open-webui/open-webui:${OPENWEBUI_VERSION}
 
-RUN pip install --no-cache-dir --upgrade \
+RUN pip install --no-cache-dir --upgrade pip setuptools \
+    && pip install --no-cache-dir --upgrade \
+        "accelerate>=1.16.0" \
         "aiohttp>=3.14.4" \
+        "authlib>=1.9.1" \
         "anthropic>=0.87.0" \
         "black>=26.10.1" \
         "certifi>=2026.10.19" \
         "cryptography>=51.0.0" \
         "datasets>=5.0.1" \
         "fsspec>=2026.6.0" \
+        "joserfc>=1.7.6" \
         "mcp>=2.3.0" \
         "pillow>=13.0.0" \
         "pyarrow>=23.0.1" \

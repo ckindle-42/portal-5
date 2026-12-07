@@ -23,6 +23,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bzip2 \
     && rm -rf /var/lib/apt/lists/*
 
+# Base image pip/setuptools carry advisories (2026-12-07 audit): upgrade them first.
+RUN pip install --no-cache-dir --upgrade pip setuptools
+
 # Core deps
 RUN pip install --no-cache-dir \
     "fastapi>=0.109.0" \

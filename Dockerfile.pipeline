@@ -3,7 +3,8 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Install build tools
-RUN pip install --no-cache-dir hatchling
+# Base image pip/setuptools carry advisories (2026-12-07 audit): upgrade them first.
+RUN pip install --no-cache-dir --upgrade pip setuptools hatchling
 
 # Copy dependency spec first (cache layer)
 COPY pyproject.toml ./
