@@ -23,7 +23,7 @@ RUN git clone https://github.com/h4ckf0r0day/obscura.git /src \
     && cp target/release/obscura-worker /out-obscura-worker
 
 # ── Stage 2: runtime — slim python + the Obscura binaries + the wrapper ───────
-FROM python:3.11-slim
+FROM python:3.11.18-slim
 
 # Build stamp read by `portal trace` (launch.sh passes git HEAD as a build arg).
 ARG PORTAL_BUILD_SHA=unknown

@@ -1,7 +1,7 @@
 # Stage 0: pull the docker CLI binary (for code sandbox DinD connectivity)
 FROM docker:29.10.1-cli AS docker-cli
 
-FROM python:3.11-slim
+FROM python:3.11.18-slim
 
 WORKDIR /app
 
