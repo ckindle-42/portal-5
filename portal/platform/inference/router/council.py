@@ -1090,6 +1090,19 @@ async def _synthesize(
     return _with_seat_report(_fallback_markdown(aggregate, opinions, settled), opinions), result
 
 
+def _served_receipt(synth: _EngineCall, model: str) -> None:
+    """Turn-level served receipt — the trace fields every non-council route sets.
+
+    The answer's last hop is the synthesizer; each advisor seat keeps its own
+    ``council.stage`` span, so the receipt names the hop the answer came from.
+    """
+    from portal.platform.inference.router.trace import note as trace_note  # noqa: PLC0415
+    from portal.platform.inference.router.trace import span as trace_span  # noqa: PLC0415
+
+    trace_note(backend=synth.backend_id, model=model, outcome="ok")
+    trace_span("backend.selected", backend=synth.backend_id, model=model)
+
+
 def _remember(
     stages: list[dict[str, Any]],
     stage: dict[str, Any],
@@ -1666,6 +1679,7 @@ async def run_council_review(
     from portal.platform.inference.router.trace import note as trace_note  # noqa: PLC0415
 
     trace_note(portal_council_timings=timings)
+    _served_receipt(synth, str(council.get("synthesizer_model", "council")))
     created = int(time.time())
     data: dict[str, Any] = {
         "id": f"chatcmpl-p5-council-{created}",
