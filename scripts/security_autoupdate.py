@@ -54,6 +54,12 @@ def _main_worktree(path: Path) -> bool:
     if added.returncode:
         log("updates: could not create merge worktree: " + (added.stderr or added.stdout)[-300:])
         return False
+    # The commit/push hooks run the repo's .venv; a bare worktree has none, so the hook's
+    # pytest fell to another interpreter and refused the commit (first apply, 2026-12-07).
+    synced = _sh(["uv", "sync", "--all-extras", "--quiet"], cwd=path, timeout=1800)
+    if synced.returncode:
+        log("updates: uv sync in merge worktree failed: " + (synced.stderr or synced.stdout)[-300:])
+        return False
     return True
 
 
