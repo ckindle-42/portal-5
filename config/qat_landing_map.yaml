@@ -373,6 +373,7 @@ landings:
     subjects:
       - '^feat\(qat\): (?:landing QAT|map the 12-07 landings)'
       - '^fix\(qat\): ignore merge commits and map the 12-06 to 12-07 window'
+      - '^fix\(qat\): landing resolver skips merge commits'
     skip: "the landings harness itself; QAT cannot exercise its own selector"
     note: >-
       live check: uv run --extra dev python scripts/qat_landings.py --since <day> --until <day>
@@ -419,3 +420,24 @@ landings:
       s5-compliance-multiframework); and streaming degrades as a completion — token limit or
       cut-off notice, never a stalled or empty stream or a repeated line
       (lc-token-limit-completion, lc-stream-settlement).
+
+  - id: compliance-bounded-default
+    title: "Bounded reading prompt is the default compliance reading seat"
+    subjects: ['^feat\(compliance\): bounded reading prompt is the default']
+    cases: [lc-compliance-reading-bounded, s5-compliance-multiframework]
+    expectation: >-
+      The default reading turn indexes then reads the addressed Part and cites it, and the
+      multi-framework compliance turn is still answered.
+
+  - id: stream-teardown-order
+    title: "Engine stream released before the deadline wrapper's context resets"
+    subjects: ['^fix\(streaming\): release the engine stream before the deadline wrapper']
+    cases: [lc-stream-settlement, lc-token-limit-completion]
+    expectation: >-
+      An early-ended or cut-off stream settles as a completion with no ASGI error in the
+      pipeline log.
+
+  - id: compliance-y23-stale-guard
+    title: "Y23 aggregate refuses sweeps that do not cover the current council roster"
+    subjects: ['^fix\(compliance\): reject stale Y23 sweeps']
+    skip: "offline aggregate over saved transcripts; no OWUI→Pipeline surface"
