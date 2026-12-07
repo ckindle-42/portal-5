@@ -2674,9 +2674,9 @@ workspaces:
           trade-offs. Separate supplied facts from assumptions.
       - id: skeptic
         label: Skeptic
-        model: DeepSeek-R1-0528-Qwen3-8B-4bit
-        # Cannot suppress its reasoning (auto-council note below) — 515 reasoning tokens on 2026-12-06.
-        max_tokens: 4096
+        # 2026-12-07 (operator): the R1 seat could not disable thinking; this tag exposes think true/false.
+        model: hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k
+        think: false
         system: >-
           Find weak assumptions, failure modes, counterexamples, risks, and missing evidence.
           Make the strongest case against the current direction.
