@@ -242,7 +242,7 @@ def _run(args: argparse.Namespace, items: list[dict[str, str]]) -> dict[str, Any
         },
         "verdict_counts": {
             where: sum(v.get("where") == where for v in verdicts)
-            for where in ("act", "decide", "ordinary", "unchallenged")
+            for where in ("act", "decide", "ordinary", "unchallenged", "context")
         },
         "cases": [
             {

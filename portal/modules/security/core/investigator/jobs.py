@@ -556,7 +556,7 @@ def _status(record: Record) -> Record:
         "challenge": _cost(record),
         "verdicts": {
             where: sum(1 for verdict in verdicts if verdict["where"] == where)
-            for where in ("act", "decide", "ordinary", "unchallenged")
+            for where in ("act", "decide", "ordinary", "unchallenged", "context")
         },
         "findings": {
             "handed_in": len(findings),

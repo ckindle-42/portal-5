@@ -333,6 +333,8 @@ def _case_head(verdict: Record) -> str:
         )
     elif verdict["where"] == "unchallenged":
         return f"not challenged ({verdict.get('why') or 'the stage is off'})"
+    elif verdict["where"] == "context":
+        return "claimed activity predates this window; retained as context"
     elif verdict.get("blocked"):
         counted = _blocked_count(verdict)
     elif verdict["challengers"] < 2:
@@ -629,7 +631,7 @@ def _findings_page(record: Record) -> list[str]:
 def _verdict_section(
     where: str, title: str, chosen: list[Record], by_number: dict[int, Record]
 ) -> list[str]:
-    """One heading's ordinary or unchallenged cases, with every named finding still visible."""
+    """One heading's cases, with every named finding still visible."""
     sections = [f"# {title} ({len(chosen)})"]
     kept = chosen[: _PAGE_UNCHALLENGED if where == "unchallenged" else _PAGE_LINES]
     sections.extend(_one_line(verdict, by_number) for verdict in kept)
@@ -686,7 +688,11 @@ def front_page(record: Record, view: Record | None = None) -> str:
     if findings:
         sections.extend(findings)
         sections.append("")
-    for where, title in (("ordinary", "Examined and ordinary"), ("unchallenged", "Not challenged")):
+    for where, title in (
+        ("context", "Historical context only"),
+        ("ordinary", "Examined and ordinary"),
+        ("unchallenged", "Not challenged"),
+    ):
         chosen = [verdict for verdict in verdicts if verdict["where"] == where]
         if chosen:
             sections.extend(_verdict_section(where, title, chosen, by_number))
