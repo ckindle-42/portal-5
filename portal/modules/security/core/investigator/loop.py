@@ -49,6 +49,7 @@ _OPEN_CHARS = 600
 _FINDING_SAYS = ("hostile", "ordinary", "unsettled")
 _FINDING_CHARS = _CASE_CHARS  # a finding is bounded like a case, never refused for its length
 _RULING_FINDINGS = ("hostile", "ordinary", "cannot_tell")
+_RULING_OUTCOMES = ("effect", "possible", "none", "unknown")
 _MAX_FINDINGS = 20
 _DEFAULT_SEAT_TOKENS = 131_072
 _CHARS_PER_TOKEN = 3
@@ -262,7 +263,11 @@ def _ruling_tool() -> Record:
             "name": "ruling",
             "description": (
                 "End the check: what the rows show about this activity, the result numbers whose "
-                "rows decide it, and why. A search of your own that asked for what the case says "
+                "rows decide it, why, and whether the evidence shows an effect, leaves one "
+                "possible, establishes none, or does not settle the outcome. An effect is an "
+                "observed consequence such as execution, access, persistence or data movement, "
+                "not hostile intent or an attempt. Only effect or possible can support act. A search "
+                "of your own that asked for what the case says "
                 "happened and returned no rows may be cited for ordinary, or for a step you "
                 "contradict; say which search it was. For a case given as steps, say of each step "
                 "whether your rows support it, contradict it or leave it open: one true step proves "
@@ -274,6 +279,15 @@ def _ruling_tool() -> Record:
                 "type": "object",
                 "properties": {
                     "finding": {"type": "string", "enum": list(_RULING_FINDINGS)},
+                    "outcome": {
+                        "type": "string",
+                        "enum": list(_RULING_OUTCOMES),
+                        "description": (
+                            "effect: rows show an effect; possible: rows leave a plausible effect "
+                            "unresolved; none: rows show failure or blocking without effect; "
+                            "unknown: rows do not settle it"
+                        ),
+                    },
                     "evidence": {
                         "type": "array",
                         "items": {"type": "integer"},
@@ -306,7 +320,7 @@ def _ruling_tool() -> Record:
                         "description": "Which observation would distinguish the readings, if still uncertain.",
                     },
                 },
-                "required": ["finding", "evidence", "because"],
+                "required": ["finding", "outcome", "evidence", "because"],
             },
         },
     }
@@ -469,6 +483,10 @@ def _ruling_arguments(args: Record) -> Record:
     if not isinstance(evidence, (list, int, float, str)):
         raise ValueError("ruling evidence must be a list of result numbers.")
     ruling = {"finding": finding, "evidence": _numbers(evidence), "because": because}
+    if "outcome" in args:
+        if args["outcome"] not in _RULING_OUTCOMES:
+            raise ValueError("ruling outcome must be effect, possible, none or unknown.")
+        ruling["outcome"] = args["outcome"]
     if isinstance(needed := args.get("needed"), str) and needed.strip():
         ruling["needed"] = needed.strip()[:400]
     if isinstance(steps := args.get("steps"), list) and steps:
@@ -1687,6 +1705,8 @@ def _record_ruling(record: Record, session: Record, args: Record) -> str:
         "evidence": cited,
         "because": args["because"][:800],
     }
+    if "outcome" in args:
+        ruling["outcome"] = args["outcome"]
     if absent:
         ruling["absent"] = [
             {"number": entry["number"], "search": _spoke(entry)} for entry in absent
