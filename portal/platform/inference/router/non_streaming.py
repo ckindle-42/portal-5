@@ -83,6 +83,7 @@ from portal.platform.inference.router.tool_repeat import (
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
+    tool_results_refused,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
@@ -496,6 +497,7 @@ def _apply_non_stream_response(
     tool_result_carry: str | None = None,
     thinking_allowed: bool = True,
     published_results: list[dict[str, Any]] | None = None,
+    quote_filter: ComplianceQuotes | None = None,
 ) -> JSONResponse:
     """Normalise + record + wrap a completed non-streaming response dict.
 
@@ -546,13 +548,16 @@ def _apply_non_stream_response(
     except Exception:
         pass  # Never let normalisation break a valid response
 
-    if is_compliance_workspace(workspace_id) and published_results:
-        for choice in data.get("choices") or []:
-            msg = choice.get("message") or {}
-            if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
-                quotes = ComplianceQuotes()
-                quotes.add_results(published_results)
-                msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
+    if is_compliance_workspace(workspace_id):
+        quotes = quote_filter or ComplianceQuotes()
+        if quote_filter is None:
+            quotes.observe_results(published_results or [])
+            quotes.add_results(published_results or [])
+        if quotes.source_tools_seen:
+            for choice in data.get("choices") or []:
+                msg = choice.get("message") or {}
+                if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
+                    msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
 
     if tool_result_carry:
         for choice in data.get("choices") or []:
@@ -1240,6 +1245,7 @@ class _NonStreamLoopState:
     keep_names: frozenset[str]
     require_tool: bool
     pending_documents: tuple[str, ...]
+    quote_filter: ComplianceQuotes | None
     carry_tool_calls: list[dict[str, Any]] = field(default_factory=list)
     carry_results: list[dict[str, Any]] = field(default_factory=list)
     hops: int = 0
@@ -1475,6 +1481,7 @@ def _init_ns_loop_state(
             req_body.get("tool_choice"),
             _select_explicit_required_tools,
         ),
+        quote_filter=ComplianceQuotes() if is_compliance_workspace(workspace_id) else None,
     )
 
 
@@ -1651,6 +1658,8 @@ async def _run_ns_tool_hop(
     dispatched = await _dispatch_owned_for_carry(
         loop.tool_calls, set(ns_tools), workspace_id, persona, loop.guard
     )
+    if loop.quote_filter is not None:
+        loop.quote_filter.observe_results(dispatched)
     loop.creation_succeeded = loop.creation_succeeded or any(
         successful_file_creation(result) for result in dispatched
     )
@@ -1667,6 +1676,10 @@ async def _run_ns_tool_hop(
     loop.tool_result_bytes = apply_tool_byte_budget(
         loop.tool_result_bytes, dispatched, loop.tool_byte_budget, workspace_id
     )
+    if loop.quote_filter is not None:
+        loop.quote_filter.add_results(dispatched)
+    if tool_results_refused(dispatched):
+        loop.guard.force_synthesis = True
     last_hop = loop.hops >= max_hops or loop.guard.force_synthesis or spent_batch
     synth_body, synth_choice = _build_ns_synthesis_body(req_body, loop, last_hop, spent_batch)
     data, model_started = await _post_ns_synthesis_hop(
@@ -1754,6 +1767,7 @@ async def _finalize_ns_response(
         tool_result_carry=ns_carry,
         thinking_allowed=thinking_allowed,
         published_results=loop.carry_results,
+        quote_filter=loop.quote_filter,
     )
 
 
