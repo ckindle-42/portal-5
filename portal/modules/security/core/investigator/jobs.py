@@ -243,6 +243,11 @@ def directory(run_id: str) -> Path:
 
 
 def _save(path: Path, record: Record) -> None:
+    """Write the record, sealing a completed one at this write."""
+    if record.get("status") == "complete":
+        record["digest"] = loop.record_digest(record)
+    else:
+        record.pop("digest", None)
     temporary = path / "record.new"
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(record, stream, ensure_ascii=False)
@@ -467,10 +472,6 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
             close = getattr(source, "close", None)
             if callable(close):
                 close()
-        if record.get("status") == "complete":
-            record["digest"] = loop.record_digest(record)
-        else:
-            record.pop("digest", None)
         _save(path, record)
 
 
