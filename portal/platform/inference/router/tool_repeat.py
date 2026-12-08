@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from portal.platform.inference.router.trace import note
+from portal.platform.inference.router.trace import span as trace_span
 from portal.platform.mcp_host.tool_support import (
     tool_result_byte_budget as _tool_result_byte_budget,
 )
@@ -32,6 +33,11 @@ def tool_result_byte_budget(context_limit_tokens: int) -> int:
 REPEAT_NOTE = (
     "You already called this with the same arguments; the result is above. "
     "Use it to answer, or call a different tool."
+)
+TOOL_RESULT_TRUNCATED_PREFIX = "[Tool result truncated; omitted "
+TOOL_RESULT_REFUSED_PREFIX = "[Tool result refused:"
+_TOOL_RESULT_REFUSAL = (
+    "[Tool result refused: no truncation marker fits the remaining tool-result byte budget.]"
 )
 #: Appended when the tools are withheld: the model is told to answer from what it has, because
 #: a model that cannot call a tool otherwise writes the call out as text.
@@ -432,22 +438,39 @@ def _truncate_tool_content(content: Any, max_bytes: int) -> str:
         text = content
     else:
         text = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
-    marker = "\n[Tool result truncated: byte budget reached; remaining output omitted.]"
-    marker_bytes = marker.encode("utf-8")
-    if max_bytes < len(marker_bytes):
-        marker = next(
-            (
-                item
-                for item in ("[cut:budget]", "[cut:limit]", "[cut:b]", "[cut]", "!")
-                if len(item.encode("utf-8")) <= max_bytes
-            ),
-            "",
-        )
+    encoded = text.encode("utf-8")
+    for digits in range(1, len(str(len(encoded))) + 1):
+        marker = f"\n{TOOL_RESULT_TRUNCATED_PREFIX}{'9' * digits} bytes.]"
         marker_bytes = marker.encode("utf-8")
-        if not marker_bytes:
-            return ""
-    head_bytes = text.encode("utf-8")[: max_bytes - len(marker_bytes)]
-    return head_bytes.decode("utf-8", errors="ignore") + marker
+        if len(marker_bytes) > max_bytes:
+            continue
+        head = encoded[: max_bytes - len(marker_bytes)].decode("utf-8", errors="ignore")
+        omitted = len(encoded) - len(head.encode("utf-8"))
+        marker = f"\n{TOOL_RESULT_TRUNCATED_PREFIX}{omitted} bytes.]"
+        if len(str(omitted)) == digits and len((head + marker).encode("utf-8")) <= max_bytes:
+            return head + marker
+    return _TOOL_RESULT_REFUSAL
+
+
+def tool_result_was_truncated(content: Any) -> bool:
+    """Recognize the byte-budget marker added to a tool result."""
+    if not isinstance(content, str):
+        return False
+    marker = content.rsplit("\n", maxsplit=1)[-1]
+    if not marker.startswith(TOOL_RESULT_TRUNCATED_PREFIX) or not marker.endswith(" bytes.]"):
+        return False
+    omitted = marker[len(TOOL_RESULT_TRUNCATED_PREFIX) : -len(" bytes.]")]
+    return omitted.isdigit()
+
+
+def tool_results_refused(results: list[dict[str, Any]]) -> bool:
+    """True when a tool result could not fit even its truncation marker."""
+    return any(
+        result.get("role") == "tool"
+        and isinstance(result.get("content"), str)
+        and result["content"].startswith(TOOL_RESULT_REFUSED_PREFIX)
+        for result in results
+    )
 
 
 def _effective_tool_budget(content: Any, budget: int) -> int:
@@ -486,6 +509,11 @@ def apply_tool_byte_budget(
             remaining = max(0, eff_budget - total) if eff_budget > 0 else size
             if eff_budget > 0 and size > remaining:
                 msg["content"] = _truncate_tool_content(msg.get("content"), remaining)
+                if tool_results_refused([msg]):
+                    trace_span("tool.result_budget", outcome="refused", remaining_bytes=remaining)
+                else:
+                    marker = str(msg["content"]).rsplit("\n", maxsplit=1)[-1]
+                    trace_span("tool.result_budget", outcome="truncated", marker=marker)
                 logger.info(
                     "Tool-loop result truncated: workspace=%s accumulated=%d budget=%d",
                     workspace_id,

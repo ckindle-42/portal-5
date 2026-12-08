@@ -129,6 +129,7 @@ from portal.platform.inference.router.tool_repeat import (
     prepare_cited_synthesis,
     prepare_toolless_finalizer,
     tool_result_byte_budget,
+    tool_results_refused,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
@@ -2093,7 +2094,7 @@ def _apply_dispatched_tool_results(
     turn.carry_tool_calls.extend(action.calls)
     turn.carry_results.extend(dispatch_results)
     if turn.quote_filter is not None:
-        turn.quote_filter.add_results(dispatch_results)
+        turn.quote_filter.observe_results(dispatch_results)
     assistant_msg["content"] = hop_state.content_buf if hop_state.content_buf.strip() else None
     if hop_state.thinking_allowed and hop_state.reasoning_buf:
         assistant_msg["reasoning_content"] = hop_state.reasoning_buf
@@ -2121,6 +2122,10 @@ def _apply_dispatched_tool_results(
         turn.tool_byte_budget,
         turn.workspace_id,
     )
+    if turn.quote_filter is not None:
+        turn.quote_filter.add_results(dispatch_results)
+    if tool_results_refused(dispatch_results):
+        turn.repeat_guard.force_synthesis = True
     if action.cited:
         _arm_final_answer(turn.current_body, turn.repeat_guard, cited=True)
         turn.finalizer_pending = True
