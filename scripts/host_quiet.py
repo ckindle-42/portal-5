@@ -84,9 +84,13 @@ def _process_kind(command: str) -> str | None:
         return "pytest/xdist"
     if any(name in {"run_arm.py", "wfe_sweep_unattended.sh"} for name in basenames):
         return "WFE/bench run"
-    if "live.wfe.campaign" in lowered or "live/wfe/campaign.py" in lowered:
+    if any(name == "speed_bench.py" for name in basenames):
         return "WFE/bench run"
-    if any(name.startswith("bench_") and name.endswith(".py") for name in basenames):
+    if any(
+        name.startswith(("uat_", "bench_")) and name.endswith((".py", ".sh")) for name in basenames
+    ):
+        return "WFE/bench run"
+    if "live.wfe.campaign" in lowered or "live/wfe/campaign.py" in lowered:
         return "WFE/bench run"
     return None
 
@@ -97,7 +101,7 @@ def _process_summary(command: str, kind: str) -> str:
     if kind == "pytest/xdist":
         return "pytest/xdist worker"
     match = re.search(
-        r"(?:tests[./]wfe[./][\w.-]+|wfe_sweep_unattended\.sh|[\w./-]*bench[\w.-]*\.py)",
+        r"(?:tests[./]wfe[./][\w.-]+|wfe_sweep_unattended\.sh|speed_bench\.py|[\w./-]*(?:bench|uat)[\w.-]*\.(?:py|sh))",
         command,
         re.I,
     )
