@@ -395,7 +395,7 @@ async def _preselect_tool_schemas(
     source: str | None,
 ) -> bool:
     tools = body.get("tools")
-    if not isinstance(tools, list) or not tools or body.get("tool_choice") == "required":
+    if not isinstance(tools, list) or not tools:
         return False
     schemas, descriptions = _named_tool_schemas(tools)
     names = set(schemas)
