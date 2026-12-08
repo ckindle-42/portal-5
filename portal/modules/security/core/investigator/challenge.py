@@ -67,6 +67,12 @@ def instructions(source: EvidenceSource, window: Window, budget: int, view: str)
         "First check that the activity is there at all and read the real events in full. Then look "
         "at who started it, what it did next, and whether the same account or program did the same "
         f"before the window.\n{view}\n"
+        "Judge the outcome separately from hostile intent: effect means the rows show a "
+        "consequence such as execution, access, persistence or data movement; possible means the "
+        "rows leave a plausible effect unresolved; none means the rows "
+        "show the attempt failed or was blocked without effect; unknown means the rows do not "
+        "settle it. Intent or an attempt alone is not an effect. Only effect or possible can support "
+        "act.\n"
         "A ruling for hostile or ordinary must cite result numbers this session was shown whose "
         "rows decide it. A name that sounds dangerous or routine decides nothing. A query that "
         "returns no rows proves nothing unless it asked for what the case says happened: then it "
@@ -178,6 +184,7 @@ def _append(record: Record, source: EvidenceSource) -> None:
             loop.prompt_budget(spec["seat"], parallel),
         )
         session.update(case=case["number"], seat=spec["seat"], view=spec["view"])
+        session["outcome_required"] = True
         record["sessions"].append(session)
 
 
@@ -484,6 +491,29 @@ def _cover(
     return where, blocked
 
 
+def _outcome_gate(
+    where: str, case: Record, counted: list[Record], roster: int, required: bool
+) -> tuple[str, str]:
+    """Gate act on cited outcomes, with stepful legacy records retaining their prior evidence."""
+    if where != "act":
+        return where, ""
+    outcomes = [ruling.get("outcome") for ruling in counted]
+    assessed = [value for value in outcomes if value in loop._RULING_OUTCOMES]
+    effect = sum(value in {"effect", "possible"} for value in assessed)
+    none = sum(value == "none" for value in assessed)
+    if assessed and none > roster // 2:
+        return "ordinary", "challenger evidence establishes no effect"
+    blocked = (assessed and effect <= roster // 2) or (
+        not assessed and (required or not case.get("steps"))
+    )
+    if blocked:
+        return (
+            "decide",
+            "challenger evidence does not establish an effect or an unresolved possibility",
+        )
+    return where, ""
+
+
 def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     """One case's place, from the rulings that cite query rows their own session was shown."""
     counted = _counted(record, case, roster)
@@ -494,13 +524,14 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
     says = str(case["says"])
     where = _where(hostile, ordinary, len(roster), steps, says) if finished else "unchallenged"
     vote = _where(hostile, ordinary, len(roster), [], says)
+    required = any(session.get("outcome_required") for session in roster)
+    where, why = _outcome_gate(where, case, counted, len(roster), required)
     blocked = (
         [step["step"] for step in steps if not _holds(step)]
         if where == "decide" and vote == "act"
         else []
     )
     where, blocked = _cover(record, where, blocked, case, counted)
-    why = ""
     if where == "unchallenged":
         why = (
             f"not tested: the stage stopped after 0 of {len(roster)} challengers finished"
@@ -546,6 +577,7 @@ def _verdict(record: Record, case: Record, roster: list[Record]) -> Record:
                     for key in (
                         "session",
                         "finding",
+                        "outcome",
                         "evidence",
                         "because",
                         "needed",
