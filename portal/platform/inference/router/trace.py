@@ -247,11 +247,39 @@ def _put_memory_ids(receipt: dict[str, Any], name: str, values: list[Any]) -> No
         receipt[key] = ids
 
 
+_IDENTITY_LISTS = frozenset({"leaves", "requirement_ids"})
+_IDENTITY_TEXT_MAX = 240
+
+
+def _keep_listed_identities(name: str, values: list[Any], receipt: dict[str, Any]) -> None:
+    """Fold requirement identities from a list into the one scalar receipt field."""
+    if name not in _IDENTITY_LISTS:
+        return
+    found = [item.strip() for item in values if isinstance(item, str) and item.strip()]
+    if not found:
+        return
+    existing = receipt.get("requirement_id")
+    chosen: list[str] = []
+    prior = existing.split("|") if isinstance(existing, str) else []
+    for item in [part.strip() for part in prior if part.strip()] + found:
+        if item in chosen:
+            continue
+        if len(" | ".join([*chosen, item])) > _IDENTITY_TEXT_MAX:
+            break
+        chosen.append(item)
+    if not chosen:
+        return
+    if "requirement_id" not in receipt and len(receipt) >= 24:
+        return
+    receipt["requirement_id"] = " | ".join(chosen)
+
+
 def _receipt_visit_list(name: str, values: list[Any], receipt: dict[str, Any], depth: int) -> None:
     _receipt_add(receipt, f"{name}_count", len(values))
     if name.casefold() in {"memory", "memories"}:
         _put_memory_ids(receipt, name, values)
         return
+    _keep_listed_identities(name, values, receipt)
     ids = [
         item["id"]
         for item in values[:5]
