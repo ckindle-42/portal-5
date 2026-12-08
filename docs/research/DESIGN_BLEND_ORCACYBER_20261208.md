@@ -287,7 +287,7 @@ ranking.
 - `core/citation_by_quote.py`, `core/contradictions.py`, `core/oscal_export.py` are all present.
 
 **The chat is free prose checked afterwards [code].** `auto-compliance::reading`
-(`config/portal.yaml:3178`) runs `Qwen3.6-35B-A3B` at `temperature: 0.7`, `presence_penalty: 1.5`
+(`config/portal.yaml:3179`) runs `Qwen3.6-35B-A3B` at `temperature: 0.7`, `presence_penalty: 1.5`
 (3216–3226) with 19 tools; `ComplianceQuotes` (`compliance_quotes.py:113`) only:
 `observe_results` (141) records `found`/`resolved`/`CIP-*` ids before budgeting; `add_results` (153)
 collects `text`/`verbatim_text`; `clean` (182) **strips** a double-quoted span whose normalized text
