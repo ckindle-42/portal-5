@@ -30,7 +30,7 @@ from portal.platform.inference.router.compliance_quotes import (
     is_compliance_workspace,
 )
 from portal.platform.inference.router.context_budget import ContextOverflowError
-from portal.platform.inference.router.context_budget import fit_prompt as fit_context
+from portal.platform.inference.router.context_budget import fit_prompt_for_request as fit_context
 from portal.platform.inference.router.correlation import (
     get_correlation_id,
     workspace_request_kwargs,
@@ -418,7 +418,7 @@ async def _run_non_streaming_chain(
         hop_usage: dict[str, Any] | None = None
         hop_served = False
         try:
-            fit_context(
+            await fit_context(
                 hop_body,
                 workspace_id=workspace_id,
                 model=str(hop_body.get("model") or hop_model),
@@ -1073,15 +1073,16 @@ async def _post_fitted(
     client: Any, url: str, body: dict[str, Any], timeout: httpx.Timeout, workspace_id: str
 ) -> httpx.Response:
     """POST with the prompt fitted to the seat's window; an unfit prompt raises instead."""
-    fit_context(
+    await fit_context(
         body,
         workspace_id=workspace_id,
         model=str(body.get("model") or ""),
         engine=_backend_type_for_url(url),
     )
+    wire_body = {key: value for key, value in body.items() if key != "_portal_tool_source"}
     response: httpx.Response = await client.post(
         url,
-        json=body,
+        json=wire_body,
         timeout=timeout,
         **workspace_request_kwargs(client, workspace_id),
     )
@@ -1360,6 +1361,8 @@ async def _prepare_ns_request_body(
     ns_tools = apply_eval_scope(req_body, ns_tools)
     ns_tools, bite_allowlist = apply_bite_tool_scope(req_body, ns_tools)
     client_tools_only = bool(req_body.pop("portal_client_tools_only", False))
+    if client_tools_only:
+        req_body["_portal_tool_source"] = "client"
     if client_tools_only or req_body.get("tool_choice") == "none":
         ns_tools = []
     supports_tools = _model_supports_tools(target_model)

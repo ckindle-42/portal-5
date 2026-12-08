@@ -59,7 +59,7 @@ from portal.platform.inference.router.context_budget import (
     ContextOverflowError,
     note_capacity_refusal,
 )
-from portal.platform.inference.router.context_budget import fit_prompt as fit_context
+from portal.platform.inference.router.context_budget import fit_prompt_for_request as fit_context
 from portal.platform.inference.router.correlation import (
     get_correlation_id as _corr_id,
 )
@@ -1762,13 +1762,17 @@ async def _stream_hop_response_lines(
             return
 
 
-def _prepare_hop_engine_body(
+async def _prepare_hop_engine_body(
     turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> tuple[dict[str, Any] | None, list[bytes]]:
     """Fit prompt context and build the per-hop backend request body."""
     try:
-        fit_context(
-            turn.current_body, workspace_id=turn.workspace_id, model=turn.model, engine=turn.engine
+        await fit_context(
+            turn.current_body,
+            workspace_id=turn.workspace_id,
+            model=turn.model,
+            engine=turn.engine,
+            source="client" if turn.client_tools_only else None,
         )
     except ContextOverflowError as exc:
         return None, _context_overflow_frames(turn.workspace_id, exc)
@@ -1815,7 +1819,7 @@ async def _stream_hop_from_backend(
     turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> AsyncGenerator[bytes, None]:
     """Fit context and stream one hop from the backend with capacity/connect retries."""
-    engine_body, overflow_frames = _prepare_hop_engine_body(turn, hop_state)
+    engine_body, overflow_frames = await _prepare_hop_engine_body(turn, hop_state)
     if engine_body is None:
         for frame in overflow_frames:
             yield frame
@@ -2500,7 +2504,9 @@ async def _stream_from_backend_guarded_impl(
         SSE bytes for OWUI consumption.
     """
     try:
-        fit_context(body, workspace_id=workspace_id, model=model, engine=_backend_type_for_url(url))
+        await fit_context(
+            body, workspace_id=workspace_id, model=model, engine=_backend_type_for_url(url)
+        )
     except ContextOverflowError as _exc:
         for _f in _context_overflow_frames(workspace_id, _exc):
             yield _f

@@ -32,7 +32,7 @@ from typing import Any, cast
 import httpx
 
 from portal.platform.inference.model_cards import card_sampling
-from portal.platform.inference.router.context_budget import fit_prompt as fit_context
+from portal.platform.inference.router.context_budget import fit_prompt_for_request as fit_context
 from portal.platform.inference.router.correlation import workspace_request_kwargs
 
 logger = logging.getLogger(__name__)
@@ -775,7 +775,7 @@ async def _post_model(
             ctk.setdefault("reasoning_effort", parity)
             payload["chat_template_kwargs"] = ctk
     try:
-        fit_context(payload, workspace_id=workspace_id, model=model, engine=backend.type)
+        await fit_context(payload, workspace_id=workspace_id, model=model, engine=backend.type)
         response = await _http_client.post(
             backend.chat_url,
             json=payload,
