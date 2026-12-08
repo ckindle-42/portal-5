@@ -188,7 +188,64 @@ schemas; field names are not.
   below the threshold before reaching the claimed context lengths". A 262,144-token declared window is a
   *transport* limit, not a working budget.
 
-### 1.7 Prompt and pipeline optimisation is cheaper than fine-tuning
+### 1.7 The task itself: open-ended hunting is where agents collapse (read late, verified)
+
+Found via the orchestrator's research note and verified at the abstract. **Cyber Defense Benchmark**
+([arXiv:2604.19533](https://arxiv.org/abs/2604.19533), CC BY-NC-SA) is the closest thing to Portal's
+actual task: a SQLite dump of 75,000–135,000 raw Windows events per episode, **no guided question**, flag
+the exact malicious timestamps, 106 real procedures over 86 ATT&CK sub-techniques.
+
+- Five frontier models, 26 campaigns: the best (Claude Opus 4.6) flags **3.8% of malicious events**; no
+  run by any model finds all flags.
+- Their pass bar is ≥50% recall on **every** tactic: the leader clears **5 of 13**, the other four clear
+  **zero**.
+- Their conclusion is the sentence the design has to answer: "current LLMs are poorly suited for
+  open-ended, evidence-driven threat hunting despite strong performance on curated Q&A security
+  benchmarks."
+
+Two consequences, and they point in opposite directions from "let the model hunt harder":
+
+1. **The gradable unit is a path against rows, not an open day.** Cotool's BOTSv3 reproduction is that
+   shape: 59 published questions, GPT-5.1 and Claude Opus 4.5 at **65%**, at ~122–354 s and ~1.1–1.2M
+   tokens per task ([cotool.ai](https://www.cotool.ai/blog/evaluating-gpt-5-1-claude-opus-4-5-and-gemini-3-pro-ai-agents-in)).
+   ExCyTIn is the same shape at 0.37–0.61. Portal's own live result (7 key items in case 1 on a real
+   attack day, unguided) is *better than the frontier benchmark says to expect*, which is either a real
+   strength of the challenge design or a sign the keys are generous — and that is a measurement
+   question, not an architecture question (§1.7, V10).
+2. **The procedure has to be outside the model.** PEAK ([Splunk SURGe](https://www.splunk.com/en_us/blog/security/peak-hypothesis-driven-threat-hunting.html))
+   separates a *baseline* hunt (learn what is ordinary) from a *hypothesis* hunt (write Actor, Behaviour,
+   Location, Evidence before searching, then confirm or deny). Portal's investigator prompt is a
+   baseline hunt and its verdict labels cases `act` as if a hypothesis had been confirmed. That is a
+   semantic bug with a name, not a model weakness.
+
+### 1.8 The strongest local-model result: the controller, not the model, runs the investigation
+
+Also found late (orchestrator's note; abstract verified). **HESP**
+([arXiv:2609.33446](https://arxiv.org/abs/2609.33446), code [lzwhehe/HESP](https://github.com/lzwhehe/HESP))
+states the failure the brief describes — "small local models … probe without converging, never commit to
+a verdict, or dismiss real attacks" — and fixes it by *holding the investigation procedure outside the
+model*:
+
+- a **ledger of competing explanations**, not one hypothesis;
+- probes chosen by **expected information gain per cost** (read-only), not by the model's curiosity;
+- **verdicts accepted only when current evidence supports them**;
+- the **controller decides when to stop**;
+- **every prediction is journalled before its observation** (kills hindsight, and makes a changed verdict
+  a recorded disconfirmation rather than drift).
+
+Measured: 4 pre-registered studies, 5 open-weight models (7B–72B), **7,272 audited episodes**;
+Qwen2.5-7B **0.125 → 1.000** verified completion; information-gain ranking **+0.26 to +0.35 on every
+model that concludes**; a controller-side stop lifts Llama-3.1-8B — which "never concludes on its own" —
+from **0 to 0.917**. And the decomposition is the useful part: *what to probe* and *when to stop* are
+different failures, and different small models have different ones.
+
+This is the single most important result for a 64 GB Mac in this whole survey, and it does not appear in
+any of the seven designs (the orchestrator's note says so; my own grep of `DESIGN_*` agrees). It changes
+§3 below: Portal's loop is open by construction (`loop.py:329-353` "Learn what is ordinary… Explain what
+each question will settle", budget `MAX_FREE_TURNS = 40` at `loop.py:28`), and its stop rule is
+"budget exhausted or tired" (`loop.py:787`, `tired`), not "the evidence distinguishes the readings".
+
+### 1.9 Prompt and pipeline optimisation is cheaper than fine-tuning
 
 GEPA ([ICLR 2026](https://arxiv.org/abs/2507.19457)) evolves prompts by reflecting on execution traces
 and beats GRPO by 6 pp on average (up to 19–20 pp) with **4–35× fewer rollouts**, on Qwen3-8B and
@@ -333,11 +390,11 @@ is lost when the workspace changes; that is by design, and the design is the def
 
 ## 3. The design — hunt
 
-Name it what it is: a **coverage engine with a reasoning head**. Five stages, each with a contract that a
-receipt can check. The organising principle:
+Name it what it is: a **coverage engine with a reasoning head**. Five stages plus a probe controller,
+each with a contract that a receipt can check. The organising principle:
 
-> Code owns coverage, counting and structure. The model owns reading, naming and narrative.
-> A model's silence never stands in for a negative; only the coverage ledger can.
+> Code owns coverage, counting, structure and *what to probe next*. The model owns reading, naming and
+> narrative. A model's silence never stands in for a negative; only the coverage ledger can.
 
 ### Stage 0 — Census and the Coverage Ledger (no model, seconds)
 
@@ -408,6 +465,34 @@ ledger line, not an absence of evidence.
 This stage is also where signatures and detections are allowed in — as **seeds** (entities to expand),
 never as the basis. That satisfies "signatures and detections may be an input, never the basis".
 
+### Stage 2.5 — The probe plan: code decides what to probe and when to stop (§1.8)
+
+This is the change the HESP result demands, and the one no current design has. Today the model navigates:
+it chooses every query and decides when it is done (`loop.py:329-353`, stop at `tired`/budget,
+`loop.py:787`). Replace *navigation* with a controller while keeping the model as the *judge*:
+
+- **Hypothesis ledger.** The controller holds at most 3 competing explanations of a candidate (written by
+  the model in one cheap call as PEAK's Actor/Behaviour/Location/Evidence), each with the observation
+  that would distinguish it. A case's `act` is reachable only from a ledger entry written *before* the
+  confirming search — PEAK's baseline-vs-hypothesis split (§1.7).
+- **Probe selection.** Probes are enumerated by code from the coverage ledger and the entity graph (which
+  cells, sources and entities remain unread for this candidate), each with a *cost* (Splunk seconds, rows,
+  prompt bytes) and an *expected information gain* — the probability the outcome separates the top two
+  explanations, estimated from the conformal calibration's per-cell rates, not from the model's opinion.
+  The controller picks the best gain per cost.
+- **Journal before observation.** Each probe's predicted outcome is recorded *before* the search runs and
+  compared with the realised outcome. That is the anti-hindsight device: a verdict that flips after a
+  probe is auditable as "the prediction failed" rather than as drift, and it turns the free-text
+  "not settled / needed" field (`loop.py:259-330`) into a machine-checkable record.
+- **Controller stop.** Stop when the ledger is resolved (one explanation survives every distinguishing
+  probe) or when the best remaining probe's marginal gain falls below its cost — not when the budget runs
+  out.
+
+Evidence: HESP's decomposition — a controller-side stop lifts Llama-3.1-8B, which "never concludes on its
+own", from **0 to 0.917** verified completion, and information-gain ranking adds **+0.26 to +0.35 on every
+model that concludes** (§1.8; 7,272 episodes, 5 models). Portal's loop has neither, and the brief's "70% of
+4 h in thinking tokens" is what an open loop costs.
+
 ### Stage 3 — The investigator reads dossiers (model; keep `core/investigator`)
 
 The current loop is kept, with three changes:
@@ -427,7 +512,8 @@ The current loop is kept, with three changes:
 
 The tool surface (`trace`, `more`, `case`, `finding`, `ruling` — `loop.py:109-330`) and the citation
 machinery (`cited_rows`/`grounded`/`bears`/`unshown`, `loop.py:932-1150`) are kept unchanged: they are the
-reason a claim can be checked at all.
+reason a claim can be checked at all. What changes is *who navigates*: Stage 2.5 chooses the probes, so
+the model's `ruling` answers a probe whose hypothesis and predicted outcome are already on the record.
 
 ### Stage 4 — Adversarial check: keep, but make independence real
 
@@ -527,7 +613,8 @@ on someone else's data — **unverified for us** until the verification plan in 
 
 Goal, restated as a contract: *every answer accounts for the full enumerated obligation set, quotes the
 exact governing text, shows the answer depends on that text, and never reports "not found" for something
-the store holds.* Four mechanisms, three of which already exist in some form.
+the store holds.* Five mechanisms, three of which already exist in some form, and one of which (the echo
+gate) exists because the repository has already measured the case where the other two pass a wrong answer.
 
 ### 5.1 Scope is a query plan, not a retrieval
 
@@ -535,11 +622,32 @@ Given a question, code resolves a **target obligation set** by enumeration over 
 (standard → part → requirement → atom), optionally narrowed by an explicit address the user gave. Retrieval
 (BM25/dense) proposes **operator-side** spans only. The governing side is never top-k.
 
-Why: BEIR-era retriever quality (nDCG@10 ≈ 0.4–0.5 average across 18 datasets) cannot promise coverage,
-and "never say not found for held text" is a *coverage claim* — it can only be met by enumerating. This is
-`coverage.py`'s "coverage by enumeration" generalised from the assessment path to the conversation path,
-and it is the single change that makes the brief's "never say not found" mechanically true rather than
-prompt-engineered.
+Why: LegalBench-RAG ([arXiv:2408.10343](https://arxiv.org/abs/2408.10343)) grades retrieval of the
+*minimal relevant legal span* over 6,858 human-annotated pairs and finds a naive method at k=64 reaching
+recall 76.4 with **precision 1.29** — a window full of almost-relevant law is how citations get lost. And
+the RIRAG-2025 shared task on a real regulatory corpus
+([RegNLP overview](https://aclanthology.org/2025.regnlp-1.1/)) puts the best retrieval at recall@10 0.787
+while 7–12B local generators reach only **0.33–0.43 RePASs** against winners at 0.97
+([arXiv:2412.06009](https://ar5iv.labs.arxiv.org/html/2412.06009)) — the passage is *found* and the local
+model still fails to answer *from* it. Portal's 6,000-character addressed read (`compliance_mcp.py:1813`)
+is the right primitive; the change is that "never say not found for held text" must be a **coverage claim**,
+and coverage can only be met by enumerating.
+
+### 5.1b Where the atom is decidable, execute it instead of asking
+
+GapToCompliance measured the split: "deterministic rules handle the **68%** of instances with clear
+negative evidence (achieving perfect accuracy on these); the LLM fallback correctly handles the remaining
+**32%**" ([NLLP 2026](https://aclanthology.org/2026.nllp-1.38.pdf)). Compliance-to-Code formalised 1,159
+clauses as executable Python, and [Code-as-Auditor](https://arxiv.org/abs/2609.19199) argues the same
+shape: formalise a provision once, separate applicability from compliance from effect, then execute.
+
+NERC CIP is finite and slow-moving, so this is affordable *once per revision*: a numeric threshold
+(`max_interval` vs `min_retention` — `gate.py:1-22` already does direction-aware comparison), a named
+artefact's presence, a retention duration, an approval record. Those atoms are decided by code, with the
+evidence cited by span. The model is asked only about the residual — whether a procedure's prose
+discharges a duty — which is where the 32% lives. This is the same "keep and extend" as §5.1: `gate.py`
+is already a no-model structural pass and should grow a decidable-atom executor, not be replaced by a
+bigger prompt.
 
 ### 5.2 Answer = per-obligation determinations, rendered by code
 
@@ -560,20 +668,41 @@ For an aggregate question ("what does R2 oblige / how do R2 and R4 interact"), t
 one place a larger model writes free prose — over the *already rendered* determinations, with citations
 carried as tokens by code.
 
-### 5.3 Gate: verbatim, then entailment, then drop — never de-quote in place
+### 5.3 Gate: verbatim, then echo, then entailment, then drop — never de-quote in place
 
-Three gates, in order, and the third is the change:
+Four gates, in order:
 
 1. **Verbatim** (existing, keep): folded substring against the cited section's text
    (`citation_by_quote.py`, `verbatim.py`).
-2. **Entailment** (new): a local MiniCheck-class 770M checker decides whether the claim is supported by
-   *the specific cited span*, not by the concatenation of every tool payload this turn. MiniCheck-FT5 is
-   GPT-4-level on grounding at 770M parameters ([arXiv:2404.10774](https://arxiv.org/abs/2404.10774)),
-   and ComplianceNLP's ablation prices it: without MiniCheck, gap F1 −0.5 and QA F1 −1.2.
-3. **Drop and count** (new): a claim that fails both gates is removed from the answer body and counted,
-   with the failure surfaced per-claim in the receipt. The current behaviour —
-   `compliance_quotes.py:182-196` strips quote marks and keeps the sentence — leaves an unsupported
-   assertion reading as narration, with one undifferentiated footer.
+2. **Cross-side echo** (new, and without it the next gate is dangerous): reject an *operator-side* span
+   that is a near-duplicate of the governing span it is offered to satisfy. This is not hypothetical — it
+   is measured on this corpus on three models: `config/portal.yaml:3186-3189` records the §A2 read test
+   where `gemma4`, `Qwen3.8-27B` and `Qwen3.6-35B-A3B` each read 4/6 with the *same* two failures, one of
+   which is "the policy's verbatim restatement of Part 5.2 cited as demonstration". A restatement is
+   genuinely present in an operator document and genuinely entailed by the duty, so **both** substring
+   grounding and a generic NLI checker pass it. Deterministic near-duplicate detection between the two
+   spans (normalised token overlap / shingle Jaccard above a calibrated cut) is the only gate that
+   catches it, and the answer must then say "the operator's text repeats the requirement" rather than
+   "implemented".
+3. **Entailment** (new): a local span-level checker decides whether the claim is supported by *the
+   specific cited span*, not by the concatenation of every tool payload this turn — which is what the
+   current code does (`compliance_quotes.py:61-72` collects every `text`/`verbatim_text` field of every
+   source result into one set). Choose the encoder for licence and window, not brand: MiniCheck-FT5
+   (770M, GPT-4-level on grounding, [arXiv:2404.10774](https://arxiv.org/abs/2404.10774)) is the reference;
+   a long-context Hallucination-detection encoder with permissive weights may fit a multi-part requirement
+   plus operator sections in one pass. ComplianceNLP prices the gate: without it, gap F1 −0.5, QA F1 −1.2.
+4. **Drop and count** (new): a claim that fails the gates is removed from the answer body and counted, with
+   the failure surfaced per-claim in the receipt. The current behaviour — `compliance_quotes.py:182-196`
+   strips quote marks and keeps the sentence — leaves an unsupported assertion reading as narration, with
+   one undifferentiated footer.
+
+Two consequences worth stating. First, the *instrument* for "does the answer depend on the rule" is not
+a correctness score: it is rule perturbation — remove, swap or negate the governing rule and hold the case
+fixed — where most correct verdicts do **not** change ([Verdict Without the Rule, NLLP 2026](https://arxiv.org/pdf/2610.12313)),
+and rule-grounded prompting did not reliably fix it. That is why this design renders from determinations
+instead of asking the model to obey a prompt rule. Second, the echo gate is a *finding*: an operator
+document that copies the standard is a real compliance gap ("restated, not implemented") that the current
+pipeline reports as compliance.
 
 ### 5.4 Parameters belong to the module
 
@@ -612,6 +741,7 @@ measured target (p95 < 60 s) rather than a hope; the verification plan tests it.
 | `compliance_quotes.py` de-quote-in-place (`:186-196`) | verbatim → entailment → drop-and-count | ALCE/MiniCheck evidence; current behaviour keeps unsupported prose. |
 | `council.py` workspace-owned sampling (`:283-295`) | module-owned, workspace-narrowable | The lost-fix root cause. |
 | Per-case local promotion | Stage 5 incident graph + capacity K | 7-vs-6 is a global selection failure; no capacity objective exists today. |
+| Model-chosen probes and model-decided stop (`loop.py:329-353`, `tired` at `:787`) | Stage 2.5 controller: hypothesis ledger, EIG/cost probe plan, journalled prediction, controller stop | HESP: controller stop lifts a model that never concludes on its own from 0 to 0.917; +0.26–0.35 from information-gain ranking ([arXiv:2609.33446](https://arxiv.org/abs/2609.33446)). |
 
 **Remove (from the decision path, not from history):**
 
@@ -663,10 +793,12 @@ at 0.0, k=5 identical verdicts on ≥ 80% of cases. **Kill:** still unstable at 
 structural (challenger sampling/ordering), and Stage 4's cross-model seat is mandatory.
 
 **V6 — Does compliance depend on the text?** (kills the "we are reading it" claim)
-20 two-obligation questions × {correct governing text, distractor obligation text of the same standard},
-answers collected blind, verdicts compared. **Pass:** ≥ 80% of verdicts flip on the distractor (the
-wrong-corpus control of [AACL 2026](https://doi.org/10.18653/2026.aacl-long.141)). **Kill:** < 40% flip →
-answers are priors; the pipeline is not grounding, and no prompt fix will save it.
+Use the published instrument, not a home-made one: **rule perturbation** — for 20 two-obligation
+questions, run {rule present, rule removed, rule swapped with another requirement of the same standard,
+rule negated}, case held fixed ([Verdict Without the Rule, NLLP 2026](https://arxiv.org/pdf/2610.12313)).
+**Pass:** ≥ 80% of verdicts change under at least one perturbation and the change is in the right
+direction. **Kill:** < 40% change → answers are priors; the pipeline is not grounding, and no prompt fix
+saves it.
 
 **V7 — Coverage over held text.** 10 multi-obligation questions; compare enumerated atoms to answered
 atoms; also list every "not found" and check it against `compliance_sources`/store search. **Pass:** 100%
@@ -680,6 +812,23 @@ accounted (each atom has a determination), zero "not found" for text the store h
 each, paired standard error ([arXiv:2411.00640](https://arxiv.org/abs/2411.00640)). **Pass:** paired 95%
 CI excludes zero on action-case precision at equal recall. **Kill:** CI includes zero → defer memory;
 it is not the missing piece and should not be built before Stages 0-5.
+
+**V10 — Is our hunt result partly memory?** (must run first; cheap)
+No-tools control on the hunt seat: give the model the same window description and the same key-item
+questions with **no Splunk access**, and count how many key artefacts it names from weights alone.
+**Pass (clean):** ≤ 2 of 24 artefacts — then the botsv2 result is hunting. **Fail:** ≥ 8 of 24 → the
+"7 key items in case 1" is partly recall, every botsv2 number must be re-read against a
+post-cutoff or entity-obfuscated window (Cyber Defense Benchmark already time-shifts and
+entity-obfuscates for exactly this reason, [arXiv:2604.19533](https://arxiv.org/abs/2604.19533)), and the
+public BOTS record cannot grade a design.
+
+**V11 — Does the controller beat the open loop?** (the HESP transfer test)
+Same attack day, 3 seeds × 2 arms: (A) today's model-navigated loop; (B) Stage 2.5 controller with the
+same model as judge. Report: verified cases, action cases, wall time, model tokens, and probes per
+resolved hypothesis. **Pass:** (B) resolves ≥ as many key items with fewer probes or less wall time, and
+(B) never ends a case without a recorded prediction for each probe. **Kill:** (B) resolves fewer items on
+2 of 3 seeds → the controller's gain functions are wrong for Splunk; keep the loop and only take the
+stop rule.
 
 ---
 
@@ -695,9 +844,11 @@ it is not the missing piece and should not be built before Stages 0-5.
 | S6 | Compliance per-atom determinations + code-rendered answer | V6, V7 |
 | S7 | Entailment gate (MiniCheck-class local) + drop-and-count | V6 before/after; ungrounded-claim count falls, unsupported prose disappears |
 | S8 | Trajectory receipts + clustered-SE reporting in the eval harness | any run; the receipt reports it |
+| S9 | Stage 2.5 controller: hypothesis ledger, EIG/cost probe plan, prediction journal, controller stop | V11 (A/B against the open loop); plus a replay of one held record showing every probe's prediction |
 
-Order matters: S1 before everything (it is the coverage contract), S3/S4 before memory, S6/S7 before any
-compliance prompt work.
+Order matters: S1 before everything (it is the coverage contract), then V10 before any botsv2 claim is
+believed, S3/S4 before memory, S6/S7 before any compliance prompt work, S9 only after S3 shows the model
+can read a dossier it did not choose.
 
 ---
 
@@ -743,7 +894,107 @@ With those three, the orchestrator's conclusion is right and the existing code i
 
 ### 9.2 With the other notes (read after drafting, per the brief)
 
-*(This subsection is added after the first commit of §§0–9.1, as the brief requires.)*
+I read `coding_task/RESEARCH_EXTERNAL_ORCH_20261208.md` and
+`docs/research/APPROACH_COMPLIANCE_HUNT_20261208.md` in full, `APPROACH_COMPLIANCE_HUNT_NEON_20261208.md`
+by its headings and its §3/§5, and the seven `DESIGN_*`/`DESIGN_HUNT_BLEND` notes by headings plus a
+targeted search for their distinctive claims (census, capacity, controller, memory, executable checks,
+entailment). I have not read every line of the 766-line Kimi blend or the 494-line Carbon blend; where I
+disagree with them below I am disagreeing with their stated headline claim, not with details I did not
+read.
+
+**What I got wrong, and changed because of these notes.** Two findings moved me, and both were found by
+the orchestrator's note rather than by me:
+
+- **HESP ([arXiv:2609.33446](https://arxiv.org/abs/2609.33446))** — I had designed a model that reads a
+  dossier the controller assembled; HESP shows the *probe plan itself* must be outside the model
+  (0.125 → 1.000 on Qwen2.5-7B; stop-rule lifts Llama-3.1-8B 0 → 0.917). That is now Stage 2.5 and V11.
+  My §1 originally ranked "give the model a complete dossier" as the top method; HESP ranks "take the
+  procedure out of the model" above it, and the evidence is stronger (7,272 episodes, 5 models, a
+  pre-registered protocol). §1.8 is placed after §1.6 because I read it after drafting.
+- **Cyber Defense Benchmark ([arXiv:2604.19533](https://arxiv.org/abs/2604.19533))** — 3.8% event recall
+  at the frontier on the unguided task. I had argued from ExCyTIn that a 35B local model cannot match a
+  frontier *search*; CDB says even the frontier cannot do the unguided task at all. That reorders the
+  problem: the task must be made gradable (a path against rows), not merely made cheaper.
+
+**The orchestrator's research note — agree on all four measurement items, disagree on the conclusion that
+follows from them.**
+
+- *Agree, strongly*: the no-tools BOTS control must come first (my V10), rule perturbation is the right
+  compliance instrument (my V6, now citing Verdict Without the Rule instead of my home-made
+  counterfactual), citations must be scored separately from correctness, and an external harness is
+  better than keys we chose.
+- *Disagree with one line*: "no design checks this" is true, but the note's framing — "our 7 of 7 may be
+  partly recall" — understates the more likely explanation. Portal found 7 key items *in one case with
+  row citations*, on data where a same-day 6.1-second aggregate is available; recall of BOTS answers from
+  weights would not produce numbered Splunk rows. The contamination risk is real for a *no-tools* claim
+  and for the *verdict* (hostile/ordinary), less so for the *rows*. V10 separates exactly these.
+- *Disagree with the ranking of hunt methods*: the note puts HESP/AIDA first (right) and ANCHOR/OCR-APT/
+  LARES as "we have not tried" (right), but it does not note that three of those five compute over **all**
+  events and Portal's live path computes over **queries the model chose**. That is the coverage gap §2.1
+  measures, and it is prior to method choice: OCR-APT's "statistics pick the subgraph, LLM narrates" only
+  works if the statistics see every event, which is Stage 0.
+- *Agree on compliance, and would go further*: "formalize each requirement once, reviewed offline, then
+  execute" is the strongest available idea for a finite, slowly-changing corpus, and it is what makes
+  "verdict without the rule" structurally impossible for the decidable atoms. My §5.1b adopts it, with
+  GapToCompliance's measured 68/32 split as the budget.
+
+**`APPROACH_COMPLIANCE_HUNT_20261208.md` — the sharpest code walk in the set; one claim I think is wrong.**
+
+- *Agree*: the act rule is the bug, not the query path. `_hostile_majority` turning any broken `ordinary`
+  step into `act`, and `_step_tally` counting rulings that `_counted` would reject, are exactly what the
+  file:line evidence shows, and "delete the branch that turns any broken ordinary step into `act`" is
+  right. `_step_tally` at `challenge.py:389-437` does indeed take the full roster while `_counted`
+  (`:438-457`) filters — a real grounding asymmetry.
+- *Agree*: the compliance chat path fails on the *contract* (the model may say "no results"; a tool
+  message can be emptied to `""`; a quote can be absent from the receipt), not on the store, and the fix
+  order (make the payload small → never substitute `""` → require a surviving quote) is correct.
+- *Disagree on "rewrite the act rule and leave the rest"*: that treats the 7-vs-6 outcome as a labelling
+  error. It is also a *selection* error — 12 cases × 3 same-model challengers with no global capacity
+  (Stage 5) means a day with one intrusion and several genuinely suspicious-but-benign activities will
+  produce actions for each. Fixing the label without a capacity objective moves the count from 7 to
+  maybe 6 on this day and not on the next. My §3 Stage 5 is the missing half; V3/V4 test the label half
+  first because it is cheaper.
+- *Disagree on PEAK as "adopted as the meaning of `act`"*: adopting the *word* is not adopting the
+  procedure. PEAK requires the hypothesis (Actor/Behaviour/Location/Evidence) written **before** the
+  search; the current loop's prompt says "Learn what is ordinary" (`loop.py:329-353`) and the case is
+  written *after*. My Stage 2.5 makes the ordering structural, which is the part that changes behaviour
+  (HESP's journalled prediction is the same idea with a measurement behind it).
+
+**The seven designs — where I agree, and the three places I think the field of them under-specifies.**
+
+Agreement, and I would merge rather than compete on these:
+- **Keep the investigator, the challenge roster, the row renderer and replay** (Carbon, Kimi, Neon, Sol,
+  Claude, Hunt-blend all say it; my §2.2 gives the code and literature reasons).
+- **A native, source-local census that does not pull a fixed raw-event sample** (Carbon's "small-source
+  whole-read admission ≤500 window events" is the sharpest version; Neon's "cheap Splunk-side
+  aggregations locate targeted windows, then pull candidate subgraphs" is the same idea).
+- **Signatures and detections as leads, never verdicts** (all of them).
+- **PEAK's baseline-vs-hypothesis split** (Claude, Kimi, Neon, Hunt-blend).
+- **Per-obligation structured judgement, code gates, local entailment, extractive render** (Claude's Q1–Q4
+  and Carbon's four-check bin are both ahead of my first draft; I have taken the completeness gate (Q3)
+  and the echo gate idea from them).
+
+Three places they under-specify, which is where I claim a contribution:
+
+1. **A coverage ledger that every later claim is checked against.** Carbon and Neon both *localise* with
+   aggregates; neither makes the localisation a persisted object with a per-claim check. Without that,
+   "we did not look there" and "it is not there" remain indistinguishable at the end of a run — which is
+   exactly the confusion `BOTSV2_DIAGNOSIS.md` had to be written to undo. S1/V1 is cheap and it is the
+   precondition for every coverage claim in every other design.
+2. **A capacity objective for `act`.** Every design aims at ≤6 action cases; none makes K an explicit
+   input to a selection stage. Ranking is present in all of them (Sol's "≤1 quiet act", Carbon's merge
+   weights); selection under a stated capacity is not. See §3 Stage 5.
+3. **The controller-run probe plan (HESP).** The orchestrator's note says "All seven designs keep the
+   model driving an open loop", and my grep agrees: none mentions HESP, information gain, or a controller
+   stop. Given that this is the strongest measured result for 7B–72B local models on the closest task
+   (triage), leaving it out is the biggest single omission in the set — larger than any of the
+   ingredient differences between the designs.
+
+And one correction to a sibling claim I checked: Carbon reports `config/portal.yaml:3188-3189` as the
+Part 5.2 verbatim-restatement defect. It is real and it is *measured on three models in-repo*
+(`config/portal.yaml:3186-3189`), which is why my §5.3 puts the echo gate before entailment. It is the
+clearest case in the repository where a gate every design proposes (substring + NLI) provably passes a
+wrong answer.
 
 ---
 
@@ -768,6 +1019,17 @@ With those three, the orchestrator's conclusion is right and the existing code i
   here is written for "the store's enumerated set"; the moment a second framework arrives without atoms,
   §5.1's coverage claim silently weakens. Make "the store has atoms for this standard" a precondition the
   answer states.
+- **The controller may not transfer.** HESP measured a controlled triage environment with simulated
+  likelihood tables counted from LLM-free runs; Splunk's estate has no such tables, so Stage 2.5's gain
+  estimates must be bootstrapped from the conformal calibration and will be rougher. V11 is the honest
+  test, and its kill criterion keeps the loop if the controller loses.
+- **The echo gate can over-fire.** A legitimate procedure that quotes the standard before adding its own
+  implementable detail is not a gap. The cut must be calibrated on the operator corpus (a benign slice of
+  genuinely-compliant procedures) and the finding worded as "restated; check for implementation", never
+  as a verdict.
+- **Entailment models fail quietly on long spans.** A 770M checker chunked sentence-wise can pass a claim
+  whose support is spread across two sentences. Measure the chunking (ComplianceNLP's error analysis puts
+  most residual errors on similar-provision confusion, which is exactly chunk-local).
 - **Cost.** This design is cheaper than today (census is seconds, expansion is free traces, dossiers
   remove retrieval reasoning) but only if Stage 1's candidate list is genuinely small. If the calibration
   α is set loose, the model sees everything and nothing is gained.
@@ -779,9 +1041,15 @@ With those three, the orchestrator's conclusion is right and the existing code i
 External, all read at the cited version:
 
 - ExCyTIn-Bench — [arXiv:2507.14201](https://arxiv.org/abs/2507.14201), [microsoft/SecRL](https://github.com/microsoft/SecRL) (numbers from arXiv HTML v3, Tables 2–3).
+- Cyber Defense Benchmark — [arXiv:2604.19533](https://arxiv.org/abs/2604.19533) (abstract verified; 3.8%, 5/13 tactics).
+- HESP — [arXiv:2609.33446](https://arxiv.org/abs/2609.33446), [lzwhehe/HESP](https://github.com/lzwhehe/HESP) (abstract verified; 0.125→1.000, +0.26–0.35, 0→0.917).
 - Alert-Bench — [arXiv:2612.08243](https://arxiv.org/abs/2612.08243) (Table 1, §5.3–5.4).
 - AIDA — [arXiv:2610.10608](https://arxiv.org/abs/2610.10608).
 - Constraint-aware SOC triage — [arXiv:2611.05746](https://doi.org/10.48550/arxiv.2611.05746).
+- Verdict Without the Rule — [arXiv:2610.12313](https://arxiv.org/pdf/2610.12313).
+- Code-as-Auditor — [arXiv:2609.19199](https://arxiv.org/abs/2609.19199); Compliance-to-Code — [arXiv:2505.19804](https://arxiv.org/abs/2505.19804).
+- LegalBench-RAG — [arXiv:2408.10343](https://arxiv.org/abs/2408.10343); RIRAG-2025 — [RegNLP overview](https://aclanthology.org/2025.regnlp-1.1/); LeSeR — [arXiv:2412.06009](https://ar5iv.labs.arxiv.org/html/2412.06009).
+- PEAK — [Splunk SURGe](https://www.splunk.com/en_us/blog/security/peak-hypothesis-driven-threat-hunting.html).
 - HOLMES — [arXiv:1810.01594](https://arxiv.org/abs/1810.01594) (§VI-C, Table 11); NoDoze — [NDSS 2019](https://www.ndss-symposium.org/ndss-paper/nodoze-combatting-threat-alert-fatigue-with-automated-provenance-triage/).
 - Poirot — [arXiv:1910.00056](https://arxiv.org/abs/1910.00056).
 - iPACK — [arXiv:2302.09520](https://arxiv.org/html/2302.09520v1) (§III-C).
@@ -797,4 +1065,10 @@ External, all read at the cited version:
 - Foundation-Sec-8B — [arXiv:2504.21039](https://arxiv.org/html/2504.21039) (Tables 1–2).
 - BOTS contamination audit — [botsbench.com/contamination](https://botsbench.com/contamination.html); wrong-corpus control method — [AACL 2026](https://doi.org/10.18653/2026.aacl-long.141).
 - CAI (agent-framework-over-model evidence, CTF) — [arXiv:2504.06017](https://arxiv.org/abs/2504.06017) (Tables 2–4).
+- Elastic alert triage: 60%→92% after rule investigation guide + 30 days of closure reasons — [25 Aug 2026](https://www.elastic.co/security-labs/alert-triage-agentic-soc-self-correcting-agents); "an empty result does not count as a completed step" — [3 Dec 2026](https://www.elastic.co/security-labs/blog/ai-alert-triage-auto-close-soc-cases); uncited-alert filter — [kibana#247965](https://github.com/elastic/kibana/pull/247965).
+- BOTSv3 as 59 published questions, frontier 65% at ~1.1M tokens/task — [cotool.ai](https://www.cotool.ai/blog/evaluating-gpt-5-1-claude-opus-4-5-and-gemini-3-pro-ai-agents-in).
 - Provenance IDS survey — [ACM CSUR 2022](https://dl.acm.org/doi/full/10.1145/3539605).
+
+Taken second-hand from the orchestrator's note and not independently verified by me: Elastic's 92%
+denominator, the Cotool token figures as a per-task average, and the Cyber Defense / HESP internal
+tables beyond their abstracts (I verified the abstracts).
