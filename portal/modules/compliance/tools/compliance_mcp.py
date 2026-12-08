@@ -599,18 +599,31 @@ def _crosswalk_path_result(
     }
 
 
-def _map_frameworks_result(control_id: str, from_fw: str, to_fw: str) -> dict[str, Any]:
+def _map_frameworks_result(
+    control_id: str, from_fw: str, to_fw: str, *, include_edges: bool = True
+) -> dict[str, Any]:
     xwalk = _catalog("crosswalk")
     cid = control_id.strip().upper()
     key = f"{from_fw}:{cid}"
     paths = _crosswalk_paths(xwalk, from_fw, cid, to_fw)
+    mapped = sorted({node[1] for node, _path in paths})
+    status = "sourced_edges" if paths else "no_sourced_edge"
+    if not include_edges:
+        return {
+            "from": key,
+            "to_framework": to_fw,
+            "mapped": mapped,
+            "status": status,
+            "edge_count": len(paths),
+            "coverage": xwalk.get("coverage", "unavailable"),
+        }
     edges = [_crosswalk_path_result((from_fw, cid), node, path) for node, path in paths]
     return {
         "from": key,
         "to_framework": to_fw,
-        "mapped": sorted({edge["to"].split(":", 1)[1] for edge in edges}),
+        "mapped": mapped,
         "edges": edges,
-        "status": "sourced_edges" if edges else "no_sourced_edge",
+        "status": status,
         "coverage": xwalk.get("coverage", "unavailable"),
         "note": "Each edge cites its source row; derived paths contain every source edge.",
     }
@@ -623,7 +636,9 @@ def _nerc_requirement_crosswalk(requirement_ids: list[str]) -> dict[str, Any]:
         mapped: list[dict[str, Any]] = []
         for target in targets:
             try:
-                mapped.append(_map_frameworks_result(requirement_id, "nerc_cip", target))
+                mapped.append(
+                    _map_frameworks_result(requirement_id, "nerc_cip", target, include_edges=False)
+                )
             except ValueError as error:
                 if "not held" not in str(error):
                     raise
@@ -640,12 +655,19 @@ def _nerc_requirement_crosswalk(requirement_ids: list[str]) -> dict[str, Any]:
         entries.append(
             {"requirement_id": requirement_id, "scope": "requirement", "targets": mapped}
         )
-    has_edges = any(target.get("edges") for entry in entries for target in entry["targets"])
+    has_edges = any(
+        target.get("status") == "sourced_edges" or target.get("edges")
+        for entry in entries
+        for target in entry["targets"]
+    )
     return {
         "scope": "requirement",
         "status": "sourced_edges" if has_edges else "no_sourced_edge",
         "requirements": entries,
-        "note": "Part queries inherit only the source requirement mapping; no Part-level claim is made.",
+        "note": (
+            "Mapped control ids only; map_frameworks returns the cited edges. "
+            "Part queries inherit the source requirement mapping; no Part-level claim is made."
+        ),
     }
 
 
