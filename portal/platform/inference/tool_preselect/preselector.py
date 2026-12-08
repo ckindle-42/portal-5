@@ -4,12 +4,15 @@ Public contract: ``preselect()`` never raises. Every error path falls
 back to the full ``effective_tools`` set with an outcome reason —
 this is the invariant that guarantees the feature can never regress
 worse than "off": in the worst case it's a no-op plus a few ms.
+Overflow recovery is the caller's exception: a prompt that already cannot fit
+is narrowed deterministically from the outcome instead of keeping everything.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -29,7 +32,9 @@ from portal.platform.inference.tool_preselect.prompts import build_prompt
 
 logger = logging.getLogger(__name__)
 
-_TIMEOUT_S = 2.0
+_TIMEOUT_S = float(os.environ.get("PORTAL5_TOOL_PRESELECT_TIMEOUT_S", "2.0"))
+# Live 2026-12-08: the cold ranking call burned the full 2.0 s, the warm one answered in 1.13 s.
+_COLD_TIMEOUT_S = float(os.environ.get("PORTAL5_TOOL_PRESELECT_COLD_TIMEOUT_S", "8.0"))
 _KEEP_ALIVE = "5m"
 _MAX_TOKENS = 200
 # Caps the warmed runner's reserved KV-cache. Without this, Ollama defaults
@@ -39,6 +44,7 @@ _MAX_TOKENS = 200
 _NUM_CTX = 4096
 
 _http_client: httpx.AsyncClient | None = None
+_model_warm = False
 
 
 def _client() -> httpx.AsyncClient:
@@ -50,7 +56,9 @@ def _client() -> httpx.AsyncClient:
     """
     global _http_client
     if _http_client is None:
-        _http_client = httpx.AsyncClient(timeout=httpx.Timeout(_TIMEOUT_S + 1.0))
+        _http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(max(_TIMEOUT_S, _COLD_TIMEOUT_S) + 1.0)
+        )
     return _http_client
 
 
@@ -61,10 +69,14 @@ class PreselectOutcome:
     ``reason`` is one of the Prometheus outcome labels from §1.8:
     ok, fallback_timeout, fallback_lowconf, fallback_parse,
     fallback_empty, bypass_low_tools, bypass_disabled, bypass_small_catalog.
+
+    ``ranked`` is the partial ranking the model did return, so a fallback in
+    overflow recovery can still order the working set instead of keeping all.
     """
 
     reason: str
     latency_ms: int
+    ranked: tuple[str, ...] = ()
 
 
 def _recorded_preselect_response(model: str, response: httpx.Response) -> str:
@@ -185,6 +197,8 @@ def _ranking_payload(prompt: str) -> dict[str, Any]:
 
 
 async def _generate_ranking(ollama_url: str, payload: dict[str, Any]) -> str:
+    global _model_warm
+
     async def _guarded_generate() -> httpx.Response:
         from portal.platform.inference import load_guard
 
@@ -202,7 +216,10 @@ async def _generate_ranking(ollama_url: str, payload: dict[str, Any]) -> str:
             if release is not None:
                 release()
 
-    resp = await asyncio.wait_for(_guarded_generate(), timeout=_TIMEOUT_S)
+    resp = await asyncio.wait_for(
+        _guarded_generate(), timeout=_TIMEOUT_S if _model_warm else _COLD_TIMEOUT_S
+    )
+    _model_warm = True
     resp.raise_for_status()
     return _recorded_preselect_response(str(payload["model"]), resp)
 
@@ -216,7 +233,9 @@ def _ranked_subset(
     if len(ranked_names) < 1:
         return effective_tools, PreselectOutcome(reason="fallback_parse", latency_ms=elapsed_ms)
     if len(ranked_names) < max(1, k // 2):
-        return effective_tools, PreselectOutcome(reason="fallback_lowconf", latency_ms=elapsed_ms)
+        return effective_tools, PreselectOutcome(
+            reason="fallback_lowconf", latency_ms=elapsed_ms, ranked=tuple(ranked_names)
+        )
     return set(ranked_names[:k]), PreselectOutcome(reason="ok", latency_ms=elapsed_ms)
 
 

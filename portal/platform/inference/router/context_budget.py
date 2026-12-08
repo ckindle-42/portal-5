@@ -67,18 +67,25 @@ class ContextOverflowError(Exception):
         limit: int,
         *,
         tools_narrowed: bool = False,
+        oversized: tuple[tuple[str, int], ...] = (),
+        budget: int = 0,
     ) -> None:
         self.workspace = workspace
         self.model = model
         self.estimated = estimated
         self.limit = limit
+        self.oversized = oversized
         narrowed = (
             " even after narrowing the tool schemas to a working set" if tools_narrowed else ""
         )
+        too_big = ""
+        if oversized:
+            sizes = ", ".join(f"{label} about {tokens:,}" for label, tokens in oversized)
+            too_big = f" Too large: {sizes} tokens (prompt budget {budget:,})."
         super().__init__(
             f"{REFUSAL_PREFIX}{narrowed} "
             f"(about {estimated:,} tokens for a {limit:,}-token window), so it was not "
-            "sent. Start a new chat, or send less material in one turn."
+            f"sent.{too_big} Start a new chat, or send less material in one turn."
         )
 
 
@@ -167,6 +174,17 @@ def estimate_tokens(body: dict[str, Any], engine: str) -> int:
     return int(chars / ratio) + len(messages) * _PER_MESSAGE_TOKENS
 
 
+def _size_split(body: dict[str, Any], engine: str) -> tuple[tuple[str, int], ...]:
+    """Estimated tokens per part of the request, largest first — what made it too big."""
+    messages = [message for message in (body.get("messages") or []) if isinstance(message, dict)]
+    system = next((message for message in messages if message.get("role") == "system"), None)
+    tools = estimate_tokens({"tools": body.get("tools") or []}, engine)
+    prompt = estimate_tokens({"messages": [system] if system else []}, engine)
+    rest = max(0, estimate_tokens(body, engine) - tools - prompt)
+    parts = (("tool schemas", tools), ("system prompt", prompt), ("conversation turns", rest))
+    return tuple(sorted(parts, key=lambda part: -part[1]))
+
+
 def fit_prompt(
     body: dict[str, Any],
     *,
@@ -219,19 +237,28 @@ def fit_prompt(
         estimated = estimate_tokens(body, engine)
 
     if estimated > budget:
+        oversized = _size_split(body, engine)
         _context_fit_total.labels(workspace=workspace_id, engine=engine, outcome="overflow").inc()
         logger.warning(
             "Context overflow: workspace=%s model=%s engine=%s estimated=%d tokens "
-            "limit=%d prompt_budget=%d — refusing the call instead of a silent truncation",
+            "limit=%d prompt_budget=%d split=[%s] — refusing the call instead of "
+            "a silent truncation",
             workspace_id,
             model,
             engine,
             estimated,
             limit,
             budget,
+            ", ".join(f"{label}={tokens}" for label, tokens in oversized),
         )
         raise ContextOverflowError(
-            workspace_id, model, estimated, limit, tools_narrowed=tools_narrowed
+            workspace_id,
+            model,
+            estimated,
+            limit,
+            tools_narrowed=tools_narrowed,
+            oversized=oversized,
+            budget=budget,
         )
 
     if shrunk:
@@ -319,6 +346,104 @@ def _named_tool_schemas(tools: list[Any]) -> tuple[dict[str, dict[str, Any]], di
         if isinstance(description, str):
             descriptions[name] = description
     return schemas, descriptions
+
+
+def _schema_bytes(schema: Any) -> int:
+    """UTF-8 size of one tool schema — the unit the deterministic order packs by."""
+    return len(json.dumps(schema, default=str))
+
+
+def _fallback_tool_order(
+    schemas: dict[str, dict[str, Any]],
+    *,
+    pinned: set[str],
+    ranked: tuple[str, ...],
+    turn_text: str,
+) -> list[str]:
+    """Overflow order: pinned, the ranker's order, turn mentions, then the smallest schemas."""
+    turn = turn_text.casefold()
+    ranked_names = [name for name in ranked if name in schemas and name not in pinned]
+    ranked_set = set(ranked_names)
+    mentioned = [
+        name
+        for name in schemas
+        if name not in pinned and name not in ranked_set and name.casefold() in turn
+    ]
+    mentioned_set = set(mentioned)
+    smallest = sorted(
+        (
+            name
+            for name in schemas
+            if name not in pinned and name not in ranked_set and name not in mentioned_set
+        ),
+        key=lambda name: (_schema_bytes(schemas[name]), name),
+    )
+    return [*sorted(pinned), *ranked_names, *mentioned, *smallest]
+
+
+def _fallback_working_set(
+    body: dict[str, Any],
+    schemas: dict[str, dict[str, Any]],
+    *,
+    pinned: set[str],
+    ranked: tuple[str, ...],
+    workspace_id: str,
+    model: str,
+    engine: str,
+) -> set[str]:
+    """Deterministic overflow working set: add tools in order while the fit holds."""
+    from portal.platform.inference.router.user_text import own_user_text
+
+    limit = context_window(workspace_id, model, engine)
+    if limit is None:
+        return set(schemas)
+    budget = _prompt_budget(body, limit)
+    order = _fallback_tool_order(
+        schemas,
+        pinned=pinned,
+        ranked=ranked,
+        turn_text=own_user_text(body.get("messages") or []),
+    )
+    kept = sorted(pinned)  # dropping one would orphan a call the conversation already made
+    for name in order:
+        if name in pinned:
+            continue
+        candidate = [*kept, name]
+        tools = [schemas[key] for key in candidate]
+        if estimate_tokens({**body, "tools": tools}, engine) <= budget:
+            kept = candidate
+    return set(kept)
+
+
+def _working_set(
+    body: dict[str, Any],
+    schemas: dict[str, dict[str, Any]],
+    subset: set[str],
+    outcome: Any,
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+    fit_required: bool,
+) -> tuple[set[str], str, int]:
+    """The tools to send, how they were chosen, and how many the conversation pins."""
+    names = set(schemas)
+    pinned = _conversation_tool_names(body.get("messages") or []) & names
+    if subset < names:
+        return subset, "ranked", len(pinned)
+    if not fit_required:
+        return subset, "kept_all", len(pinned)
+    # Overflow recovery never keeps everything: the full set is what just failed to fit.
+    subset = _fallback_working_set(
+        body,
+        schemas,
+        pinned=pinned,
+        ranked=outcome.ranked,
+        workspace_id=workspace_id,
+        model=model,
+        engine=engine,
+    )
+    return subset, f"deterministic:{outcome.reason}", len(pinned)
 
 
 def _tool_preselection_policy(
@@ -425,6 +550,16 @@ async def _preselect_tool_schemas(
         fit_required=fit_required,
         opted_in=opted_in,
     )
+    subset, kind, pinned = _working_set(
+        body,
+        schemas,
+        subset,
+        outcome,
+        workspace_id=workspace_id,
+        model=model,
+        engine=engine,
+        fit_required=fit_required,
+    )
     if subset >= names:
         return False
 
@@ -440,7 +575,7 @@ async def _preselect_tool_schemas(
     body["tools"] = narrowed
     logger.info(
         "Tool preselect narrowed workspace=%s source=%s tools=%d→%d bytes=%d→%d "
-        "reason=%s outcome=%s",
+        "reason=%s outcome=%s kind=%s pinned=%d",
         workspace_id,
         _tool_source(source or body.get("_portal_tool_source"), workspace, names),
         len(tools),
@@ -449,6 +584,8 @@ async def _preselect_tool_schemas(
         after_bytes,
         "fit_overflow" if fit_required else "byte_threshold",
         outcome.reason,
+        kind,
+        pinned,
     )
     return True
 

@@ -44,13 +44,24 @@ streaming and non-streaming requests.
 
 If the preselector fails, times out, produces low-confidence output,
 or produces an empty set: `preselected = effective_tools`. This
-guarantees no regression — worst case the feature is a no-op that
-adds a few ms of latency. Every failure mode in the table below falls
-back to full-tool-list behavior; none is user-visible.
+guarantees no regression on the proactive opt-in path — worst case the
+feature is a no-op that adds a few ms of latency.
+
+**Overflow recovery is the exception.** When the request already cannot fit
+its window, keeping the full set is known not to work, so
+`router/context_budget.py` narrows deterministically from the outcome
+instead. Tools are added in this order until the next one would break the
+fit: pinned tools (one the conversation already called, whose schema cannot
+be dropped), then the partial ranking if the model returned one, then tools
+whose name the current turn mentions, then the smallest schemas. The
+`Tool preselect narrowed` log line carries the source, counts, bytes and
+the `kind` (`ranked` or `deterministic:<outcome>`). A refusal is only
+reached when the pinned tools plus the turn and the system prompt cannot
+fit, and its text names the parts by size.
 
 | Failure | Detection | Behavior |
 |---|---|---|
-| Ollama call times out (>2s) | HTTP timeout | `fallback_timeout` |
+| Ollama call times out (`PORTAL5_TOOL_PRESELECT_TIMEOUT_S`, default 2s; the first call of the process gets `PORTAL5_TOOL_PRESELECT_COLD_TIMEOUT_S`, default 8s, for the model load) | HTTP timeout | `fallback_timeout` |
 | Unparseable output | Regex fail | `fallback_parse` |
 | No valid tool numbers | Empty parse | `fallback_empty` |
 | All numbers below confidence floor | Confidence check | `fallback_lowconf` |
@@ -73,6 +84,8 @@ opt-in permanently.
 ```bash
 PORTAL5_TOOL_PRESELECT=1                    # global on/off, default 0 (off)
 PORTAL5_TOOL_PRESELECT_MODEL=hf.co/...      # default: see config.py DEFAULT_PRESELECT_MODEL
+PORTAL5_TOOL_PRESELECT_TIMEOUT_S=2          # steady-state ranking timeout
+PORTAL5_TOOL_PRESELECT_COLD_TIMEOUT_S=8     # allowance for the process's first (cold) call
 ```
 
 ```yaml
