@@ -467,6 +467,10 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
             close = getattr(source, "close", None)
             if callable(close):
                 close()
+        if record.get("status") == "complete":
+            record["digest"] = loop.record_digest(record)
+        else:
+            record.pop("digest", None)
         _save(path, record)
 
 
