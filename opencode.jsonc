@@ -31,16 +31,18 @@
 //   auto-purpleteam               -> purpleteamlead  (persona)
 //   auto-purpleteam-exec          -> purpleteamexec  (persona)
 //   auto-security-uncensored      -> securityuncensored (persona)
+//   auto-data                    -> removed (auto-research is already listed)
+//   auto-extract-uncensored      -> auto-documents    (base; variant has no IDE persona)
 //   (all other keys unchanged — base workspace ids)
 //
-// Models available: the curated 20 below, or the full ~138-persona +
+// Models available: the curated 23 below, or the full ~138-persona +
 // 21-workspace catalog via `opencode models` (GET /v1/models advertises
 // every ide_expose: true persona alongside all base workspaces).
 // Default model: portal/codingagentic  →  Laguna-XS-2.1 (Poolside AI 33B-A3B MoE, 70.9% SWE-bench Verified; served by oMLX).
 // Uncensored lanes (explicit pick): codinguncensored (one-shot),
 // codinguncensoredagentic (agentic), auto-general-uncensored (generalist).
-// Not defaults — select deliberately. Also: auto-extract-uncensored and
-// securityuncensored exist outside this picker (full list via `opencode models`).
+// Not defaults — select deliberately. The compatibility auto-extract-uncensored
+// alias remains outside this curated picker (full list via `opencode models`).
 {
   "$schema": "https://opencode.ai/config.json",
 
@@ -63,37 +65,29 @@
 
         // ── General ───────────────────────────────────────────────────────────
         "auto-daily": {
-          "name": "Portal · Daily Driver (Gemma 4 26B QAT)",
+          "name": "Portal · Daily Driver (Nemotron 3.5 Lightning 30B-A3B)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
         "auto-reasoning": {
-          "name": "Portal · Deep Reasoner (DeepSeek-R1-0528 8B)",
+          "name": "Portal · Deep Reasoner (K2 Horizon MoVA 36B-A4B)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": true}
           }
         },
         "auto-research": {
-          "name": "Portal · Research Assistant (web-augmented)",
+          "name": "Portal · Research Assistant (Nex-N2 Mini)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
-        "auto-data": {
-          "name": "Portal · Data Analyst (Qwen3.6-27B)",
-          "capabilities": {
-            "input": ["text", "image"],
-            "reasoning": {"supported": false}
-          }
-        },
-
         // ── Coding ────────────────────────────────────────────────────────────
         "auto-coding": {
-          "name": "Portal · Code Expert (Qwen3-Coder 30B, one-shot)",
+          "name": "Portal · Code Expert (Qwen3.8-27B)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
@@ -156,7 +150,7 @@
           }
         },
         "ornith15-coder": {
-          "name": "Portal · Ornith-1.5 Coder (Qwen3.6-35B-A3B MoE, uncensored)",
+          "name": "Portal · Ornith-1.5-35B-A3B (abliterated)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": true}
@@ -165,56 +159,56 @@
 
         // ── Security ──────────────────────────────────────────────────────────
         "auto-security": {
-          "name": "Portal · Security Analyst (VulnLLM-R-7B)",
+          "name": "Portal · Security Analyst (Inkling-2-Mini 26B)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
         "pentestlead": {
-          "name": "Portal · Pentest Assistant (authorized engagements)",
+          "name": "Portal · Pentest Assistant (HauhauCS Qwen3.6-35B-A3B)",
           "capabilities": {
             "input": ["text"],
             "reasoning": {"supported": false}
           }
         },
         "pentester": {
-          "name": "Portal · Red Team (offensive, authorized)",
+          "name": "Portal · Red Team (Qwen3.5-9B abliterated; authorized)",
           "capabilities": {
             "input": ["text"],
             "reasoning": {"supported": false}
           }
         },
         "blueteamdefender": {
-          "name": "Portal · Blue Team (defensive, IR, detection)",
+          "name": "Portal · Blue Team (Granite 4.1 8B; defensive, IR, detection)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
         "purpleteamlead": {
-          "name": "Portal · Purple Team (TTP analysis)",
+          "name": "Portal · Purple Team (Qwen3.5-9B abliterated; TTP analysis)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
         "purpleteamexec": {
-          "name": "Portal · Purple Team Exec (tool-calling, live lab)",
+          "name": "Portal · Purple Team Exec (SuperGemma4 26B uncensored)",
           "capabilities": {
             "input": ["text"],
             "reasoning": {"supported": true}
           }
         },
         "auto-spl": {
-          "name": "Portal · SPL Engineer (Splunk, YARA, detections)",
+          "name": "Portal · SPL Engineer (Qwen3.8-27B-oQ4e-MTP)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
         "securityuncensored": {
-          "name": "Portal · Security Uncensored (no refusals)",
+          "name": "Portal · Security Uncensored (Inkling-2-Mini abliterated)",
           "capabilities": {
             "input": ["text"],
             "reasoning": {"supported": false}
@@ -223,14 +217,14 @@
 
         // ── General uncensored ────────────────────────────────────────────────
         "auto-general-uncensored": {
-          "name": "Portal · General Uncensored (Qwen3.6-abliterated 27B)",
+          "name": "Portal · General Uncensored (Inkling-2-Mini abliterated)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
           }
         },
-        "auto-extract-uncensored": {
-          "name": "Portal · Extract Uncensored (structured data parsing)",
+        "auto-documents": {
+          "name": "Portal · Documents (Gemma 4 26B-A4B QAT)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": false}
@@ -240,7 +234,7 @@
     }
   },
 
-    // ── P40 remote Ollama (out-of-band conductor brain) ──────────────────────
+  // ── P40 remote Ollama (out-of-band conductor brain) ───────────────────────
   "provider": {
     "p40": {
       "name": "P40 (remote local Ollama)",
@@ -248,16 +242,26 @@
       "options": {
         "baseURL": "http://10.0.0.204:11434/v1"
       },
+      // Ollama /v1 forces omitted temperature/top_p to 1.0 and drops top_k/min_p/repeat_penalty; set temperature/top_p explicitly below.
       "models": {
-        "ducquoc/gpt-oss-sonnet:latest": {
-          "name": "P40 · Conductor (gpt-oss-sonnet)",
-          // Ollama's /v1 forces temperature/top_p to 1.0 when a request omits
-          // them, overriding the tag's own baked 0.4/0.9 — and opencode sends
-          // neither by default (captured 2026-09-25). Stating the tag's values
-          // here puts them on the wire, where /v1 honours them. Independent of
-          // Portal code by design; top_k/min_p/repeat_penalty can only come
-          // from the tag on thebrain (/v1 drops them).
-          "options": { "temperature": 0.4, "top_p": 0.9 }
+        "inkling2-mini-abl:12g-b1024-ctx128k-seat": {
+          "name": "P40 · Inkling-2-Mini abliterated (128k)",
+          // Upstream sets temperature=1.0 and omits top_p; top_p=1.0 keeps sampling untruncated: https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/generation_config.json
+          "options": { "temperature": 1.0, "top_p": 1.0 }
+        },
+        "qwen4-35b-a3b:iq4xs-ctx64k-pp15": {
+          "name": "P40 · Qwen4-35B-A3B (thinking, IQ4_XS)",
+          // Qwen card recommends thinking temperature=1.0 and top_p=0.95: https://huggingface.co/Qwen/Qwen4-35B-A3B
+          "options": { "temperature": 1.0, "top_p": 0.95 }
+        },
+        "qwen4-35b-a3b:iq4xs-ctx64k-pp15-b1024": {
+          "name": "P40 · Qwen4-35B-A3B (thinking, IQ4_XS, batch 1024)",
+          "options": { "temperature": 1.0, "top_p": 0.95 }
+        },
+        "qwen4-35b-a3b:iq4xs-ctx64k-nothink-pp15": {
+          "name": "P40 · Qwen4-35B-A3B (non-thinking, IQ4_XS)",
+          // Qwen card recommends non-thinking temperature=0.7 and top_p=0.80: https://huggingface.co/Qwen/Qwen4-35B-A3B
+          "options": { "temperature": 0.7, "top_p": 0.8 }
         }
       }
     }
