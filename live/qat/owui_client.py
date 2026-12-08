@@ -38,6 +38,7 @@ OWUI_API_ROUTES = {
     "files": "/api/v1/files",
     "file_search": "/api/v1/files/search",
     "file_content": "/api/v1/files/{file_id}/content",
+    "published_file_content": "/api/v1/files/{file_id}/content/{filename}",
     "chat_folder": "/api/v1/chats/{chat_id}/folder",
     "folders": "/api/v1/folders/",
 }
@@ -69,7 +70,11 @@ def _upload_params(filename: str) -> dict[str, str] | None:
 ARTIFACT_URL_RE = re.compile(
     r"/api/v1/files/[0-9a-fA-F-]{8,}/content/(?:[^\s\]\"'<>()]|\([^\s\]\"'<>()]*\))+"
 )
-_PUBLISHED_FILE_RE = re.compile(r"/api/v1/files/(?P<id>[0-9a-fA-F-]{8,})/content/(?P<name>[^/?#]+)")
+_PUBLISHED_FILE_RE = re.compile(
+    re.escape(OWUI_API_ROUTES["published_file_content"])
+    .replace(re.escape("{file_id}"), r"(?P<id>[0-9a-fA-F-]{8,})")
+    .replace(re.escape("{filename}"), r"(?P<name>[^/?#]+)")
+)
 TERMINAL_STATES = {"completed", "complete", "done", "success"}
 _RED = (255, 0, 0)
 
