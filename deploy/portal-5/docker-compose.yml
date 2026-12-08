@@ -385,7 +385,7 @@ services:
 
   # ── Open WebUI Init — Auto-seeds on fresh volume ──────────────────────────
   openwebui-init:
-    image: python:3.11.18-slim
+    image: python:3.15.2-slim
     container_name: portal5-init
     restart: "no"
     depends_on:
