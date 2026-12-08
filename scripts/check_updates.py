@@ -688,15 +688,7 @@ def _dockerhub_latest_tag(repo: str, current: str) -> tuple[str, str]:
         url = str(data.get("next") or "")
         if not url:
             break
-    hold = ""
-    if repo in {"python", "library/python"}:
-        current_minor = current_version[0][:2]
-        newer_minors = [row for row in candidates if row[0][:2] > current_minor]
-        if newer_minors:
-            latest_minor = max(newer_minors)[0][:2]
-            hold = f"python {latest_minor[0]}.{latest_minor[1]} available; minor bumps are a platform decision"
-        candidates = [row for row in candidates if row[0][:2] == current_minor]
-    return (max(candidates)[1] if candidates else ""), hold
+    return (max(candidates)[1] if candidates else ""), ""
 
 
 def _ghcr_arm64(repo: str, tag: str) -> bool:
@@ -935,9 +927,6 @@ def _append_image_pin_status(rep: Report, repo: str, tag: str) -> None:
         if reason:
             line += f"; held: {reason}"
         rep.lines.append(line)
-    elif reason.startswith("python "):
-        rep.status = "behind"
-        rep.lines.append(f"{repo}:{tag} held: {reason}")
     elif reason in {"already latest stable", "already latest LTS", "existing floating tag"}:
         state = "floating track" if reason == "existing floating tag" else "latest stable arm64 tag"
         if reason == "already latest LTS":

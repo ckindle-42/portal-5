@@ -12,6 +12,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
@@ -275,8 +277,7 @@ def _image_edit_plan(  # noqa: C901, PLR0912, PLR0915 -- one planner keeps Wazuh
             consider(path, ref, ref)
     files = [*work.glob("Dockerfile*")]
     files.extend((work / "deploy").rglob("Dockerfile*"))
-    # Open WebUI moves only through image_security_update.py --bump (data backup + rollback;
-    # its DB migrations are one-way). The weekly pin job must not touch its release pin.
+    # Open WebUI pins stay behind image_security_update.py's data backup and rollback gates.
     files = [f for f in files if f.name != "Dockerfile.openwebui"]
     for path in files:
         lines = path.read_text().splitlines()
@@ -319,7 +320,7 @@ def _pincheck_build(work: Path, path: Path, sha: str) -> tuple[bool, str]:
     name = re.sub(r"[^a-z0-9]+", "-", relative.lower()).strip("-")
     tag = f"portal5-pincheck/{name}:{sha}"
     context = "deploy/portal-5" if path.parent == work / "deploy/portal-5" else "."
-    command = ["docker", "build", "-f", relative, "-t", tag, context]
+    command = ["docker", "build", "--platform=linux/arm64", "-f", relative, "-t", tag, context]
     try:
         result = _sh(command, cwd=work, timeout=7200)
         output = (result.stdout or "") + (result.stderr or "")
@@ -346,6 +347,8 @@ def _pincheck_build(work: Path, path: Path, sha: str) -> tuple[bool, str]:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         build_error = f"build failed: {type(exc).__name__}: {exc}"
+    if not build_error:
+        _, build_error = _pincheck_runtime(work, path, tag)
     try:
         removed = _sh(["docker", "image", "rm", "--force", tag], cwd=work, timeout=120)
         cleanup_output = (removed.stdout or "") + (removed.stderr or "")
@@ -360,6 +363,224 @@ def _pincheck_build(work: Path, path: Path, sha: str) -> tuple[bool, str]:
     if cleanup_error:
         build_error = f"{build_error}; tag cleanup failed: {cleanup_error}".strip("; ")
     return not build_error, build_error
+
+
+def _pincheck_runtime(
+    work: Path, path: Path | None, tag: str, import_check: str | None = None
+) -> tuple[bool, str]:
+    try:
+        architecture = _sh(
+            ["docker", "image", "inspect", tag, "--format", "{{.Architecture}}"],
+            cwd=work,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"architecture gate failed: {type(exc).__name__}: {exc}"
+    if architecture.returncode or architecture.stdout.strip() != "arm64":
+        detail = (architecture.stderr or architecture.stdout).strip().splitlines()
+        return False, (
+            f"architecture gate failed: {detail[-1][:240]}"
+            if architecture.returncode and detail
+            else f"architecture gate failed: {architecture.stdout.strip() or 'not arm64'}"
+        )
+    try:
+        check = (
+            import_check
+            if import_check is not None
+            else _pincheck_import(work, path)
+            if path is not None
+            else None
+        )
+        if check is None:
+            return False, "import gate failed: no Python CMD/entrypoint import could be derived"
+        if not check:
+            return True, ""
+        result = _sh(
+            ["docker", "run", "--rm", "--entrypoint", "python", tag, "-c", check],
+            cwd=work,
+            timeout=1800,
+        )
+    except (OSError, ValueError, yaml.YAMLError, subprocess.SubprocessError) as exc:
+        return False, f"import gate failed: {type(exc).__name__}: {exc}"
+    if result.returncode:
+        lines = [
+            line.strip()
+            for line in ((result.stdout or "") + (result.stderr or "")).splitlines()
+            if line.strip()
+        ]
+        return False, (
+            f"import gate failed (exit {result.returncode}); last error: "
+            f"{lines[-1][:240] if lines else 'no output'}"
+        )
+    return True, ""
+
+
+def _pincheck_import(work: Path, path: Path) -> str | None:
+    text = path.read_text()
+    if not re.search(r"(?m)^FROM\s+(?:--platform=\S+\s+)?(?:\S+/)?python:", text):
+        return ""
+    modules, scripts = _dockerfile_imports(text)
+    if path.name == "Dockerfile.pipeline":
+        modules.add("portal.platform.inference")
+    if path.name == "Dockerfile.mcp":
+        modules.update(_mcp_pincheck_modules(work, path))
+    return _python_import_check(modules, scripts)
+
+
+def _python_minor_changed(old: str, new: str) -> bool:
+    if _split_image_ref(old)[0].removeprefix("docker.io/") not in {"python", "library/python"}:
+        return False
+    old_version = re.match(r"v?(\d+)\.(\d+)", _split_image_ref(old)[1])
+    new_version = re.match(r"v?(\d+)\.(\d+)", _split_image_ref(new)[1])
+    return bool(old_version and new_version and old_version.groups() != new_version.groups())
+
+
+def _compose_python_edits(plans: dict[Path, dict[str, str]]) -> list[tuple[Path, str, str]]:
+    return [
+        (path, old, new)
+        for path, edits in plans.items()
+        if path.name.startswith("docker-compose")
+        for old, new in edits.items()
+        if _python_minor_changed(old, new)
+    ]
+
+
+def _compose_python_service(work: Path, image: str) -> tuple[bool, str]:
+    try:
+        compose = yaml.safe_load((work / "deploy/portal-5/docker-compose.yml").read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        return False, f"compose service lookup failed: {type(exc).__name__}: {exc}"
+    services = [
+        name
+        for name, service in compose.get("services", {}).items()
+        if service.get("image") == image
+    ]
+    if services != ["openwebui-init"]:
+        return (
+            False,
+            f"no Python import gate is defined for Compose service(s): {', '.join(services) or 'unknown'}",
+        )
+    return True, ""
+
+
+def _pincheck_compose_python(work: Path, image: str, sha: str) -> tuple[bool, str]:
+    checked, reason = _compose_python_service(work, image)
+    if not checked:
+        return False, reason
+    tag = f"portal5-pincheck/compose-python:{sha}"
+    dockerfile = "\n".join(
+        (
+            f"FROM {image}",
+            "RUN pip install --no-cache-dir httpx pyyaml pydantic",
+            "COPY scripts/ /scripts/",
+            "COPY portal/ /portal/",
+            "COPY config/ /config/",
+        )
+    )
+    error = ""
+    with tempfile.TemporaryDirectory(prefix="portal-pincheck-compose-") as tmp:
+        path = Path(tmp) / "Dockerfile"
+        path.write_text(dockerfile + "\n")
+        try:
+            built = _sh(
+                [
+                    "docker",
+                    "build",
+                    "--platform=linux/arm64",
+                    "-f",
+                    str(path),
+                    "-t",
+                    tag,
+                    str(work),
+                ],
+                cwd=work,
+                timeout=7200,
+            )
+            if built.returncode:
+                output = (built.stdout or "") + (built.stderr or "")
+                lines = [line.strip() for line in output.splitlines() if line.strip()]
+                error = f"build failed (exit {built.returncode}); last error: {lines[-1][:240] if lines else 'no output'}"
+            if not error:
+                _, error = _pincheck_runtime(
+                    work,
+                    None,
+                    tag,
+                    "import runpy; runpy.run_path('/scripts/openwebui_init.py', run_name='portal5_pincheck')",
+                )
+        except subprocess.TimeoutExpired as exc:
+            stdout = (
+                exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout
+            )
+            stderr = (
+                exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr
+            )
+            lines = [
+                line.strip()
+                for line in ((stdout or "") + (stderr or "")).splitlines()
+                if line.strip()
+            ]
+            error = (
+                f"build timed out; last error: {lines[-1][:240]}"
+                if lines
+                else f"build timed out: {exc}"
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            error = f"build failed: {type(exc).__name__}: {exc}"
+        try:
+            removed = _sh(["docker", "image", "rm", "--force", tag], cwd=work, timeout=120)
+            output = removed.stdout + removed.stderr
+            if removed.returncode and "no such image" not in output.casefold():
+                lines = [line.strip() for line in output.splitlines() if line.strip()]
+                error = f"{error}; tag cleanup failed: {lines[-1][:240] if lines else f'exit {removed.returncode}'}".strip(
+                    "; "
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            error = f"{error}; tag cleanup failed: {type(exc).__name__}: {exc}".strip("; ")
+    return not error, error
+
+
+def _dockerfile_imports(text: str) -> tuple[set[str], set[str]]:
+    modules: set[str] = set()
+    scripts: set[str] = set()
+    cmd = next((line[4:].strip() for line in text.splitlines() if line.startswith("CMD ")), "")
+    try:
+        argv = json.loads(cmd) if cmd.startswith("[") else []
+    except json.JSONDecodeError:
+        argv = []
+    if len(argv) >= 3 and Path(str(argv[0])).name.startswith("python"):
+        if argv[1] == "-m":
+            modules.add(str(argv[2]))
+        elif str(argv[1]).endswith(".py"):
+            scripts.add(str(argv[1]))
+    return modules, scripts
+
+
+def _mcp_pincheck_modules(work: Path, path: Path) -> set[str]:
+    compose = yaml.safe_load((work / "deploy/portal-5/docker-compose.yml").read_text())
+    modules = set()
+    for service in compose.get("services", {}).values():
+        build = service.get("build") or {}
+        command = service.get("command")
+        if (
+            isinstance(build, dict)
+            and Path(str(build.get("dockerfile", ""))).name == path.name
+            and isinstance(command, list)
+            and len(command) >= 3
+            and command[0] in {"python", "python3"}
+            and command[1] == "-m"
+        ):
+            modules.add(str(command[2]))
+    return modules
+
+
+def _python_import_check(modules: set[str], scripts: set[str]) -> str | None:
+    if modules:
+        imports = "; ".join(f"importlib.import_module({module!r})" for module in sorted(modules))
+        return f"import importlib; {imports}"
+    if scripts:
+        script = sorted(scripts)[0]
+        return f"import runpy; runpy.run_path({script!r}, run_name='portal5_pincheck')"
+    return None
 
 
 def _apply_pin_edits(
@@ -386,7 +607,8 @@ def _gate_pin_builds(
     dockerfiles = [
         path for path in plans if path.name == "Dockerfile" or path.name.startswith("Dockerfile.")
     ]
-    if not dockerfiles:
+    compose_python = _compose_python_edits(plans)
+    if not dockerfiles and not compose_python:
         return plans
     revision = _sh(["git", "rev-parse", "--short=12", "HEAD"], cwd=work)
     if revision.returncode:
@@ -396,6 +618,8 @@ def _gate_pin_builds(
             holds.append(f"{path.relative_to(work)}: build gate held: {reason}")
             path.write_text(originals[path])
             plans.pop(path, None)
+        for path, old, new in compose_python:
+            _hold_compose_python_pin(work, plans, holds, path, old, new, reason)
         return plans
     sha = revision.stdout.strip()
     for path in dockerfiles:
@@ -407,6 +631,46 @@ def _gate_pin_builds(
         log(f"pins: held: {path.relative_to(work)}: {detail}")
         path.write_text(originals[path])
         plans.pop(path, None)
+    return _gate_compose_python_pins(work, plans, holds, compose_python, sha)
+
+
+def _hold_compose_python_pin(
+    work: Path,
+    plans: dict[Path, dict[str, str]],
+    holds: list[str],
+    path: Path,
+    old: str,
+    new: str,
+    reason: str,
+) -> None:
+    pattern = rf"(?m)^(\s*image:\s*){re.escape(new)}(\s*(?:#.*)?)$"
+    text, count = re.subn(
+        pattern, lambda match: match.group(1) + old + match.group(2), path.read_text()
+    )
+    if count:
+        path.write_text(text)
+    else:
+        reason += "; compose image pin anchor disappeared"
+    holds.append(f"{path.relative_to(work)}: {old} -> {new} held: {reason}")
+    plans.get(path, {}).pop(old, None)
+    if path in plans and not plans[path]:
+        plans.pop(path)
+
+
+def _gate_compose_python_pins(
+    work: Path,
+    plans: dict[Path, dict[str, str]],
+    holds: list[str],
+    edits: list[tuple[Path, str, str]],
+    sha: str,
+) -> dict[Path, dict[str, str]]:
+    for path, old, new in edits:
+        passed, detail = _pincheck_compose_python(work, new, sha)
+        if passed:
+            log(f"pins: build and import gates passed: {path.relative_to(work)} {new}")
+            continue
+        log(f"pins: held: {path.relative_to(work)} {old} -> {new}: {detail}")
+        _hold_compose_python_pin(work, plans, holds, path, old, new, detail)
     return plans
 
 
@@ -446,9 +710,10 @@ def pins(dry_run: bool) -> int:
                 for path in plans
                 if path.name == "Dockerfile" or path.name.startswith("Dockerfile.")
             ]
+            compose_python = _compose_python_edits(plans)
             log(
-                "pins: build gate: build every changed Dockerfile before commit; "
-                "compose-only images require the checked linux/arm64 manifest"
+                "pins: scratch-build changed Dockerfiles for linux/arm64 and import their runtime "
+                "entrypoints; other compose-only images use the checked linux/arm64 manifest"
             )
             if not plans:
                 log("pins: no stable arm64 image tag changes available")
@@ -459,6 +724,11 @@ def pins(dry_run: bool) -> int:
                 log("pins: dry run; no source files changed")
                 for path in dockerfiles:
                     log(f"pins: build gate would run docker build for {path.relative_to(work)}")
+                for path, old, new in compose_python:
+                    log(
+                        f"pins: Python minor gate would scratch-build and import-check "
+                        f"{path.relative_to(work)} {old} -> {new}"
+                    )
                 return 0
             originals = _apply_pin_edits(work, plans, holds)
             plans = _gate_pin_builds(work, plans, originals, holds)

@@ -43,7 +43,6 @@ Usage:
   uv run python scripts/engine_autoupdate.py --now      # update now if behind
   uv run python scripts/engine_autoupdate.py --dry-run  # say what it would do
   uv run python scripts/engine_autoupdate.py --help     # usage, then exit (no engine contact)
-  --allow-prerelease   also install rc/beta releases for Ollama/oMLX; Splash stays stable-only
 State: ~/.portal5/engine_update.json. Log: stdout (launchd log file).
 """
 
@@ -617,7 +616,7 @@ def _alert(title: str, msg: str, high: bool = False) -> None:
 _PRERELEASE = re.compile(r"(rc|alpha|beta|dev|pre)\d*", re.IGNORECASE)
 
 
-def _update_target(engine: str, state: dict, allow_prerelease: bool) -> tuple[str, str] | None:
+def _update_target(engine: str, state: dict) -> tuple[str, str] | None:
     running_fn, latest_fn = {
         "ollama": (ollama_running, ollama_latest),
         "omlx": (omlx_running, omlx_latest),
@@ -632,8 +631,8 @@ def _update_target(engine: str, state: dict, allow_prerelease: bool) -> tuple[st
     if _semver(new) <= _semver(old):
         log(f"{engine}: {old} is current")
         return None
-    if _PRERELEASE.search(new) and (engine == "splash" or not allow_prerelease):
-        log(f"{engine}: {new} is a pre-release — not auto-installed (--allow-prerelease)")
+    if _PRERELEASE.search(new):
+        log(f"{engine}: {new} is a pre-release — not auto-installed")
         return None
     if new in rejected:
         log(f"{engine}: {new} available but previously REJECTED by the contract — skipping")
@@ -763,9 +762,9 @@ def _record_rollback(
     return False
 
 
-def update_engine(engine: str, state: dict, dry_run: bool, allow_prerelease: bool = False) -> bool:
+def update_engine(engine: str, state: dict, dry_run: bool) -> bool:
     """Update one engine; return true when a retry is due tomorrow."""
-    target = _update_target(engine, state, allow_prerelease)
+    target = _update_target(engine, state)
     if target is None:
         return False
     old, new = target
@@ -812,23 +811,22 @@ def update_engine(engine: str, state: dict, dry_run: bool, allow_prerelease: boo
 
 
 _USAGE = """\
-usage: engine_autoupdate.py [--now] [--dry-run] [--allow-prerelease] [ollama|omlx|splash ...]
+usage: engine_autoupdate.py [--now] [--dry-run] [ollama|omlx|splash ...]
 
 Daily launchd job (no arguments): re-prove the engine contract when a version
 changed, and update weekly. Rejected arguments exit before any engine contact.
 
   --now                update now if behind
   --dry-run            say what an update would do, without installing
-  --allow-prerelease   also install rc/beta releases for Ollama/oMLX
   --help               print this usage and exit
   ollama, omlx, splash limit the run to those engines (default: all three)
 """
-_KNOWN_FLAGS = frozenset({"--now", "--dry-run", "--allow-prerelease"})
+_KNOWN_FLAGS = frozenset({"--now", "--dry-run"})
 _ENGINE_NAMES = ("ollama", "omlx", "splash")
 
 
-def _parse_args(argv: list[str]) -> tuple[bool, bool, bool, list[str]]:
-    """Return (now, dry_run, allow_prerelease, engines). SystemExit on help or bad args."""
+def _parse_args(argv: list[str]) -> tuple[bool, bool, list[str]]:
+    """Return (now, dry_run, engines). SystemExit on help or bad args."""
     if "--help" in argv or "-h" in argv:
         print(_USAGE, end="")
         raise SystemExit(0)
@@ -845,17 +843,12 @@ def _parse_args(argv: list[str]) -> tuple[bool, bool, bool, list[str]]:
         print("engine_autoupdate: " + "; ".join(parts), file=sys.stderr)
         print(_USAGE, file=sys.stderr, end="")
         raise SystemExit(2)
-    return (
-        "--now" in flags,
-        "--dry-run" in flags,
-        "--allow-prerelease" in flags,
-        engines or list(_ENGINE_NAMES),
-    )
+    return "--now" in flags, "--dry-run" in flags, engines or list(_ENGINE_NAMES)
 
 
 def main(argv: list[str]) -> int:
     try:
-        now, dry_run, allow_prerelease, engines = _parse_args(argv)
+        now, dry_run, engines = _parse_args(argv)
     except SystemExit as exc:
         code = exc.code
         return code if isinstance(code, int) else 0
@@ -882,7 +875,7 @@ def main(argv: list[str]) -> int:
         if due or engine in security:
             if engine in security and not due:
                 log(f"{engine}: security-flagged update — not waiting for the weekly window")
-            retry_soon |= update_engine(engine, state, dry_run, allow_prerelease)
+            retry_soon |= update_engine(engine, state, dry_run)
     if due and not dry_run and not retry_soon:
         state["last_update_run"] = dt.datetime.now(dt.UTC).isoformat()
     if not dry_run:
