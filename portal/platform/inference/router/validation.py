@@ -553,6 +553,33 @@ def _apply_ollama_context_cap(
         pass
 
 
+def _map_ollama_repetition_penalty(body: dict[str, Any]) -> None:
+    request_penalty = body.pop("repetition_penalty", None)
+    if request_penalty is not None:
+        body["options"].setdefault("repeat_penalty", request_penalty)
+
+
+def _apply_ollama_thinking(
+    body: dict[str, Any],
+    ws_cfg_local: dict[str, Any],
+    inbound_effort: Any,
+    budget_level: str | None,
+) -> None:
+    ws_think = ws_cfg_local.get("think")
+    ctk = body.get("chat_template_kwargs") or {}
+    bite_thinking = (
+        "portal_bite_tools" in body and isinstance(ctk, dict) and ctk.get("enable_thinking") is True
+    )
+    if bite_thinking:
+        body["think"] = budget_level or True
+    elif ws_think is not None and inbound_effort is None:
+        body.setdefault("think", ws_think)
+        if not ws_think:
+            body["reasoning_effort"] = "none"
+    elif inbound_effort is None and "think" not in body and ws_cfg_local.get("reasoning_effort"):
+        body["think"] = str(ws_cfg_local["reasoning_effort"])
+
+
 def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict[str, Any]:
     """Add Ollama-specific tuning to the outgoing request body. Returns a copy.
 
@@ -580,9 +607,7 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
     ``min_p``, ``repeat_penalty``, ``presence_penalty``, ``seed``),
     ``mirostat``/``mirostat_tau``/``mirostat_eta`` (mutually exclusive with
     top_p/top_k; injected only when the workspace opts in), and the thinking
-    toggle as ``think`` (Ollama-native, /api/chat only) plus, for ``think:
-    false`` only, ``reasoning_effort: "none"`` — the one form /v1 honours. See
-    the thinking block below for why the other direction is not injected.
+    level translated by ``OllamaNativeTransport`` to native ``/api/chat``.
 
     Args:
         body: Outgoing request body. Not mutated.
@@ -597,9 +622,13 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
     _inject_stop_sequences(body, ws_cfg_local, body["options"])
 
     _apply_ollama_context_cap(body, ws_cfg_local, workspace_id)
+    _map_ollama_repetition_penalty(body)
 
     # reasoning_effort override wins over the workspace's fixed predict_limit
+    _inbound_effort = body.get("reasoning_effort")
     _effort = _apply_reasoning_effort(body)
+    if _effort is not None:
+        body.setdefault("think", _effort[1])
     # output token cap — map to top-level max_tokens (OpenAI standard)
     if _effort is None:
         body.setdefault("max_tokens", _output_cap(ws_cfg_local))
@@ -641,53 +670,7 @@ def _inject_ollama_options(body: dict[str, Any], workspace_id: str = "") -> dict
 
     _apply_bite_thinking_budget(body, ws_cfg_local)
     budget_level = _apply_ollama_thinking_budget(body, ws_cfg_local)
-    ws_think = ws_cfg_local.get("think")
-
-    # extended thinking toggle (Qwen3/DeepSeek).
-    #
-    # CURRENT (2026-09-25): Ollama backends are served from native /api/chat by
-    # ollama_native.OllamaNativeTransport, which forwards `think` in BOTH
-    # directions to thinking-capable models (per /api/show capabilities) and
-    # omits it for the rest — so a think:true workspace now actually reasons.
-    # The /v1-era history below explains the reasoning_effort form.
-    #
-    # `think` is Ollama's NATIVE knob and works only on /api/chat. We dispatch
-    # over /v1/chat/completions (`Backend.chat_url`), whose OpenAI-compat layer
-    # silently DROPS it — same failure class as runtime `options.num_ctx` above.
-    # Verified live 2026-09-12, Ollama 0.33.2, on qwen3.5-abliterated:9b,
-    # Qwen3.8-27B-Uncensored and Huihui-Qwen3.6-35B-A3B: over /v1 a top-level
-    # `think:false` is byte-for-byte indistinguishable from sending nothing
-    # (~2.2k reasoning chars, 0 content, finish=length), and so are
-    # `chat_template_kwargs.enable_thinking:false`, `options.think`, a bare
-    # `enable_thinking` and a `/no_think` prompt token. The knob /v1 DOES honour
-    # is OpenAI's `reasoning_effort`: "none" suppressed thinking on all three
-    # (0 reasoning chars, finish=stop), "medium" preserved it.
-    #
-    # Only the suppressing direction is injected, deliberately:
-    #   think:false -> reasoning_effort "none". Safe on EVERY model — verified
-    #     on the non-thinking granite4.1:8b, gemma-4-E4B-OBLITERATED and
-    #     command-r, which all answered normally.
-    #   think:true  -> nothing. Thinking is already the template default for a
-    #     thinking-capable model (the no-param baseline reasons), so the inject
-    #     would be a no-op where it works — and a hard failure where it doesn't:
-    #     any tier other than "none" on a model without the thinking capability
-    #     is rejected `400 ... does not support thinking`, which would break
-    #     every think:true workspace seated on a non-thinking model.
-    #
-    # `reasoning_effort` is free to set here: the inbound-API meaning of that
-    # key (a max_tokens tier) was already popped by _apply_reasoning_effort
-    # above, so this never overwrites a caller's value — it re-uses the wire key
-    # for the only meaning Ollama itself gives it.
-    ctk = body.get("chat_template_kwargs") or {}
-    bite_thinking = (
-        "portal_bite_tools" in body and isinstance(ctk, dict) and ctk.get("enable_thinking") is True
-    )
-    if bite_thinking:
-        body["think"] = budget_level or True
-    elif ws_think is not None:
-        body.setdefault("think", ws_think)
-        if not ws_think:
-            body["reasoning_effort"] = "none"
+    _apply_ollama_thinking(body, ws_cfg_local, _inbound_effort, budget_level)
 
     _note_applied_options(body, workspace_id)
 

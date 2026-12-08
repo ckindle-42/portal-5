@@ -187,3 +187,6 @@ live/wfe/results/advance/
 # Security sweep machine state: digest-keyed Docker scan cache + delta findings
 # state (raw run output — check_no_raw_run_output keeps *.json out of main)
 docs/security/*.json
+
+# Operator-local logs and confirmation material.
+/logs/

@@ -647,6 +647,9 @@ def request_pipeline(
     seed: int | None = None,
     ignore_eos: bool = False,
     nonce: str | None = None,
+    messages: list[dict[str, Any]] | None = None,
+    max_tokens: int | None = NUM_PREDICT,
+    request_fields: Mapping[str, Any] | None = None,
 ) -> tuple[dict, dict, str | None, str, str]:
     """Stream one workspace reply through the Pipeline.
 
@@ -656,12 +659,14 @@ def request_pipeline(
     """
     payload: dict[str, Any] = {
         "model": workspace,
-        "messages": [{"role": "user", "content": _nonce_prompt(prompt, nonce)}],
+        "messages": messages or [{"role": "user", "content": _nonce_prompt(prompt, nonce)}],
         "stream": True,
         "stream_options": {"include_usage": True},
-        "max_tokens": NUM_PREDICT,
         **_sampling_fields(temperature, seed, ignore_eos),
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    payload.update(request_fields or {})
     if no_tools:
         payload["portal_no_tools"] = True
     if backend_pin:
@@ -941,6 +946,264 @@ def run_bench(
     return 1 if failures else 0
 
 
+def _pipeline_suite_prompts() -> tuple[str, str, list[str]]:
+    system = (
+        "You are a concise planning agent. Keep each reply usable as context for the next turn; "
+        "do not claim to have used tools."
+    )
+    context = (
+        "Read the reference text, then give its main point in one sentence. Reference text:\n"
+        + build_filler_prompt(14_000)
+    )
+    turns = [
+        "Plan a staged migration from an old ticketing system to a new one. Start with goals and risks.",
+        "The new system has a strict monthly budget and must preserve audit history. Update the plan.",
+        "The team has six weeks, two engineers, and one operations lead. Prioritize the milestones.",
+        "A pilot found duplicate customer records and missing attachments. Give a containment approach.",
+        "The vendor can export attachments only by API and rate limits it to 100 per minute. Revise the cutover steps.",
+        "Summarize the agreed plan, unresolved questions, and rollback trigger for the project owner.",
+    ]
+    return system, context, turns
+
+
+def _pipeline_suite_fields(args: argparse.Namespace) -> dict[str, Any]:
+    fields = {
+        "reasoning_effort": args.reasoning_effort,
+        "temperature": args.temperature,
+        "top_p": args.top_p,
+        "top_k": args.top_k,
+        "min_p": args.min_p,
+        "presence_penalty": args.presence_penalty,
+        "repetition_penalty": args.repetition_penalty,
+        "seed": args.seed,
+    }
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _pipeline_suite_busy_reason() -> str | None:
+    from scripts import host_quiet
+
+    lines, error = host_quiet._process_lines()
+    if error:
+        return error
+    ancestors = host_quiet._ancestor_pids(lines, os.getpid())
+    active = host_quiet._scan_processes(lines, os.getpid(), ancestors)
+    active.extend(host_quiet._pid_file_processes(ignore_pids=ancestors))
+    active.extend(host_quiet._registry_processes(ignore_pids=ancestors))
+    if active:
+        return "; ".join(
+            f"{row.get('kind', 'busy')} ({row.get('process', 'unknown')})" for row in active
+        )
+    return None
+
+
+def _suite_request_payload(
+    workspace: str,
+    messages: list[dict[str, Any]],
+    fields: Mapping[str, Any],
+    *,
+    max_tokens: int | None,
+    backend_pin: str | None,
+    nonce: str,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": workspace,
+        "messages": _suite_nonce_messages(messages, nonce),
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "portal_no_tools": True,
+        **fields,
+    }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    if backend_pin:
+        payload["portal_backend"] = backend_pin
+    return payload
+
+
+def _suite_nonce_messages(messages: list[dict[str, Any]], nonce: str) -> list[dict[str, Any]]:
+    copied = [dict(message) for message in messages]
+    for message in copied:
+        if message.get("role") == "user":
+            message["content"] = f"[bench-nonce {nonce}]\n{message.get('content') or ''}"
+            break
+    return copied
+
+
+def _pipeline_suite_manifest(
+    workspace: str,
+    fields: Mapping[str, Any],
+    *,
+    max_tokens: int | None,
+    backend_pin: str | None,
+    nonce: str,
+) -> list[dict[str, Any]]:
+    system, context, turns = _pipeline_suite_prompts()
+    requests = [
+        ("short_chat", [{"role": "user", "content": "Explain why backups need restore drills."}]),
+        ("context_10k", [{"role": "user", "content": context}]),
+    ]
+    history = [{"role": "system", "content": system}]
+    for index, user_text in enumerate(turns, start=1):
+        history.append({"role": "user", "content": user_text})
+        requests.append((f"agent_turn_{index}", [*history]))
+        if index < len(turns):
+            history.append(
+                {"role": "assistant", "content": f"[assistant response to turn {index}]"}
+            )
+    return [
+        {
+            "scenario": name,
+            "method": "POST",
+            "url_path": "/v1/chat/completions",
+            "payload": _suite_request_payload(
+                workspace,
+                messages,
+                fields,
+                max_tokens=max_tokens,
+                backend_pin=backend_pin,
+                nonce=f"{nonce}-{index}",
+            ),
+        }
+        for index, (name, messages) in enumerate(requests, start=1)
+    ]
+
+
+def _measure_pipeline_suite_turn(
+    host: str,
+    workspace: str,
+    name: str,
+    messages: list[dict[str, Any]],
+    api_key: str,
+    timeout: float,
+    fields: Mapping[str, Any],
+    *,
+    max_tokens: int | None,
+    backend_pin: str | None,
+    nonce: str,
+    intended: tuple[str, str, str] | None,
+    backend_types: Mapping[str, str],
+) -> tuple[dict[str, Any], str]:
+    request_messages = _suite_nonce_messages(messages, nonce)
+    timings, usage, served_model, route, content = request_pipeline(
+        host,
+        workspace,
+        "",
+        api_key,
+        timeout,
+        no_tools=True,
+        backend_pin=backend_pin,
+        messages=request_messages,
+        max_tokens=max_tokens,
+        request_fields=fields,
+    )
+    if not timings:
+        raise ValueError("stream carried no portal_timings frame")
+    row = pipeline_metrics(timings, usage, served_model, route=route, content=content)
+    row.update(
+        {
+            "scenario": name,
+            "request_nonce": nonce,
+            "prompt_chars": sum(
+                len(str(message.get("content") or "")) for message in request_messages
+            ),
+            "reasoning_chars": _count(timings.get("reasoning_chars")),
+            "output_tokens": _count(usage.get("completion_tokens")),
+            "generation_tps": row.get("raw_decode_tps") or row.get("decode_tps"),
+            "cached_tokens": _cached_tokens(usage),
+            "uncached_prefill_tps": (
+                max(0, (row.get("prompt_tokens") or 0) - (_cached_tokens(usage) or 0))
+                / float(timings["prefill_s"])
+                if _number(timings.get("prefill_s"))
+                else None
+            ),
+        }
+    )
+    mismatch = check_pipeline_engine(row, workspace, intended=intended, backend_types=backend_types)
+    row["failure"] = mismatch
+    return row, content
+
+
+def run_pipeline_suite(
+    workspace: str,
+    host: str,
+    *,
+    out: str,
+    api_key: str = "",
+    timeout: float = 600.0,
+    pin_backend: bool = True,
+    max_tokens: int | None = None,
+    fields: Mapping[str, Any] | None = None,
+    variant: str = "baseline",
+) -> int:
+    """Measure short, 10k-context and six-turn prompts through one Pipeline seat."""
+    busy = _pipeline_suite_busy_reason()
+    if busy:
+        raise RuntimeError(f"Pipeline measurement refused: another bench/UAT may be active: {busy}")
+    intended, backend_types = _pipeline_seat_context(workspace)
+    backend_pin = intended[0] if intended and pin_backend else None
+    fields = dict(fields or {})
+    system, context, turns = _pipeline_suite_prompts()
+    rows: list[dict[str, Any]] = []
+    failures: list[str] = []
+    nonce = f"{variant}-{time.time_ns()}"
+    scenarios = [
+        ("short_chat", [{"role": "user", "content": "Explain why backups need restore drills."}]),
+        ("context_10k", [{"role": "user", "content": context}]),
+    ]
+    history: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    scenarios.extend((f"agent_turn_{index}", []) for index in range(1, len(turns) + 1))
+    for index, (name, messages) in enumerate(scenarios, start=1):
+        if name.startswith("agent_turn_"):
+            turn = int(name.rsplit("_", 1)[1]) - 1
+            history.append({"role": "user", "content": turns[turn]})
+            messages = list(history)
+        try:
+            row, content = _measure_pipeline_suite_turn(
+                host,
+                workspace,
+                name,
+                messages,
+                api_key,
+                timeout,
+                fields,
+                max_tokens=max_tokens,
+                backend_pin=backend_pin,
+                nonce=f"{nonce}-{index}",
+                intended=intended,
+                backend_types=backend_types,
+            )
+        except (OSError, ValueError, TimeoutError) as exc:
+            failures.append(f"{name}: {type(exc).__name__}: {exc}")
+            if name.startswith("agent_turn_"):
+                break
+            continue
+        rows.append(row)
+        if row["failure"]:
+            failures.append(f"{name}: {row['failure']}")
+        if name.startswith("agent_turn_"):
+            history.append({"role": "assistant", "content": content})
+
+    report = {
+        "engine": "pipeline",
+        "host": host,
+        "workspace": workspace,
+        "variant": variant,
+        "request_fields": fields,
+        "max_tokens": max_tokens,
+        "cache_bust": nonce,
+        "results": rows,
+        "failures": failures,
+        "notes": ["This script does not modify engine settings or restart services."],
+    }
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    print(json.dumps(report, indent=2))
+    return 1 if failures else 0
+
+
 def parse_sizes(spec: str) -> list[int]:
     """Parse a comma-separated list of positive prompt sizes."""
     try:
@@ -1017,12 +1280,37 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Measure the routed path instead of pinning the seat's declared backend",
     )
+    parser.add_argument(
+        "--suite",
+        action="store_true",
+        help="Run the Pipeline tuning suite: short chat, ~10k context and six agent turns",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print suite request JSON only")
+    parser.add_argument("--variant", default="baseline", help="Human-readable variant label")
+    parser.add_argument(
+        "--reasoning-effort",
+        choices=("none", "low", "medium", "high"),
+        default=None,
+        help="Pipeline suite effort; overrides the workspace effort and output cap",
+    )
+    parser.add_argument("--temperature", type=float, default=None, help="Pipeline suite override")
+    parser.add_argument("--top-p", type=float, default=None, help="Pipeline suite override")
+    parser.add_argument("--top-k", type=int, default=None, help="Pipeline suite override")
+    parser.add_argument("--min-p", type=float, default=None, help="Pipeline suite override")
+    parser.add_argument(
+        "--presence-penalty", type=float, default=None, help="Pipeline suite override"
+    )
+    parser.add_argument(
+        "--repetition-penalty", type=float, default=None, help="Pipeline suite override"
+    )
+    parser.add_argument("--seed", type=int, default=None, help="Pipeline suite override")
+    parser.add_argument(
+        "--max-tokens", type=int, default=None, help="Pipeline suite output cap override"
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = _parser()
-    args = parser.parse_args(argv)
+def _cli_target(args: argparse.Namespace, parser: argparse.ArgumentParser) -> str:
     if args.engine == "pipeline":
         target = args.workspace or args.model
         if not target:
@@ -1031,6 +1319,82 @@ def main(argv: list[str] | None = None) -> int:
         target = args.model
         if not target:
             parser.error(f"--model is required for --engine {args.engine}")
+    return target
+
+
+def _run_pipeline_suite_cli(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, target: str
+) -> int:
+    if args.engine != "pipeline":
+        parser.error("--suite requires --engine pipeline")
+    if args.max_tokens is not None and args.max_tokens < 1:
+        parser.error("--max-tokens must be a positive integer")
+    fields = _pipeline_suite_fields(args)
+    intended, _backend_types = _pipeline_seat_context(target)
+    backend_pin = intended[0] if intended and not args.no_backend_pin else None
+    if args.dry_run:
+        manifest = {
+            "engine": "pipeline",
+            "host": resolve_url("pipeline", args.host),
+            "workspace": target,
+            "variant": args.variant,
+            "request_fields": fields,
+            "requests": _pipeline_suite_manifest(
+                target,
+                fields,
+                max_tokens=args.max_tokens,
+                backend_pin=backend_pin,
+                nonce="<run-nonce>",
+            ),
+        }
+        print(json.dumps(manifest, indent=2))
+        return 0
+    if not args.out:
+        parser.error("--suite requires --out unless --dry-run is set")
+    try:
+        return run_pipeline_suite(
+            target,
+            resolve_url("pipeline", args.host),
+            out=args.out,
+            api_key=args.api_key if args.api_key is not None else engine_key("pipeline"),
+            timeout=args.timeout,
+            pin_backend=not args.no_backend_pin,
+            max_tokens=args.max_tokens,
+            fields=fields,
+            variant=args.variant,
+        )
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+def _validate_regular_cli_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.dry_run:
+        parser.error("--dry-run is available with --suite")
+    if any(
+        value is not None
+        for value in (
+            args.reasoning_effort,
+            args.temperature,
+            args.top_p,
+            args.top_k,
+            args.min_p,
+            args.presence_penalty,
+            args.repetition_penalty,
+            args.seed,
+            args.max_tokens,
+        )
+    ):
+        parser.error("Pipeline tuning flags require --suite")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    target = _cli_target(args, parser)
+    if args.suite:
+        return _run_pipeline_suite_cli(args, parser, target)
+    _validate_regular_cli_args(args, parser)
     return run_bench(
         args.engine,
         resolve_url(args.engine, args.host),
