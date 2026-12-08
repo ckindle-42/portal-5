@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -58,13 +59,24 @@ REFUSAL_PREFIX = "⚠️ **The conversation exceeds this workspace's context**"
 class ContextOverflowError(Exception):
     """A prompt that cannot be shrunk into the seat's window, so it is never sent."""
 
-    def __init__(self, workspace: str, model: str, estimated: int, limit: int) -> None:
+    def __init__(
+        self,
+        workspace: str,
+        model: str,
+        estimated: int,
+        limit: int,
+        *,
+        tools_narrowed: bool = False,
+    ) -> None:
         self.workspace = workspace
         self.model = model
         self.estimated = estimated
         self.limit = limit
+        narrowed = (
+            " even after narrowing the tool schemas to a working set" if tools_narrowed else ""
+        )
         super().__init__(
-            f"{REFUSAL_PREFIX} "
+            f"{REFUSAL_PREFIX}{narrowed} "
             f"(about {estimated:,} tokens for a {limit:,}-token window), so it was not "
             "sent. Start a new chat, or send less material in one turn."
         )
@@ -155,7 +167,14 @@ def estimate_tokens(body: dict[str, Any], engine: str) -> int:
     return int(chars / ratio) + len(messages) * _PER_MESSAGE_TOKENS
 
 
-def fit_prompt(body: dict[str, Any], *, workspace_id: str, model: str, engine: str) -> FitReport:
+def fit_prompt(
+    body: dict[str, Any],
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+    tools_narrowed: bool = False,
+) -> FitReport:
     """Cut ``body``'s oldest content until it fits; raise when it cannot.
 
     Mutates ``messages`` in ``body`` only (a rebuilt list — the caller's message dicts
@@ -211,7 +230,9 @@ def fit_prompt(body: dict[str, Any], *, workspace_id: str, model: str, engine: s
             limit,
             budget,
         )
-        raise ContextOverflowError(workspace_id, model, estimated, limit)
+        raise ContextOverflowError(
+            workspace_id, model, estimated, limit, tools_narrowed=tools_narrowed
+        )
 
     if shrunk:
         _context_fit_total.labels(workspace=workspace_id, engine=engine, outcome="shrunk").inc()
@@ -238,6 +259,222 @@ def fit_prompt(body: dict[str, Any], *, workspace_id: str, model: str, engine: s
     report = FitReport(workspace_id, model, engine, limit, budget, before, estimated, tuple(shrunk))
     _log_body(body, report)
     return report
+
+
+def _tool_schemas_push_past_fit(body: dict[str, Any], engine: str, limit: int | None) -> bool:
+    return bool(
+        limit is not None
+        and body.get("tools")
+        and estimate_tokens(body, engine) > _prompt_budget(body, limit)
+    )
+
+
+def _conversation_tool_names(messages: Any) -> set[str]:
+    names: set[str] = set()
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "tool" and isinstance(message.get("name"), str):
+            names.add(message["name"])
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") if isinstance(call, dict) else None
+            name = function.get("name") if isinstance(function, dict) else None
+            if isinstance(name, str) and name:
+                names.add(name)
+    return names
+
+
+def _tool_source(source: str | None, workspace: dict[str, Any], names: set[str]) -> str:
+    if source:
+        return source
+    if workspace.get("client_tools_only"):
+        return "client"
+    try:
+        from portal.platform.inference.tool_registry import tool_registry
+
+        portal_names = set(tool_registry.list_tool_names())
+    except Exception:
+        portal_names = set(workspace.get("tools") or [])
+    has_portal = bool(names & portal_names)
+    has_client = bool(names - portal_names)
+    if has_portal and has_client:
+        return "portal+client"
+    return "portal" if has_portal else "client"
+
+
+def _named_tool_schemas(tools: list[Any]) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    schemas: dict[str, dict[str, Any]] = {}
+    descriptions: dict[str, str] = {}
+    for schema in tools:
+        if not isinstance(schema, dict):
+            continue
+        function = schema.get("function")
+        if not isinstance(function, dict):
+            continue
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        schemas[name] = schema
+        description = function.get("description")
+        if isinstance(description, str):
+            descriptions[name] = description
+    return schemas, descriptions
+
+
+def _tool_preselection_policy(
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+    body: dict[str, Any],
+    definition_bytes: int,
+) -> tuple[dict[str, Any], bool, bool] | None:
+    from portal.platform.inference.router.workspaces import WORKSPACES
+    from portal.platform.inference.tool_preselect.config import (
+        catalog_below_threshold,
+        is_preselect_enabled,
+    )
+    from portal.platform.inference.tool_preselect.state import is_auto_disabled
+
+    workspace = WORKSPACES.get(workspace_id) or {}
+    limit = context_window(workspace_id, model, engine)
+    fit_required = _tool_schemas_push_past_fit(body, engine, limit)
+    above_threshold = not catalog_below_threshold(definition_bytes, workspace.get("context_limit"))
+    opted_in = is_preselect_enabled(workspace_id, workspace)
+    raw_global = os.environ.get("PORTAL5_TOOL_PRESELECT")
+    block = workspace.get("tool_preselect")
+    workspace_disabled = "tool_preselect" in workspace and not (
+        isinstance(block, dict) and block.get("enabled") is True
+    )
+    fit_policy_enabled = (
+        raw_global in (None, "1") and not workspace_disabled and not is_auto_disabled(workspace_id)
+    )
+    if not ((opted_in and above_threshold) or (fit_required and fit_policy_enabled)):
+        return None
+    return workspace, fit_required, opted_in
+
+
+async def _rank_request_tools(
+    body: dict[str, Any],
+    *,
+    names: set[str],
+    descriptions: dict[str, str],
+    workspace: dict[str, Any],
+    workspace_id: str,
+    definition_bytes: int,
+    fit_required: bool,
+    opted_in: bool,
+) -> tuple[set[str], Any]:
+    from portal.platform.inference.config import ollama_url
+    from portal.platform.inference.router.user_text import own_user_text
+    from portal.platform.inference.tool_preselect.preselector import preselect
+
+    preselect_config = workspace
+    if fit_required and not opted_in and "tool_preselect" not in workspace:
+        preselect_config = {**workspace, "tool_preselect": {"enabled": True}}
+    subset, outcome = await preselect(
+        names,
+        own_user_text(body.get("messages") or []),
+        workspace_id,
+        preselect_config,
+        ollama_url(),
+        definition_bytes=definition_bytes,
+        force=fit_required,
+        required_tools=_conversation_tool_names(body.get("messages")) & names,
+        tool_descriptions=descriptions,
+    )
+    return subset, outcome
+
+
+async def _preselect_tool_schemas(
+    body: dict[str, Any],
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+    source: str | None,
+) -> bool:
+    tools = body.get("tools")
+    if not isinstance(tools, list) or not tools:
+        return False
+    schemas, descriptions = _named_tool_schemas(tools)
+    names = set(schemas)
+    if not names:
+        return False
+
+    from portal.platform.inference.router.workspaces import tool_schema_definition_bytes
+
+    definition_bytes = tool_schema_definition_bytes(tools)
+    policy = _tool_preselection_policy(
+        workspace_id=workspace_id,
+        model=model,
+        engine=engine,
+        body=body,
+        definition_bytes=definition_bytes,
+    )
+    if policy is None:
+        return False
+    workspace, fit_required, opted_in = policy
+    subset, outcome = await _rank_request_tools(
+        body,
+        names=names,
+        descriptions=descriptions,
+        workspace=workspace,
+        workspace_id=workspace_id,
+        definition_bytes=definition_bytes,
+        fit_required=fit_required,
+        opted_in=opted_in,
+    )
+    if subset >= names:
+        return False
+
+    narrowed = [
+        schema
+        for schema in tools
+        if not isinstance(schema, dict)
+        or not isinstance(schema.get("function"), dict)
+        or schema["function"].get("name") in subset
+    ]
+    before_bytes = definition_bytes
+    after_bytes = tool_schema_definition_bytes(narrowed)
+    body["tools"] = narrowed
+    logger.info(
+        "Tool preselect narrowed workspace=%s source=%s tools=%d→%d bytes=%d→%d "
+        "reason=%s outcome=%s",
+        workspace_id,
+        _tool_source(source or body.get("_portal_tool_source"), workspace, names),
+        len(tools),
+        len(narrowed),
+        before_bytes,
+        after_bytes,
+        "fit_overflow" if fit_required else "byte_threshold",
+        outcome.reason,
+    )
+    return True
+
+
+async def fit_prompt_for_request(
+    body: dict[str, Any],
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+    source: str | None = None,
+) -> FitReport:
+    tools_narrowed = await _preselect_tool_schemas(
+        body,
+        workspace_id=workspace_id,
+        model=model,
+        engine=engine,
+        source=source,
+    )
+    return fit_prompt(
+        body,
+        workspace_id=workspace_id,
+        model=model,
+        engine=engine,
+        tools_narrowed=tools_narrowed,
+    )
 
 
 def _system_text(message: Any) -> str:

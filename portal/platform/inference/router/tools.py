@@ -933,10 +933,6 @@ async def attach_workspace_tools(
         tool_registry.list_tool_names(),
     )
     tools_array = tool_registry.get_openai_tools(offer_tools)
-    if tools_array and req_body.get("tool_choice") != "required":
-        tools_array = await _preselect_offered_tools(
-            tools_array, offer_tools, req_body, workspace_id
-        )
     client_tools = req_body.get("tools", []) if keep_client_tools else []
     if allow_client_fallback and not tools_array and bite_allowlist is not None and client_tools:
         tools_array = list(client_tools)
@@ -969,36 +965,3 @@ async def attach_workspace_tools(
             len(tools_array),
         )
     return True
-
-
-async def _preselect_offered_tools(
-    tools_array: list[dict[str, Any]],
-    offer_tools: list[str],
-    req_body: dict[str, Any],
-    workspace_id: str,
-) -> list[dict[str, Any]]:
-    """Keep every offered schema unless preselect is on and the catalog is large."""
-    from portal.platform.inference.config import ollama_url
-    from portal.platform.inference.router.workspaces import (
-        WORKSPACES,
-        tool_schema_definition_bytes,
-    )
-    from portal.platform.inference.tool_preselect.config import is_preselect_enabled
-    from portal.platform.inference.tool_preselect.preselector import preselect
-
-    ws = WORKSPACES.get(workspace_id) or {}
-    if not isinstance(ws, dict) or not is_preselect_enabled(workspace_id, ws):
-        return tools_array
-    messages = req_body.get("messages") or []
-    subset, _outcome = await preselect(
-        set(offer_tools),
-        _own_user_text(messages if isinstance(messages, list) else []),
-        workspace_id,
-        ws,
-        ollama_url(),
-        definition_bytes=tool_schema_definition_bytes(tools_array),
-    )
-    if subset >= set(offer_tools):
-        return tools_array
-    narrowed = [tool for tool in tools_array if (tool.get("function") or {}).get("name") in subset]
-    return narrowed or tools_array

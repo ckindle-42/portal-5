@@ -1,7 +1,7 @@
 # tool_preselect — query-level tool-schema preselection
 
 **Roadmap ID:** `P5-FUT-TOOL-PRESELECT`
-**Status:** built, feature-flagged off by default. See
+**Status:** built; proactive preselection is feature-flagged off by default. See
 `docs/_archive_execdocs/` for the Phase 5 validation summary once it
 lands; see `ROADMAP.md` for the current enable/not-ready status.
 
@@ -16,29 +16,29 @@ obviously only need 2-3 specific tools.
 ## Solution
 
 A small, fast model (the "preselector") receives the user turn plus
-the workspace's available tool schema summaries and emits a ranked
+the request's available tool schema summaries and emits a ranked
 subset of the K most relevant tool names. Only those K tools' full
 schemas are sent to the primary model.
 
-`preselected ⊆ effective_tools` always. The dispatch-side whitelist
-(`_dispatch_tool_call`) is unchanged and continues to protect against
-out-of-set tool calls regardless of whether preselection ran.
+Tool schemas are narrowed at the context-fit boundary, after Portal and
+client schemas have been merged. Tools named in the conversation history
+remain offered. The dispatch-side whitelist (`_dispatch_tool_call`) is
+unchanged.
 
 ## Integration point
 
 ```
 request arrives
-  -> workspace resolution                          (existing)
-  -> persona resolution                            (existing)
-  -> _resolve_persona_tools()  -> effective_tools   (existing)
-  -> [NEW] preselect(effective_tools, user_turn, ...) -> preselected
-  -> model dispatch with schemas for preselected
-  -> _dispatch_tool_call(call, preselected, ...) validates whitelist
+  -> workspace and persona tool resolution          (existing)
+  -> merge Portal and client schemas                 (existing)
+  -> estimate prompt at the context-fit boundary     (existing)
+  -> [NEW] preselect request schemas when needed     (same ranker and threshold)
+  -> model dispatch with the working set
+  -> _dispatch_tool_call(call, effective_tools, ...) validates whitelist
 ```
 
-Wired in `portal/platform/inference/router/handlers.py`'s
-`chat_completions`, immediately after
-`effective_tools = _resolve_persona_tools(...)`.
+This covers Portal-offered, client-supplied, and merged schemas on
+streaming and non-streaming requests.
 
 ## Fallback invariant
 
@@ -76,7 +76,7 @@ PORTAL5_TOOL_PRESELECT_MODEL=hf.co/...      # default: see config.py DEFAULT_PRE
 ```
 
 ```yaml
-# config/portal.yaml, per-workspace, opt-in required even when global flag is on:
+# config/portal.yaml, per-workspace opt-in for proactive byte-threshold narrowing:
 some-workspace:
   tool_preselect:
     enabled: true          # opt-in
@@ -84,9 +84,17 @@ some-workspace:
     confidence_floor: 0.6  # optional; below this, fall back
 ```
 
+When a request already exceeds its context budget and contains tool
+schemas, the same preselector runs as a fit-recovery step even without
+proactive opt-in. An explicit `PORTAL5_TOOL_PRESELECT=0` or a workspace
+`tool_preselect: {enabled: false}` disables that recovery too. An omitted
+flag keeps proactive preselection off and permits fit recovery. The estimate
+and schema byte threshold use the existing context-budget and preselector
+configuration.
+
 ## K selection
 
-- ≤5 tools total: feature bypassed entirely (no benefit possible).
+- ≤5 tools total: proactive preselection is bypassed; fit recovery may rank a small set when the request otherwise exceeds its context budget.
 - 6-15 tools: `K = 5` default.
 - 16+ tools: `K = min(8, ceil(total * 0.4))`.
 
@@ -115,8 +123,7 @@ success criteria are.
 
 ## Explicit non-scope
 
-This module does not enable itself on any real workspace and does not
-promote either candidate preselector model into Portal's general
-fleet (`model_hint` catalog). Enabling on a specific workspace is a
-follow-up rollout task made after reviewing the validation harness's
-results.
+This module does not proactively preselect catalogs without the existing
+two-level opt-in and does not promote either candidate preselector model
+into Portal's general fleet (`model_hint` catalog). Fit recovery uses the
+already configured preselector model.

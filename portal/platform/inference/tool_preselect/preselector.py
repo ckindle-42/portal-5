@@ -126,14 +126,20 @@ async def preselect(
     workspace_config: dict[str, Any],
     ollama_url: str = "http://localhost:11434",
     definition_bytes: int | None = None,
+    *,
+    force: bool = False,
+    required_tools: set[str] | None = None,
+    tool_descriptions: dict[str, str] | None = None,
 ) -> tuple[set[str], PreselectOutcome]:
     """Narrow tools to a query subset. A small catalog, or any failure, keeps the full list."""
     start = time.monotonic()
     resolved = resolve_workspace_config(workspace_config, len(effective_tools))
     if resolved is None:
         reason: str | None = "bypass_disabled"
-    else:
+    elif not force:
         reason = _catalog_bypass_reason(effective_tools, workspace_config, definition_bytes)
+    else:
+        reason = None
     if reason is not None:
         outcome = PreselectOutcome(reason=reason, latency_ms=int((time.monotonic() - start) * 1000))
         _record_outcome(workspace_id, outcome, len(effective_tools), len(effective_tools))
@@ -144,18 +150,21 @@ async def preselect(
         workspace_id,
         workspace_config,
         ollama_url,
+        force=force,
+        tool_descriptions=tool_descriptions,
     )
+    subset |= (required_tools or set()) & effective_tools
     _record_outcome(workspace_id, outcome, len(effective_tools), len(subset))
     return subset, outcome
 
 
-def _tool_descriptions(names: list[str]) -> dict[str, str]:
+def _tool_descriptions(names: list[str], supplied: dict[str, str] | None = None) -> dict[str, str]:
     from portal.platform.inference.tool_registry import tool_registry
 
     descriptions: dict[str, str] = {}
     for name in names:
         tdef = tool_registry.get(name)
-        descriptions[name] = tdef.description if tdef else ""
+        descriptions[name] = tdef.description if tdef else (supplied or {}).get(name, "")
     return descriptions
 
 
@@ -217,6 +226,9 @@ async def _preselect_ranked(
     workspace_id: str,
     workspace_config: dict[str, Any],
     ollama_url: str = "http://localhost:11434",
+    *,
+    force: bool = False,
+    tool_descriptions: dict[str, str] | None = None,
 ) -> tuple[set[str], PreselectOutcome]:
     """Rank an opted-in catalog. Any failure returns the full set."""
     start = time.monotonic()
@@ -227,14 +239,18 @@ async def _preselect_ranked(
     resolved = resolve_workspace_config(workspace_config, len(effective_tools))
     if resolved is None:
         return effective_tools, PreselectOutcome(reason="bypass_disabled", latency_ms=_elapsed_ms())
-    if len(effective_tools) <= 5:
+    if len(effective_tools) <= 5 and not force:
         return effective_tools, PreselectOutcome(
             reason="bypass_low_tools", latency_ms=_elapsed_ms()
         )
     try:
         names = sorted(effective_tools)
         k = resolved.k or default_k(len(effective_tools))
-        prompt = build_prompt(user_turn_content, names, _tool_descriptions(names), k, 3)
+        if force and k < 1:
+            k = 1
+        prompt = build_prompt(
+            user_turn_content, names, _tool_descriptions(names, tool_descriptions), k, 3
+        )
         raw = await _generate_ranking(ollama_url, _ranking_payload(prompt))
         ranked = indices_to_tool_names(
             parse_ranked_indices(raw, valid_max=len(names)),
