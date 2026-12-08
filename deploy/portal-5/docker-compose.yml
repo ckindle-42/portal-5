@@ -236,11 +236,7 @@ services:
 
   # ── Open WebUI — Chat Interface ───────────────────────────────────────────
   open-webui:
-    # Upstream release v0.12.3 plus patched third-party wheels (Dockerfile.openwebui;
-    # 2026-10-23 audit: 155 pip-audit findings, OWUI is reachable remotely). Bump the
-    # OPENWEBUI_VERSION arg to move the release. A new release is proposed by the daily job
-    # and adopted ONLY behind data backup + health gate + rollback — never by a bare
-    # `compose pull`/`up` (2026-10-11 migration crash-loop).
+    # Daily updates adopt stable releases behind backup/health gates; pins land through origin/main.
     image: portal5-open-webui:v0.14.0-hardened
     build:
       context: .

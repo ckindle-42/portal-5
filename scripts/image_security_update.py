@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep compose images current — Open WebUI on an explicit release pin.
+"""Keep compose images current — Open WebUI follows the latest stable release.
 
 Open WebUI runs the locally built ``portal5-open-webui:<release>-hardened`` image
 (``deploy/portal-5/Dockerfile.openwebui``: the pinned upstream release plus patched
@@ -7,8 +7,8 @@ wheels) and is pinned by the ``OPENWEBUI_VERSION`` build arg in
 ``deploy/portal-5/docker-compose.yml``. This module is the ONLY route that moves
 it: compose sets ``pull_policy: never`` and ``launch.sh up`` / ``weekly_rebuild.py``
 leave it out of their pulls and call :func:`owui_update` instead. The daily run
-only *proposes* a newer upstream release; adopting one is explicit
-(``--bump [TAG]``) and applied as:
+adopts the newest stable upstream release through the same gated path as
+``--bump [TAG]``; after a healthy swap it lands both pins through origin/main:
 
   1. rebuild the image from the new upstream base; tag the running image
      ``:rollback`` (survives ``image prune``) and abort without touching the
@@ -18,7 +18,8 @@ only *proposes* a newer upstream release; adopting one is explicit
   2. recreate on the new build and wait for the healthcheck;
   3. on failure restore the data and the previous compose pin, re-tag
      ``:rollback`` onto the previous image name, and stop the container if any
-     rollback step fails. Record the rejected revision and alert.
+     rollback step fails. Record the rejected revision and alert. On success,
+     update the main checkout pin only after the health gate passes.
 
 2026-10-11: an unguarded pull of v0.12.0 crash-looped on a migration against a
 legacy column default in our DB; nothing could roll it back.
@@ -39,6 +40,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -49,12 +51,13 @@ sys.path.insert(0, str(REPO))
 
 from scripts.check_updates import _pushover, check_images  # noqa: E402
 from scripts.engine_autoupdate import busy, log  # noqa: E402
+from scripts.security_autoupdate import _main_worktree, _sh  # noqa: E402
 
 COMPOSE = REPO / "deploy" / "portal-5" / "docker-compose.yml"
 DOCKER = shutil.which("docker") or "/usr/local/bin/docker"
 SERVICES = {"searxng/searxng": "searxng"}  # re-pulled when an advisory is newer than the build
 OWUI_IMAGE_PREFIX = "portal5-open-webui"  # locally built from Dockerfile.openwebui
-OWUI_RELEASE = "v0.12.3"  # also the default OPENWEBUI_VERSION build arg
+OWUI_RELEASE = "v0.14.0"  # fallback if the compose pin cannot be read
 OWUI_IMAGE = f"{OWUI_IMAGE_PREFIX}:{OWUI_RELEASE}-hardened"
 OWUI_ROLLBACK = f"{OWUI_IMAGE_PREFIX}:rollback"
 OWUI_RELEASES = "https://api.github.com/repos/open-webui/open-webui/releases/latest"
@@ -167,11 +170,18 @@ def _image_ref(release: str) -> str:
     return f"{OWUI_IMAGE_PREFIX}:{release}-hardened"
 
 
-def _set_pinned(release: str) -> bool:
+def _set_pinned(release: str, compose: Path = COMPOSE) -> bool:
     """Rewrite the image tag and the OPENWEBUI_VERSION arg; False when either is absent."""
-    text = _compose_text()
+    try:
+        text = compose.read_text()
+    except OSError:
+        return False
     block = _service_block(text)
     if block is None:
+        return False
+    if len(re.findall(r"^\s+image:\s*\S+", block.group(1), re.MULTILINE)) != 1:
+        return False
+    if len(re.findall(r"^\s+OPENWEBUI_VERSION:\s*\S+", block.group(1), re.MULTILINE)) != 1:
         return False
     body, img = re.subn(
         r"^(\s+image:\s*)\S+",
@@ -189,8 +199,106 @@ def _set_pinned(release: str) -> bool:
     )
     if not (img and arg):
         return False
-    COMPOSE.write_text(text[: block.start(1)] + body + text[block.end(1) :])
+    compose.write_text(text[: block.start(1)] + body + text[block.end(1) :])
     return True
+
+
+def _set_dockerfile_release(release: str, dockerfile: Path) -> bool:
+    try:
+        text = dockerfile.read_text()
+    except OSError:
+        return False
+    pattern = r"(?m)^(ARG OPENWEBUI_VERSION=)\S+"
+    if len(re.findall(pattern, text)) != 1:
+        return False
+    updated, count = re.subn(
+        pattern,
+        lambda match: match.group(1) + release,
+        text,
+        count=1,
+    )
+    if count != 1:
+        return False
+    dockerfile.write_text(updated)
+    return True
+
+
+def _commit_release_pin(work: Path, release: str) -> tuple[bool, str, bool]:
+    compose = work / "deploy/portal-5/docker-compose.yml"
+    dockerfile = work / "deploy/portal-5/Dockerfile.openwebui"
+    if not _set_pinned(release, compose) or not _set_dockerfile_release(release, dockerfile):
+        return False, "origin/main Open WebUI release pin anchors were not found", False
+    paths = ("deploy/portal-5/docker-compose.yml", "deploy/portal-5/Dockerfile.openwebui")
+    added = _sh(["git", "add", "--", *paths], cwd=work)
+    if added.returncode:
+        return False, "could not stage the Open WebUI release pins", False
+    changed = _sh(["git", "diff", "--cached", "--quiet"], cwd=work)
+    if changed.returncode == 0:
+        return True, "already on origin/main", False
+    if changed.returncode != 1:
+        return False, "could not inspect staged Open WebUI release pins", False
+    committed = _sh(
+        ["git", "commit", "-m", f"fix(updates): advance Open WebUI to {release}"],
+        cwd=work,
+        timeout=1800,
+    )
+    if committed.returncode:
+        detail = (committed.stderr or committed.stdout).strip().splitlines()
+        return (
+            False,
+            "Open WebUI release pin commit failed: "
+            + (detail[-1][:240] if detail else "no output"),
+            False,
+        )
+    pushed = _sh(["git", "push", "origin", "HEAD:main"], cwd=work, timeout=1800)
+    if pushed.returncode:
+        detail = (pushed.stderr or pushed.stdout).strip().splitlines()
+        return (
+            False,
+            "Open WebUI release pin push failed: " + (detail[-1][:240] if detail else "no output"),
+            False,
+        )
+    commit = _sh(["git", "rev-parse", "HEAD"], cwd=work).stdout.strip()
+    return True, commit, True
+
+
+def _land_release(release: str) -> tuple[bool, str, bool]:
+    """Commit the successful release pin on origin/main and fast-forward the live checkout."""
+    status = _sh(["git", "status", "--porcelain"], cwd=REPO)
+    branch = _sh(["git", "branch", "--show-current"], cwd=REPO)
+    if status.returncode or status.stdout.strip() or branch.stdout.strip() != "main":
+        return False, "live checkout is dirty or is not on main; pin was not published", False
+
+    with tempfile.TemporaryDirectory(prefix="portal-openwebui-main-") as tmp:
+        work = Path(tmp) / "main"
+        if not _main_worktree(work):
+            _sh(["git", "worktree", "remove", "--force", str(work)], cwd=REPO)
+            return False, "could not create and sync the origin/main merge worktree", False
+        published = False
+        try:
+            ancestor = _sh(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], cwd=REPO)
+            if ancestor.returncode:
+                return False, "live main is not a fast-forward ancestor of origin/main", False
+            landed, commit, published = _commit_release_pin(work, release)
+            if not landed:
+                return False, commit, False
+        finally:
+            removed = _sh(["git", "worktree", "remove", "--force", str(work)], cwd=REPO)
+            if removed.returncode:
+                log("open-webui: merge worktree cleanup failed: " + removed.stderr.strip()[-240:])
+
+    pulled = _sh(["git", "pull", "--ff-only", "origin", "main"], cwd=REPO, timeout=1800)
+    if pulled.returncode:
+        detail = (pulled.stderr or pulled.stdout).strip().splitlines()
+        return (
+            False,
+            "origin/main pin "
+            + ("was published" if published else "is ready")
+            + "; live checkout fast-forward failed: "
+            + (detail[-1][:240] if detail else "no output"),
+            published,
+        )
+    return True, f"release pin synchronized through origin/main ({commit})", published
 
 
 def _tag_key(tag: str) -> tuple[int, ...]:
@@ -204,7 +312,10 @@ def _latest_release(timeout: int = 10) -> str:
             headers={"Accept": "application/vnd.github+json", "User-Agent": "portal5-image-update"},
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return str(json.loads(resp.read()).get("tag_name") or "")
+            release = json.loads(resp.read())
+            if release.get("draft") or release.get("prerelease"):
+                return ""
+            return _release_tag(str(release.get("tag_name") or ""))
     except (OSError, ValueError):
         return ""
 
@@ -306,10 +417,11 @@ def _rollback(
     state: dict[str, Any],
     previous: str,
     image: str,
+    reason: str = "did not come up healthy",
 ) -> tuple[bool, str]:
-    """Restore the data + :rollback image after a build failed its health gate."""
+    """Restore the data and :rollback image after a gated upgrade fails."""
     tail = _docker("logs", "--tail", "15", OWUI_CONTAINER, timeout=60)
-    log(f"open-webui: {bad} did not come up healthy — rolling back\n{tail.stderr[-1200:]}")
+    log(f"open-webui: {bad} {reason} — rolling back\n{tail.stderr[-1200:]}")
     _compose("stop", OWUI_SVC)
     failed = "restore" if not _restore(name) else _start_previous(previous, image)
     state.setdefault("rejected", {}).setdefault("open-webui", []).append(bad)
@@ -320,7 +432,7 @@ def _rollback(
     else:
         outcome = "(healthy)"
     return False, (
-        f"open-webui: build {bad} unhealthy — rolled back to {old_rev} {outcome}; "
+        f"open-webui: build {bad} {reason} — rolled back to {old_rev} {outcome}; "
         f"skipped until the pin changes (or clear it from {STATE})"
     )
 
@@ -349,7 +461,7 @@ def _swap(
         if failed:
             _compose("stop", OWUI_SVC)
             return False, f"open-webui: data backup failed — rollback failed at {failed}"
-        return True, "open-webui: data backup failed — stayed on the current build"
+        return True, "open-webui: update held; data backup failed, stayed on the current build"
 
     if _compose("up", "-d", "--no-deps", OWUI_SVC).returncode == 0 and _wait_healthy(OWUI_SVC, 900):
         return True, f"open-webui: updated to {rev} (data backup {name})"
@@ -357,37 +469,78 @@ def _swap(
     return _rollback(old_rev, rev, name, state, previous, prev_image)
 
 
-def _apply_pinned(previous: str, dry_run: bool, proposal: str = "") -> tuple[bool, str]:
+def _land_already_running(previous: str, release: str, revision: str) -> tuple[bool, str]:
+    COMPOSE.write_text(previous)
+    if release == _pinned_release(previous):
+        return True, f"open-webui: current ({revision})"
+    if not _healthy(OWUI_SVC):
+        return False, f"open-webui: {release} is tagged but the running service is not healthy"
+    landed, detail, _ = _land_release(release)
+    if landed:
+        return True, f"open-webui: {release} is already running; {detail}"
+    return False, f"open-webui: {release} is already running; pin landing incomplete: {detail}"
+
+
+def _apply_pinned(previous: str, dry_run: bool) -> tuple[bool, str]:
     pinned, release = _pinned_image(), _pinned_release()
     running = _docker("inspect", OWUI_CONTAINER, "--format", "{{.Image}}", timeout=60)
     old_id = running.stdout.strip() if running.returncode == 0 else _image_id(pinned)
     if not old_id:
+        COMPOSE.write_text(previous)
         return False, "open-webui: no running container or local image to update from"
     if dry_run:
         return True, f"[dry-run] would build {release} and apply it behind the health gate"
     # Take the rollback tag BEFORE building: with Docker's containerd image store the build
     # drops the untagged running image, and tagging it afterwards fails (10-30 "No such image").
     if not _tag_rollback(old_id, previous):
+        COMPOSE.write_text(previous)
         return False, (
             f"open-webui: could not tag the running image as {OWUI_ROLLBACK} — "
             "leaving the container untouched"
         )
     if _compose("build", OWUI_SVC, timeout=3600).returncode != 0:
-        COMPOSE.write_text(previous)  # a failed --bump must not leave the new pin behind
-        return True, f"open-webui: build of {release} failed — staying on the current build"
+        COMPOSE.write_text(previous)
+        return True, f"open-webui: {release} held; build failed, staying on the current build"
     new_id = _image_id(pinned)
     # Inherited from the upstream base; a derived build without it is tracked by release.
     old_rev = _revision(old_id)
     rev = _revision(pinned) or release
     if new_id == old_id or (old_rev and old_rev == rev and _wheels(old_id) == _wheels(new_id)):
-        note = f"; {proposal}" if proposal else ""
-        return True, f"open-webui: current ({rev}){note}"
+        return _land_already_running(previous, release, rev)
 
     state = _load()
     if rev in state.get("rejected", {}).get("open-webui", []):
-        return True, f"open-webui: build {rev} was rejected earlier — staying on the current one"
+        COMPOSE.write_text(previous)
+        return True, f"open-webui: {release} held; build {rev} was rejected earlier"
 
-    return _swap(old_id, previous, rev, state, pinned)
+    ok, msg = _swap(old_id, previous, rev, state, pinned)
+    COMPOSE.write_text(previous)
+    if not ok or "updated to" not in msg:
+        return ok, msg
+
+    landed, detail, published = _land_release(release)
+    if landed:
+        return True, f"{msg}; {detail}"
+    if published:
+        return False, f"{msg}; pin landing incomplete: {detail}"
+    backup = re.search(r"data backup (\S+)", msg)
+    if backup:
+        previous_image = _pinned_image(previous)
+        rolled_back = _rollback(
+            _revision(old_id) or _revision(OWUI_ROLLBACK) or _pinned_release(previous),
+            rev,
+            backup.group(1),
+            _load(),
+            previous,
+            previous_image,
+            f"pin landing failed: {detail}",
+        )
+        state = _load()
+        rejected = state.get("rejected", {}).get("open-webui", [])
+        state.setdefault("rejected", {})["open-webui"] = [item for item in rejected if item != rev]
+        _save(state)
+        return rolled_back[0], f"{rolled_back[1]}; pin landing failed: {detail}"
+    return False, f"{msg}; pin landing failed and the data backup could not be identified: {detail}"
 
 
 def owui_update(dry_run: bool = False, bump: str | None = None) -> tuple[bool, str]:
@@ -396,23 +549,29 @@ def owui_update(dry_run: bool = False, bump: str | None = None) -> tuple[bool, s
     if not previous:
         return False, f"open-webui: cannot read {COMPOSE}"
     release = _pinned_release(previous)
-    proposal = ""
     if bump is None:
-        latest = _latest_release()
-        if latest and _tag_key(latest) > _tag_key(release):
-            proposal = f"newer release {latest} available (`--bump {latest}`)"
+        target = _release_tag(_latest_release())
+        if not target:
+            return False, "open-webui: could not resolve the newest stable release"
+        if _tag_key(target) < _tag_key(release):
+            target = release
     else:
         target = _release_tag(bump) if bump else _release_tag(_latest_release())
         if not target:
-            return False, f"open-webui: could not resolve a release tag ({bump or 'upstream'})"
-        if target == release:
-            return True, f"open-webui: current ({release})"
+            return (
+                False,
+                f"open-webui: could not resolve a stable release tag ({bump or 'upstream'})",
+            )
+    if target != release:
         if dry_run:
-            return True, f"[dry-run] would bump the pin to {target} behind the health gate"
+            return (
+                True,
+                f"[dry-run] would adopt stable release {target} behind backup, health and rollback gates",
+            )
         if not _set_pinned(target):
             return False, f"open-webui: no OPENWEBUI_VERSION/image pin for open-webui in {COMPOSE}"
-        log(f"open-webui: pin bumped to {target} in {COMPOSE}")
-    return _apply_pinned(previous, dry_run, proposal)
+        log(f"open-webui: preparing stable release {target} behind the health gate")
+    return _apply_pinned(previous, dry_run)
 
 
 def _unknown_args(argv: list[str]) -> list[str]:
@@ -437,13 +596,13 @@ def main(argv: list[str]) -> int:
     floating(dry_run)
     ok, msg = owui_update(dry_run, bump)
     log(msg)
-    state = _load()
-    release = re.search(r"newer release (\S+)", msg)
-    first = bool(release and state.get("proposed") != release.group(1))
-    if first and release is not None and not dry_run:
-        state["proposed"] = release.group(1)
-        _save(state)
-    if not dry_run and (not ok or "updated" in msg or bump is not None or first):
+    if not dry_run and (
+        not ok
+        or "updated to" in msg
+        or "already running;" in msg
+        or "update held" in msg
+        or "held;" in msg
+    ):
         _pushover("Open WebUI update" + ("" if ok else " FAILED"), msg, high=not ok)
     return 0
 
