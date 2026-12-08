@@ -42,6 +42,7 @@ from .models import (
 from .owui_client import (
     DEFAULT_TURN_IDLE_TIMEOUT_S,
     TERMINAL_STATES,
+    OWUIAPIError,
     OWUIClient,
     TurnOutcome,
     TurnStalledError,
@@ -1171,18 +1172,10 @@ def _engines_busy(settings: Settings) -> list[str]:
 
 
 def _turn_liveness(client: OWUIClient, token: str, chat_id: str) -> str:
-    """Why the product proves this chat's turn alive; "" proves nothing.
-
-    The same evidence the settle receipt is built from: OWUI task registration
-    first, then engine activity. An unreachable engine is not liveness.
-    """
-    try:
-        task = client.task_status(token, chat_id, deadline=time.monotonic() + 10.0)
-    except (httpx.HTTPError, ValueError, TypeError):
-        task = {}
-    registered = sorted(str(task_id) for task_id in task.get("task_ids", []) if task_id)
+    """Return the v0.14 run or engine activity that proves this chat is alive."""
+    registered = client.active_chat_run_ids(token, chat_id, deadline=time.monotonic() + 10.0)
     if registered:
-        return f"OWUI still registers tasks: {registered}"
+        return f"OWUI still registers runs: {registered}"
     busy = [entry for entry in _engines_busy(client.settings) if "status-unreachable" not in entry]
     return f"engines still busy: {busy}" if busy else ""
 
@@ -1199,18 +1192,13 @@ def _settle_stream_failure(
 ) -> dict[str, object] | str:
     """Prove the aborted turn left the stack, else return why that is unprovable.
 
-    Proof: the turn's registered OWUI completion tasks are unregistered (nothing
-    can produce more tokens for the chat) and the engines report no in-flight
-    request. A dict is the receipt; a str is what the settle kept waiting on.
-    A GUI-submitted turn has no client-side task/message records: for it, no
-    task registered on the chat at all is the task-side proof.
+    Proof: the turn's OWUI run IDs are no longer active and the engines report no
+    in-flight request. A dict is the receipt; a str is what the settle kept waiting on.
     """
-    turn_tasks = {*(exc.task_ids or ()), *client.turn_task_ids(chat_id)}
+    turn_runs = {*(exc.run_ids or ()), *client.turn_run_ids(chat_id)}
     message_id = exc.message_id or client.pending_message_id(chat_id)
-    # The driver abandoned this turn: stop what OWUI still runs for the chat so
-    # the engines are not left generating for nobody.
-    with suppress(httpx.HTTPError, ValueError):
-        client.stop_chat_tasks(token, chat_id)
+    with suppress(httpx.HTTPError, OWUIAPIError, ValueError):
+        client.cancel_chat_runs(token, chat_id, tuple(turn_runs))
     started = time.monotonic()
     waiting_on = "settle not attempted"
     while True:
@@ -1219,13 +1207,7 @@ def _settle_stream_failure(
             return waiting_on
         poll_deadline = time.monotonic() + 10.0
         try:
-            task_ids = {
-                str(task_id)
-                for task_id in client.task_status(token, chat_id, deadline=poll_deadline).get(
-                    "task_ids", []
-                )
-                if task_id
-            }
+            run_ids = set(client.active_chat_run_ids(token, chat_id, deadline=poll_deadline))
             terminal = False
             if message_id:
                 detail = client.chat_detail(token, chat_id, deadline=poll_deadline)
@@ -1245,16 +1227,16 @@ def _settle_stream_failure(
             waiting_on = f"OWUI unreachable while settling: {type(http_error).__name__}"
             time.sleep(SETTLE_POLL_INTERVAL_S)
             continue
-        if turn_tasks:
-            tasks_gone = not (turn_tasks & task_ids)
+        if turn_runs:
+            runs_gone = not (turn_runs & run_ids)
         elif message_id:
-            tasks_gone = True  # the message's terminal state is the proof
+            runs_gone = True
         else:
-            tasks_gone = not task_ids
-        turn_terminal = tasks_gone if (turn_tasks or not message_id) else terminal
-        if not tasks_gone:
-            still = sorted(turn_tasks & task_ids) if turn_tasks else sorted(task_ids)
-            waiting_on = f"OWUI still registers turn tasks: {still}"
+            runs_gone = not run_ids
+        turn_terminal = runs_gone if (turn_runs or not message_id) else terminal
+        if not runs_gone:
+            still = sorted(turn_runs & run_ids) if turn_runs else sorted(run_ids)
+            waiting_on = f"OWUI still registers turn runs: {still}"
         elif not turn_terminal:
             waiting_on = "assistant message never reached a terminal state"
         elif busy:
@@ -1263,7 +1245,7 @@ def _settle_stream_failure(
             return {
                 "settled": True,
                 "settled_wait_s": round(elapsed, 1),
-                "turn_task_ids": sorted(turn_tasks),
+                "turn_run_ids": sorted(turn_runs),
                 "message_terminal": terminal,
                 "engines_idle": True,
             }

@@ -15,11 +15,12 @@ adopts the newest stable upstream release through the same gated path as
      container if that tag fails; otherwise stop Open WebUI and tar ``webui.db``
      + ``vector_db`` to ``~/.portal5/backups`` — its DB migrations are one-way,
      so the data must be restorable too;
-  2. recreate on the new build and wait for the healthcheck;
-  3. on failure restore the data and the previous compose pin, re-tag
+  2. recreate on the new build, wait for health, and settle a real async chat turn through
+     the QAT client;
+  3. on either gate failure restore the data and the previous compose pin, re-tag
      ``:rollback`` onto the previous image name, and stop the container if any
      rollback step fails. Record the rejected revision and alert. On success,
-     update the main checkout pin only after the health gate passes.
+     update the main checkout pin only after both gates pass.
 
 2026-10-11: an unguarded pull of v0.12.0 crash-looped on a migration against a
 legacy column default in our DB; nothing could roll it back.
@@ -28,8 +29,9 @@ SearXNG (floating ``:latest``) is re-pulled when ``check_updates.check_images``
 finds an advisory newer than the local build. Pinned infra images (Grafana,
 Prometheus, Wazuh) are ``security_autoupdate``'s.
 
-Runs daily from launchd; ``--dry-run`` reports without touching containers and
-WFE/UAT/bench runs defer. State: ~/.portal5/image_update.json.
+Runs daily from launchd; ``--dry-run`` reports without touching containers, ``--chat-gate``
+checks the live async chat path without swapping the image, and WFE/UAT/bench runs defer.
+State: ~/.portal5/image_update.json.
 """
 
 from __future__ import annotations
@@ -99,6 +101,17 @@ def _wait_healthy(service: str, timeout_s: int) -> bool:
     while not (ok := _healthy(service)) and time.monotonic() < deadline:
         time.sleep(5)
     return ok
+
+
+def _async_chat_gate() -> tuple[bool, str]:
+    try:
+        from live.qat.config import Settings
+        from live.qat.owui_client import OWUIClient
+
+        receipt = OWUIClient(Settings.load()).run_update_chat_gate()
+    except Exception as exc:
+        return False, f"async chat gate failed: {type(exc).__name__}: {exc}"
+    return True, f"async chat gate passed: {json.dumps(receipt, sort_keys=True)}"
 
 
 def _load() -> dict:
@@ -450,7 +463,7 @@ def _tag_rollback(old_id: str, previous: str) -> bool:
 def _swap(
     old_id: str, previous: str, rev: str, state: dict[str, Any], pinned: str
 ) -> tuple[bool, str]:
-    """Back up the data, recreate on the new build, roll back if it stays unhealthy."""
+    """Back up data, gate the new build, and roll back if either gate fails."""
     prev_image, prev_release = _pinned_image(previous), _pinned_release(previous)
     old_rev = _revision(old_id) or _revision(OWUI_ROLLBACK) or prev_release
     log(f"open-webui: moving {old_rev} -> {rev} ({pinned})")
@@ -464,7 +477,10 @@ def _swap(
         return True, "open-webui: update held; data backup failed, stayed on the current build"
 
     if _compose("up", "-d", "--no-deps", OWUI_SVC).returncode == 0 and _wait_healthy(OWUI_SVC, 900):
-        return True, f"open-webui: updated to {rev} (data backup {name})"
+        passed, detail = _async_chat_gate()
+        if passed:
+            return True, f"open-webui: updated to {rev} (data backup {name}); {detail}"
+        return _rollback(old_rev, rev, name, state, previous, prev_image, detail)
 
     return _rollback(old_rev, rev, name, state, previous, prev_image)
 
@@ -578,18 +594,31 @@ def _unknown_args(argv: list[str]) -> list[str]:
     """Anything but --dry-run / --bump [TAG]. Unknown flags must not fall through to a live run
     (10-30: `--help` was ignored and recreated Open WebUI)."""
     bump = _bump_arg(argv)
-    known = {"--dry-run", "--bump", bump or "--bump"}
+    known = {"--dry-run", "--bump", bump or "--bump", "--chat-gate"}
     return [a for a in argv if a not in known]
 
 
 def main(argv: list[str]) -> int:
     if unknown := _unknown_args(argv):
         print(
-            f"usage: image_security_update.py [--dry-run] [--bump [vX.Y.Z]]  (unknown: {unknown})"
+            "usage: image_security_update.py [--dry-run] [--bump [vX.Y.Z]] [--chat-gate] "
+            f"(unknown: {unknown})"
         )
         return 2
     dry_run = "--dry-run" in argv
     bump = _bump_arg(argv)
+    if "--chat-gate" in argv:
+        if dry_run or bump is not None:
+            print("usage: image_security_update.py --chat-gate (without --dry-run or --bump)")
+            return 2
+        if (who := busy()) is not None:
+            log(f"deferring chat gate: a sweep is running ({who})")
+            return 0
+        ok, msg = _async_chat_gate()
+        log(msg)
+        if not ok:
+            _pushover("Open WebUI chat gate FAILED", msg, high=True)
+        return 0 if ok else 1
     if (who := busy()) is not None:
         log(f"deferring: a sweep is running ({who})")
         return 0

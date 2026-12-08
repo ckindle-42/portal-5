@@ -23,6 +23,24 @@ from .config import Settings
 
 POLL_INTERVAL_S = 2.0
 DEFAULT_TURN_IDLE_TIMEOUT_S = 300.0
+OWUI_API_ROUTES = {
+    "signin": "/api/v1/auths/signin",
+    "models": "/api/models",
+    "memories": "/api/v1/memories/",
+    "memory_delete_user": "/api/v1/memories/delete/user",
+    "memory_add": "/api/v1/memories/add",
+    "chat_create": "/api/v1/chats/new",
+    "chat_completion": "/api/chat/completions",
+    "chat_detail": "/api/v1/chats/{chat_id}",
+    "chat_runs_cancel": "/api/v1/chats/{chat_id}/runs/cancel",
+    "run_cancel": "/api/v1/runs/{run_id}/cancel",
+    "file_upload": "/api/v1/files/",
+    "files": "/api/v1/files",
+    "file_search": "/api/v1/files/search",
+    "file_content": "/api/v1/files/{file_id}/content",
+    "chat_folder": "/api/v1/chats/{chat_id}/folder",
+    "folders": "/api/v1/folders/",
+}
 _AUDIO_UPLOAD_TYPES = {
     ".wav": "audio/wav",
     ".mp3": "audio/mpeg",
@@ -64,6 +82,47 @@ class ArtifactDownloadError(RuntimeError):
         self.status_code = status_code
 
 
+class OWUIAPIError(RuntimeError):
+    def __init__(self, method: str, route: str, status_code: int, reason: str) -> None:
+        self.method = method
+        self.route = route
+        self.status_code = status_code
+        super().__init__(f"OWUI {method} {route}: {reason}")
+
+
+def _route(name: str, **values: str) -> str:
+    return OWUI_API_ROUTES[name].format_map(
+        {key: quote(value, safe="") for key, value in values.items()}
+    )
+
+
+def _api_json(
+    response: httpx.Response,
+    method: str,
+    route: str,
+    accepted_statuses: tuple[int, ...] = (),
+) -> Any:
+    content_type = response.headers.get("content-type", "").lower()
+    if "json" not in content_type:
+        raise OWUIAPIError(
+            method,
+            route,
+            response.status_code,
+            f"expected JSON, received {content_type or 'no content type'}",
+        )
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise OWUIAPIError(method, route, response.status_code, "invalid JSON response") from exc
+    if not response.is_success and response.status_code not in accepted_statuses:
+        detail = body.get("detail") if isinstance(body, dict) else body
+        reason = f"HTTP {response.status_code}"
+        if detail:
+            reason += f": {str(detail)[:200]}"
+        raise OWUIAPIError(method, route, response.status_code, reason)
+    return body
+
+
 class TurnStalledError(TimeoutError):
     def __init__(
         self,
@@ -71,14 +130,18 @@ class TurnStalledError(TimeoutError):
         elapsed_s: float,
         bytes_received: int,
         message_id: str = "",
-        task_ids: tuple[str, ...] = (),
+        run_ids: tuple[str, ...] = (),
+        cancel_error: str = "",
     ) -> None:
         self.idle_timeout_s = idle_timeout_s
         self.elapsed_s = elapsed_s
         self.bytes_received = bytes_received
         self.message_id = message_id
-        self.task_ids = task_ids
-        super().__init__(f"assistant stream stalled after {idle_timeout_s:.1f}s without new data")
+        self.run_ids = run_ids
+        message = f"assistant turn stalled after {idle_timeout_s:.1f}s without new data"
+        if cancel_error:
+            message += f"; run cancellation failed: {cancel_error}"
+        super().__init__(message)
 
 
 def red_square_png(side: int = 64) -> bytes:
@@ -129,7 +192,7 @@ class OWUIClient:
         self.idle_timeout_s = idle_timeout_s
         self._turns: dict[str, dict[str, str]] = {}
         self._pending_message_ids: dict[str, str] = {}
-        self._turn_task_ids: dict[str, tuple[str, ...]] = {}
+        self._turn_run_ids: dict[str, tuple[str, ...]] = {}
         self._base_model_ids: dict[str, str] = {}
 
     def _client(self, timeout_s: float | httpx.Timeout | None = None) -> httpx.Client:
@@ -140,21 +203,22 @@ class OWUIClient:
             return self.settings.owui_api_key
         with self._client(30.0) as client:
             r = client.post(
-                f"{self.settings.owui_url}/api/v1/auths/signin",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['signin']}",
                 json={"email": self.settings.owui_user, "password": self.settings.owui_pass},
             )
-        if r.status_code != 200:
-            raise RuntimeError(f"OWUI signin failed: HTTP {r.status_code}")
-        return str(r.json().get("token", ""))
+        body = _api_json(r, "POST", OWUI_API_ROUTES["signin"])
+        if not isinstance(body, dict):
+            raise OWUIAPIError(
+                "POST", OWUI_API_ROUTES["signin"], r.status_code, "invalid response shape"
+            )
+        return str(body.get("token", ""))
 
     def list_models(self, token: str) -> set[str]:
         with self._client(30.0) as client:
             response = client.get(
-                f"{self.settings.owui_url}/api/models", headers=self._headers(token)
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['models']}", headers=self._headers(token)
             )
-        if not response.is_success:
-            raise RuntimeError(f"OWUI model catalog failed: HTTP {response.status_code}")
-        body = response.json()
+        body = _api_json(response, "GET", OWUI_API_ROUTES["models"])
         rows = body.get("data") or body.get("models") or [] if isinstance(body, dict) else body
         if not isinstance(rows, list):
             raise RuntimeError("OWUI model catalog response is not a list")
@@ -182,12 +246,10 @@ class OWUIClient:
     def snapshot_memories(self, token: str) -> list[dict[str, Any]]:
         with self._client(30.0) as client:
             response = client.get(
-                f"{self.settings.owui_url}/api/v1/memories/",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['memories']}",
                 headers=self._headers(token),
             )
-        if response.status_code != 200:
-            raise RuntimeError(f"OWUI memory snapshot failed: HTTP {response.status_code}")
-        rows = response.json()
+        rows = _api_json(response, "GET", OWUI_API_ROUTES["memories"])
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise RuntimeError("OWUI memory snapshot returned an invalid response")
         return [dict(row) for row in rows]
@@ -195,10 +257,10 @@ class OWUIClient:
     def clear_memories(self, token: str) -> None:
         with self._client(30.0) as client:
             response = client.delete(
-                f"{self.settings.owui_url}/api/v1/memories/delete/user",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['memory_delete_user']}",
                 headers=self._headers(token),
             )
-        if response.status_code != 200 or response.json() is not True:
+        if _api_json(response, "DELETE", OWUI_API_ROUTES["memory_delete_user"]) is not True:
             raise RuntimeError(f"OWUI memory clear failed: HTTP {response.status_code}")
 
     def add_memory(
@@ -206,13 +268,19 @@ class OWUIClient:
     ) -> dict[str, Any]:
         with self._client(30.0) as client:
             response = client.post(
-                f"{self.settings.owui_url}/api/v1/memories/add",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['memory_add']}",
                 json={"content": content, "type": memory_type, "path": path},
                 headers=self._headers(token),
             )
-        if response.status_code != 200 or not isinstance(response.json(), dict):
-            raise RuntimeError(f"OWUI memory add failed: HTTP {response.status_code}")
-        return response.json()
+        body = _api_json(response, "POST", OWUI_API_ROUTES["memory_add"])
+        if not isinstance(body, dict):
+            raise OWUIAPIError(
+                "POST",
+                OWUI_API_ROUTES["memory_add"],
+                response.status_code,
+                "invalid response shape",
+            )
+        return body
 
     def replace_memories(
         self, token: str, memories: list[dict[str, Any]] | tuple[str, ...]
@@ -298,13 +366,11 @@ class OWUIClient:
         }
         with self._client(_remaining(deadline) if deadline else 30.0) as client:
             r = client.post(
-                f"{self.settings.owui_url}/api/v1/chats/new",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['chat_create']}",
                 json=payload,
                 headers=self._headers(token),
             )
-        if r.status_code not in (200, 201):
-            raise RuntimeError(f"chats/new failed: HTTP {r.status_code}")
-        body = r.json()
+        body = _api_json(r, "POST", OWUI_API_ROUTES["chat_create"])
         chat_id = body.get("id") if isinstance(body, dict) else None
         if not chat_id:
             raise RuntimeError("chats/new response is missing outer id")
@@ -361,23 +427,27 @@ class OWUIClient:
             body["files"] = files
         self._pending_message_ids[chat_id] = message_id
         response = self._stream_turn(token, body)
-        self._remember_turn_tasks(chat_id, response)
+        self._remember_turn_runs(chat_id, response)
         return response
 
-    def _remember_turn_tasks(self, chat_id: str, response: httpx.Response) -> None:
-        """OWUI's task fan-out answers with the completion task ids it registered."""
-        if "application/json" not in (response.headers.get("content-type") or ""):
-            return
-        try:
-            body = response.json()
-        except ValueError:
-            return
-        ids = body.get("task_ids") if isinstance(body, dict) else None
-        if isinstance(ids, list) and ids:
-            self._turn_task_ids[chat_id] = tuple(str(task_id) for task_id in ids if task_id)
+    def _remember_turn_runs(self, chat_id: str, response: httpx.Response) -> None:
+        body = _api_json(response, "POST", OWUI_API_ROUTES["chat_completion"])
+        if (
+            not isinstance(body, dict)
+            or body.get("status") is not True
+            or body.get("chat_id") != chat_id
+            or not isinstance(body.get("run_ids"), list)
+        ):
+            raise OWUIAPIError(
+                "POST",
+                OWUI_API_ROUTES["chat_completion"],
+                response.status_code,
+                "response is missing successful chat_id/run_ids acknowledgement",
+            )
+        self._turn_run_ids[chat_id] = tuple(str(run_id) for run_id in body["run_ids"] if run_id)
 
-    def turn_task_ids(self, chat_id: str) -> tuple[str, ...]:
-        return self._turn_task_ids.get(chat_id, ())
+    def turn_run_ids(self, chat_id: str) -> tuple[str, ...]:
+        return self._turn_run_ids.get(chat_id, ())
 
     def pending_message_id(self, chat_id: str) -> str:
         return self._pending_message_ids.get(chat_id, "")
@@ -392,7 +462,7 @@ class OWUIClient:
                 self._client(timeout) as client,
                 client.stream(
                     "POST",
-                    f"{self.settings.owui_url}/api/chat/completions",
+                    f"{self.settings.owui_url}{OWUI_API_ROUTES['chat_completion']}",
                     json=body,
                     headers=self._headers(token),
                 ) as source,
@@ -466,12 +536,11 @@ class OWUIClient:
         history["currentId"] = message_id
         with self._client(30.0) as client:
             r = client.post(
-                f"{self.settings.owui_url}/api/v1/chats/{chat_id}",
+                f"{self.settings.owui_url}{_route('chat_detail', chat_id=chat_id)}",
                 json={"chat": {"history": history}},
                 headers=self._headers(token),
             )
-        if r.status_code not in (200, 201):
-            raise RuntimeError(f"chats/{chat_id} turn persistence failed: HTTP {r.status_code}")
+        _api_json(r, "POST", _route("chat_detail", chat_id=chat_id))
 
     def upload_attachment(
         self, token: str, relative_path: str, deadline: float | None = None
@@ -489,7 +558,7 @@ class OWUIClient:
         content_type = _upload_content_type(filename)
         with self._client(30.0) as client:
             response = client.post(
-                f"{self.settings.owui_url}/api/v1/files/",
+                f"{self.settings.owui_url}{OWUI_API_ROUTES['file_upload']}",
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 params=_upload_params(filename),
                 files={"file": (filename, data, content_type)},
@@ -498,43 +567,49 @@ class OWUIClient:
 
     @staticmethod
     def _uploaded_file_id(response: httpx.Response) -> dict[str, str]:
-        if not response.is_success:
-            raise RuntimeError(f"OWUI file upload failed: HTTP {response.status_code}")
-        body = response.json()
+        body = _api_json(response, "POST", OWUI_API_ROUTES["file_upload"])
         file_id = body.get("id") if isinstance(body, dict) else None
         if not file_id:
-            raise RuntimeError("OWUI file upload response is missing id")
+            raise OWUIAPIError(
+                "POST",
+                OWUI_API_ROUTES["file_upload"],
+                response.status_code,
+                "response is missing id",
+            )
         return {"type": "file", "id": str(file_id)}
 
-    def task_status(
+    def active_chat_run_ids(
         self,
         token: str,
         chat_id: str,
         client: httpx.Client | None = None,
         deadline: float | None = None,
-    ) -> dict:
-        if client is None:
-            with self._client(10.0) as owned:
-                return self.task_status(token, chat_id, owned, deadline)
-        r = client.get(
-            f"{self.settings.owui_url}/api/tasks/chat/{chat_id}",
-            headers=self._headers(token),
-            timeout=_remaining(deadline),
-        )
-        return r.json() if r.status_code == 200 else {}
+    ) -> list[str]:
+        detail = self.chat_detail(token, chat_id, client, deadline)
+        route = _route("chat_detail", chat_id=chat_id)
+        run_ids = detail.get("run_ids")
+        if not isinstance(run_ids, list):
+            raise OWUIAPIError("GET", route, 200, "chat response is missing run_ids")
+        return [str(run_id) for run_id in run_ids if run_id]
 
-    def stop_chat_tasks(self, token: str, chat_id: str) -> list[str]:
-        """Stop every completion task OWUI still registers for this chat."""
+    def cancel_chat_runs(
+        self, token: str, chat_id: str, run_ids: tuple[str, ...] | list[str] = ()
+    ) -> list[str]:
+        """Cancel a stalled turn through v0.14's run cancellation endpoints."""
+        known_run_ids = tuple(dict.fromkeys(str(run_id) for run_id in run_ids if run_id))
         with self._client(10.0) as client:
-            task_ids = [
-                str(task_id)
-                for task_id in self.task_status(
-                    token, chat_id, client, time.monotonic() + 10.0
-                ).get("task_ids", [])
-                if task_id
-            ]
-            self._stop_tasks(token, task_ids, client)
-        return task_ids
+            chat_route = _route("chat_runs_cancel", chat_id=chat_id)
+            chat_response = client.post(
+                f"{self.settings.owui_url}{chat_route}", headers=self._headers(token)
+            )
+            _api_json(chat_response, "POST", chat_route)
+            for run_id in known_run_ids:
+                run_route = _route("run_cancel", run_id=run_id)
+                response = client.post(
+                    f"{self.settings.owui_url}{run_route}", headers=self._headers(token)
+                )
+                _api_json(response, "POST", run_route, accepted_statuses=(403, 404))
+        return list(known_run_ids)
 
     def chat_detail(
         self,
@@ -546,12 +621,16 @@ class OWUIClient:
         if client is None:
             with self._client(10.0) as owned:
                 return self.chat_detail(token, chat_id, owned, deadline)
+        route = _route("chat_detail", chat_id=chat_id)
         r = client.get(
-            f"{self.settings.owui_url}/api/v1/chats/{chat_id}",
+            f"{self.settings.owui_url}{route}",
             headers={**self._headers(token), "Accept-Encoding": "identity"},
             timeout=_remaining(deadline),
         )
-        return r.json() if r.status_code == 200 else {}
+        body = _api_json(r, "GET", route)
+        if not isinstance(body, dict):
+            raise OWUIAPIError("GET", route, r.status_code, "invalid chat response shape")
+        return body
 
     def download_artifact(self, token: str, url: str) -> bytes:
         target, headers = self._artifact_request(token, url)
@@ -562,18 +641,26 @@ class OWUIClient:
                     recovered = self._recover_published_file(client, headers, url)
                     if recovered is not None:
                         return recovered
+        except OWUIAPIError:
+            raise
         except Exception as exc:
             raise ArtifactDownloadError(f"artifact download failed: {exc}") from exc
         if r.status_code != 200:
             raise ArtifactDownloadError(
-                f"artifact download failed: HTTP {r.status_code}", status_code=r.status_code
+                f"GET {urlsplit(target).path} failed: HTTP {r.status_code}",
+                status_code=r.status_code,
+            )
+        if "text/html" in r.headers.get("content-type", "").lower():
+            raise OWUIAPIError(
+                "GET", urlsplit(target).path, r.status_code, "expected file bytes, received HTML"
             )
         return r.content
 
     def _artifact_request(self, token: str, url: str) -> tuple[str, dict[str, str]]:
         parsed = urlsplit(url)
-        if "/api/v1/files/" in parsed.path:
-            clean_path = parsed.path[parsed.path.index("/api/v1/files/") :]
+        files_prefix = OWUI_API_ROUTES["files"] + "/"
+        if files_prefix in parsed.path:
+            clean_path = parsed.path[parsed.path.index(files_prefix) :]
             target = f"{self.settings.owui_url.rstrip('/')}{clean_path}"
             if parsed.query:
                 target = f"{target}?{parsed.query}"
@@ -591,13 +678,11 @@ class OWUIClient:
             return None
         name = unquote(match.group("name"))
         listed = client.get(
-            f"{self.settings.owui_url.rstrip('/')}/api/v1/files/search",
+            f"{self.settings.owui_url.rstrip('/')}{OWUI_API_ROUTES['file_search']}",
             params={"filename": name, "content": "false"},
             headers=headers,
         )
-        if listed.status_code != 200:
-            return None
-        rows = listed.json()
+        rows = _api_json(listed, "GET", OWUI_API_ROUTES["file_search"])
         if not isinstance(rows, list):
             return None
         exact = [
@@ -616,19 +701,20 @@ class OWUIClient:
         file_id = str(exact[-1]["id"])
         if file_id == match.group("id"):
             return None
+        route = _route("file_content", file_id=file_id)
         fetched = client.get(
-            f"{self.settings.owui_url.rstrip('/')}/api/v1/files/{file_id}/content",
+            f"{self.settings.owui_url.rstrip('/')}{route}",
             headers=headers,
         )
-        if fetched.status_code != 200 or not fetched.content:
+        if fetched.status_code != 200:
+            return None
+        if "text/html" in fetched.headers.get("content-type", "").lower():
+            raise OWUIAPIError(
+                "GET", route, fetched.status_code, "expected file bytes, received HTML"
+            )
+        if not fetched.content:
             return None
         return fetched.content
-
-    def _observed_task_ids(
-        self, token: str, chat_id: str, client: httpx.Client, poll_deadline: float
-    ) -> list[str]:
-        task = self.task_status(token, chat_id, client, poll_deadline)
-        return [str(task_id) for task_id in task.get("task_ids", []) if task_id]
 
     def _observed_message(
         self,
@@ -637,9 +723,13 @@ class OWUIClient:
         client: httpx.Client,
         poll_deadline: float,
         message_id: str,
-    ) -> tuple[dict[str, Any], bool]:
-        """Read the answer every pass (F12): a lingering title task must not hold it hostage."""
+    ) -> tuple[dict[str, Any], bool, list[str]]:
+        """Read the streamed message and active runs from the chat detail response."""
         detail = self.chat_detail(token, chat_id, client, poll_deadline)
+        route = _route("chat_detail", chat_id=chat_id)
+        run_ids = detail.get("run_ids")
+        if not isinstance(run_ids, list):
+            raise OWUIAPIError("GET", route, 200, "chat response is missing run_ids")
         messages = ((detail.get("chat") or {}).get("history") or {}).get("messages") or {}
         message = messages.get(message_id, {})
         info = message.get("info") or {}
@@ -648,7 +738,11 @@ class OWUIClient:
             error = message.get("error") or info.get("error")
             if isinstance(error, dict):
                 raise RuntimeError(f"OWUI assistant message failed: {error}")
-        return message, message.get("done") is True or state in TERMINAL_STATES
+        return (
+            message,
+            message.get("done") is True or state in TERMINAL_STATES,
+            [str(run_id) for run_id in run_ids if run_id],
+        )
 
     def poll_turn(
         self,
@@ -660,6 +754,7 @@ class OWUIClient:
         model_slug: str = "",
         turn_started_at: float | None = None,
         deadline: float | None = None,
+        include_trace: bool = True,
     ) -> TurnOutcome:
         del deadline, max_wait_s, min_messages
         started = time.monotonic()
@@ -667,26 +762,19 @@ class OWUIClient:
         if not message_id:
             raise RuntimeError(f"no submitted assistant message for {chat_id}")
         message: dict[str, Any] = {}
-        task_ids: list[str] = []
-        turn_tasks = self._turn_task_ids.get(chat_id, ())
+        run_ids: list[str] = []
+        turn_runs = self._turn_run_ids.get(chat_id, ())
         last_signature: tuple[str, str, bool, tuple[str, ...]] | None = None
         last_progress_at = started
         with self._client(10.0) as client:
             while True:
                 poll_deadline = time.monotonic() + 10.0
-                task_ids = self._observed_task_ids(token, chat_id, client, poll_deadline)
-                message, done = self._observed_message(
+                message, done, run_ids = self._observed_message(
                     token, chat_id, client, poll_deadline, message_id
                 )
                 info = message.get("info") or {}
                 state = str(message.get("status") or info.get("status") or "").lower()
-                # Liveness: OWUI keeps the turn's completion task registered while it
-                # still processes the turn, and unregisters it at completion or abort.
-                # The DB content stays "" mid-turn (ENABLE_REALTIME_CHAT_SAVE=False),
-                # so a frozen signature alone proves nothing about generation.
-                if turn_tasks and set(task_ids) & set(turn_tasks):
-                    last_progress_at = time.monotonic()
-                signature = (repr(message.get("content")), state, done, tuple(task_ids))
+                signature = (repr(message.get("content")), state, done, tuple(run_ids))
                 if signature != last_signature:
                     last_signature = signature
                     last_progress_at = time.monotonic()
@@ -694,25 +782,34 @@ class OWUIClient:
                     break
                 elapsed_idle = time.monotonic() - last_progress_at
                 if elapsed_idle >= self.idle_timeout_s:
-                    self._stop_tasks(token, task_ids, client)
+                    cancel_error = ""
+                    try:
+                        self.cancel_chat_runs(token, chat_id, tuple(run_ids) or turn_runs)
+                    except Exception as exc:
+                        cancel_error = f"{type(exc).__name__}: {exc}"
                     raise TurnStalledError(
                         self.idle_timeout_s,
                         time.monotonic() - started,
                         0,
                         message_id=message_id,
-                        task_ids=tuple(task_ids),
+                        run_ids=tuple(run_ids) or turn_runs,
+                        cancel_error=cancel_error,
                     )
                 time.sleep(min(POLL_INTERVAL_S, self.idle_timeout_s - elapsed_idle))
             if not message:
-                self._stop_tasks(token, task_ids, client)
+                self.cancel_chat_runs(token, chat_id, tuple(run_ids) or turn_runs)
                 raise TimeoutError(f"Open WebUI assistant message {message_id} was not committed")
-            trace = self._lookup_trace(
-                client,
-                correlation_id,
-                model_slug,
-                turn_started_at if turn_started_at is not None else time.time(),
-                time.monotonic() + 10.0,
-                token=token,
+            trace = (
+                self._lookup_trace(
+                    client,
+                    correlation_id,
+                    model_slug,
+                    turn_started_at if turn_started_at is not None else time.time(),
+                    time.monotonic() + 10.0,
+                    token=token,
+                )
+                if include_trace
+                else {}
             )
         spans = trace.get("spans", []) if isinstance(trace, dict) else []
         tool_spans = (
@@ -745,15 +842,31 @@ class OWUIClient:
             tool_calls=calls,
         )
 
-    def _stop_tasks(self, token: str, task_ids: list[str], client: httpx.Client) -> None:
-        for task_id in task_ids:
-            try:
-                client.post(
-                    f"{self.settings.owui_url}/api/tasks/stop/{quote(task_id, safe='')}",
-                    headers=self._headers(token),
-                )
-            except httpx.HTTPError:
-                continue
+    def run_update_chat_gate(self) -> dict[str, Any]:
+        """Send one real chat turn and return its settled message receipt."""
+        token = self.signin()
+        model_ids = self.list_models(token)
+        if not model_ids:
+            raise RuntimeError("Open WebUI chat gate found no models")
+        model_slug = sorted(model_ids)[0]
+        chat_id = self.create_chat(token, model_slug, "Open WebUI updater chat gate")
+        self.send_turn(token, chat_id, model_slug, "Reply with one short sentence.")
+        outcome = self.poll_turn(
+            token,
+            chat_id,
+            max_wait_s=self.idle_timeout_s,
+            model_slug=model_slug,
+            include_trace=False,
+        )
+        if not outcome.done or not outcome.text.strip():
+            raise RuntimeError("Open WebUI chat gate settled without an assistant message")
+        return {
+            "chat_id": chat_id,
+            "model": model_slug,
+            "run_ids": list(self.turn_run_ids(chat_id)),
+            "assistant_chars": len(outcome.text.strip()),
+            "done": outcome.done,
+        }
 
     def lookup_trace(
         self,
@@ -827,12 +940,14 @@ class OWUIClient:
         return r.json() if r.status_code == 200 else {}
 
     def rename_chat(self, token: str, chat_id: str, title: str) -> None:
+        route = _route("chat_detail", chat_id=chat_id)
         with self._client(30.0) as client:
-            client.post(
-                f"{self.settings.owui_url}/api/v1/chats/{chat_id}",
+            response = client.post(
+                f"{self.settings.owui_url}{route}",
                 json={"chat": {"title": title}},
                 headers=self._headers(token),
             )
+        _api_json(response, "POST", route)
 
     def archive_chat(self, token: str, chat_id: str, date: str) -> tuple[bool, str]:
         parent_id = self._folder_id(token, "QAT")
@@ -841,30 +956,33 @@ class OWUIClient:
         folder_id = self._folder_id(token, date, parent_id=parent_id)
         if not folder_id:
             return False, f"could not create or find QAT/{date} folder"
+        route = _route("chat_folder", chat_id=chat_id)
         with self._client(30.0) as client:
             r = client.post(
-                f"{self.settings.owui_url}/api/v1/chats/{chat_id}/folder",
+                f"{self.settings.owui_url}{route}",
                 json={"folder_id": folder_id},
                 headers=self._headers(token),
             )
-        if r.status_code not in (200, 201):
-            return False, f"chat folder assignment failed: HTTP {r.status_code}"
+        _api_json(r, "POST", route)
         return True, "archived"
 
     def delete_chat(self, token: str, chat_id: str) -> bool:
+        route = _route("chat_detail", chat_id=chat_id)
         with self._client(30.0) as client:
             r = client.delete(
-                f"{self.settings.owui_url}/api/v1/chats/{chat_id}",
+                f"{self.settings.owui_url}{route}",
                 headers=self._headers(token),
             )
-        return r.status_code in (200, 204)
+        if r.status_code == 204:
+            return True
+        body = _api_json(r, "DELETE", route)
+        return body is True or (isinstance(body, dict) and body.get("status") is True)
 
     def _folder_id(self, token: str, name: str, parent_id: str | None = None) -> str | None:
         with self._client(30.0) as client:
-            r = client.get(
-                f"{self.settings.owui_url}/api/v1/folders/", headers=self._headers(token)
-            )
-            body = r.json() if r.status_code == 200 else []
+            route = OWUI_API_ROUTES["folders"]
+            r = client.get(f"{self.settings.owui_url}{route}", headers=self._headers(token))
+            body = _api_json(r, "GET", route)
             folders = body.get("folders", []) if isinstance(body, dict) else body
             if isinstance(folders, list):
                 for folder in folders:
@@ -879,14 +997,13 @@ class OWUIClient:
             if parent_id is not None:
                 payload["parent_id"] = parent_id
             created = client.post(
-                f"{self.settings.owui_url}/api/v1/folders/",
+                f"{self.settings.owui_url}{route}",
                 json=payload,
                 headers=self._headers(token),
             )
-        if created.status_code in (200, 201):
-            folder_id = created.json().get("id")
-            return str(folder_id) if folder_id else None
-        return None
+        created_body = _api_json(created, "POST", route)
+        folder_id = created_body.get("id") if isinstance(created_body, dict) else None
+        return str(folder_id) if folder_id else None
 
 
 def _remaining(deadline: float | None) -> float | None:
