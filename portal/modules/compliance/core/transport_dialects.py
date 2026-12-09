@@ -70,6 +70,7 @@ class Dialect(Protocol):
         num_predict: int | None,
         num_ctx: int,
         temperature: float | None,
+        presence_penalty: float | None,
         keep_alive: str,
     ) -> dict[str, Any]: ...
 
@@ -125,11 +126,14 @@ class OllamaNative:
         num_predict: int | None,
         num_ctx: int,
         temperature: float | None,
+        presence_penalty: float | None,
         keep_alive: str,
     ) -> dict[str, Any]:
         options: dict[str, Any] = {"num_ctx": num_ctx}
         if temperature is not None:
             options["temperature"] = temperature
+        if presence_penalty is not None:
+            options["presence_penalty"] = presence_penalty
         if num_predict is not None:
             options["num_predict"] = num_predict
         payload: dict[str, Any] = {
@@ -287,6 +291,7 @@ class _OpenAICompatBase:
         num_predict: int | None,
         num_ctx: int,
         temperature: float | None,
+        presence_penalty: float | None,
         keep_alive: str,
     ) -> dict[str, Any]:
         # num_ctx and keep_alive are not part of this request shape.
@@ -300,6 +305,8 @@ class _OpenAICompatBase:
             payload["max_tokens"] = num_predict
         if temperature is not None:
             payload["temperature"] = temperature
+        if presence_penalty is not None:
+            payload["presence_penalty"] = presence_penalty
         if fmt:
             payload["response_format"] = {"type": "json_object"} if fmt in ("json", True) else fmt
         if tools is not None:
@@ -502,6 +509,7 @@ class PipelineCompat(_OpenAICompatBase):
         num_predict: int | None,
         num_ctx: int,
         temperature: float | None,
+        presence_penalty: float | None,
         keep_alive: str,
     ) -> dict[str, Any]:
         from portal.platform.inference.model_addressing import (  # noqa: PLC0415
@@ -529,6 +537,7 @@ class PipelineCompat(_OpenAICompatBase):
             num_predict=num_predict,
             num_ctx=num_ctx,
             temperature=temperature,
+            presence_penalty=presence_penalty,
             keep_alive=keep_alive,
         )
         # The parent builds the OpenAI shape minus the fields it documented as

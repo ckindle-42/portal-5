@@ -37,8 +37,13 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
+from portal.modules.compliance.core.comparison import (
+    ExpressionNode,
+    Status,
+    evaluate_expression,
+)
 from portal.modules.compliance.core.determination import (
     AssessmentContext,
     AssessmentRequest,
@@ -107,6 +112,23 @@ Return ONE JSON object:
 {"duties":[{"duty_id":"d1","statement":"...","governing_slice_ids":["..."],"finding":"COVERED|PARTIAL|MISSING","candidate_slice_ids":["..."],"governing_operand":"","candidate_operand":"","rationale":"..."}],"documentary_coverage":"FULL|PARTIAL|NONE|UNRESOLVED","rationale":"...","gaps":[{"duty_id":"d1","kind":"OMISSION|WEAKER_COMMITMENT|CONTRADICTION|OUTDATED_LANGUAGE","missing_commitment":"...","governing_slice_ids":["..."],"internal_counterevidence_slice_ids":["..."]}],"uncertainties":[{"reason":"...","source_slice_ids":["..."]}]}"""
 
 
+OBLIGATION_READING_SYSTEM = """You are judging one expressly named regulatory Part against the operator's described practice and the current source material.
+
+The packet supplies code-derived obligation atoms and the stored boolean expression for this Part. Do not enumerate duties, merge atoms, change their wording, or change their logic. Return exactly one status for each supplied atom id. The application combines those statuses with the supplied expression.
+
+For each atom choose:
+- SUPPORTED only when a current source or the operator's explicit description establishes the required practice or performance.
+- CONTRADICTED only when a current source or the operator's explicit description affirmatively shows that the required element is not met.
+- UNRESOLVED when the supplied material does not establish either result.
+
+A policy or procedure that only repeats a duty is not evidence that an action was performed. For that case use basis=restatement_only and status=UNRESOLVED. Do not infer that an action happened from the rule, a plan template, an analyst note, or a prior answer. The current-turn operator description is unverified; if it supports a result, use basis=described_practice and cite its exact slice id. Recorded performance must be cited to a current operator source whose source_function is EVIDENCE_ARTIFACT. An operative policy, procedure or work instruction may support what the procedure requires, but does not by itself prove completed performance.
+
+Use only supplied selectable candidate slice ids and exact contiguous quotations from their text. Never cite context_only entries. Do not state rule content beyond the supplied atom text. Do not add conclusions about severity, VSL, or other standards.
+
+Return ONE JSON object, with no prose outside it:
+{"atoms":[{"atom_id":"...","status":"SUPPORTED|CONTRADICTED|UNRESOLVED","basis":"recorded_performance|described_practice|restatement_only|no_support","evidence_quotes":[{"slice_id":"...","quote":"exact contiguous text"}]}]}"""
+
+
 @dataclass
 class DutyFinding:
     """One mandatory duty the Part imposes, and how the operator's material met it."""
@@ -166,6 +188,39 @@ class ReadingJudgment:
 
 
 # ── packet ──────────────────────────────────────────────────────────────────
+
+
+def _add_obligation_packet_context(packet: dict[str, Any], request: AssessmentRequest) -> None:
+    if not request.metadata.get("obligation_atoms"):
+        return
+    packet["question"] = str(request.metadata.get("analyst_question") or "")
+    packet["operator_description"] = {
+        "slice_id": str(request.metadata.get("operator_description_id") or ""),
+        "text": str(request.metadata.get("operator_description") or ""),
+        "note": "unverified current-turn description, not a stored performance record",
+    }
+    packet["governing"]["obligation_atoms"] = request.metadata["obligation_atoms"]
+    packet["governing"]["obligation_expression"] = request.metadata.get("obligation_expression")
+    # Other source functions remain named as context without selectable text.
+    selectable: list[dict[str, Any]] = []
+    context_only: list[dict[str, str]] = []
+    for candidate in packet["candidates"]:
+        source_function = str(candidate.get("source_function") or "")
+        allowed_function = bool(candidate.get("operative")) or (
+            source_function == "EVIDENCE_ARTIFACT"
+        )
+        if candidate.get("revision_current") is True and allowed_function:
+            selectable.append(candidate)
+        else:
+            context_only.append(
+                {
+                    "candidate_id": str(candidate.get("candidate_id") or ""),
+                    "source_function": source_function or "UNRESOLVED",
+                    "note": str(candidate.get("note") or "not selectable as evidence"),
+                }
+            )
+    packet["candidates"] = selectable
+    packet["context_only"] = context_only
 
 
 def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) -> dict[str, Any]:
@@ -291,6 +346,7 @@ def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) 
         )
     else:
         packet["candidate_closure"] = "not enriched — no canonical repository on the context"
+    _add_obligation_packet_context(packet, request)
     return packet
 
 
@@ -710,6 +766,283 @@ def _derive_coverage(claimed: str, duties: list[DutyFinding]) -> tuple[str, str]
     return claimed, ""
 
 
+def _expression_node(payload: dict[str, Any]) -> ExpressionNode:
+    """Convert the stored obligation expression to the reviewed evaluator shape."""
+    kind = str(payload.get("kind") or "").upper()
+    children_raw = payload.get("children") or []
+    children = [_expression_node(child) for child in children_raw if isinstance(child, dict)]
+    if kind == "SINGLE":
+        if len(children) != 1:
+            raise ValueError("SINGLE expression must contain one child")
+        return children[0]
+    if kind == "EMPTY":
+        raise ValueError("EMPTY expression has no obligations to judge")
+    return ExpressionNode(
+        kind=kind,
+        atom_id=str(payload.get("atom_id") or ""),
+        children=children,
+        n=int(payload.get("n") or 0),
+    )
+
+
+def _expression_atom_ids(node: ExpressionNode) -> list[str]:
+    if node.kind == "ATOM":
+        return [node.atom_id]
+    return [atom_id for child in node.children for atom_id in _expression_atom_ids(child)]
+
+
+def _source_functions_by_slice(packet: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(slice_id): candidate
+        for candidate in packet.get("candidates", [])
+        if isinstance(candidate, dict)
+        for slice_id in candidate.get("selectable_slice_ids", [])
+        if slice_id
+    }
+
+
+def _obligation_contract(
+    request: AssessmentRequest,
+) -> tuple[dict[str, dict[str, Any]], ExpressionNode | None, str]:
+    atoms = request.metadata.get("obligation_atoms") or []
+    atom_by_id = {
+        str(atom.get("atom_id") or ""): atom
+        for atom in atoms
+        if isinstance(atom, dict) and atom.get("atom_id")
+    }
+    if not atom_by_id or len(atom_by_id) != len(atoms):
+        return {}, None, "the stored obligation atoms are missing or duplicated"
+    part_text = request.governing.part_text if request.governing else ""
+    if not part_text or any(
+        not str(atom.get("text") or "") or str(atom.get("text") or "") not in part_text
+        for atom in atom_by_id.values()
+    ):
+        return {}, None, "an obligation atom could not be verified against the delivered Part text"
+    try:
+        expression = _expression_node(request.metadata.get("obligation_expression") or {})
+    except (TypeError, ValueError) as exc:
+        return {}, None, f"the stored obligation expression is unusable: {exc}"
+    if sorted(_expression_atom_ids(expression)) != sorted(atom_by_id):
+        return {}, None, "the stored obligation expression does not match the delivered atom set"
+    return atom_by_id, expression, ""
+
+
+def _obligation_outputs(obj: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    outputs: dict[str, dict[str, Any]] = {}
+    duplicates: set[str] = set()
+    for item in obj.get("atoms") or []:
+        if not isinstance(item, dict):
+            continue
+        atom_id = str(item.get("atom_id") or "")
+        if atom_id in outputs:
+            duplicates.add(atom_id)
+        outputs[atom_id] = item
+    return outputs, duplicates
+
+
+def _verified_obligation_quote(
+    quote_raw: Any,
+    *,
+    index: dict[str, SourceSlice],
+    selectable: dict[str, dict[str, Any]],
+    scenario_id: str,
+    scenario_text: str,
+) -> dict[str, str] | None:
+    if not isinstance(quote_raw, dict):
+        return None
+    slice_id = str(quote_raw.get("slice_id") or "")
+    quote = str(quote_raw.get("quote") or "")
+    if not quote:
+        return None
+    if slice_id == scenario_id and scenario_text and quote in scenario_text:
+        return {
+            "slice_id": slice_id,
+            "quote": quote,
+            "locator": "operator description (unverified)",
+        }
+    source = index.get(slice_id)
+    candidate = selectable.get(slice_id)
+    if source is None or candidate is None or quote not in source.text:
+        return None
+    source_function = str(candidate.get("source_function") or "")
+    if not (candidate.get("operative") or source_function == "EVIDENCE_ARTIFACT"):
+        return None
+    if candidate.get("revision_current") is not True:
+        return None
+    return {
+        "slice_id": slice_id,
+        "quote": quote,
+        "locator": str(
+            candidate.get("locator") or candidate.get("document_id") or "operator source"
+        ),
+    }
+
+
+def _atom_status(
+    raw: dict[str, Any],
+    *,
+    duplicate: bool,
+    quotes: list[dict[str, str]],
+    scenario_id: str,
+    selectable: dict[str, dict[str, Any]],
+) -> tuple[Status, str]:
+    status_text = str(raw.get("status") or "UNRESOLVED").upper()
+    status = (
+        cast("Status", status_text)
+        if status_text in {"SUPPORTED", "CONTRADICTED", "UNRESOLVED"}
+        else "UNRESOLVED"
+    )
+    basis = str(raw.get("basis") or "no_support").lower()
+    if duplicate or basis in {"restatement_only", "no_support"}:
+        return "UNRESOLVED", basis
+    if basis == "described_practice" and not any(
+        quote["slice_id"] == scenario_id for quote in quotes
+    ):
+        return "UNRESOLVED", basis
+    if basis == "recorded_performance" and not any(
+        quote["slice_id"] in selectable
+        and selectable[quote["slice_id"]].get("source_function") == "EVIDENCE_ARTIFACT"
+        for quote in quotes
+    ):
+        return "UNRESOLVED", basis
+    if basis not in {"described_practice", "recorded_performance"}:
+        return "UNRESOLVED", basis
+    if status in {"SUPPORTED", "CONTRADICTED"} and not quotes:
+        return "UNRESOLVED", basis
+    return status, basis
+
+
+def _verify_atom_outputs(
+    atom_by_id: dict[str, dict[str, Any]],
+    raw_by_id: dict[str, dict[str, Any]],
+    duplicate_ids: set[str],
+    request: AssessmentRequest,
+    packet: dict[str, Any],
+) -> tuple[dict[str, Status], dict[str, str], dict[str, list[dict[str, str]]], list[DutyFinding]]:
+    index = _slice_index(request)
+    selectable = _source_functions_by_slice(packet)
+    scenario_id = str(request.metadata.get("operator_description_id") or "")
+    scenario_text = str(request.metadata.get("operator_description") or "")
+    statuses: dict[str, Status] = {}
+    bases: dict[str, str] = {}
+    verified_quotes: dict[str, list[dict[str, str]]] = {}
+    findings: list[DutyFinding] = []
+    for atom_id, atom in atom_by_id.items():
+        raw = raw_by_id.get(atom_id, {})
+        quotes = [
+            quote
+            for quote_raw in raw.get("evidence_quotes") or []
+            if (
+                quote := _verified_obligation_quote(
+                    quote_raw,
+                    index=index,
+                    selectable=selectable,
+                    scenario_id=scenario_id,
+                    scenario_text=scenario_text,
+                )
+            )
+        ]
+        status, basis = _atom_status(
+            raw,
+            duplicate=atom_id in duplicate_ids,
+            quotes=quotes,
+            scenario_id=scenario_id,
+            selectable=selectable,
+        )
+        statuses[atom_id] = status
+        bases[atom_id] = basis
+        verified_quotes[atom_id] = quotes
+        findings.append(
+            DutyFinding(
+                duty_id=atom_id,
+                statement=str(atom.get("text") or ""),
+                finding={
+                    "SUPPORTED": "COVERED",
+                    "CONTRADICTED": "PARTIAL",
+                    "UNRESOLVED": "MISSING",
+                }[status],
+                candidate_slice_ids=[quote["slice_id"] for quote in quotes],
+            )
+        )
+    return statuses, bases, verified_quotes, findings
+
+
+def _verify_obligation_judgment(
+    obj: dict[str, Any], request: AssessmentRequest, packet: dict[str, Any]
+) -> ReadingJudgment:
+    """Verify atom identities and source quotations, then combine by stored logic."""
+    atom_by_id, expression, failure = _obligation_contract(request)
+    if failure or expression is None:
+        return ReadingJudgment(
+            failure=failure or "the stored obligation expression is missing",
+            raw={"request": packet, "response": obj},
+        )
+    raw_by_id, duplicate_ids = _obligation_outputs(obj)
+    statuses, bases, verified_quotes, findings = _verify_atom_outputs(
+        atom_by_id, raw_by_id, duplicate_ids, request, packet
+    )
+    expression_status, expression_rationale = evaluate_expression(expression, statuses)
+    coverage = {
+        "SUPPORTED": "FULL",
+        "CONTRADICTED": "PARTIAL",
+        "UNRESOLVED": "UNRESOLVED",
+    }[expression_status]
+    return ReadingJudgment(
+        documentary_coverage=coverage,
+        rationale=expression_rationale,
+        duties=findings,
+        valid=expression_status != "UNRESOLVED",
+        outcomes={
+            "expression_status": expression_status,
+            "expression_rationale": expression_rationale,
+            "atom_statuses": statuses,
+            "atom_bases": bases,
+            "atom_quotes": verified_quotes,
+        },
+        raw={"request": packet, "response": obj},
+    )
+
+
+def render_obligation_answer(
+    judgment: ReadingJudgment, request: AssessmentRequest, atoms: list[dict[str, Any]]
+) -> str:
+    """Render a concise verdict from verified atom text, quotes and code logic."""
+    status = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
+    heading = {
+        "SUPPORTED": "MEETS",
+        "CONTRADICTED": "DOES NOT MEET",
+        "UNRESOLVED": "NOT SHOWN",
+    }.get(status, "NOT SHOWN")
+    ref = request.requirement_id
+    lines = [f"{heading} — {ref}."]
+    statuses = judgment.outcomes.get("atom_statuses") or {}
+    bases = judgment.outcomes.get("atom_bases") or {}
+    quotes = judgment.outcomes.get("atom_quotes") or {}
+    for atom in atoms:
+        atom_id = str(atom.get("atom_id") or "")
+        atom_status = str(statuses.get(atom_id) or "UNRESOLVED")
+        atom_text = str(atom.get("text") or "").strip()
+        lines.append(f"\n{atom_status.replace('_', ' ').title()}: “{atom_text}”")
+        evidence = quotes.get(atom_id) or []
+        for item in evidence:
+            label = str(item.get("locator") or "source")
+            lines.append(f"Source — {label}: “{item['quote']}”")
+        if bases.get(atom_id) == "restatement_only":
+            lines.append(
+                "This passage restates the duty; it does not show the action was carried out."
+            )
+        elif atom_status == "UNRESOLVED":
+            lines.append(
+                "The delivered material does not establish whether this element was carried out."
+            )
+    if status == "UNRESOLVED" and not request.governing:
+        return (
+            f"ABSTAIN — {ref}: governing Part text was not delivered, so I cannot state its "
+            "requirements from memory."
+        )
+    return "\n".join(lines)
+
+
 # ── entry point ─────────────────────────────────────────────────────────────
 
 
@@ -723,6 +1056,9 @@ def read_and_judge(
     """One reasoning pass over both sides, then verification of what it cited."""
     packet = build_reading_packet(request, repository=getattr(context, "repository", None))
     user = json.dumps(packet, indent=2, ensure_ascii=False, default=str)
+    system = (
+        OBLIGATION_READING_SYSTEM if request.metadata.get("obligation_atoms") else READING_SYSTEM
+    )
 
     fn = transport or context.report_fn or context.seat_fn
     chosen = (
@@ -741,7 +1077,7 @@ def read_and_judge(
             return chat(m, system, u, budget=_READING_BUDGET, fmt="json").content
 
     try:
-        raw = fn(chosen, READING_SYSTEM, user)
+        raw = fn(chosen, system, user)
     except Exception as exc:  # noqa: BLE001 - a failed read is unresolved, not a crash
         return ReadingJudgment(
             documentary_coverage="UNRESOLVED",
@@ -759,6 +1095,8 @@ def read_and_judge(
             raw={"request": packet, "response": raw[:4000]},
         )
 
+    if request.metadata.get("obligation_atoms"):
+        return _verify_obligation_judgment(obj, request, packet)
     judgment = verify_judgment(obj, request, packet=packet)
     judgment.raw = {"request": packet, "response": obj}
     return judgment
