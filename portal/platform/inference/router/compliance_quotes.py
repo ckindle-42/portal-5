@@ -353,6 +353,28 @@ class ComplianceQuotes:
             for part_id, source in _part_sources(payload):
                 self.part_sources.setdefault(part_id, set()).add(normalize_verbatim(source))
 
+    def add_evidence_packet(self, packet: dict[str, Any]) -> None:
+        """Bind one-shot packet text to the Part identities carried with it."""
+        units: list[dict[str, str]] = []
+        for source in packet.get("sources", []):
+            if not isinstance(source, dict) or not isinstance(source.get("text"), str):
+                continue
+            identities = source.get("requirement_ids") or []
+            units.extend(
+                {"requirement_id": identity, "text": source["text"]}
+                for identity in identities
+                if isinstance(identity, str) and identity
+            )
+        payload = {
+            "resolved": bool(units),
+            "ref": packet.get("references", []),
+            "requirement_ids": packet.get("requirement_ids", []),
+            "units": units,
+        }
+        self.add_results(
+            [{"name": "compliance_context", "content": json.dumps(payload, ensure_ascii=False)}]
+        )
+
     def _identifies_one_part(self, folded: str) -> bool:
         """Unattributed: a Part's own words, enough of them, and not a dropped enumeration."""
         if len(folded.split()) < _MIN_IDENTIFYING_QUOTE_WORDS:
