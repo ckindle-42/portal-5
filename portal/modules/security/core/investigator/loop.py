@@ -52,6 +52,9 @@ _RULING_FINDINGS = ("hostile", "ordinary", "cannot_tell")
 _RULING_OUTCOMES = ("effect", "possible", "none", "unknown")
 _MAX_FINDINGS = 20
 _DEFAULT_SEAT_TOKENS = 131_072
+PROMPT_CONTEXT_LIMIT_TOKENS = (
+    262_144  # Current transport ceiling; effective budget needs live measurement.
+)
 _CHARS_PER_TOKEN = 3
 _MIN_PROMPT_TOKENS = 16_384
 #: The markers the Pipeline itself uses to name an engine's capacity refusal.
@@ -76,7 +79,10 @@ def prompt_budget(workspace: str, parallel: int, lead: bool = False) -> int:
     )
 
     declared = workspaces().get(workspace) or {}
-    seat = int(workspace_context_limit(workspace) or _DEFAULT_SEAT_TOKENS)
+    seat = min(
+        int(workspace_context_limit(workspace) or _DEFAULT_SEAT_TOKENS),
+        PROMPT_CONTEXT_LIMIT_TOKENS,
+    )
     answer = int(declared.get("predict_limit") or seat // 4)
     concurrent = 1 if lead else max(1, int(parallel)) + 1
     tokens = max(_MIN_PROMPT_TOKENS, (seat - answer) // concurrent)

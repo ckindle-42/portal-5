@@ -13,10 +13,7 @@ DAY = 86_400.0
 #: The most a census may spend of the first message, on any estate.
 CENSUS_CHARS = 12_000
 CENSUS_INDEX_CHARS = 2_600
-CENSUS_NAMES_CHARS = 4_400
-CENSUS_HOSTS_CHARS = 2_200
 CENSUS_HISTORY_CHARS = 1_300
-CENSUS_NAMES_PER_INDEX = 8
 CENSUS_ROWS = 20_000
 PART_HOSTS = 200
 PART_SOURCES = 60
@@ -74,43 +71,30 @@ def _head(window: Window, earliest: float) -> str:
     )
 
 
-def _index_lines(
-    before: Mapping[str, int], inside: Mapping[str, int], after: Mapping[str, int]
-) -> list[str]:
-    lines = ["Events per index: in the window | before it | after it"]
-    order = before.keys() | inside.keys() | after.keys()
+def _index_lines(before: Mapping[str, int], inside: Mapping[str, int]) -> list[str]:
+    lines = ["Events per index: in the window | during the prior lookback"]
+    order = before.keys() | inside.keys()
     lines += [
-        f"  {index:<36} {inside.get(index, 0):>16,} | {before.get(index, 0):>13,} "
-        f"| {after.get(index, 0):>12,}"
-        for index in sorted(order, key=lambda name: (-inside.get(name, 0), name))
+        f"  {index:<36} {inside.get(index, 0):>16,} | {before.get(index, 0):>13,}"
+        for index in sorted(order, key=lambda name: (inside.get(name, 0), name))
     ]
     return lines
 
 
 def _window_names(
     title: str,
-    field: str,
     inside: Mapping[tuple[str, str], int],
-    per_index: int = CENSUS_NAMES_PER_INDEX,
 ) -> list[str]:
-    """One line per name seen inside the window, grouped by index and largest first."""
-    totals = _sums(inside)
+    """Name every value present in the window, with the least frequent names first."""
     groups: dict[str, list[tuple[str, int]]] = {}
     for (index, name), events in inside.items():
         groups.setdefault(index, []).append((name, events))
-    lines = [
-        f"{title} in the window, largest first (events; list one index with "
-        f"`| tstats count where index=X by {field}`):"
+    lines = [f"{title} in the window, rarest first by event count:"]
+    lines += [
+        f"  {index}: "
+        + ", ".join(name for name, _events in sorted(rows, key=lambda row: (row[1], row[0])))
+        for index, rows in sorted(groups.items())
     ]
-    for index in sorted(totals, key=lambda name: (-totals[name], name)):
-        rows = sorted(groups[index], key=lambda row: (-row[1], row[0]))
-        lines += [f"  {index} / {name:<40} {events:>13,}" for name, events in rows[:per_index]]
-        if len(rows) > per_index:
-            rest = sum(events for _name, events in rows[per_index:])
-            share = 100 * rest / totals[index] if totals[index] else 0.0
-            lines.append(
-                f"  {index} / and {len(rows) - per_index} more ({share:.0f}% of its events)"
-            )
     return lines
 
 
@@ -141,19 +125,21 @@ def _history_lines(
 
 
 def _search_names(answer: Answer, tstats_names: set[str]) -> list[str]:
-    """Sourcetype names the event path uses that tstats never reports."""
-    rows = sorted(
-        (str(row.get("sourcetype", "")), count(row.get("totalCount", row.get("totalcount"))) or 0)
-        for row in answer.rows
-        if str(row.get("sourcetype", "")) and str(row.get("sourcetype", "")) not in tstats_names
-    )
-    if not rows:
+    """Sourcetype names the event path uses in the window that tstats does not report."""
+    totals: dict[str, int] = {}
+    for row in answer.rows:
+        name = str(row.get("sourcetype", ""))
+        if name and name not in tstats_names:
+            events = count(row.get("count", row.get("totalCount", row.get("totalcount")))) or 0
+            totals[name] = totals.get(name, 0) + events
+    if not totals:
         return []
-    shown = ", ".join(
-        f"{name} ({events:,})" for name, events in sorted(rows, key=lambda row: -row[1])[:20]
-    )
     return [
-        f"Sourcetype names the `search` path uses that the tstats lists do not (all-time events): {shown}"
+        "Sourcetype names used by the event search but absent from tstats, in the window, "
+        "rarest first: "
+        + ", ".join(
+            name for name, _events in sorted(totals.items(), key=lambda row: (row[1], row[0]))
+        )
     ]
 
 
@@ -186,50 +172,33 @@ def _fit(body: Sequence[str], tail: Sequence[str]) -> str:
     return "\n".join([*kept, *tail])
 
 
-def census_text(
-    window: Window, earliest: float, answers: Mapping[str, Answer], restricted: bool = False
-) -> str:
-    """The estate in one bounded message: what the window holds first, then what only history holds."""
-    types = {name: _tally(answers[name]) for name in ("types_before", "types_inside", "types_all")}
+def census_text(window: Window, earliest: float, answers: Mapping[str, Answer]) -> str:
+    """The bounded estate census contains only names and counts available by the window end."""
+    types = {name: _tally(answers[name]) for name in ("types_before", "types_inside")}
     hosts = {name: _tally(answers[name]) for name in ("hosts_before", "hosts_inside")}
     before, inside = _sums(types["types_before"]), _sums(types["types_inside"])
-    after = {
-        index: max(0, total - before.get(index, 0) - inside.get(index, 0))
-        for index, total in _sums(types["types_all"]).items()
-    }
-    body = [_head(window, earliest)]
-    table, left_out = _take(_index_lines(before, inside, after), CENSUS_INDEX_CHARS)
+    body = [
+        _head(window, earliest),
+        *_window_names("Sourcetypes", types["types_inside"]),
+    ]
+    names = answers.get("search_names")
+    if names is not None:
+        body += _search_names(names, {name for _index, name in types["types_inside"]})
+    body += _window_names("Hosts", hosts["hosts_inside"])
+    table, left_out = _take(_index_lines(before, inside), CENSUS_INDEX_CHARS)
     body += table
     if left_out:
         body.append(f"  ({left_out} more index line(s) did not fit)")
-    for title, field, names_inside, names_before, budget in (
-        (
-            "Sourcetypes",
-            "sourcetype",
-            types["types_inside"],
-            types["types_before"],
-            CENSUS_NAMES_CHARS,
-        ),
-        ("Hosts", "host", hosts["hosts_inside"], hosts["hosts_before"], CENSUS_HOSTS_CHARS),
+    for title, field, names_inside, names_before in (
+        ("Sourcetypes", "sourcetype", types["types_inside"], types["types_before"]),
+        ("Hosts", "host", hosts["hosts_inside"], hosts["hosts_before"]),
     ):
-        detail, left_out = _take(_window_names(title, field, names_inside), budget)
-        body += detail
-        if left_out:
-            body.append(f"  ({left_out} more line(s) of {title.lower()} did not fit)")
         history, left_out = _take(
             _history_lines(title, field, names_before, names_inside), CENSUS_HISTORY_CHARS
         )
         body += history
         if left_out:
             body.append(f"  ({left_out} more index line(s) did not fit)")
-    names = answers.get("search_names")
-    if names is not None:
-        body += _search_names(names, {name for _index, name in types["types_all"]})
-    elif restricted:
-        body.append(
-            "Sourcetype names on the `search` path are not listed for a source restricted to "
-            "several indexes; read a few events (`| head 5`) to learn them."
-        )
     tail = [
         f"  unavailable: {name}: {answer.problem}"
         for name, answer in answers.items()

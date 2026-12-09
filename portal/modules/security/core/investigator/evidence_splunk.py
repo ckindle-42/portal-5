@@ -75,7 +75,7 @@ _GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, host
 - A search without a leading command reads raw events and extracts their fields; results come newest first and `_raw` is the whole event. Learn a source's field names by reading a few events: `index=X sourcetype=Y | head 5`. The columns are the field names.
 - `| tstats` is far faster than `| stats` because it reads the index only, so it sees only index-time fields (index, host, source, sourcetype, _time unless the estate indexed more). A field it cannot see gives 0 rows and no error. Use tstats to find where and when, then a search to read.
 - A sourcetype can answer to one name on `tstats` and another on `search`; the census lists both where they differ. Names starting with an underscore are the search server's own.
-- The census shows the largest sources only. List every host or sourcetype of one index with `| tstats count where index=X by host`.
+- The census names every sourcetype and host with events in the window, with the quietest names first.
 - Every search is confined to the indexes this source may read, at every depth: a subsearch or a `tstats` counts, not just the search's first words. The source adds its own index clause and puts your filter beside it, so both must match: `index=*`, a wildcard, `index!=`, `NOT` and `OR` are all safe, and a search that names an index this source does not have returns nothing from it and the answer says which indexes it read.
 - Each search runs at most {seconds} s and returns at most {rows} rows and {chars} characters. A cut answer says so and why. To get a whole answer: narrow the time range, name one index, sourcetype or host, keep fewer columns (`| table`), or aggregate (`| stats count by <field>`, `| timechart span=1h count`).
 - Subsearches `[ ... ]` are allowed, but a subsearch is a search of its own: its commands are checked and it is confined to the same indexes. Splunk cuts them at its own limits (60 seconds and a row cap by default) and the answer then says it was cut. Prefer `| stats ... by <field>` over `| join`.
@@ -565,7 +565,7 @@ class SplunkEvidence(EvidenceSource):
                 raise ValueError("indexes must name at least one index, or be None")
         self.url, self.user, self.password = url.rstrip("/"), user, password
         self.indexes = indexes
-        self._readable: tuple[str, ...] | None = None
+        self._readable: dict[tuple[float, float], tuple[str, ...]] = {}
         self.max_seconds, self.max_rows, self.max_chars = max_seconds, max_rows, max_chars
         self.max_cell_chars, self.transport = max_cell_chars, transport
         self.verify = splunk_verify() if verify is None else bool(verify)
@@ -587,11 +587,11 @@ class SplunkEvidence(EvidenceSource):
         refused = check(text)
         if refused:
             return _result((), (), began, f"Not run: {refused}.")
-        search, asked = spl_time.split(text, time.time())
+        search, asked = spl_time.split(text, window.end)
         if asked.problem:
             return _result((), (), began, f"Not run: {asked.problem}.")
         try:
-            scoped = self._scope(search)
+            scoped = self._scope(search, window)
         except _OutOfScopeError as exc:
             return _result((), (), began, f"Not run: {exc}.")
         floor, ceiling = window.start - _history(window), window.end
@@ -613,35 +613,41 @@ class SplunkEvidence(EvidenceSource):
         shaped = self._shape(search, answer, began)
         notes = [
             note
-            for note in (asked.narrowing(floor, ceiling), _outside_note(text, self._universe()))
+            for note in (
+                asked.narrowing(floor, ceiling),
+                _outside_note(text, self._universe(window)),
+            )
             if note
         ]
         return _with_note(shaped, " ".join(notes) or None)
 
     def census(self, window: Window) -> str:
         _check_window(window)
-        start, now = window.start, time.time()
-        where = self._where()
+        start = window.start
+        history_start = max(0.0, start - _history(window))
+        where = self._where(window)
         plan: list[tuple[str, str, float, float]] = [
-            ("types_before", f"| tstats count where {where} by index sourcetype", 0.0, start),
+            (
+                "types_before",
+                f"| tstats count where {where} by index sourcetype",
+                history_start,
+                start,
+            ),
             (
                 "types_inside",
                 f"| tstats count where {where} by index sourcetype",
                 start,
                 window.end,
             ),
-            ("types_all", f"| tstats count where {where} by index sourcetype", 0.0, now),
-            ("hosts_before", f"| tstats count where {where} by index host", 0.0, start),
+            ("hosts_before", f"| tstats count where {where} by index host", history_start, start),
             ("hosts_inside", f"| tstats count where {where} by index host", start, window.end),
+            ("search_names", f"{where} | stats count as count by sourcetype", start, window.end),
         ]
-        meta = self._metadata_search(now)
-        if meta is not None:
-            plan.append(meta)
         answers: dict[str, _Answer] = {}
-        for name, search, earliest, latest in plan:
+        for name, search, query_start, latest in plan:
             try:
                 answers[name] = self._run(
-                    search, earliest, latest, spl_estate.CENSUS_ROWS, spl_estate.CENSUS_ROWS
+                    search, query_start, latest, spl_estate.CENSUS_ROWS, spl_estate.CENSUS_ROWS
                 )
             except _TimeoutError as exc:  # the search's own limit, not an outage
                 return f"Census unavailable: {exc}."
@@ -649,8 +655,7 @@ class SplunkEvidence(EvidenceSource):
                 raise
             except Exception as exc:  # the source answers; it never raises for a census
                 return f"Census unavailable: {exc}."
-        restricted = self.indexes is not None and len(self.indexes) > 1
-        return spl_estate.census_text(window, start - _history(window), answers, restricted)
+        return spl_estate.census_text(window, history_start, answers)
 
     def trace(self, value: str, window: Window) -> QueryResult:
         _check_window(window)
@@ -660,7 +665,7 @@ class SplunkEvidence(EvidenceSource):
             return _result((), (), began, "Not run: give a value of at least three characters.")
         escaped = exact.replace("\\", "\\\\").replace('"', '\\"')
         search = (
-            f'{self._where()} "{escaped}" '
+            f'{self._where(window)} "{escaped}" '
             f"| eval w=if(_time>={_epoch(window.start)},1,0) "
             "| eval history_day=if(w=0,floor(_time/86400),null()) "
             "| stats count as all sum(w) as inside min(_time) as first max(_time) as last dc(history_day) as before_days "
@@ -703,7 +708,7 @@ class SplunkEvidence(EvidenceSource):
             raise ValueError("most must be positive")
         try:
             answer = self._run(
-                f"| tstats count where {self._where()} by host sourcetype",
+                f"| tstats count where {self._where(window)} by host sourcetype",
                 window.start,
                 window.end,
                 spl_estate.CENSUS_ROWS,
@@ -734,30 +739,24 @@ class SplunkEvidence(EvidenceSource):
         """How many hosts the estate lists for the window, or None when its listing was capped."""
         return len(self._part_hosts) if self._part_hosts_complete and self._part_hosts else None
 
-    def _metadata_search(self, now: float) -> tuple[str, str, float, float] | None:
-        """The search-path sourcetype names, where Splunk can list them for this source's indexes."""
-        if self.indexes is None:
-            index = "*"
-        elif len(self.indexes) == 1:
-            index = _quote_index(self.indexes[0])
-        else:
-            return None
-        return ("search_names", f"| metadata type=sourcetypes index={index}", 0.0, now)
-
-    def _universe(self) -> tuple[str, ...]:
-        """The indexes this source may read: the ones given, or the ones the estate reports."""
+    def _universe(self, window: Window) -> tuple[str, ...]:
+        """Indexes allowed for this source, discovered only through the requested window end."""
         if self.indexes is not None:
             return self.indexes
-        if self._readable is None:
-            self._readable = self._discover()
-        return self._readable
+        key = (max(0.0, window.start - _history(window)), window.end)
+        if key not in self._readable:
+            self._readable[key] = self._discover(window)
+        return self._readable[key]
 
-    def _discover(self) -> tuple[str, ...]:
+    def _discover(self, window: Window | None = None) -> tuple[str, ...]:
+        """List indexes with events visible by the window end, or by now for caller validation."""
+        earliest = max(0.0, window.start - _history(window)) if window else 0.0
+        latest = window.end if window else time.time()
         try:
             answer = self._run(
                 "| tstats count where index=* by index",
-                0.0,
-                time.time(),
+                earliest,
+                latest,
                 spl_estate.CENSUS_ROWS,
                 spl_estate.CENSUS_ROWS,
             )
@@ -769,13 +768,13 @@ class SplunkEvidence(EvidenceSource):
         """Every index with events the estate reports, whether or not this source is restricted."""
         return self._discover()
 
-    def _where(self) -> str:
-        universe = self._universe()
+    def _where(self, window: Window) -> str:
+        universe = self._universe(window)
         return _scope_clause(universe) if universe else "index=*"
 
-    def _scope(self, text: str) -> str:
+    def _scope(self, text: str, window: Window) -> str:
         """Confine every search in ``text`` to this source's indexes, and refuse one it cannot confine."""
-        universe = self._universe()
+        universe = self._universe(window)
         if not universe:
             return text
         clause = _scope_clause(universe)

@@ -41,6 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--key", type=Path, help="Markdown key with numbered items to score")
     parser.add_argument("--out", required=True, type=Path, help="JSON receipt output path")
+    parser.add_argument("--temperature", type=float, help="per-run investigator temperature")
+    parser.add_argument("--top-p", type=float, help="per-run investigator top_p")
+    parser.add_argument("--top-k", type=int, help="per-run investigator top_k")
+    parser.add_argument("--min-p", type=float, help="per-run investigator min_p")
     return parser
 
 
@@ -160,7 +164,11 @@ def _backend(backend_id: str) -> dict[str, Any]:
 
 
 def _execute(
-    start: str, end: str, indexes: tuple[str, ...], workspace: str
+    start: str,
+    end: str,
+    indexes: tuple[str, ...],
+    workspace: str,
+    sampling: dict[str, float | int] | None = None,
 ) -> tuple[str | None, dict[str, Any], list[dict[str, Any]], str | None]:
     pins: list[dict[str, Any]] = []
     original_pin = jobs._seat_pin
@@ -184,6 +192,7 @@ def _execute(
             parallel=4,
             lead_budget=40,
             indexes=indexes,
+            sampling=sampling,
         )
         jobs.resume(run_id)
     except Exception as exc:
@@ -201,12 +210,24 @@ def _execute(
 
 def _run(args: argparse.Namespace, items: list[dict[str, str]]) -> dict[str, Any]:
     workspace, configured_model, seat = _profile()
+    sampling = {
+        key: value
+        for key, value in {
+            "temperature": args.temperature,
+            "top_p": args.top_p,
+            "top_k": args.top_k,
+            "min_p": args.min_p,
+        }.items()
+        if value is not None
+    }
     indexes = tuple(dict.fromkeys(i.strip() for i in args.indexes.split(",") if i.strip()))
     if not indexes:
         raise ValueError("--indexes must name at least one Splunk index")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip()
     started = dt.datetime.now(dt.UTC).isoformat()
-    run_id, record, pins, error = _execute(args.start, args.end, indexes, workspace)
+    run_id, record, pins, error = _execute(
+        args.start, args.end, indexes, workspace, sampling or None
+    )
     replay_result = None
     if record.get("status") == "complete":
         try:
@@ -238,6 +259,7 @@ def _run(args: argparse.Namespace, items: list[dict[str, str]]) -> dict[str, Any
                 "max_parts",
                 "parallel",
                 "challenge",
+                "sampling",
             )
         },
         "verdict_counts": {

@@ -177,6 +177,10 @@ def investigation_start(
     lead_budget: int | None = investigations.DEFAULT_LEAD_BUDGET,
     indexes: list[str] | str | None = None,
     estate: str | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    top_k: int | None = None,
+    min_p: float | None = None,
 ) -> dict[str, Any]:
     """Start a read-only investigation of Splunk by a team of local investigators.
 
@@ -186,14 +190,25 @@ def investigation_start(
     the ones the user names. Leave out only when the user wants everything.
     parts: how many investigators share the estate; parallel: how many work at once.
     budget: queries for each investigator; lead_budget: queries for the lead who connects them.
+    temperature, top_p, top_k, min_p: optional per-run sampling overrides for the investigator.
     estate: a recorded DuckDB file instead of Splunk. The newest 20 runs are kept.
     """
     names = [n.strip() for n in indexes.split(",")] if isinstance(indexes, str) else indexes
     names = [n for n in names if n] if names else None
+    sampling = {
+        key: value
+        for key, value in {
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": top_k,
+            "min_p": min_p,
+        }.items()
+        if value is not None
+    }
     return _guard(
         "investigation_start",
         lambda: investigations.start(
-            start, end, budget, model, parts, parallel, lead_budget, names, estate
+            start, end, budget, model, parts, parallel, lead_budget, names, estate, sampling
         ),
     )
 

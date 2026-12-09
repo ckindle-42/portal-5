@@ -62,6 +62,7 @@ _SEAT_SETTINGS = (
     "presence_penalty",
     "seed",
 )
+_RUN_SAMPLING = ("temperature", "top_p", "top_k", "min_p")
 
 
 def _challenge() -> Record:
@@ -100,6 +101,32 @@ def _seat_settings(workspace: str) -> Record:
 
     config = workspaces().get(workspace) or {}
     return {key: config[key] for key in _SEAT_SETTINGS if key in config}
+
+
+def _sampling_settings(workspace: str, overrides: Record | None) -> Record:
+    defaults = _seat_settings(workspace)
+    unknown = set(overrides or ()) - set(_RUN_SAMPLING)
+    if unknown:
+        raise ValueError(f"unsupported sampling setting(s): {', '.join(sorted(unknown))}")
+    values = {key: defaults[key] for key in _RUN_SAMPLING if key in defaults}
+    for key, value in (overrides or {}).items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{key} must be a finite number")
+        if key == "top_k":
+            if not isinstance(value, int) or value < 1:
+                raise ValueError("top_k must be a positive integer")
+        elif (
+            value < 0
+            or (key == "temperature" and value > 2)
+            or (key in ("top_p", "min_p") and value > 1)
+        ):
+            raise ValueError(f"{key} is outside its valid sampling range")
+        values[key] = value
+    return values
 
 
 def splunk_source(indexes: tuple[str, ...] | None = None) -> SplunkEvidence:
@@ -150,7 +177,7 @@ def _indexes(indexes: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | N
     unknown = sorted(set(names) - set(available))
     if unknown:
         raise ValueError(
-            f"no index named {', '.join(unknown)}; this estate has: {', '.join(available)}"
+            f"index {', '.join(unknown)} is not readable; check its spelling and source access"
         )
     return names
 
@@ -167,6 +194,7 @@ def new_record(
     *,
     challenge: Record | None = None,
     follow: Record | None = None,
+    sampling: Record | None = None,
 ) -> Record:
     if not (
         math.isfinite(window.start) and math.isfinite(window.end) and window.start < window.end
@@ -186,6 +214,7 @@ def new_record(
         )
     workspace = _workspace()
     settings_for_seat = _seat_settings(workspace)
+    sampling_for_run = _sampling_settings(workspace, sampling)
     settings = dict(_challenge() if challenge is None else challenge)
     if model and model not in (workspace, "default"):
         raise ValueError(f"The configured investigation workspace is {workspace!r}")
@@ -206,6 +235,7 @@ def new_record(
         "code": _code_commit(),
         "engine": None,
         "seat_settings": {workspace: settings_for_seat},
+        "sampling": sampling_for_run,
         "challenge": settings,
         "follow": dict(FOLLOW_DEFAULTS if follow is None else follow),
         "search_parallel": int(settings.get("search_parallel") or 1),
@@ -292,10 +322,20 @@ def create(
     indexes: tuple[str, ...] | list[str] | None = None,
     *,
     challenge: Record | None = None,
+    sampling: Record | None = None,
 ) -> str:
     checked = _indexes(indexes) if estate is None else None
     record = new_record(
-        estate, window, budget, model, parts, parallel, lead_budget, checked, challenge=challenge
+        estate,
+        window,
+        budget,
+        model,
+        parts,
+        parallel,
+        lead_budget,
+        checked,
+        challenge=challenge,
+        sampling=sampling,
     )
     run_id = str(record["id"])
     path = directory(run_id)
@@ -333,6 +373,8 @@ def _pipeline(workspace: str, record: Record) -> Complete:
             "tools": tools,
             "portal_client_tools_only": True,
         }
+        if workspace == record["workspace"]:
+            body.update(record.get("sampling") or {})
         if pinned[0]:
             body["portal_backend"] = pinned[0]
         if answer_cap:
@@ -544,6 +586,7 @@ def _status(record: Record) -> Record:
         "indexes": source.get("indexes")
         or ("all readable" if source.get("kind") == "splunk" else None),
         "window": record["window"],
+        "sampling": record.get("sampling") or {},
         "period": _period(record["window"]),
         "hold": bool(record.get("hold")),
         "queries": record.get(
@@ -603,6 +646,7 @@ def start(
     lead_budget: int | None = DEFAULT_LEAD_BUDGET,
     indexes: tuple[str, ...] | list[str] | None = None,
     estate: str | Path | None = None,
+    sampling: Record | None = None,
 ) -> Record:
     """Start on Splunk (the normal case) or on ``estate``, a recorded DuckDB file."""
     run_id = create(
@@ -614,6 +658,7 @@ def start(
         parallel,
         lead_budget,
         indexes,
+        sampling=sampling,
     )
     return follow(run_id)
 
