@@ -2344,6 +2344,7 @@ def compliance_ask(
     thread_id: str = "",
     model: str = "",
     store: bool = True,
+    structured_judgment: bool = False,
 ) -> dict[str, Any]:
     """Ask about one NERC CIP address, e.g. CIP-007-6 R2 Part 2.2; put the question in question and omit model to use the workspace seat.
 
@@ -2356,7 +2357,8 @@ def compliance_ask(
     claim rests on (and any section ids it carries are resolved too). Those
     ids are then resolved and reported with **what each one is**, so an argument
     resting on the standard quoting itself as the operator's control is visible
-    as exactly that. Nothing here adjudicates whether the answer is right.
+    as exactly that. Ordinary calls do not adjudicate; the pipeline sets
+    ``structured_judgment`` only for a classified obligation-verdict turn.
 
     ``budget_tokens`` declares 12,000 because that is what the reader enforces
     (the assembly is clamped there regardless of what is asked); the declared
@@ -2382,18 +2384,19 @@ def compliance_ask(
 
     repo = _repo()
     try:
-        named_part_result = _ask_named_part(
-            repo,
-            question,
-            ref,
-            profile=profile,
-            model=model,
-            valid_at=valid_at,
-            store=store,
-            thread_id=thread_id,
-        )
-        if named_part_result is not None:
-            return named_part_result
+        if structured_judgment:
+            named_part_result = _ask_named_part(
+                repo,
+                question,
+                ref,
+                profile=profile,
+                model=model,
+                valid_at=valid_at,
+                store=store,
+                thread_id=thread_id,
+            )
+            if named_part_result is not None:
+                return named_part_result
         return read(
             repo,
             question,

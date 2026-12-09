@@ -1620,8 +1620,8 @@ _PART_ADDRESS_IN_TEXT = re.compile(
 )
 
 
-def _named_part_address(text: str) -> str:
-    """Return one explicit Part address in the current question, if unambiguous."""
+def _named_part_addresses(text: str) -> list[str]:
+    """Return explicit Part addresses in the current question."""
     from portal.modules.compliance.core.reading_assembly import parse_ref
 
     refs = {
@@ -1629,12 +1629,71 @@ def _named_part_address(text: str) -> str:
         for match in _PART_ADDRESS_IN_TEXT.finditer(text)
         if (parsed := parse_ref(match.group(0))) is not None and parsed.part
     }
-    return next(iter(refs)) if len(refs) == 1 else ""
+    return sorted(refs)
+
+
+_COMPLIANCE_JUDGMENT_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
+Return one JSON object: {"intent":"judgment"} or {"intent":"conversation"}.
+Use judgment only when the user asks whether a described or recorded practice,
+procedure, or evidence satisfies an obligation, or asks for gaps in that practice
+or evidence against obligations. Use conversation for requests to explain or
+compare rules, discuss applicability or implications, or describe evidence to
+collect. A Part reference alone does not make a request a judgment. If uncertain,
+choose conversation."""
+
+
+async def _classify_compliance_judgment(
+    question: str,
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    start_time: float,
+) -> bool:
+    """Use the routed seat to classify the current compliance request."""
+    if not candidates:
+        return False
+    classify_body = {
+        **body,
+        "messages": [
+            {"role": "system", "content": _COMPLIANCE_JUDGMENT_INTENT_SYSTEM},
+            {"role": "user", "content": question},
+        ],
+        "stream": False,
+        "tools": [],
+        "tool_choice": "none",
+        "portal_no_tools": True,
+        "temperature": 0,
+        "max_tokens": 96,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        response = await _try_non_streaming(
+            candidates[0],
+            classify_body,
+            workspace_id,
+            start_time,
+            persona=persona,
+            tried={},
+            max_hops=1,
+        )
+        payload = json.loads(bytes(response.body)) if response is not None else {}
+        content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
+        intent = str(json.loads(content).get("intent") or "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - routing uncertainty stays conversational
+        trace_span("compliance.judgment.classifier", outcome="unavailable", detail=str(exc)[:120])
+        return False
+    is_judgment = intent == "judgment"
+    trace_span(
+        "compliance.judgment.classifier",
+        outcome="judgment" if is_judgment else "conversation",
+    )
+    return is_judgment
 
 
 async def _dispatch_code_owned_compliance_judgment(
     question: str, ref: str, workspace_id: str
-) -> str:
+) -> str | None:
     """Call the structured compliance reader for a code-owned named-Part turn."""
     from portal.platform.inference.tool_registry import tool_registry
 
@@ -1644,9 +1703,10 @@ async def _dispatch_code_owned_compliance_judgment(
     started = time.monotonic()
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False},
+        {"question": question, "ref": ref, "store": False, "structured_judgment": True},
         request_id=request_id,
         workspace_id=workspace_id,
+        trusted_internal=True,
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
@@ -1657,18 +1717,24 @@ async def _dispatch_code_owned_compliance_judgment(
             tool_call_id=tool_call_id,
             outcome="error",
             error_type="compliance_judgment_unavailable",
+            detail=failure[:120],
             duration_ms=elapsed_ms,
         )
-        trace_note(compliance_judgment="unavailable")
-        return (
-            f"ABSTAIN — {ref}: the structured compliance reader could not deliver a "
-            f"verifiable judgment ({failure[:180]})."
-        )
+        trace_note(compliance_judgment="unavailable", compliance_judgment_ref=ref)
+        return None
     answer = str(result.get("answer") or "").strip()
     verdict = str(result.get("verdict") or "UNRESOLVED")
-    if not answer:
-        answer = f"ABSTAIN — {ref}: the structured reader returned no judgment."
-        verdict = "UNRESOLVED"
+    if not answer or result.get("failed") or verdict == "UNRESOLVED":
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="unresolved",
+            duration_ms=elapsed_ms,
+            verdict=verdict,
+        )
+        trace_note(compliance_judgment="unresolved", compliance_judgment_ref=ref)
+        return None
     trace_span(
         "tool.completed",
         tool="compliance_ask",
@@ -1702,6 +1768,7 @@ async def _maybe_dispatch_compliance_judgment(
     body: dict[str, Any],
     workspace_id: str,
     persona: str,
+    candidates: list[Any],
     stream: bool,
     start_time: float,
 ) -> Response | None:
@@ -1714,17 +1781,39 @@ async def _maybe_dispatch_compliance_judgment(
     ):
         return None
     question = _capture_current_turn_text(body)
-    ref = _named_part_address(question)
-    if not ref:
+    refs = _named_part_addresses(question)
+    if not refs:
+        return None
+    is_judgment = await cancel_on_disconnect(
+        request,
+        _classify_compliance_judgment(
+            question, body, workspace_id, persona, candidates, start_time
+        ),
+        "compliance_judgment_classifier",
+    )
+    if not is_judgment:
+        trace_note(compliance_judgment_route="conversation")
         return None
 
     # The MCP reader calls this pipeline again for its pinned seat.
     slot.release()
-    answer = await cancel_on_disconnect(
-        request,
-        _dispatch_code_owned_compliance_judgment(question, ref, workspace_id),
-        "compliance_judgment",
-    )
+    answers = []
+    for ref in refs:
+        answer = await cancel_on_disconnect(
+            request,
+            _dispatch_code_owned_compliance_judgment(question, ref, workspace_id),
+            "compliance_judgment",
+        )
+        if answer is None:
+            await slot.reacquire(
+                request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
+                no_answer.user_id(request.headers),
+                workspace_id,
+            )
+            trace_note(compliance_judgment_fallback="unresolved")
+            return None
+        answers.append(answer)
+    answer = "\n\n".join(answers)
     _record_response_time("compliance-judgment", workspace_id, time.monotonic() - start_time)
     _record_persona(persona, "compliance-judgment")
     route = f"{workspace_id};compliance-judgment;"
@@ -1805,7 +1894,7 @@ async def chat_completions(
         _set_turn_context(request, body)
         if (
             judgment_response := await _maybe_dispatch_compliance_judgment(
-                request, slot, body, workspace_id, persona, stream, start_time
+                request, slot, body, workspace_id, persona, candidates, stream, start_time
             )
         ) is not None:
             return judgment_response

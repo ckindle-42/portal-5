@@ -1009,10 +1009,10 @@ def render_obligation_answer(
     """Render a concise verdict from verified atom text, quotes and code logic."""
     status = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
     heading = {
-        "SUPPORTED": "MEETS",
-        "CONTRADICTED": "DOES NOT MEET",
-        "UNRESOLVED": "NOT SHOWN",
-    }.get(status, "NOT SHOWN")
+        "SUPPORTED": "YES",
+        "CONTRADICTED": "NO",
+        "UNRESOLVED": "UNKNOWN",
+    }.get(status, "UNKNOWN")
     ref = request.requirement_id
     lines = [f"{heading} — {ref}."]
     statuses = judgment.outcomes.get("atom_statuses") or {}
@@ -1037,7 +1037,7 @@ def render_obligation_answer(
             )
     if status == "UNRESOLVED" and not request.governing:
         return (
-            f"ABSTAIN — {ref}: governing Part text was not delivered, so I cannot state its "
+            f"UNKNOWN — {ref}: governing Part text was not delivered, so I cannot state its "
             "requirements from memory."
         )
     return "\n".join(lines)

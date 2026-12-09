@@ -170,6 +170,23 @@ def _bash_validation_view(tool_name: str, schema: Any, arguments: Any) -> Any:
     return view
 
 
+def _dispatch_validation_arguments(
+    tool_name: str, arguments: dict[str, Any], trusted_internal: bool
+) -> dict[str, Any]:
+    """Hide only code-owned compliance arguments from public-schema validation."""
+    if (
+        trusted_internal
+        and tool_name == "compliance_ask"
+        and arguments.get("structured_judgment") is True
+    ):
+        return {
+            key: value
+            for key, value in arguments.items()
+            if key not in {"store", "structured_judgment"}
+        }
+    return arguments
+
+
 def _alias_bash_command(tool_name: str, arguments: Any) -> Any:
     """Copy execute_bash `command` onto `code` and drop the alias key."""
     if tool_name != "execute_bash" or not isinstance(arguments, dict):
@@ -596,6 +613,7 @@ class ToolRegistry:
         arguments: dict[str, Any],
         request_id: str = "",
         workspace_id: str = "",
+        trusted_internal: bool = False,
     ) -> Any:
         """Dispatch a tool call to its source MCP; return the result or an error dict.
 
@@ -627,6 +645,7 @@ class ToolRegistry:
                 cross-referenced with pipeline logs. May be empty.
             workspace_id: Resolved pipeline workspace forwarded as
                 ``portal5/workspace`` metadata. May be empty for internal calls.
+            trusted_internal: Permit code-owned compliance-only arguments.
 
         Returns:
             The MCP's parsed JSON response (success) or an error dict.
@@ -650,8 +669,13 @@ class ToolRegistry:
         scope_error = _native_scope_error(tool.server_id)
         if scope_error is not None:
             return scope_error
+        validation_arguments = _dispatch_validation_arguments(
+            tool_name, arguments, trusted_internal
+        )
         argument_error = _argument_error(
-            tool.name, tool.parameters, _bash_validation_view(tool.name, tool.parameters, arguments)
+            tool.name,
+            tool.parameters,
+            _bash_validation_view(tool.name, tool.parameters, validation_arguments),
         )
         if argument_error is not None:
             return argument_error
