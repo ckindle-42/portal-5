@@ -76,7 +76,6 @@ def _request(query: str, args: argparse.Namespace) -> tuple[Request, ssl.SSLCont
     parameters = {
         "search": query,
         "output_mode": "json",
-        "enable_lookups": "false",
     }
     if args.start is not None and args.end is not None:
         parameters["earliest_time"] = str(args.start)
@@ -221,7 +220,11 @@ def _export_sourcetype(args: argparse.Namespace, sourcetype: str, output_path: P
 def _export_source(args: argparse.Namespace, source: str, output_path: Path) -> None:
     if '"' in source or "\n" in source:
         raise ValueError("source must not contain a quote or newline")
-    query = f'search index={args.index} source="{source}" earliest={args.start} latest={args.end}'
+    # `| fields *` makes /export return search-time extractions, as the prototype's export did.
+    query = (
+        f'search index={args.index} source="{source}" earliest={args.start} latest={args.end}'
+        " | fields *"
+    )
     request, context = _request(query, args)
     with (
         urlopen(request, timeout=900, context=context) as response,
