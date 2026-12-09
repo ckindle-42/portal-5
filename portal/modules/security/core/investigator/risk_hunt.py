@@ -22,6 +22,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
@@ -123,6 +124,9 @@ def _cache_root() -> Path:
 def _fetch(url: str, timeout: int) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "Portal5-Risk-Hunt"})
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        status = response.getcode()
+        if status != 200:
+            raise OSError(f"HTTP {status} fetching {url}")
         return bytes(response.read())
 
 
@@ -157,9 +161,7 @@ def _extract_rules(archive_data: bytes, destination: Path) -> int:
     return count
 
 
-def _sigma_rules(on_commit: Any = None) -> tuple[Path, str, str]:
-    base = _cache_root()
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _refresh_sigma_rules(base: Path, on_commit: Any = None) -> tuple[Path, str, str]:
     commit = _sigma_commit()
     if on_commit:
         on_commit(commit, "checking")
@@ -193,6 +195,62 @@ def _sigma_rules(on_commit: Any = None) -> tuple[Path, str, str]:
         raise
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
+
+
+def _compiled_cache_time(path: Path) -> datetime:
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))
+        cached_at = cache.get("cached_at") if isinstance(cache, dict) else None
+        if isinstance(cached_at, str):
+            timestamp = datetime.fromisoformat(cached_at)
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=UTC)
+            return timestamp.astimezone(UTC)
+    except (OSError, ValueError):
+        pass
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC)
+
+
+def _newest_compiled_cache() -> tuple[str, datetime] | None:
+    directory = _cache_root() / "compiled"
+    newest: tuple[str, datetime] | None = None
+    for path in directory.glob("*.json"):
+        commit = path.stem
+        if not re.fullmatch(r"[a-f0-9]{40}", commit) or _load_compiled_cache(commit) is None:
+            continue
+        try:
+            cached_at = _compiled_cache_time(path)
+        except OSError:
+            continue
+        if newest is None or cached_at > newest[1]:
+            newest = (commit, cached_at)
+    return newest
+
+
+def _sigma_rules(on_commit: Any = None) -> tuple[Path, str, str]:
+    base = _cache_root()
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    errors: list[str] = []
+    for attempt in range(2):
+        try:
+            return _refresh_sigma_rules(base, on_commit)
+        except Exception as exc:
+            errors.append(f"attempt {attempt + 1}: {type(exc).__name__}: {exc}")
+            if attempt == 0:
+                time.sleep(1)
+    error = "; ".join(errors)
+    cached = _newest_compiled_cache()
+    if cached is not None:
+        commit, cached_at = cached
+        age = max(0, int((datetime.now(UTC) - cached_at).total_seconds()))
+        if on_commit:
+            on_commit(commit, "failed-using-cache", error, cached_at.isoformat(), age)
+        return base / "rules", commit, "failed-using-cache"
+    if on_commit:
+        on_commit(None, "failed-no-cache", error, None, None)
+    raise RuntimeError(
+        f"SigmaHQ refresh failed after 2 attempts and no compiled cache is available: {error}"
+    )
 
 
 def _rule_source(rule: Any) -> str:
@@ -1602,6 +1660,7 @@ def _write_compiled_cache(
             {
                 "version": 2,
                 "commit": commit,
+                "cached_at": datetime.now(UTC).isoformat(),
                 "specs": specs,
                 "unsupported": unsupported,
                 "failures": failures,
@@ -1614,22 +1673,38 @@ def _write_compiled_cache(
     temporary.replace(target)
 
 
+def _record_sigma_refresh(
+    path: Path,
+    record: dict[str, Any],
+    commit: str | None,
+    refresh: str,
+    error: str | None = None,
+    cached_at: str | None = None,
+    cache_age_seconds: int | None = None,
+) -> None:
+    sigma: dict[str, Any] = {
+        "repository": "https://github.com/SigmaHQ/sigma",
+        "refresh": refresh,
+        "retrieved_at": datetime.now(UTC).isoformat(),
+    }
+    if commit is not None:
+        sigma["commit"] = commit
+    if error is not None:
+        sigma["refresh_error"] = error
+    if cached_at is not None:
+        sigma["cache_created_at"] = cached_at
+        sigma["cache_age_seconds"] = cache_age_seconds
+    record["sigma"] = sigma
+    progress = {"sigma_commit": commit} if commit is not None else {}
+    _save_progress(path, record, "fetch_sigma", **progress)
+    _save(path, record)
+
+
 def _compile_record(
     path: Path, record: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
     _save_progress(path, record, "fetch_sigma")
-
-    def commit_known(commit: str, refresh: str) -> None:
-        record["sigma"] = {
-            "repository": "https://github.com/SigmaHQ/sigma",
-            "commit": commit,
-            "refresh": refresh,
-            "retrieved_at": datetime.now(UTC).isoformat(),
-        }
-        _save_progress(path, record, "fetch_sigma", sigma_commit=commit)
-        _save(path, record)
-
-    rules_path, commit, refresh = _sigma_rules(commit_known)
+    rules_path, commit, refresh = _sigma_rules(partial(_record_sigma_refresh, path, record))
     record["sigma"]["refresh"] = refresh
     _save_progress(path, record, "compile_rules", sigma_commit=commit)
     cached = _load_compiled_cache(commit)
