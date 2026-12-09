@@ -38,6 +38,8 @@ _LOOKBACK = 7 * 86_400
 _MAX_EXPORT_ROWS = 250_000
 _MAX_EXPORT_CHARS = 256_000_000
 _MAX_EXPORT_CELL = 256_000
+_MAX_EXPORT_FIELDS = 512
+_MAX_EXPORT_FIELD_CHARS = 32_768
 _MAX_PROGRESS_SECONDS = 15.0
 _MAX_SEARCH_SECONDS = 300.0
 _MAX_EVENTS_PER_DETECTION = 100
@@ -67,39 +69,7 @@ _MAPPING_HOST_FIELDS = ("WorkstationName", "Source_Workstation", "Client_Name")
 _MAPPING_IP_FIELDS = ("IpAddress", "Client_Address")
 _SOURCE_IP_FIELDS = ("src_ip", "SourceIp", "SourceIP", "source.ip")
 _DESTINATION_IP_FIELDS = ("dest_ip", "DestinationIp", "DestinationIP", "destination.ip")
-_SQL_WORDS = frozenset(
-    [
-        "and",
-        "or",
-        "not",
-        "like",
-        "ilike",
-        "glob",
-        "escape",
-        "is",
-        "null",
-        "in",
-        "regexp",
-        "true",
-        "false",
-        "as",
-        "from",
-        "select",
-        "where",
-        "between",
-        "exists",
-        "distinct",
-        "case",
-        "when",
-        "then",
-        "else",
-        "end",
-        "strftime",
-        "coalesce",
-        "try_cast",
-        "double",
-    ]
-)
+_SAFE_SPL_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="risk-hunt")
 _FUTURES: dict[str, Future[None]] = {}
 _FUTURES_LOCK = threading.Lock()
@@ -245,6 +215,26 @@ def _rule_logsource(rule: Any) -> dict[str, str]:
     }
 
 
+def _detection_fields(detection: Any, field_reference: type[Any]) -> set[str]:
+    fields: set[str] = set()
+    for item in getattr(detection, "detection_items", ()):
+        name = getattr(item, "field", None)
+        if name:
+            fields.add(str(name))
+        fields.update(
+            value.field
+            for value in getattr(item, "value", ())
+            if isinstance(value, field_reference)
+        )
+        if hasattr(item, "detection_items"):
+            fields.update(_detection_fields(item, field_reference))
+    return fields
+
+
+def _spec_fields(specs: list[dict[str, Any]]) -> set[str]:
+    return {field for spec in specs for field in spec.get("fields", ())}
+
+
 def _level(rule: Any) -> str:
     level = getattr(rule, "level", None)
     return str(getattr(level, "name", level) or "unknown").lower()
@@ -262,6 +252,7 @@ def _rule_specs(
     from sigma.pipelines.sysmon import sysmon_pipeline  # type: ignore[attr-defined]
     from sigma.pipelines.windows import windows_logsource_pipeline  # type: ignore[attr-defined]
     from sigma.rule import SigmaRule
+    from sigma.types import SigmaFieldReference
 
     class EventBackend(sqliteBackend):
         table = "events"
@@ -307,6 +298,9 @@ def _rule_specs(
             if not queries:
                 failures[f"{source}:empty_conversion"] += 1
                 continue
+            fields = sorted(
+                _detection_fields(rule.detection, SigmaFieldReference), key=str.casefold
+            )
             tags = _attack_tags(rule)
             tactics = sorted(
                 tag.partition(".")[2] for tag in tags if not re.match(r"attack\.t\d", tag)
@@ -320,6 +314,7 @@ def _rule_specs(
                     "tactics": tactics,
                     "source": source,
                     "logsource": _rule_logsource(rule),
+                    "fields": fields,
                     "queries": [str(query) for query in queries],
                 }
             )
@@ -330,25 +325,6 @@ def _rule_specs(
 
 def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
-
-
-def _sql_fields(query: str) -> set[str]:
-    visible = re.sub(r"'(?:''|\\.|[^'])*'", " ", query)
-    found = re.findall(r"`([^`]+)`|\"([^\"]+)\"|\b([A-Za-z_][A-Za-z0-9_.]*)\b", visible)
-    functions = {
-        name.casefold() for name in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", visible)
-    }
-    result = set()
-    for quoted_backtick, quoted_double, plain in found:
-        value = quoted_backtick or quoted_double or plain
-        if (
-            value
-            and value.casefold() not in _SQL_WORDS
-            and value.casefold() not in functions
-            and value.casefold() != "events"
-        ):
-            result.add(value)
-    return result
 
 
 def _duck_sql(query: str) -> str:
@@ -565,15 +541,32 @@ def _source_clause(names: Sequence[str]) -> str:
 
 
 def _event_export_query(window: Window, sources: Sequence[str], fields: Sequence[str]) -> str:
+    selected: list[str] = []
+    seen: set[str] = set()
+    field_chars = 0
+    for field in fields:
+        if field in seen:
+            continue
+        if not _SAFE_SPL_FIELD.fullmatch(field):
+            selected = ["*"]
+            break
+        field_chars += len(field) + 1
+        if len(selected) >= _MAX_EXPORT_FIELDS or field_chars > _MAX_EXPORT_FIELD_CHARS:
+            selected = ["*"]
+            break
+        seen.add(field)
+        selected.append(field)
+    if not selected:
+        selected = ["*"]
     return (
         f"search earliest={window.start:.6f} latest={window.end:.6f} "
         f"{_source_clause(sources)} | spath input=_raw "
-        "| rename _raw as event_raw | fields " + " ".join(dict.fromkeys(fields))
+        "| rename _raw as event_raw | fields " + " ".join(selected)
     )
 
 
 def _rule_fields(specs: list[dict[str, Any]]) -> list[str]:
-    fields = {field for spec in specs for query in spec["queries"] for field in _sql_fields(query)}
+    fields = _spec_fields(specs)
     fields.update(name for names in _ENTITY_FIELDS.values() for name in names)
     fields.update(_MAPPING_HOST_FIELDS + _MAPPING_IP_FIELDS)
     fields.update(_SOURCE_IP_FIELDS + _DESTINATION_IP_FIELDS)
@@ -753,7 +746,7 @@ def _ensure_rule_fields(
 ) -> tuple[dict[str, list[str]], dict[str, int]]:
     missing_by_rule: dict[str, list[str]] = {}
     counts: Counter[str] = Counter()
-    needed = {field for spec in specs for query in spec["queries"] for field in _sql_fields(query)}
+    needed = _spec_fields(specs)
     for field in needed:
         fold = field.casefold()
         if fold not in canonical:
@@ -763,12 +756,7 @@ def _ensure_rule_fields(
             counts[field] += 1
     for spec in specs:
         missing = sorted(
-            {
-                field
-                for query in spec["queries"]
-                for field in _sql_fields(query)
-                if field.casefold() not in populated
-            }
+            {field for field in spec.get("fields", ()) if field.casefold() not in populated}
         )
         if missing:
             missing_by_rule[spec["id"]] = missing
@@ -1575,7 +1563,7 @@ def _load_compiled_cache(
         return None
     if not isinstance(cached, dict):
         return None
-    if cached.get("version") != 1 or cached.get("commit") != commit:
+    if cached.get("version") != 2 or cached.get("commit") != commit:
         return None
     specs, unsupported, failures = (
         cached.get("specs"),
@@ -1591,6 +1579,8 @@ def _load_compiled_cache(
     if any(
         not isinstance(item, dict)
         or not isinstance(item.get("queries"), list)
+        or not isinstance(item.get("fields"), list)
+        or any(not isinstance(field, str) for field in item["fields"])
         or not isinstance(item.get("logsource"), dict)
         for item in specs
     ):
@@ -1610,7 +1600,7 @@ def _write_compiled_cache(
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(
             {
-                "version": 1,
+                "version": 2,
                 "commit": commit,
                 "specs": specs,
                 "unsupported": unsupported,
@@ -1900,6 +1890,13 @@ def _export_sources(
     return sourcetypes, sources, network, cloud
 
 
+def _event_export_selection(
+    source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    source_map = _select_source_map(source, record, specs, window)
+    return _export_sources(specs, source_map, record)
+
+
 def _record_export_coverage(
     record: dict[str, Any],
     state: dict[str, Any],
@@ -1938,9 +1935,8 @@ def _export_events(
         raw_rows_limit=_MAX_EXPORT_ROWS,
         raw_chars_limit=_MAX_EXPORT_CHARS,
     )
-    source_map = _select_source_map(source, record, specs, window)
-    sourcetypes, sources, network_sources, cloud_sources = _export_sources(
-        specs, source_map, record
+    sourcetypes, sources, network_sources, cloud_sources = _event_export_selection(
+        source, record, specs, window
     )
     state = _new_ingest(connection)
     _save_progress(

@@ -135,11 +135,7 @@ def _escaped(text: str, at: int) -> bool:
 
 
 def visible(text: str, single_quotes: bool = False) -> str:
-    """Blank what is certainly quoted in this reading of the search language.
-
-    After a quote this reading cannot place (an escaped one, or a double quote inside a
-    single-quoted name) nothing more is hidden: Splunk may have closed the string there.
-    """
+    """Blank characters inside balanced, escaped single- and double-quoted spans."""
     out: list[str] = []
     quote = ""
     for at, char in enumerate(text):
@@ -147,19 +143,19 @@ def visible(text: str, single_quotes: bool = False) -> str:
         if not quote:
             if double or (single and single_quotes):
                 if _escaped(text, at):
-                    return "".join(out) + " " + text[at + 1 :]
-                quote = char
-                out.append(" ")
+                    out.append(char)
+                else:
+                    quote = char
+                    out.append(" ")
             else:
                 out.append(char)
         elif char == quote:
             if _escaped(text, at):
-                return "".join(out) + " " + text[at + 1 :]
-            quote = ""
-            out.append(" ")
+                out.append(" ")
+            else:
+                quote = ""
+                out.append(" ")
         else:
-            if single_quotes and quote == "'" and double:
-                return "".join(out) + " " + text[at + 1 :]
             out.append(" ")
     if quote:
         raise _UnbalancedError

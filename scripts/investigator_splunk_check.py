@@ -383,7 +383,13 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
         _MAX_EXPORT_ROWS,
         _MAX_SEARCH_SECONDS,
         _event_export_query,
+        _event_export_selection,
+        _load_compiled_cache,
+        _rule_fields,
+        _rule_specs,
+        _sigma_rules,
     )
+    from portal.modules.security.core.investigator.spl_guard import check
 
     window = Window(
         datetime(2017, 8, 24, tzinfo=UTC).timestamp(),
@@ -397,11 +403,31 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
         max_cell_chars=_MAX_EXPORT_CELL,
         verify=False if args.insecure else None,
     )
+    rules_path, commit, _ = _sigma_rules()
+    cached = _load_compiled_cache(commit)
+    specs = cached[0] if cached is not None else _rule_specs(rules_path)[0]
+    rule_fields = _rule_fields(specs)
+    print(f"FIELD_COUNT\t{len(rule_fields)}")
+    record: dict[str, Any] = {"source": {"kind": "splunk", "indexes": ["botsv2"]}}
+    sourcetypes, sources, _network_sources, _cloud_sources = _event_export_selection(
+        source, record, specs, window
+    )
+    if not sourcetypes or not sources:
+        print("FAIL export query: no eligible event sources were selected")
+        return 1
+    fields = ["_time", "index", "sourcetype", "source", "host", "event_raw", *rule_fields]
     query = _event_export_query(
         window,
-        ("WinEventLog:Microsoft-Windows-Sysmon/Operational", "WinEventLog:Security"),
-        ["_time", "index", "sourcetype", "source", "host", "event_raw"],
+        sources,
+        fields,
     )
+    refusal = check(query)
+    if refusal:
+        print(f"FAIL export query guard: {refusal}")
+        return 1
+    print("PASS export query guard: exact export query accepted")
+    for name in sources:
+        print(f"SELECTED\t{name}")
     counts: Counter[str] = Counter()
     rows = 0
 
@@ -417,7 +443,10 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
         return 1
     for name in sorted(counts, key=str.casefold):
         print(f"{counts[name]}\t{name}")
-    print(f"PASS export complete: rows={rows}; source_values={len(counts)}")
+    print(
+        f"PASS export complete: rows={rows}; source_values={len(counts)}; "
+        f"selected_source_values={len(sources)}"
+    )
     return 0
 
 
