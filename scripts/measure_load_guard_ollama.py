@@ -181,6 +181,7 @@ def _measure(model: str, timeout: float) -> int:
     loaded_runners = _runner_rss()
     new_runner_pids = set(loaded_runners) - before_pids
     loaded_guard, loaded_resident = _snapshot(url, key, model)
+    loaded_vm_stats = _vm_stats()
     print(f"load_http={status} new_runner_pids={','.join(sorted(new_runner_pids)) or 'none'}")
 
     status, unloaded = _request(
@@ -199,15 +200,14 @@ def _measure(model: str, timeout: float) -> int:
         "idle_ollama_gib available_gib ps_resident ps_size_gib ps_size_vram_gib runner_rss_all_gib "
         "runner_rss_new_gib vm_free_gib vm_inactive_gib vm_purgeable_gib vm_speculative_gib"
     )
-    loaded_rss = _runner_rss()
     _print_row(
         "loaded",
         "loaded",
         loaded_guard,
         loaded_resident,
-        loaded_rss,
+        loaded_runners,
         new_runner_pids,
-        _vm_stats(),
+        loaded_vm_stats,
     )
     started = time.monotonic()
     for second in range(61):
