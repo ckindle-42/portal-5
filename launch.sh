@@ -199,6 +199,13 @@ case "${1:-up}" in
    test)
     exec "$PORTAL_ROOT/.venv/bin/python" -m portal.platform.inference.cli test "${@:2}"
     ;;
+   route-sweep)
+    # One real streamed turn per served production model id; run after every rebuild.
+    # Only the key: .env's PIPELINE_URL is the container hostname, not the host's.
+    PIPELINE_API_KEY="${PIPELINE_API_KEY:-$(grep -E '^PIPELINE_API_KEY=' "$ENV_FILE" | cut -d= -f2-)}" \
+      PIPELINE_URL="${PORTAL_HOST_PIPELINE_URL:-http://localhost:9099}" \
+      exec python3 "$PORTAL_ROOT/scripts/live_route_sweep.py" "${@:2}"
+    ;;
 
   promptfoo)
     # Run LLM quality evaluations via Promptfoo against Portal 5 Ollama models
@@ -617,7 +624,7 @@ case "${1:-up}" in
         echo "[portal-5] Unknown command: '$1' (command list below; run './launch.sh help' any time)" >&2
         _portal_unknown_cmd=1
     fi
-    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-clean|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
+    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|route-sweep|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-clean|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
     echo ""
     echo "  help                  Show this command list (touches nothing; safe from a worktree)"
     echo "  up                    Start all services (first run auto-generates secrets)"
@@ -663,6 +670,7 @@ case "${1:-up}" in
     echo "  lab-down              Stop all lab services"
     echo "  lab-status            Show lab container status"
     echo "  test                  Run end-to-end smoke tests against the live stack"
+    echo "  route-sweep           One real turn per production workspace through the live Pipeline"
     echo "  promptfoo [area]      Run LLM quality evals (coding|daily|reasoning|security|document|media|strategic|all)"
     echo "  down                  Stop all services (data preserved)"
     echo "  prune                 Reclaim disk: stopped containers, dangling + superseded Portal"
