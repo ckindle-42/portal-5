@@ -138,6 +138,7 @@ from portal.platform.inference.router.trace import (
     span as trace_span,
 )
 from portal.platform.inference.router.truncation import set_estimate as set_prompt_estimate
+from portal.platform.inference.router.user_text import strip_owui_memory_context
 from portal.platform.inference.router.validation import empty_prompt_error, route_headers
 from portal.platform.inference.router.workspaces import (
     _PERSONA_MAP,
@@ -1749,7 +1750,7 @@ async def _dispatch_code_owned_compliance_judgment(
 
 
 async def _dispatch_code_owned_compliance_conversation(
-    question: str, ref: str, workspace_id: str
+    question: str, ref: str, workspace_id: str, conversation_context: str = ""
 ) -> str:
     """Fetch one assembled evidence packet and answer without a tool loop."""
     from portal.platform.inference.tool_registry import tool_registry
@@ -1760,7 +1761,13 @@ async def _dispatch_code_owned_compliance_conversation(
     started = time.monotonic()
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False, "evidence_blend": True},
+        {
+            "question": question,
+            "ref": ref,
+            "conversation_context": conversation_context,
+            "store": False,
+            "evidence_blend": True,
+        },
         request_id=request_id,
         workspace_id=workspace_id,
         trusted_internal=True,
@@ -1806,6 +1813,39 @@ async def _dispatch_code_owned_compliance_conversation(
         duration_ms=elapsed_ms,
     )
     return answer
+
+
+def _compliance_prior_turns(body: dict[str, Any]) -> str:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return ""
+    current_user = max(
+        (
+            index
+            for index, message in enumerate(messages)
+            if isinstance(message, dict) and message.get("role") == "user"
+        ),
+        default=len(messages),
+    )
+    turns = []
+    for message in messages[:current_user]:
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "\n".join(
+                str(item.get("text") or "")
+                for item in content
+                if isinstance(item, dict) and item.get("type") in {None, "text"}
+            )
+        else:
+            continue
+        text = strip_owui_memory_context(text)
+        if text.strip():
+            turns.append(f"user: {text.strip()}")
+    return "\n\n".join(turns)[-12000:]
 
 
 def _trace_compliance_guidance(ref: str, guidance_trace: Any, window_fit: Any = None) -> None:
@@ -1899,7 +1939,9 @@ async def _maybe_dispatch_compliance_judgment(
         ref = refs[0] if refs else ""
         answer = await cancel_on_disconnect(
             request,
-            _dispatch_code_owned_compliance_conversation(question, ref, workspace_id),
+            _dispatch_code_owned_compliance_conversation(
+                question, ref, workspace_id, _compliance_prior_turns(body)
+            ),
             "compliance_reading",
         )
         answers.append(answer or "ABSTAIN — the compliance evidence packet could not be assembled.")
