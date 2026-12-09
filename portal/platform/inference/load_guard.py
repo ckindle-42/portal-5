@@ -741,6 +741,14 @@ def _positive_bytes(value: Any) -> float:
     return size if size > 0 else 0.0
 
 
+def _host_ceiling(status: dict[str, Any] | None) -> float | None:
+    """Raw oMLX host ceiling used to measure memory returned by an Ollama unload."""
+    if status is None:
+        return None
+    value = _positive_bytes(status.get("final_ceiling"))
+    return value or None
+
+
 def _offload_resident_bytes(entry: dict[str, Any]) -> float | None:
     """An ``/admin/api/models`` entry's resident share when an SSD-offload setting is on
     now, else None. Follows the engine's own ``<family>_ssd_offload`` /
@@ -1885,11 +1893,7 @@ class LoadGuard:
                 continue
             try:
                 status = await self._omlx_status(client)
-                baseline = (
-                    None
-                    if status is None
-                    else _budget_bytes(status) - float(status.get("current_model_memory") or 0)
-                )
+                baseline = _host_ceiling(status)
                 response = await client.post(
                     f"{base}/api/generate", json={"model": name, "keep_alive": 0}, timeout=30.0
                 )
@@ -1908,7 +1912,7 @@ class LoadGuard:
             requested[name] = _Free(float(self._ollama_size(name, resident[name])), baseline)
             covered += requested[name].size
             _record_unload(OLLAMA, "idle_ollama")
-            self._note_release(OLLAMA, name, requested[name].size, baseline, "headroom")
+            self._note_release(OLLAMA, name, requested[name].size, baseline, "final_ceiling")
             reason = _evict_reason(
                 self.eviction_class(OLLAMA, name) == 0,
                 (
@@ -2048,7 +2052,8 @@ class LoadGuard:
         )
         if resumed is not None:
             return resumed
-        landing = self._releases_landing(headroom, used)
+        landing_status = await self._omlx_status(client)
+        landing = self._releases_landing(headroom, used, _host_ceiling(landing_status))
         quiet = not (activity_seen or pending_change or landing)
         remaining = deadline - time.monotonic()
         if quiet and remaining > 0:
@@ -2336,23 +2341,29 @@ class LoadGuard:
         return did_free, self._pending_baseline(used, after, synchronous), post
 
     def _account_ollama_frees(
-        self, pending: dict[str, _Free], resident: dict[str, int], headroom: float
+        self, pending: dict[str, _Free], resident: dict[str, int], host_ceiling: float | None
     ) -> None:
         """Retire frees in place and log what came back, crediting none past the settle."""
         now = time.monotonic()
         remaining: dict[str, _Free] = {}
         for name, free in pending.items():
-            measured = free.baseline is not None
-            if free.baseline is None:
-                free.baseline = headroom
             baseline = free.baseline
-            landed = name not in resident and (_CEILING > 0 or headroom >= baseline + free.size)
+            landed = (
+                name not in resident
+                and baseline is not None
+                and host_ceiling is not None
+                and host_ceiling >= baseline + free.size
+            )
             if not landed and now - free.started < _FREE_SETTLE_EXPECTED_S:
                 remaining[name] = free
                 continue
             self._drop_release(OLLAMA, name)
             _record_settle(OLLAMA, now - free.started)
-            gained = headroom - baseline if measured else None
+            gained = (
+                host_ceiling - baseline
+                if baseline is not None and host_ceiling is not None
+                else None
+            )
             self._log_settled_free(name, now - free.started, free.size, gained, landed)
         pending.clear()
         pending.update(remaining)
@@ -2397,12 +2408,12 @@ class LoadGuard:
         need: float,
         available: float,
         resident: dict[str, int],
-        headroom: float,
+        host_ceiling: float | None,
         pending: dict[str, _Free],
         deadline: float,
     ) -> dict[str, _Free]:
         """Account for landed frees, then refuse only with the wait spent and bytes owed."""
-        self._account_ollama_frees(pending, resident, headroom)
+        self._account_ollama_frees(pending, resident, host_ceiling)
         if pending and need > available and time.monotonic() >= deadline:
             raise self._free_settle_refusal(
                 model, list(pending), need, available, _waited_s(deadline)
@@ -2451,16 +2462,22 @@ class LoadGuard:
         self._drop_path(_release_path(engine, model))
 
     @staticmethod
-    def _release_moved(record: dict[str, Any], headroom: float, used: float) -> float | None:
+    def _release_moved(
+        record: dict[str, Any], headroom: float, used: float, host_ceiling: float | None
+    ) -> float | None:
         """Bytes the host has given back since the release was issued; None if unmeasurable."""
         baseline = record.get("baseline")
         if baseline is None:
             return None
         if record.get("basis") == "used":
             return float(baseline) - used
+        if record.get("basis") == "final_ceiling":
+            return None if host_ceiling is None else host_ceiling - float(baseline)
         return headroom - float(baseline)
 
-    def _read_release(self, path: Path, headroom: float, used: float) -> dict[str, Any] | None:
+    def _read_release(
+        self, path: Path, headroom: float, used: float, host_ceiling: float | None
+    ) -> dict[str, Any] | None:
         """One published release: dropped and returned as None once landed or uncreditable."""
         try:
             record = json.loads(path.read_text())
@@ -2473,7 +2490,7 @@ class LoadGuard:
         if size <= 0:
             self._drop_path(path)
             return None
-        moved = self._release_moved(record, headroom, used)
+        moved = self._release_moved(record, headroom, used, host_ceiling)
         if moved is not None and moved >= size:
             self._drop_path(path)
             return None
@@ -2492,7 +2509,9 @@ class LoadGuard:
             return None
         return record
 
-    def _releases_landing(self, headroom: float, used: float) -> list[dict[str, Any]]:
+    def _releases_landing(
+        self, headroom: float, used: float, host_ceiling: float | None
+    ) -> list[dict[str, Any]]:
         """Releases any worker has issued that the host has not accounted for yet."""
         try:
             paths = list(_PROCESS_LOCK_DIR.glob("release-*.json"))
@@ -2500,7 +2519,7 @@ class LoadGuard:
             return []
         live: list[dict[str, Any]] = []
         for path in paths:
-            record = self._read_release(path, headroom, used)
+            record = self._read_release(path, headroom, used, host_ceiling)
             if record is not None:
                 live.append(record)
         return live
@@ -2512,7 +2531,9 @@ class LoadGuard:
             capacity = await self._headroom(client)
             if capacity is None:
                 return seen
-            landing = self._releases_landing(capacity[0], capacity[1])
+            landing = self._releases_landing(
+                capacity[0], capacity[1], _host_ceiling(_ADMIT_OMLX_STATUS.get())
+            )
             if not landing:
                 return seen
             if not seen:
@@ -3099,7 +3120,13 @@ class LoadGuard:
                 recheck = False
                 continue
             pending_ollama = self._settle_ollama_frees(
-                model, need, available, resident, headroom, pending_ollama, deadline
+                model,
+                need,
+                available,
+                resident,
+                _host_ceiling(_ADMIT_OMLX_STATUS.get()),
+                pending_ollama,
+                deadline,
             )
             if need <= available:
                 logger.info(
@@ -3219,13 +3246,13 @@ class LoadGuard:
         self,
         pending: dict[str, _Free],
         resident: dict[str, int],
-        headroom: float,
+        host_ceiling: float | None,
         deadline: float,
     ) -> bool:
         """True when a pending free needs another pass. False when none are pending or the wait is spent."""
         if not pending:
             return False
-        self._account_ollama_frees(pending, resident, headroom)
+        self._account_ollama_frees(pending, resident, host_ceiling)
         if not pending:
             return True
         remaining = deadline - time.monotonic()
@@ -3297,6 +3324,7 @@ class LoadGuard:
         base: str,
         resident: dict[str, int],
         headroom: float,
+        host_ceiling: float | None,
         model: str,
         need: float,
         available: float,
@@ -3309,7 +3337,7 @@ class LoadGuard:
         exclude: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         """Free each idle resident once, or wait when busy residents can still cover the gap."""
-        if await self._ollama_frees_pending(pending, resident, headroom, deadline):
+        if await self._ollama_frees_pending(pending, resident, host_ceiling, deadline):
             return
         idle = self._unfreed_idle_ollama(resident, freed, last_models=last_models, exclude=exclude)
         if idle:
@@ -3573,6 +3601,7 @@ class LoadGuard:
                 base,
                 resident,
                 headroom,
+                _host_ceiling(_ADMIT_OMLX_STATUS.get()),
                 model,
                 need,
                 available,
