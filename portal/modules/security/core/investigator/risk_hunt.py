@@ -1900,6 +1900,13 @@ def _export_sources(
     return sourcetypes, sources, network, cloud
 
 
+def _event_export_selection(
+    source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    source_map = _select_source_map(source, record, specs, window)
+    return _export_sources(specs, source_map, record)
+
+
 def _record_export_coverage(
     record: dict[str, Any],
     state: dict[str, Any],
@@ -1938,9 +1945,8 @@ def _export_events(
         raw_rows_limit=_MAX_EXPORT_ROWS,
         raw_chars_limit=_MAX_EXPORT_CHARS,
     )
-    source_map = _select_source_map(source, record, specs, window)
-    sourcetypes, sources, network_sources, cloud_sources = _export_sources(
-        specs, source_map, record
+    sourcetypes, sources, network_sources, cloud_sources = _event_export_selection(
+        source, record, specs, window
     )
     state = _new_ingest(connection)
     _save_progress(
