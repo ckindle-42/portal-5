@@ -25,6 +25,9 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring as _safe_fromstring
+
 from . import jobs as investigations
 from .evidence import QueryResult, Window
 from .evidence_splunk import SplunkEvidence
@@ -397,8 +400,9 @@ def _raw_fields(value: Any) -> dict[str, Any]:
         parsed = json.loads(str(value or ""))
     except (TypeError, ValueError):
         try:
-            root = ET.fromstring(str(value or ""))
-        except ET.ParseError:
+            # Event XML is attacker-influenced telemetry: refuse DTDs and entities.
+            root = _safe_fromstring(str(value or ""))
+        except (ET.ParseError, DefusedXmlException):
             return {}
         fields: dict[str, Any] = {}
         for node in root.iter():

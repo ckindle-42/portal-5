@@ -4987,6 +4987,7 @@ dev = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 mcp = [
+    { name = "defusedxml" },
     { name = "duckdb" },
     { name = "faster-whisper" },
     { name = "httpx" },
@@ -5027,6 +5028,7 @@ requires-dist = [
     { name = "apscheduler", marker = "extra == 'notifications'", specifier = ">=3.10.0" },
     { name = "build123d", marker = "python_full_version >= '3.11' and extra == 'cad'", specifier = ">=0.11.1" },
     { name = "build123d-mcp", extras = ["http"], marker = "python_full_version >= '3.11' and extra == 'cad'", specifier = ">=0.3.90" },
+    { name = "defusedxml", marker = "extra == 'mcp'", specifier = ">=0.7.1" },
     { name = "docling", marker = "extra == 'rag'", specifier = ">=2.156.0" },
     { name = "duckdb", marker = "extra == 'bully'", specifier = ">=1.1" },
     { name = "duckdb", marker = "extra == 'dev'", specifier = ">=1.1" },
