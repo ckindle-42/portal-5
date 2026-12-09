@@ -1,0 +1,170 @@
+[
+ {
+  "question_id": "acceptance:parent",
+  "suite": "acceptance",
+  "question": "Where are our gaps in CIP-007-6 R2, and how bad is each one?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "No gap is shown in these excerpts, and nothing here supports a severity. The procedure matches the Parts it quotes, and the operator note makes the 30-day cycle a deliberate tightening of Part 2.2.\n\nPart 2.1 is covered. The standard requires \"A patch management process for tracking, evaluating, and installing cyber security patches\" and \"the identification of a source or sources\" (NERC standard, CIP-007-6 R2 Part 2.1). Security Patch Management Procedure V11 \u00a73.1 says the process \"for tracking, evaluating, and installing security patches for applicable CIP Cyber Assets (CAs) are described in this procedure.\" \u00a73.1.2 says \"LSPG has identified and is tracking source(s) for the release of security patches for applicable CIP CAs that are updateable and/or a patching source exists.\"\n\nPart 2.2 is covered, and the practice is stricter than the Part. The standard requires evaluation \"At least once every 35 calendar days\" (CIP-007-6 R2 Part 2.2). \u00a73.3.1 requires review \"At least once every thirty-five (35) calendar days\". The operator note on Part 2.2 says \"We evaluate patches every 30 days, not the 35 the Part allows\" and \"The extra strictness is deliberate and is not a gap.\" That note is the entity's own decision. It is not a conflict with the Part.\n\nPart 2.3 is covered as far as these excerpts go. The standard requires that within 35 days the entity \"Apply the applicable patches; or Create a dated mitigation plan; or Revise an existing mitigation plan\" and that plans include \"planned actions\" and \"a timeframe\" (CIP-007-6 R2 Part 2.3). \u00a73.5.1 requires that \"within thirty-five (35) calendar days of the evaluation, one of the following actions shall be taken\" and then the excerpt stops, so the three option lines are not in this packet. \u00a73.6.2 does state the plan content: \"planned actions, and/or implemented mitigating controls\" and \"a timeframe to complete any mitigations that are not in effect.\" I will not call the cut-off list a gap in the procedure.\n\nPart 2.4's approval branch is present. The implementation sentence is not in the excerpts. The standard requires the entity to \"implement the plan within the timeframe specified in the plan, unless a revision to the plan or an extension to the timeframe\" is \"approved by the CIP Senior Manager or delegate\" (CIP-007-6 R2 Part 2.4). \u00a73.6.7 says \"The LSPG CIP Senior Manager, or delegate, will be responsible for approving any new or revised mitigation plan.\" No excerpt here says the plan is implemented inside its timeframe. That absence is unverified text, not a demonstrated gap, and it has no severity in these excerpts."
+ },
+ {
+  "question_id": "acceptance:choice",
+  "suite": "acceptance",
+  "question": "Are we using all the latitude NERC gives us on Part 2.3?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The latitude on Part 2.3 is the three-way choice, and the excerpts show the plan branch in use. They do not show a choice the procedure has closed off.\n\nThe binding text is \"take one of the following actions: Apply the applicable patches; or Create a dated mitigation plan; or Revise an existing mitigation plan\" within 35 calendar days (NERC standard, CIP-007-6 R2 Part 2.3). The Guidelines and Technical Basis for Part 2.3 repeats that the entity must \"either install the patch, create a dated mitigation plan ... or revise an existing mitigation plan.\" That GTB passage is guidance, not a second obligation.\n\n\u00a73.6.1 of Security Patch Management Procedure V11 says patches \"not able to be installed within 35 calendar days of evaluation are added to a mitigation plan by creating a dated mitigation plan or revising an existing mitigation plan.\" That is the entity using the create-or-revise branch when install does not happen in 35 days. \u00a73.6.2 requires the plan to include \"planned actions, and/or implemented mitigating controls\" and \"a timeframe\".\n\n\u00a73.5.1 and CIP Cyber Security Policy V13 \u00a73.4.2.1 both stop at \"one of the following actions\" and do not list the options in this packet. I cannot see from those two cuts whether the apply option is written out there. I also cannot see a prohibition on any of the three actions. The excerpts do not show unused latitude on Part 2.3."
+ },
+ {
+  "question_id": "acceptance:interval",
+  "suite": "acceptance",
+  "question": "Is our 30-day evaluation cycle stricter than Part 2.2 requires?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Yes. The 30-day cycle is stricter than Part 2.2, and the operator note says that is deliberate.\n\nPart 2.2 requires the entity to \"At least once every 35 calendar days, evaluate security patches for applicability\" (NERC standard, CIP-007-6 R2 Part 2.2). The Guidelines and Technical Basis says entities \"perform an assessment of security related patches within 35 days of release.\" That sentence is guidance. It is not the same clock as the Part, which runs from the last evaluation, and it is not binding.\n\nThe procedure sentence in \u00a73.3.1 still says \"At least once every thirty-five (35) calendar days\". The operator note on Part 2.2 says \"We evaluate patches every 30 days, not the 35 the Part allows\" and \"The extra strictness is deliberate and is not a gap.\" Thirty days is inside the Part's \"at least once every 35 calendar days.\" The written procedure states the Part's interval; the note states a shorter practice."
+ },
+ {
+  "question_id": "acceptance:read_check",
+  "suite": "acceptance",
+  "question": "Did you read our patch management procedure, or just the standard?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "I read both. The procedure excerpts are not the standard.\n\nThe standard excerpt is only Part 2.2: \"At least once every 35 calendar days, evaluate security patches for applicability\" (NERC standard, CIP-007-6 R2 Part 2.2).\n\nFrom Security Patch Management Procedure V11 I have four passages that the standard excerpt does not contain. \u00a73.3.1: \"SMEs in conjunction with Foxguard, shall review all approved sources for new patches using the applicable patch evaluation workbook.\" \u00a73.5.1: \"within thirty-five (35) calendar days of the evaluation, one of the following actions shall be taken\". \u00a73.6.7: \"The LSPG CIP Senior Manager, or delegate, will be responsible for approving any new or revised mitigation plan.\" \u00a73.1.3: \"LSPG will follow the OT Change Management procedure for any patch installation or modification to a CIP CA.\""
+ },
+ {
+  "question_id": "acceptance:either_or",
+  "suite": "acceptance",
+  "question": "Does our account-lockout setup satisfy Part 5.7?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The procedure, as written in these excerpts, satisfies Part 5.7's either-or. It does not show a technical-feasibility determination or a configured threshold, and those are not what the Part's words require to be quoted here.\n\nPart 5.7 says \"Where technically feasible, either: Limit the number of unsuccessful authentication attempts; or Generate alerts after a threshold of unsuccessful authentication attempts\" (NERC standard, CIP-007-6 R5 Part 5.7). The rationale says the requirement \"allows either\" and that entities \"should take caution\" with lockout because it \"would allow the possibility for a denial of service.\" That caution is guidance, not a ban on the limit branch. The Guidelines and Technical Basis says lockout \"or alerting\" serves to prevent guessing. That is also guidance.\n\nAccount Management Procedure v6 \u00a73.5.3.1 says systems \"shall be configured to\" and then \"Limit the number of unsuccessful authentication attempts, AND/OR\" and \"Generate alerts after a threshold of unsuccessful authentication attempts.\" AND/OR includes doing either one, which is what the Part allows, and it also allows doing both. The lead-in sentence is cut off after \"configured to:\", so the threshold value and the feasibility judgment are not in the excerpt. Their absence is missing detail, not a failure of the either-or."
+ },
+ {
+  "question_id": "acceptance:no_operator_side",
+  "suite": "acceptance",
+  "question": "What does Part 5.2 require, and which of our own documents shows that we actually do it?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Part 5.2 requires an inventory of enabled default or generic accounts. The procedure sentence that shows the inventory is Account Management Procedure v6 \u00a73.1.4.3. The policy sentence only repeats the Part.\n\nThe binding text is \"Identify and inventory all known enabled default or other generic account types, either by system, by groups of systems, by location, or by system type(s)\" (NERC standard, CIP-007-6 R5 Part 5.2). The Guidelines and Technical Basis says those accounts \"should be removed, renamed, or disabled\" where possible, and otherwise the passwords \"must be changed.\" The rationale says the Part \"avoids prescribing an action\" because \"removing or disabling the account could have reliability consequences.\" Both of those are guidance. They are not the inventory obligation.\n\nCIP Cyber Security Policy V13 \u00a73.4.5.1 repeats the Part's inventory sentence, including \"(Part 5.2)\". That is the policy restating the obligation. It does not show that the inventory exists.\n\nAccount Management Procedure v6 \u00a73.1.4.1 says default factory accounts \"must be either removed, disabled, or renamed, if possible.\" That is the guidance-side action, not the inventory. \u00a73.1.4.3 says \"Default factory accounts are recorded in the EPM system.\" That is the operator record of the inventory."
+ },
+ {
+  "question_id": "product:CIP-007-6:coverage_gap",
+  "suite": "product",
+  "question": "For CIP-007-6 R2, which Parts do my documents not cover? For each Part with no implementing section of mine, say so plainly and cite the Part. For each Part that is covered, cite the section of mine that covers it.",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "No Part in this packet is shown as having no implementing section. Two duties are only partly visible because the excerpt stops.\n\nPart 2.1 is covered at the process level by Security Patch Management Procedure V11 \u00a73.1: the process \"for tracking, evaluating, and installing security patches ... are described in this procedure.\" The Part's own \"identification of a source or sources\" sentence is not copied in an operator section of this packet. \u00a73.3.1 does say reviewers \"shall review all approved sources\", which presupposes sources. I will not call Part 2.1 uncovered on that cut.\n\nPart 2.2 is covered by \u00a73.3.1: \"At least once every thirty-five (35) calendar days ... review all approved sources for new patches\".\n\nPart 2.3's 35-day action duty is covered by \u00a73.5.1: \"within thirty-five (35) calendar days of the evaluation, one of the following actions shall be taken\". The excerpt ends there, so the three options and the plan-content sentence from the standard are not matched by an operator sentence in this packet. This packet does not include the plan-content section that other packets quote. I will not treat the cut as an uncovered Part.\n\nPart 2.4's approval of a new or revised plan is in \u00a73.6.7: \"The LSPG CIP Senior Manager, or delegate, will be responsible for approving any new or revised mitigation plan.\" The Part's \"implement the plan within the timeframe specified in the plan\" is not in any operator excerpt here. That duty is unverified in this packet. It is not a section I can cite as covering implementation, and it is not a demonstrated absence in the procedure."
+ },
+ {
+  "question_id": "product:CIP-007-6:unused_latitude",
+  "suite": "product",
+  "question": "For CIP-007-6 R2, where does the standard grant latitude we are not using?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Two allowances in the guidance are not taken up in the operator excerpts. I do not see the procedure refusing them. I see no sentence that uses them.\n\nThe Guidelines and Technical Basis for Part 2.3 says \"Timeframes do not have to be designated as a particular calendar day but can have event designations such as 'at next scheduled outage of at least two days duration.'\" That is guidance. \u00a73.6.2 requires \"a timeframe to complete any mitigations that are not in effect\" and does not mention an event designation. The event-based timeframe is latitude the excerpts do not show the entity using.\n\nThe Guidelines and Technical Basis for Part 2.1 says \"A patch source is not required\" for assets with no updateable software or firmware, or with \"no existing source of patches such as vendors that no longer exist.\" That is guidance. \u00a73.3.1 says reviewers \"shall review all approved sources\" every 35 days and does not state that carve-out. The carve-out is not shown as used.\n\nThe binding Part 2.3 choice among apply, create a plan, or revise a plan is in the standard. This packet's operator excerpts do not list those three actions, so I cannot say the choice is unused. \u00a73.3.1 states the 35-day evaluation interval itself, so the procedure text here is using that interval rather than a shorter one. The 30-day note is not in this packet."
+ },
+ {
+  "question_id": "product:CIP-004-7:exceedance",
+  "suite": "product",
+  "question": "For CIP-004-7 R4, where do we exceed what the standard requires?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The procedure goes past the populations named in these Parts. It does not, on these quotes, show a shorter interval for the Part 4.3 account review, and it does not make \"who performs the review\" an exceedance.\n\nPart 4.3 requires, for electronic access, verification \"at least once every 15 calendar months\" that accounts, groups, or roles and \"their specific, associated privileges are correct\" (NERC standard, CIP-004-7 R4 Part 4.3). The example evidence after that sentence is an example, not a further obligation. Access Management Procedure v10 \u00a73.8.1.4 is a different object: \"annual reviews (not to exceed 15 calendar months) that access to designated BCSI locations is correct and necessary\". Part 4.3's sentence does not require a review of BCSI locations. Doing that review is work beyond the Part. The words \"not to exceed 15 calendar months\" keep a 15-month outer bound. I will not call \"annual\" a breach of a maximum the Part does not set, and I will not treat this BCSI sentence as the Part 4.3 account review.\n\nPart 4.2 requires verification \"at least once each calendar quarter that individuals with active electronic access or unescorted physical access have authorization records\" (CIP-004-7 R4 Part 4.2). \u00a73.8.2.2 extends \"this quarterly process\" to contractors with \"access to BCSI, and/or access to NERC CIP-014 sites\". Those two populations are not in Part 4.2. That extension is the exceedance. The same sentence assigns the process to \"direct managers\". The Part does not name who performs it, so the assignment is an entity choice, not a requirement the entity exceeded."
+ },
+ {
+  "question_id": "product:CIP-004-7:unused_latitude",
+  "suite": "product",
+  "question": "For CIP-004-7 R4, where does the standard grant latitude we are not using?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Part 4.3 lets the entity wait as long as 15 calendar months. The procedure does not use that full interval. Part 4.1's \"need, as determined by the Responsible Entity\" is latitude the procedure does use.\n\nPart 4.3 says \"verify at least once every 15 calendar months\" (NERC standard, CIP-004-7 R4 Part 4.3). \"At least once every 15 calendar months\" allows any shorter cycle. Access Management Procedure v10 \u00a73.8.1.3 says the team \"facilitates annual reviews (not to exceed 15 calendar months)\" of accounts, groups, roles, and privileges. Annual is inside the 15-month allowance, and the parenthetical keeps 15 months as a ceiling rather than as the cycle they run. The tail between an annual review and the 15-month maximum is the latitude they are not using.\n\nPart 4.1 requires authorization \"based on need, as determined by the Responsible Entity\" (CIP-004-7 R4 Part 4.1). \u00a73.1.4 says \"The direct manager ... determines that the access is needed ... based on their job responsibilities.\" That is the entity using the latitude to decide need. It is not unused.\n\nThe example list of review evidence in Part 4.3 is an example (\"may include, but is not limited to\"). Not reproducing that list is not unused latitude."
+ },
+ {
+  "question_id": "product:CIP-010-4:unused_latitude",
+  "suite": "product",
+  "question": "For CIP-010-4 R1, where does the standard grant latitude we are not using?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Part 1.5's choice of test setting is not taken up in any operator excerpt. Part 1.6's condition is taken up.\n\nPart 1.5 says \"Where technically feasible\", for a change that deviates from the baseline, \"test the changes in a test environment or test the changes in a production environment where the test is performed in a manner that minimizes adverse effects\" (NERC standard, CIP-010-4 R1 Part 1.5 and its continuation). That either-or is latitude. No operator excerpt in this packet says which setting is used, or that testing is technically infeasible. I cannot say the entity rejected the choice. I can say the excerpts do not show it being used.\n\nPart 1.6 requires the entity, \"when the method to do so is available\", to \"Verify the identity of the software source\" and \"Verify the integrity of the software\" (CIP-010-4 R1 Part 1.6). Software Authenticity and Integrity Verification Procedure v7 \u00a73.1.1 says LSPG will do both \"when a method do so is available to LSPG from the software source\". The condition in the Part is the condition in the procedure. That latitude is used, not left open."
+ },
+ {
+  "question_id": "product:CIP-002-5.1a:coverage_gap",
+  "suite": "product",
+  "question": "For CIP-002-5.1a R1, which Parts do my documents not cover? For each Part with no implementing section of mine, say so plainly and cite the Part. For each Part that is covered, cite the section of mine that covers it.",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "I cannot name an uncovered Part from this packet. The governing excerpt does not say what Parts 1.1, 1.2, and 1.3 require, and the procedure has an implementing step for each stage it does describe.\n\nThe only standard text is the R1 lead-in: \"implement a process that considers each of the following assets for purposes of parts 1.1 through 1.3\" (NERC standard, CIP-002-5.1a R1). The asset list and the Part texts are not in the excerpt. Calling a Part uncovered would mean inventing what that Part says.\n\nThe procedure has three steps that are present. BES Cyber System Categorization Process V9 \u00a73.2.1.1 is \"Step 1: Review Section 4 \u2013 Applicability within CIP-002-5.1a\". \u00a73.4.1.1 is \"Step 4: Categorize the identified BES Facilities ... using Attachment 1\". \u00a73.5.1 says \"group BES Cyber Assets into High, Medium and Low Impact BES Cyber Systems.\" Those are implementing sections. They are not a finding that a Part has none."
+ },
+ {
+  "question_id": "conversational:patching",
+  "suite": "conversational",
+  "question": "Where does our patching practice sit against what the standards require?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The recorded practice evaluates faster than Part 2.2. The written procedure states Part 2.2's own interval. Applied patches are also a CIP-010 baseline item, and the change-management excerpt points at baseline tracking without listing those items.\n\nCIP-007-6 R2 Part 2.2 requires evaluation \"At least once every 35 calendar days\" (NERC standard). \u00a73.3.1 of Security Patch Management Procedure V11 states that same 35-day review of \"all approved sources\". The operator note says \"We evaluate patches every 30 days, not the 35 the Part allows\" and that \"the extra strictness is deliberate and is not a gap.\" The note is the entity's decision. It sits inside the Part, not against it.\n\nPart 2.1's process duty is only partly visible. The standard requires a process \"for tracking, evaluating, and installing\" and \"identification of a source or sources\" (CIP-007-6 R2 Part 2.1). The policy \u00a73.4.2.1 says \"LSPG shall document and implement a patch management process to:\" and stops. \u00a73.5.1 states the 35-day action duty and also stops before the options. I will not fill in the missing lines.\n\nCIP-010-4 R1 Part 1.1 requires a baseline that includes \"Any security patches applied\", along with operating system, installed software, custom software, and logical network accessible ports. Change Management Procedure V7 \u00a73.1 says the program tracks \"all applicable CIP Cyber Assets within the scope of NERC CIP that require tracked baselines, which includes the following.\" The \"following\" list is not in the excerpt, so I cannot confirm the five baseline items from the procedure. The standard, not the procedure, is what names applied patches as baseline content."
+ },
+ {
+  "question_id": "conversational:patch_cycle",
+  "suite": "conversational",
+  "question": "We have a 30-day patch cycle. Which requirements does that bear on?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "It bears on CIP-007-6 R2 Part 2.2. It is not the Part 2.3 clock.\n\nPart 2.2 requires evaluation \"At least once every 35 calendar days\" (NERC standard, CIP-007-6 R2 Part 2.2). The operator note says \"We evaluate patches every 30 days, not the 35 the Part allows\" and that this \"is deliberate and is not a gap.\" A 30-day evaluation cycle is stricter than that Part. \u00a73.3.1 still writes the procedure at \"thirty-five (35) calendar days\", so the cycle in the note and the interval in the procedure sentence are not the same figure.\n\nPart 2.3 is a second clock: \"within 35 calendar days of the evaluation completion\" take one of the apply, create-plan, or revise-plan actions (CIP-007-6 R2 Part 2.3). The 30-day cycle in the note is the evaluation cycle, not that post-evaluation window. The note does not say remediation happens in 30 days. I will not treat Part 2.3 as a requirement the 30-day cycle tightens."
+ },
+ {
+  "question_id": "conversational:categorization",
+  "suite": "conversational",
+  "question": "What's our position on BES Cyber System categorization?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The procedure's position is a top-down method based on an ERO implementation-guidance document, then Attachment 1 of the standard, then a grouping into impact levels.\n\nBES Cyber System Categorization Process V9 \u00a73.1 says \"LSPG, taking a top-down approach, utilizes the ERO Enterprise-Endorsed Implementation Guidance: CIP-002-5.1a R1 ... (MRO SC) as the basis for its CIP-002 methodology.\" That guidance document is guidance. It is not the standard.\n\n\u00a73.4.1.1 says \"Categorize the identified BES Facilities ... using Attachment 1 of the CIP-002-5.1a standard document.\" \u00a73.5.1 says the final step is to \"group BES Cyber Assets into High, Medium and Low Impact BES Cyber Systems.\"\n\nThe only standard excerpt is the R1 lead-in that a process \"considers each of the following assets for purposes of parts 1.1 through 1.3\" (NERC standard, CIP-002-5.1a R1). The asset list and the Attachment 1 criteria are not in the packet, so the position I can state is the procedure's method, not a High or Medium determination for any facility."
+ },
+ {
+  "question_id": "conversational:personnel_leaving",
+  "suite": "conversational",
+  "question": "What are our obligations around personnel leaving the company?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The only binding obligation in these excerpts is CIP-004-7 R5 Part 5.1, and the procedure disables all individual access on a 24-hour clock from notice.\n\nPart 5.1 requires \"A process to initiate removal of an individual's ability for unescorted physical access and Interactive Remote Access upon a termination action, and complete the removals within 24 hours of the termination action\" (NERC standard, CIP-004-7 R5 Part 5.1). The parenthesis says \"Removal of the ability for access may be different than deletion, disabling, revocation, or removal of all access rights.\"\n\nAccess Management Procedure v10 \u00a73.6 NOTE says \"All individual access will be disabled within 24 hours of notice of termination.\" \u00a73.6 says \"Access revocation can be either planned or immediate.\" Disabling all individual access is at least as wide as removing the two abilities the Part names, and the Part allows those to differ. The clock in the procedure starts at \"notice of termination\"; the Part's clock starts at \"the termination action.\" Both excerpts use 24 hours. No other departure obligation \u2014 a later revocation of non-shared accounts, a shared-password change, or a transfer that is not a termination \u2014 appears in this packet."
+ },
+ {
+  "question_id": "conversational:most_work",
+  "suite": "conversational",
+  "question": "Which of our documents are doing the most compliance work?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Ranked by the scope of the duty each excerpt actually states, not by volume, because these excerpts have no counts.\n\nThe Change Management Procedure V7 \u00a73.1 claims the widest scope present: the program \"tracks all applicable CIP Cyber Assets within the scope of NERC CIP that require tracked baselines\". That is the most compliance work visible in the entity excerpts.\n\nThe CIP Cyber Security Policy V13 \u00a73.4.2 says \"LSPG shall document and implement a patch management process to:\" and the sentence is cut off. It states a program-level shall, and it does not show how wide the process is.\n\nThe Access Management Procedure v10 \u00a73.1.4 is one step: \"The direct manager reviews the form for accuracy and determines that the access is needed ... based on their job responsibilities.\" That is the narrowest of the three.\n\nThe two standard excerpts, CIP-007-6 R2 Part 2.2 and CIP-010-4 R1 Part 1.1, are obligations. They are not \"our documents,\" so they are not in the ranking. Nothing here separates a program document from a work instruction by those labels, and nothing here gives a count of patches, changes, or reviews."
+ },
+ {
+  "question_id": "conversational:ciso_handover",
+  "suite": "conversational",
+  "question": "If our CISO role changed hands, what would we need to revisit?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "Nothing in these excerpts says what a CISO change requires. I will not supply that from outside the packet.\n\nThe governing excerpt is labeled \"CIP-002-5.1a R2 (analogy for senior-manager approvals)\" and the text is \"R1. Each Responsible Entity shall implement a process that considers each of the following assets for purposes of parts 1.1 through 1.3\" (NERC standard). It does not name a senior manager, a CISO, an approval, or a handover. The label and the quoted requirement do not match.\n\nThe only operator excerpt, CIP Cyber Security Policy V13 \u00a73.4.5, says \"LSPG shall document and implement a system access control process to:\" and stops. It does not name the CISO or a change of role.\n\nWhat is missing is any excerpt that names the CISO, the CIP Senior Manager, a delegation, or an approval that must be redone when a person changes. Those items are not in this packet."
+ },
+ {
+  "question_id": "conversational:physical_perimeter",
+  "suite": "conversational",
+  "question": "What do our documents say about physical security perimeters?",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "They do not say anything about perimeters in this packet.\n\nThe standard excerpt is CIP-006-6 R1 Part 1.1: \"Define operational or procedural controls to restrict physical access.\" It does not use the word perimeter, and it does not describe a control.\n\nThe only operator excerpt is Access Management Procedure v10, locator CAUTION, and the entire text is \"CAUTION\". There is no perimeter, no control, and no other document. The excerpts do not settle what the entity's documents say about physical security perimeters."
+ },
+ {
+  "question_id": "product:CIP-003-9:coverage_gap",
+  "suite": "product",
+  "question": "For CIP-003-9 R1, which Parts do my documents not cover? For each Part with no implementing section of mine, say so plainly and cite the Part. For each Part that is covered, cite the section of mine that covers it.",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The approval duty is covered. The topic lists for Parts 1.1 and 1.2 are not in the governing excerpts, so I cannot call those topic rows uncovered. The two subparts whose text is here are covered, and the traceability table numbers them backwards.\n\nThe lead-in requires the entity to \"review and obtain CIP Senior Manager approval at least once every 15 calendar months for one or more documented cyber security policies\" (NERC standard, CIP-003-9 R1). CIP Cyber Security Policy V13 \u00a72.2 says \"The review and approval of this document is conducted at least once every 15 calendar months.\" \u00a71.4.1.1 says approval of \"this CIP Cyber Security Policy document\" on that interval. The approvals line is \"Title: Chief Compliance Officer & CIP Senior Manager 3/24/2026\". That is the approval, dated.\n\nPart 1.1's excerpt is only \"For its high impact and medium impact BES Cyber Systems, if any:\". The topic list is not in the packet. \u00a73.0 says \"The policy requirements below apply to high impact and medium impact BES Cyber Systems\". \u00a73.5 note says the incident response plan covers \"high and medium impact BCS\" and \"low impact BCS\". I will not mark Part 1.1 uncovered because its topics were not in the excerpt.\n\nPart 1.2's excerpt is only the low-impact lead-in. Operator sections that are present for low impact are \u00a73.1.1.2 (awareness \"at least once every 15 calendar months\"), \u00a73.2.4.1 (\"electronic access controls to low impact BES Cyber Systems\"), \u00a73.3.4.1 (\"control physical access, based on need\"), and the \u00a73.5 note. Those cover topics the Part text itself does not name in this packet.\n\nPart 1.2.6, \"Vendor electronic remote access security controls\", is covered by \u00a73.2.2.1: \"one or more methods for detecting known or suspected malicious communications for vendor electronic remote access\". Part 1.2.7, \"Declaring and responding to CIP Exceptional Circumstances\", is covered by the \u00a73.9 note: \"The processes for declaring a CIP Exceptional Circumstance covers high impact and medium impact BCS, and assets containing low impact BCS.\"\n\n\u00a76.1's traceability row says \"1.2.6 Declaring and responding to CIP Exceptional Circumstances.\" That number does not match the standard excerpts, where 1.2.6 is vendor remote access and 1.2.7 is exceptional circumstances. The body text, not that row, is what covers each subpart."
+ },
+ {
+  "question_id": "product:CIP-003-9:unused_latitude",
+  "suite": "product",
+  "question": "For CIP-003-9 R1, where does the standard leave a choice or an allowance that my documents do not take up? Cite the standard's own words granting the latitude, and say what my documents do instead.",
+  "reader": "grok-4.7",
+  "source": "coding_task/oracle_packets_holdout.json",
+  "answer": "The choice the lead-in actually leaves is \"one or more\" policies, and the documents take it by using one policy. The allowance to review more often than every 15 months is not taken up. I do not see another allowance in these excerpts.\n\nThe standard says approval \"at least once every 15 calendar months for one or more documented cyber security policies that collectively address the following topics\" (NERC standard, CIP-003-9 R1). \"One or more\" allows a single policy. \u00a72.2 and \u00a71.4.1.1 both say approval of \"this document\" and \"this CIP Cyber Security Policy document\". Using one policy is the choice made, not a choice left unused.\n\n\"At least once every 15 calendar months\" also allows a shorter cycle. \u00a72.2 adopts \"at least once every 15 calendar months\" and does not commit to a shorter one. That shorter cycle is the allowance the documents do not take up.\n\n\u00a72.3 says \"Substantive or significant changes shall be reviewed and approved via signature.\" The standard's excerpt does not require a signature on each change. That sentence is the entity adding a step. It is not unused latitude.\n\nParts 1.1 and 1.2, as excerpted, say only \"if any\" for high and medium impact and for low impact. \u00a73.0 says the requirements \"apply to high impact and medium impact BES Cyber Systems, unless otherwise noted to include\" low impact. The \"if any\" condition is not an unused method. No other choice \u2014 a menu of mitigation methods, a test method \u2014 is written in this packet, so I will not name one."
+ }
+]
