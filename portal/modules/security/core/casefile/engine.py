@@ -13,7 +13,9 @@ from .evidence import (
     EvidenceSection,
     QueryBudget,
 )
-from .reader import citation_failures, read_pack
+from .reader import citation_failures, ground_claims, read_pack
+
+SUPPORT_THRESHOLD = 0.8
 
 
 def _seen(value: str, packs: list[EvidencePack]) -> bool:
@@ -39,10 +41,17 @@ def _weight_failures(answer: dict[str, Any]) -> list[str]:
     if not isinstance(explanations, list) or len(explanations) < 2:
         return ["fewer than two competing explanations were returned"]
     try:
+        ids = [str(item["id"]) for item in explanations]
         total = sum(float(item["weight"]) for item in explanations)
+        assessments_ok = all(item["assessment"] in {"malicious", "benign"} for item in explanations)
     except (KeyError, TypeError, ValueError):
         return ["explanation weights were missing or invalid"]
-    return [] if abs(total - 1.0) <= 0.02 else [f"explanation weights sum to {total:.3f}, not 1"]
+    failures = []
+    if abs(total - 1.0) > 0.02:
+        failures.append(f"explanation weights sum to {total:.3f}, not 1")
+    if len(ids) != len(set(ids)) or not assessments_ok:
+        failures.append("explanation IDs or assessments were invalid")
+    return failures
 
 
 def _narrative(answer: dict[str, Any]) -> str:
@@ -53,13 +62,74 @@ def _narrative(answer: dict[str, Any]) -> str:
 
 
 def _initial_gate(answer: dict[str, Any], packs: list[EvidencePack]) -> list[str]:
-    proposed = str(answer.get("verdict", "needs-analyst"))
-    sufficient = bool(answer.get("sufficient"))
     return citation_failures(
         answer,
         _row_ids(packs),
-        require_claims=proposed != "needs-analyst" or sufficient,
+        require_claims=True,
     ) + _weight_failures(answer)
+
+
+def _supported_weight(answer: dict[str, Any]) -> dict[str, Any]:
+    """Count only explanations that still have a grounded narrative claim."""
+    claim_ids = {
+        explanation_id
+        for claim in answer.get("claims", [])
+        if isinstance(claim, dict)
+        for explanation_id in claim.get("explanation_ids", [])
+    }
+    weights = {"malicious": 0.0, "benign": 0.0}
+    for explanation in answer.get("explanations", []):
+        if not isinstance(explanation, dict) or explanation.get("id") not in claim_ids:
+            continue
+        assessment = explanation.get("assessment")
+        if assessment in weights:
+            try:
+                weights[assessment] += float(explanation.get("weight", 0.0))
+            except (TypeError, ValueError):
+                continue
+    selected = max(weights, key=lambda assessment: weights[assessment])
+    return {
+        "by_verdict": {key: round(value, 4) for key, value in weights.items()},
+        "selected": selected,
+        "selected_weight": round(weights[selected], 4),
+        "threshold": SUPPORT_THRESHOLD,
+        "passed": weights[selected] >= SUPPORT_THRESHOLD,
+    }
+
+
+def _ground_answer(answer: dict[str, Any], packs: list[EvidencePack]) -> dict[str, Any]:
+    """Drop unsupported prose before the controller evaluates explanation support."""
+    references = {key: value for pack in packs for key, value in pack.references.items()}
+    claims, audit = ground_claims(answer, references)
+    grounded = dict(answer)
+    grounded["claims"] = claims
+    grounded["_grounding"] = audit
+    return grounded
+
+
+def _decision_failures(answer: dict[str, Any], packs: list[EvidencePack]) -> list[str]:
+    failures = _initial_gate(answer, packs)
+    support = _supported_weight(answer)
+    if not answer.get("claims"):
+        failures.append("no grounded narrative claims remain")
+    if not support["passed"]:
+        failures.append(
+            f"grounded {support['selected']} support {support['selected_weight']:.3f} "
+            f"is below {SUPPORT_THRESHOLD:.2f}"
+        )
+    if support["selected"] == "benign":
+        incomplete = [
+            section.name
+            for pack in packs
+            for section in pack.sections
+            if section.status in {"partial", "error", "budget_stopped", "no_coverage"}
+            or section.truncated
+        ]
+        if incomplete:
+            failures.append(
+                "benign is blocked by incomplete evidence sections: " + ", ".join(incomplete)
+            )
+    return failures
 
 
 def _validate_request(
@@ -95,8 +165,10 @@ def _follow_up_read(
     budget: QueryBudget,
 ) -> tuple[dict[str, Any], list[str]]:
     followups = first.get("followups", [])
-    if (bool(first.get("sufficient")) and not _initial_gate(first, packs)) or not followups:
-        return first, []
+    grounded_first = _ground_answer(first, packs)
+    if not _decision_failures(grounded_first, packs) or not followups:
+        grounded_first["_pivot_guard"] = collector.pivot_guard_results
+        return grounded_first, []
     issues: list[str] = []
     for request in followups[:3]:
         problem = _validate_request(request, packs, entity_type, entity)
@@ -112,7 +184,19 @@ def _follow_up_read(
             ),
             None,
         )
+        is_root = target_type == entity_type and target_entity == entity
         if target is None:
+            if not is_root:
+                try:
+                    guard = collector.guard_pivot(packs[0], target_type, target_entity)
+                except (BudgetReachedError, ValueError) as exc:
+                    issues.append(f"pivot {target_entity!r} was not expanded: {exc}")
+                    continue
+                if guard["in_top15"]:
+                    issues.append(
+                        f"pivot {target_entity!r} is in the baseline top 15; summary row only"
+                    )
+                    continue
             target = collector.build_pack(target_type, target_entity)
             packs.append(target)
         if request["tool"] == "pivot":
@@ -123,7 +207,10 @@ def _follow_up_read(
             issues.append(str(exc))
     for note in issues:
         packs[0].sections.append(EvidenceSection("Follow-up request", "rejected", error=note))
-    return read_pack(_pack_text(packs), seed, budget, final=True), issues
+    final = read_pack(_pack_text(packs), seed, budget, final=True)
+    grounded_final = _ground_answer(final, packs)
+    grounded_final["_pivot_guard"] = collector.pivot_guard_results
+    return grounded_final, issues
 
 
 def _error_result(
@@ -157,26 +244,41 @@ def _report(
     budget: QueryBudget,
 ) -> dict[str, Any]:
     proposed = str(answer.get("verdict", "needs-analyst"))
-    sufficient = bool(answer.get("sufficient"))
-    failures = _initial_gate(answer, packs)
-    verdict = proposed if sufficient and not failures else "needs-analyst"
+    support = _supported_weight(answer)
+    citation_failures_found = _initial_gate(answer, packs)
+    decision_failures = _decision_failures(answer, packs)
+    verdict = support["selected"] if not decision_failures else "needs-analyst"
     text = _pack_text(packs)
     pack_size = {"characters": len(text), "tokens_estimate": max(1, (len(text) + 3) // 4)}
+    status = (
+        "citation_gate_failed"
+        if citation_failures_found
+        else "needs_analyst"
+        if decision_failures
+        else "complete"
+    )
     return {
-        "status": "complete" if not failures else "citation_gate_failed",
+        "status": status,
         "index": index,
         "window": {"start": start, "end": end},
         "entity": {"type": entity_type, "value": entity},
         "verdict": verdict,
         "proposed_verdict": proposed,
-        "sufficient": sufficient,
+        "sufficient": bool(answer.get("sufficient")),
+        "controller_decision": support,
         "narrative": _narrative(answer),
         "competing_explanations": answer.get("explanations", []),
         "attack_techniques": answer.get("attack_techniques", []),
         "claims": answer.get("claims", []),
         "missing_evidence": answer.get("missing_evidence", []),
         "followup_notes": issues,
-        "citation_gate": {"passed": not failures, "failures": failures},
+        "pivot_guard": answer.get("_pivot_guard", []),
+        "citation_gate": {
+            "passed": not citation_failures_found,
+            "failures": citation_failures_found,
+        },
+        "decision_gate": {"passed": not decision_failures, "failures": decision_failures},
+        "grounding": answer.get("_grounding", {}),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
         "cost": budget.cost(),
@@ -197,7 +299,7 @@ def investigate(
     collector = EvidenceCollector(index, start, end, budget)
     packs: list[EvidencePack] = []
     try:
-        packs.append(collector.build_pack(entity_type, entity))
+        packs.append(collector.build_pack(entity_type, entity, seed))
         first = read_pack(_pack_text(packs), seed, budget)
         answer, issues = _follow_up_read(first, collector, packs, entity_type, entity, seed, budget)
     except BudgetReachedError as exc:

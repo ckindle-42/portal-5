@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, cast
+
+import yaml
 
 from portal.modules.security.core.investigator import render, spl_guard
 from portal.modules.security.core.investigator.evidence_splunk import SplunkEvidence
@@ -62,6 +66,18 @@ ENTITY_FIELDS = {
 TOOL_NAMES = (*MODEL_ROOTS, "events", "pivot")
 ENTITY_TYPES = ("host", "user", "ip", "hash", "process")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+PIVOT_BASELINES = {
+    "host": ("processes", "Processes.dest", 1),
+    "user": ("authentication", "Authentication.user", 1),
+    "ip": ("network_traffic", "All_Traffic.dest", 7),
+    "hash": ("processes", "Processes.process_hash", 7),
+    "process": ("processes", "Processes.process_name", 1),
+}
+HUNT_QUERY_IDS = {
+    "processes": "H-PROC-NEW-IN-7D",
+    "authentication": "H-AUTH-NEW-PAIR-IN-7D",
+    "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
+}
 
 
 @dataclass(frozen=True)
@@ -130,6 +146,8 @@ class EvidenceSection:
     row_ids: list[str] = field(default_factory=list)
     error: str | None = None
     truncated: bool = False
+    context: dict[str, Any] | None = None
+    query_limits: dict[str, Any] | None = None
 
 
 @dataclass
@@ -148,7 +166,7 @@ class EvidencePack:
 
     def add(self, name: str, result: QueryResult, first_number: int = 1) -> EvidenceSection:
         status = (
-            "empty"
+            "no_coverage"
             if result.absent
             else "error"
             if result.error and not result.rows
@@ -181,9 +199,11 @@ class EvidencePack:
         rows: list[dict[str, Any]],
         first_number: int,
         error: str | None = None,
+        query_limits: dict[str, Any] | None = None,
     ) -> EvidenceSection:
         status = "error" if error and not rows else "ok" if rows else "empty"
         section = EvidenceSection(name, status, error=error)
+        section.query_limits = query_limits
         for offset, row in enumerate(rows[:DISPLAY_LIMIT]):
             row_id = f"R{first_number + offset}"
             section.rows.append(row)
@@ -198,12 +218,29 @@ class EvidencePack:
         self.sections.append(section)
         return section
 
+    def add_context(self, name: str, context: dict[str, Any]) -> EvidenceSection:
+        """Add non-citable lead or detection context to the pack."""
+        section = EvidenceSection(name, "context_only", context=context)
+        self.sections.append(section)
+        return section
+
     def prompt_text(self) -> str:
         chunks = [f"index={self.index}; window={self.start:.3f}..{self.end:.3f} UTC"]
         for section in self.sections:
-            chunks.append(f"## {section.name} ({section.status}; {len(section.rows)} rows)")
+            header = f"## {section.name} ({section.status}; {len(section.rows)} rows)"
+            if section.query_limits:
+                limits = section.query_limits
+                window = limits.get("window", {})
+                header += (
+                    f"; window={window.get('start')}..{window.get('end')} UTC"
+                    f"; row cap={limits.get('row_cap')}"
+                    f"; time cap={limits.get('time_cap_seconds')}s"
+                )
+            chunks.append(header)
             if section.error:
                 chunks.append(render.quote(f"Query note: {section.error}"))
+            if section.context:
+                chunks.append(render.quote(json.dumps(section.context, ensure_ascii=False)))
             for row_id, row in zip(section.row_ids, section.rows, strict=True):
                 content = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
                 chunks.append(render.quote(f"[{row_id}] {content}"))
@@ -224,6 +261,8 @@ class EvidencePack:
                     "rows": section.rows,
                     "error": section.error,
                     "truncated": section.truncated,
+                    "context": section.context,
+                    "query_limits": section.query_limits,
                 }
                 for section in self.sections
             ],
@@ -255,6 +294,7 @@ def _tstats(
     end: float,
     entity_type: str | None = None,
     entity: str | None = None,
+    summaries_only: bool = False,
 ) -> str:
     filters = [f"index={_quote(index)}"]
     if entity_type and entity is not None:
@@ -264,9 +304,74 @@ def _tstats(
         else:
             filters.append("sourcetype=__casefile_no_match__")
     return (
-        f"| tstats summariesonly=false {aggregations} from datamodel={model} "
+        f"| tstats summariesonly={'true' if summaries_only else 'false'} "
+        f"{aggregations} from datamodel={model} "
         f"where {' AND '.join(filters)} {_time(start, end)} by {by}"
     )
+
+
+def _normal_identifier(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value).casefold())
+
+
+def _escu_context(seed: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Resolve an ESCU seed to its local detection description without running its SPL."""
+    if not seed:
+        return None
+    origin = " ".join(
+        str(seed.get(key, "")) for key in ("kind", "type", "provider", "detection_source")
+    )
+    if "escu" not in origin.casefold() and "security_content" not in origin.casefold():
+        return None
+    wanted = {
+        _normal_identifier(seed.get(key, ""))
+        for key in ("detection_name", "rule_name", "name", "rule_id", "detection_id", "id")
+        if seed.get(key)
+    }
+    root_value = os.environ.get("SPLUNK_SECURITY_CONTENT_DIR", "").strip()
+    splunk_home = os.environ.get("SPLUNK_HOME", "").strip()
+    candidates = [Path(root_value)] if root_value else []
+    if splunk_home:
+        home = Path(splunk_home)
+        candidates.extend(
+            (home / "etc/apps/security_content", home / "etc/apps/DA-ESS-ContentUpdate")
+        )
+    root = next((candidate for candidate in candidates if candidate.is_dir()), None)
+    if not wanted or root is None:
+        return {
+            "source": "ESCU seed",
+            "detection": str(seed.get("detection_name", seed.get("rule_name", ""))),
+            "status": "metadata_unavailable",
+            "reason": "set SPLUNK_SECURITY_CONTENT_DIR to the local security_content YAML tree",
+        }
+    for path in root.rglob("*.y*ml"):
+        try:
+            value = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        identifiers = {path.stem}
+        identifiers.update(
+            str(value.get(key, ""))
+            for key in ("name", "id", "rule_name", "rule_id", "detection_name", "detection_id")
+        )
+        if not wanted.intersection(_normal_identifier(item) for item in identifiers if item):
+            continue
+        return {
+            "source": "ESCU seed",
+            "detection": str(value.get("name", path.stem)),
+            "status": "matched",
+            "description": str(value.get("description", ""))[:4_000],
+            "how_to_implement": str(value.get("how_to_implement", ""))[:4_000],
+            "yaml_file": str(path.relative_to(root)),
+        }
+    return {
+        "source": "ESCU seed",
+        "detection": str(seed.get("detection_name", seed.get("rule_name", ""))),
+        "status": "metadata_not_found",
+        "reason": "no local security_content YAML matched the supplied detection identifier",
+    }
 
 
 class EvidenceCollector:
@@ -277,6 +382,9 @@ class EvidenceCollector:
         self._sources: dict[str, SplunkEvidence] = {}
         self._catalog: dict[str, Any] | None = None
         self._next_reference = 1
+        self._metadata_limits: dict[str, dict[str, Any]] = {}
+        self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
+        self.pivot_guard_results: list[dict[str, Any]] = []
 
     def _source(self, index: str | None = None) -> SplunkEvidence:
         key = index or self.index
@@ -313,15 +421,35 @@ class EvidenceCollector:
         query: str,
         window: Window | None = None,
         index: str | None = None,
+        row_cap: int = ROW_LIMIT,
     ) -> EvidenceSection:
+        selected_window = window or Window(self.start, self.end)
         try:
-            section = pack.add(name, self.query(query, window, index), self._next_reference)
+            result = self.query(query, selected_window, index)
+            section = pack.add(name, result, self._next_reference)
             self._next_reference += len(section.rows)
+            section.query_limits = self._limits(selected_window, row_cap, result.seconds)
             return section
         except BudgetReachedError as exc:
-            section = EvidenceSection(name, "budget_stopped", error=str(exc))
+            section = EvidenceSection(
+                name,
+                "budget_stopped",
+                error=str(exc),
+                query_limits=self._limits(selected_window, row_cap, 0.0),
+            )
             pack.sections.append(section)
             return section
+
+    @staticmethod
+    def _limits(window: Window, row_cap: int, elapsed: float) -> dict[str, Any]:
+        return {
+            "window": {"start": window.start, "end": window.end},
+            "row_cap": row_cap,
+            "client_row_cap": ROW_LIMIT,
+            "display_row_cap": DISPLAY_LIMIT,
+            "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
+            "elapsed_seconds": round(elapsed, 3),
+        }
 
     def _capped_section(
         self,
@@ -331,7 +459,7 @@ class EvidenceCollector:
         row_cap: int = 16,
         index: str | None = None,
     ) -> EvidenceSection:
-        section = self._section(pack, name, query, index=index)
+        section = self._section(pack, name, query, index=index, row_cap=row_cap)
         if len(section.rows) >= row_cap:
             section.status = "partial"
             section.truncated = True
@@ -342,14 +470,23 @@ class EvidenceCollector:
             )
         return section
 
-    def coverage(self, pack: EvidencePack) -> dict[str, bool]:
-        coverage: dict[str, bool] = {}
+    def coverage(self, pack: EvidencePack) -> dict[str, str]:
+        coverage: dict[str, str] = {}
         for key, model in MODEL_ROOTS.items():
             query = _tstats(
-                model, "count as events", "sourcetype", self.index, self.start, self.end
+                model,
+                "count as events",
+                "sourcetype",
+                self.index,
+                self.start,
+                self.end,
+                summaries_only=True,
             )
             section = self._section(pack, f"CIM coverage: {model}", query)
-            coverage[key] = section.status in {"empty", "error"}
+            if section.status in {"empty", "no_coverage"}:
+                section.status = "no_coverage"
+                section.error = "the selected index/window has no CIM summary rows; zero rows are not evidence of absence"
+            coverage[key] = section.status
         return coverage
 
     def _entity_query(self, pack: EvidencePack, key: str) -> EvidenceSection | None:
@@ -396,7 +533,7 @@ class EvidenceCollector:
             query += " | sort 0 events"
         return self._section(pack, f"{model} evidence", query)
 
-    def _network_history(self, pack: EvidencePack) -> None:
+    def _network_history(self, pack: EvidencePack, coverage: dict[str, str]) -> None:
         model = MODEL_ROOTS["network_traffic"]
         filt = _fields_for(model, pack.entity_type, pack.entity)
         if not filt:
@@ -417,8 +554,11 @@ class EvidenceCollector:
             pack,
             "Network destinations in the prior 7 days",
             query,
-            Window(start, self.end),
+            Window(start, self.start),
         )
+        if coverage.get("network_traffic") == "no_coverage":
+            history.status = "no_coverage"
+            history.error = "Network_Traffic has no CIM summaries for this index/window; zero rows do not establish absence"
         current = next(
             (
                 section
@@ -429,6 +569,15 @@ class EvidenceCollector:
         )
         if current is None:
             return
+        self._network_comparison(pack, current, history, coverage)
+
+    def _network_comparison(
+        self,
+        pack: EvidencePack,
+        current: EvidenceSection,
+        history: EvidenceSection,
+        coverage: dict[str, str],
+    ) -> None:
         previous: dict[str, int] = {}
         previous_ids: dict[str, list[str]] = {}
         for row, row_id in zip(history.rows, history.row_ids, strict=True):
@@ -447,8 +596,19 @@ class EvidenceCollector:
             )
             item["window_events"] += _count(row)
             item["current_rows"].append(row_id)
-        history_complete = (
-            history.status not in {"error", "budget_stopped"} and not history.truncated
+        current_complete = (
+            current.status
+            not in {
+                "error",
+                "budget_stopped",
+                "no_coverage",
+                "partial",
+            }
+            and not current.truncated
+        )
+        history_complete = current_complete and (
+            history.status not in {"error", "budget_stopped", "no_coverage", "partial"}
+            and not history.truncated
         )
         derived: list[dict[str, Any]] = []
         for dest, item in observed.items():
@@ -458,44 +618,112 @@ class EvidenceCollector:
             item["history_complete"] = history_complete
             derived.append(item)
         section = pack.add_rows(
-            "Network destination first-seen comparison", derived, self._next_reference
+            "Network destination first-seen comparison",
+            derived,
+            self._next_reference,
+            query_limits={
+                "window": {"start": self.start, "end": self.end},
+                "row_cap": DISPLAY_LIMIT,
+                "time_cap_seconds": None,
+                "derived": True,
+            },
         )
         self._next_reference += len(section.rows)
-        if not history_complete or current.truncated:
+        if coverage.get("network_traffic") == "no_coverage" or current.status == "no_coverage":
+            section.status = "no_coverage"
+            section.error = "Network_Traffic has no CIM summaries for this index/window; first-seen comparison is unknown"
+        elif not history_complete or current.truncated:
             section.status = "partial"
             section.error = "one or both network result sets were incomplete; first-seen flags are not evidence of absence"
 
-    def _detection_sections(self, pack: EvidencePack) -> None:
-        risk_filter = f"risk_object={_quote(pack.entity)}"
-        notable_fields = {
-            "host": ("host", "dest", "src"),
-            "user": ("user", "src_user"),
-            "ip": ("src", "dest"),
-            "hash": ("file_hash", "process_hash"),
-            "process": ("process_name", "process"),
-        }[pack.entity_type]
-        notable_filter = (
-            "(" + " OR ".join(f"{field}={_quote(pack.entity)}" for field in notable_fields) + ")"
+    def _seed_context(self, pack: EvidencePack, seed: dict[str, Any] | None) -> None:
+        context = _escu_context(seed)
+        if context:
+            pack.add_context("ESCU detection context (not event evidence)", context)
+
+    def guard_pivot(
+        self,
+        pack: EvidencePack,
+        entity_type: str,
+        entity: str,
+        baseline: Window | None = None,
+    ) -> dict[str, Any]:
+        """Summarize baseline-common pivots and allow full packs for other entities."""
+        key, field_name, days = PIVOT_BASELINES[entity_type]
+        model = MODEL_ROOTS[key]
+        window = baseline or Window(max(0.0, self.start - days * 86_400), self.start)
+        cache_key = (model, field_name, window.start, window.end)
+        if cache_key not in self._pivot_cache:
+            query = (
+                _tstats(model, "count as events", field_name, self.index, window.start, window.end)
+                + " | sort 0 - events | head 15"
+            )
+            began = time.monotonic()
+            result = self.query(query, window)
+            rows = rows_from(result)
+            self._pivot_cache[cache_key] = {
+                "query_id": f"PIVOT-{key.upper()}-{field_name.replace('.', '_').upper()}",
+                "rows": rows,
+                "error": result.error,
+                "truncated": result.truncated,
+                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
+                "window": window,
+                "field": field_name,
+                "model": model,
+            }
+        baseline_result = self._pivot_cache[cache_key]
+        row = next(
+            (
+                item
+                for item in baseline_result["rows"]
+                if str(item.get(field_name, "")).casefold() == entity.casefold()
+            ),
+            None,
         )
-        risk_query = (
-            f'index="risk" orig_index={_quote(self.index)} {risk_filter} '
-            "| table _time search_name risk_object risk_object_type risk_score risk_message source "
-            "| sort 0 - _time | head 16"
-        )
-        self._capped_section(pack, "ESCU/Sigma risk events", risk_query, index="risk")
-        notable_query = (
-            f'index="notable" orig_index={_quote(self.index)} {notable_filter} '
-            "| table _time rule_name event_id search_name rule_title severity src dest user "
-            "| sort 0 - _time | head 16"
-        )
-        self._capped_section(pack, "ESCU/Sigma notables", notable_query, index="notable")
+        complete = not baseline_result["error"] and not baseline_result["truncated"]
+        common = row is not None
+        disposition = "summary_only" if common else "full_pack_permitted"
+        if not complete and not common:
+            disposition = "unknown_full_pack_permitted"
+        decision = {
+            "entity_type": entity_type,
+            "entity": entity,
+            "model": model,
+            "field": field_name,
+            "query_id": baseline_result["query_id"],
+            "baseline_window": {"start": window.start, "end": window.end},
+            "top15_count": len(baseline_result["rows"]),
+            "in_top15": common,
+            "disposition": disposition,
+            "error": baseline_result["error"],
+            "query_limits": self._limits(window, 15, baseline_result["elapsed_seconds"]),
+        }
+        self.pivot_guard_results.append(decision)
+        if common and row is not None:
+            section = pack.add_rows(
+                f"Pivot summary only: baseline top 15 for {model}",
+                [row],
+                self._next_reference,
+                query_limits=self._limits(window, 15, baseline_result["elapsed_seconds"])
+                | {"summary_only": True},
+            )
+            self._next_reference += len(section.rows)
+            section.status = "summary_only"
+            section.error = (
+                "the entity is common in the baseline top 15; its full pivot pack was withheld"
+            )
+        else:
+            pack.add_context("Pivot baseline guard", decision)
+        return decision
 
     def _metadata_rows(self, kind: str) -> tuple[list[dict[str, str]], str | None]:
         query = (
             f"| metadata type={kind} index={_quote(self.index)} {_time(self.start, self.end)} "
             "| sort - totalCount | head 20"
         )
-        result = self.query(query)
+        window = Window(self.start, self.end)
+        result = self.query(query, window)
+        self._metadata_limits[kind] = self._limits(window, 20, result.seconds)
         rows = [dict(zip(result.columns, row, strict=False)) for row in result.rows]
         return rows, result.error
 
@@ -514,6 +742,7 @@ class EvidenceCollector:
             "sourcetype_error": sourcetype_error,
             "source_error": source_error,
             "fields": {},
+            "metadata_limits": self._metadata_limits,
         }
         return self._catalog
 
@@ -523,7 +752,13 @@ class EvidenceCollector:
             ("sources", "Source metadata: sources", "source_error"),
         ):
             rows = catalog[key]
-            section = pack.add_rows(title, rows, self._next_reference, catalog[error_key])
+            section = pack.add_rows(
+                title,
+                rows,
+                self._next_reference,
+                catalog[error_key],
+                self._metadata_limits.get("sourcetypes" if key == "sourcetypes" else "sources"),
+            )
             self._next_reference += len(section.rows)
 
     def _fieldsummary(self, sourcetype: str = "", source: str = "") -> set[str]:
@@ -532,8 +767,10 @@ class EvidenceCollector:
             clauses.append(f"sourcetype={_quote(sourcetype)}")
         if source:
             clauses.append(f"source={_quote(source)}")
-        query = " ".join(clauses) + " | fieldsummary maxvals=5"
-        result = self.query(query)
+        query = " ".join(clauses + [_time(self.start, self.end)]) + " | fieldsummary maxvals=5"
+        window = Window(self.start, self.end)
+        result = self.query(query, window)
+        self._metadata_limits["fieldsummary"] = self._limits(window, ROW_LIMIT, result.seconds)
         fields = {row[0] for row in result.rows if row and _FIELD_NAME.fullmatch(row[0])}
         self.raw_catalog()["fields"][(sourcetype, source)] = fields
         return fields
@@ -607,24 +844,30 @@ class EvidenceCollector:
             query,
         )
 
-    def build_pack(self, entity_type: str, entity: str) -> EvidencePack:
+    def build_pack(
+        self, entity_type: str, entity: str, seed: dict[str, Any] | None = None
+    ) -> EvidencePack:
         pack = EvidencePack(self.index, entity_type, entity, self.start, self.end)
         coverage = self.coverage(pack)
         content: dict[str, EvidenceSection | None] = {}
         for key in MODEL_ROOTS:
-            content[key] = self._entity_query(pack, key)
-        self._network_history(pack)
-        self._detection_sections(pack)
+            section = self._entity_query(pack, key)
+            if section and section.status == "empty" and coverage[key] == "no_coverage":
+                section.status = "no_coverage"
+                section.error = f"{MODEL_ROOTS[key]} has no summaries for this index/window; zero rows are not evidence of absence"
+            content[key] = section
+        self._network_history(pack, coverage)
+        self._seed_context(pack, seed)
         self._add_catalog(pack, self.raw_catalog())
         failed_content = {
             key
             for key, section in content.items()
-            if section is not None and section.status in {"empty", "error"}
+            if section is not None and section.status in {"empty", "error", "no_coverage"}
         }
         empty = [
             MODEL_ROOTS[key]
-            for key, is_empty in coverage.items()
-            if is_empty or key in failed_content
+            for key, status in coverage.items()
+            if status in {"no_coverage", "error", "budget_stopped"} or key in failed_content
         ]
         if empty:
             try:
@@ -703,9 +946,30 @@ def rows_from(result: QueryResult) -> list[dict[str, str]]:
     return [dict(zip(result.columns, row, strict=False)) for row in result.rows]
 
 
+def pivot_guard(
+    index: str, entity_type: str, entity: str, baseline_start: float, baseline_end: float
+) -> dict[str, Any]:
+    """Compute one top-15 baseline guard without invoking the model reader."""
+    budget = QueryBudget()
+    collector = EvidenceCollector(index, baseline_end, baseline_end + 1, budget)
+    pack = EvidencePack(index, entity_type, entity, baseline_start, baseline_end)
+    decision = collector.guard_pivot(
+        pack, entity_type, entity, Window(baseline_start, baseline_end)
+    )
+    return {
+        "status": "complete" if decision["error"] is None else "blocked",
+        "index": index,
+        "guard": decision,
+        "summary_row": pack.sections[0].rows[0]
+        if pack.sections and pack.sections[0].rows
+        else None,
+        "cost": budget.cost(),
+    }
+
+
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
-) -> tuple[dict[str, list[dict[str, str]]], list[str], Window, Window]:
+) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window]:
     prior = Window(start - 7 * 86_400, start)
     current = Window(start, end)
     definitions = (
@@ -715,8 +979,23 @@ def _run_hunt_queries(
     )
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
+    no_coverage: list[str] = []
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
+        coverage_now = _tstats(
+            model, "count as events", "sourcetype", index, start, end, summaries_only=True
+        )
+        coverage_prior = _tstats(
+            model,
+            "count as events",
+            "sourcetype",
+            index,
+            prior.start,
+            prior.end,
+            summaries_only=True,
+        )
+        coverage_now_result = collector.query(coverage_now, current)
+        coverage_prior_result = collector.query(coverage_prior, prior)
         query_now = _tstats(model, "count as events", by, index, start, end) + " | sort 0 events"
         query_prior = (
             _tstats(model, "count as events", by, index, prior.start, prior.end)
@@ -724,11 +1003,32 @@ def _run_hunt_queries(
         )
         now_result = collector.query(query_now, current)
         prior_result = collector.query(query_prior, prior)
-        if _incomplete(now_result) or _incomplete(prior_result):
+        current_no_coverage = (
+            not coverage_now_result.rows and not coverage_now_result.error and not now_result.rows
+        )
+        prior_no_coverage = (
+            not coverage_prior_result.rows
+            and not coverage_prior_result.error
+            and not prior_result.rows
+        )
+        current_coverage_unknown = bool(coverage_now_result.error and not now_result.rows)
+        prior_coverage_unknown = bool(coverage_prior_result.error and not prior_result.rows)
+        if current_no_coverage:
+            no_coverage.append(f"{key}:current_window")
+        if prior_no_coverage:
+            no_coverage.append(f"{key}:prior_7d")
+        if (
+            current_no_coverage
+            or prior_no_coverage
+            or current_coverage_unknown
+            or prior_coverage_unknown
+        ):
+            incomplete.append(key)
+        if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
             incomplete.append(key)
         output[key] = rows_from(now_result)
         output[f"{key}_prior"] = rows_from(prior_result)
-    return output, incomplete, current, prior
+    return output, incomplete, no_coverage, current, prior
 
 
 def _incomplete(result: QueryResult) -> bool:
@@ -738,16 +1038,20 @@ def _incomplete(result: QueryResult) -> bool:
 def _lead(leads: dict[tuple[str, str], dict[str, Any]], kind: str, value: str) -> dict[str, Any]:
     return leads.setdefault(
         (kind, value),
-        {"entity_type": kind, "entity": value, "reasons": [], "rank_signals": [0, 0, 0]},
+        {"entity_type": kind, "entity": value, "hypotheses": [], "rank_signals": [0, 0, 0]},
     )
 
 
 def _process_leads(
     rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
     incomplete: list[str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     prior = _pair_counts(rows["processes_prior"], "Processes.dest", "Processes.process_name")
+    current_hosts = {row.get("Processes.dest", "") for row in rows["processes"]}
+    prior_hosts = {row.get("Processes.dest", "") for row in rows["processes_prior"]}
     for row in rows["processes"]:
         host, process = row.get("Processes.dest", ""), row.get("Processes.process_name", "")
         if (
@@ -758,8 +1062,23 @@ def _process_leads(
         ):
             kind, value = _host_key(host)
             lead = _lead(leads, kind, value)
-            lead["reasons"].append(
-                f"process {process!r} appears in the window and not the prior 7 days"
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["processes"],
+                    "statement": f"{process!r} is new on {host!r} versus the prior 7 days",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["processes"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["processes"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
             )
             lead["rank_signals"][0] += 1
             lead["rank_signals"][2] += _count(row)
@@ -767,35 +1086,88 @@ def _process_leads(
 
 def _network_leads(
     rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
     incomplete: list[str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
-    prior = {row.get("All_Traffic.dest", "") for row in rows["network_traffic_prior"]}
+    prior_destinations = {row.get("All_Traffic.dest", "") for row in rows["network_traffic_prior"]}
     for row in rows["network_traffic"]:
         dest = row.get("All_Traffic.dest", "")
-        if dest and dest not in prior and "network_traffic" not in incomplete:
+        port = row.get("All_Traffic.dest_port", "")
+        if dest and dest not in prior_destinations and "network_traffic" not in incomplete:
             kind, value = _host_key(dest)
             lead = _lead(leads, kind, value)
-            lead["reasons"].append("destination appears in the window and not the prior 7 days")
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["network_traffic"],
+                    "statement": f"destination {dest!r}:{port} is first seen in this window",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["network_traffic"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["network_traffic"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "days",
+                        "window": _window_days(current),
+                        "baseline": _window_days(prior_window),
+                    },
+                    "baseline_destinations": len(prior_destinations - {""}),
+                    "status": "unconfirmed_trigger",
+                }
+            )
             lead["rank_signals"][1] += 1
             lead["rank_signals"][2] += _count(row)
 
 
 def _account_leads(
     rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
     incomplete: list[str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     prior = _pair_counts(rows["authentication_prior"], "Authentication.user", "Authentication.dest")
+    current_hosts = {row.get("Authentication.dest", "") for row in rows["authentication"]}
+    prior_hosts = {row.get("Authentication.dest", "") for row in rows["authentication_prior"]}
     for row in rows["authentication"]:
         user, dest = row.get("Authentication.user", ""), row.get("Authentication.dest", "")
         if user and prior.get((user, dest), 0) == 0 and "authentication" not in incomplete:
             lead = _lead(leads, "user", user)
-            lead["reasons"].append(
-                f"account observed on {dest or 'an unknown destination'} with no prior 7-day match"
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["authentication"],
+                    "statement": f"account {user!r} is new on {dest or 'an unknown destination'!r}",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["authentication"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["authentication"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
             )
             lead["rank_signals"][0] += 1
             lead["rank_signals"][2] += _count(row)
+
+
+def _window_days(window: Window) -> int:
+    return max(1, int((window.end - window.start + 86_399) // 86_400))
+
+
+def _hunt_result(query_id: str, window: Window, events: int) -> dict[str, Any]:
+    return {
+        "query_id": query_id,
+        "window": [window.start, window.end],
+        "events": events,
+        "query_limits": {"rows": ROW_LIMIT, "seconds": QUERY_TIMEOUT_SECONDS},
+    }
 
 
 def _host_fallback(
@@ -816,13 +1188,29 @@ def _host_fallback(
     previous = {row.get("host", "") for row in rows_from(then)}
     if "index_host_fallback" in incomplete:
         return
-    for row in rows_from(now):
+    now_rows = rows_from(now)
+    current_hosts = {row.get("host", "") for row in now_rows}
+    prior_hosts = previous
+    for row in now_rows:
         host = row.get("host", "")
         if host and host not in previous:
             kind, value = _host_key(host)
             lead = _lead(leads, kind, value)
-            lead["reasons"].append(
-                "indexed host has events in the window and none in the prior 7 days"
+            lead["hypotheses"].append(
+                {
+                    "query_id": "H-INDEX-NEW-HOST-IN-7D",
+                    "statement": f"indexed host {host!r} is new versus the prior 7 days",
+                    "observed": _hunt_result(
+                        "H-INDEX-NEW-HOST-IN-7D:current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result("H-INDEX-NEW-HOST-IN-7D:prior", prior, 0),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
             )
             lead["rank_signals"][0] += 1
             lead["rank_signals"][2] += _count(row)
@@ -847,21 +1235,37 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
-    rows, incomplete, current, prior = _run_hunt_queries(collector, index, start, end)
+    rows, incomplete, no_coverage, current, prior = _run_hunt_queries(collector, index, start, end)
     leads: dict[tuple[str, str], dict[str, Any]] = {}
     if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
         _host_fallback(collector, index, start, end, current, prior, incomplete, leads)
-    _process_leads(rows, incomplete, leads)
-    _network_leads(rows, incomplete, leads)
-    _account_leads(rows, incomplete, leads)
+    _process_leads(rows, current, prior, incomplete, leads)
+    _network_leads(rows, current, prior, incomplete, leads)
+    _account_leads(rows, current, prior, incomplete, leads)
     ranked = _rank(leads)
     components = ("processes", "authentication", "network_traffic")
+    hypotheses = [
+        {
+            "entity_type": lead["entity_type"],
+            "entity": lead["entity"],
+            "rank": lead["rank"],
+            "status": "unconfirmed_trigger",
+            "hypotheses": lead["hypotheses"],
+        }
+        for lead in ranked[:50]
+    ]
     return {
         "status": "complete",
         "index": index,
         "window": {"start": start, "end": end},
-        "leads": ranked[:50],
+        "hypotheses": hypotheses,
+        "hypothesis_cap": 50,
         "incomplete_components": incomplete,
+        "no_coverage_components": no_coverage,
+        "automatic_investigation": {
+            "performed": False,
+            "reason": "baseline-only hypotheses have no co-occurring ESCU/risk row",
+        },
         "baseline_rows": {
             key: {"window": len(rows[key]), "prior_7d": len(rows[f"{key}_prior"])}
             for key in components
