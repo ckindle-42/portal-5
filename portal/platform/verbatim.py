@@ -60,4 +60,9 @@ def normalize_verbatim(text: str) -> str:
         )
     )
     folded = re.sub(r"\s+", " ", folded).strip().lower()
+    # A dash opening a list item (start, or after whitespace, colon or semicolon)
+    # is a bullet glyph like \u2022, not a line-wrapped hyphen: the register renders
+    # PDF bullets as "- ", and a quote that drops the markers is still verbatim.
+    folded = re.sub(r"(^|[\s:;])- ", r"\1", folded)
+    folded = re.sub(r"\s+", " ", folded).strip()
     return re.sub(r"- ", "-", folded)
