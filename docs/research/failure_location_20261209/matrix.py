@@ -166,7 +166,10 @@ def call_omlx(cell: dict[str, object], user: str) -> tuple[str, str | None, obje
     payload = post_json(
         base + "/v1/chat/completions",
         omlx_body(cell, user),
-        {"Content-Type": "application/json"},
+        {
+            "Authorization": "Bearer " + os.environ.get("OMLX_API_KEY", ""),
+            "Content-Type": "application/json",
+        },
     )
     return openai_answer(payload)
 
