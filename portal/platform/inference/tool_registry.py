@@ -186,7 +186,7 @@ def _dispatch_validation_arguments(
         return {
             key: value
             for key, value in arguments.items()
-            if key not in {"store", "structured_judgment", "evidence_blend"}
+            if key not in {"store", "structured_judgment", "evidence_blend", "conversation_context"}
         }
     return arguments
 
