@@ -8,7 +8,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,6 +26,7 @@ MAX_HISTORY_SECONDS = 30 * DAY
 POLL_SECONDS = 0.25
 CALL_SECONDS = 10.0
 PAGE_ROWS = 10_000
+STREAM_PAGE_ROWS = 1_000
 CANCEL_SECONDS = 5.0
 #: A raw-event answer shows these and nothing else, so Splunk's own bookkeeping fields stay out.
 RAW_COLUMNS = ("_time", "index", "sourcetype", "host", "_raw")
@@ -621,6 +622,53 @@ class SplunkEvidence(EvidenceSource):
         ]
         return _with_note(shaped, " ".join(notes) or None)
 
+    def query_pages(
+        self,
+        text: str,
+        window: Window,
+        consume: Callable[[Sequence[Mapping[str, Any]]], None],
+    ) -> QueryResult:
+        """Read a bounded search a page at a time without retaining its rows."""
+        _check_window(window)
+        began = time.monotonic()
+        refused = check(text)
+        if refused:
+            return _result((), (), began, f"Not run: {refused}.")
+        search, asked = spl_time.split(text, window.end)
+        if asked.problem:
+            return _result((), (), began, f"Not run: {asked.problem}.")
+        try:
+            scoped = self._scope(search, window)
+        except _OutOfScopeError as exc:
+            return _result((), (), began, f"Not run: {exc}.")
+        floor, ceiling = window.start - _history(window), window.end
+        start, end = asked.clamped(floor, ceiling)
+        if start >= end:
+            start, end = floor, ceiling
+        try:
+            answer = self._run_pages(_search_text(scoped), start, end, self.max_rows + 1, consume)
+        except _TimeoutError as exc:
+            return _result(
+                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+            )
+        except SourceDownError:
+            raise
+        except Exception as exc:
+            return _result(
+                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+            )
+        notes = [
+            note
+            for note in (
+                asked.narrowing(floor, ceiling),
+                _outside_note(text, self._universe(window)),
+            )
+            if note
+        ]
+        note = " ".join(notes) or None
+        problem = f"{note} {answer.problem}" if note and answer.problem else note or answer.problem
+        return QueryResult((), (), answer.cut, round(time.monotonic() - began, 3), problem)
+
     def census(self, window: Window) -> str:
         _check_window(window)
         start = window.start
@@ -906,6 +954,88 @@ class SplunkEvidence(EvidenceSource):
                 if sid:
                     self._remove(client, sid)  # a job left behind holds a search slot until its TTL
 
+    def _run_pages(
+        self,
+        search: str,
+        earliest: float,
+        latest: float,
+        cap: int,
+        consume: Callable[[Sequence[Mapping[str, Any]]], None],
+    ) -> _Answer:
+        """Submit one search and hand each finalized result page to its consumer."""
+        deadline = time.monotonic() + self.max_seconds
+        with httpx.Client(
+            verify=self.verify,
+            auth=(self.user, self.password),
+            transport=self.transport,
+            timeout=httpx.Timeout(self.max_seconds, connect=min(CALL_SECONDS, self.max_seconds)),
+        ) as client:
+            sid = ""
+            try:
+                sid = self._submit(client, search, earliest, latest, None, deadline)
+                return self._collect_pages(client, sid, cap, deadline, consume)
+            except _QueryError as exc:
+                if sid:
+                    self._cancel(client, sid)
+                return _Answer([], {}, str(exc))
+            except httpx.HTTPStatusError as exc:
+                if sid:
+                    self._cancel(client, sid)
+                if _unwell(exc.response) or _retryable(exc.response):
+                    raise _DownError(_http_problem(exc.response)) from exc
+                return _Answer([], {}, _http_problem(exc.response))
+            except httpx.TransportError as exc:
+                if sid:
+                    self._cancel(client, sid)
+                raise _DownError(
+                    f"the connection to the search server failed ({type(exc).__name__})"
+                ) from exc
+            except ValueError as exc:
+                if sid:
+                    self._cancel(client, sid)
+                return _Answer(
+                    [],
+                    {},
+                    f"the answer from the search server could not be read ({type(exc).__name__})",
+                )
+            finally:
+                if sid:
+                    self._remove(client, sid)
+
+    def _collect_pages(
+        self,
+        client: httpx.Client,
+        sid: str,
+        cap: int,
+        deadline: float,
+        consume: Callable[[Sequence[Mapping[str, Any]]], None],
+    ) -> _Answer:
+        """Wait for one job, consuming result pages before requesting the next."""
+        content, stopped = self._settled(client, sid, deadline)
+        state = str(content.get("dispatchState", "")).upper()
+        if _flag(content.get("isFailed")) or state == "FAILED":
+            reason = "; ".join(_messages(content, ("ERROR",)) or _messages(content, ("WARN",)))
+            return _Answer(
+                [],
+                content,
+                f"Splunk rejected the search: {reason or 'no reason given'}. Fix the search and try again.",
+            )
+        until = (
+            deadline
+            if deadline > time.monotonic() and not stopped
+            else time.monotonic() + CALL_SECONDS
+        )
+        try:
+            for page in self._result_pages(client, sid, cap, until, STREAM_PAGE_ROWS):
+                consume(page)
+        except (_DownError, _QueryError):
+            if not stopped:
+                raise
+        cut_note = stopped or _server_cut(content, state)
+        return _Answer(
+            [], content, cut_note, cut_note is not None, tuple(_messages(content, ("WARN",)))
+        )
+
     def _submit(
         self,
         client: httpx.Client,
@@ -1071,14 +1201,22 @@ class SplunkEvidence(EvidenceSource):
         self, client: httpx.Client, sid: str, cap: int, until: float
     ) -> list[Mapping[str, Any]]:
         rows: list[Mapping[str, Any]] = []
-        while len(rows) < cap:
+        for page in self._result_pages(client, sid, cap, until, PAGE_ROWS):
+            rows.extend(page)
+        return rows
+
+    def _result_pages(
+        self, client: httpx.Client, sid: str, cap: int, until: float, page_rows: int
+    ) -> Any:
+        offset = 0
+        while offset < cap:
             left = until - time.monotonic()
             if left <= 0:
                 raise _TimeoutError
-            size = min(PAGE_ROWS, cap - len(rows))
+            size = min(page_rows, cap - offset)
             response = client.get(
                 f"{self.url}/services/search/jobs/{sid}/results",
-                params={"output_mode": "json", "count": size, "offset": len(rows)},
+                params={"output_mode": "json", "count": size, "offset": offset},
                 timeout=max(0.1, min(CALL_SECONDS, left)),
             )
             response.raise_for_status()
@@ -1086,10 +1224,12 @@ class SplunkEvidence(EvidenceSource):
             page = payload.get("results") if isinstance(payload, Mapping) else None
             if not isinstance(page, list):
                 raise _QueryError("the search server returned no results list")
-            rows.extend(row for row in page if isinstance(row, Mapping))
+            rows = [row for row in page if isinstance(row, Mapping)]
+            if rows:
+                yield rows
+            offset += len(page)
             if len(page) < size:
                 break
-        return rows
 
     def _control(self, client: httpx.Client, sid: str, action: str) -> str | None:
         """Ask the server to finalize or cancel one job; a note when it did not confirm."""
