@@ -26,9 +26,6 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from defusedxml import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _safe_fromstring
-
 from . import jobs as investigations
 from .evidence import QueryResult, Window
 from .evidence_splunk import SplunkEvidence
@@ -429,14 +426,26 @@ def _flatten(value: Any, prefix: str = "") -> dict[str, Any]:
     return result
 
 
+def _defused_xml() -> tuple[Any, type[BaseException]]:
+    """Event XML is attacker-influenced: defusedxml refuses DTDs and entity expansion."""
+    try:
+        from defusedxml import DefusedXmlException
+        from defusedxml.ElementTree import fromstring
+    except ModuleNotFoundError as exc:
+        raise ModuleNotFoundError(
+            "risk_hunt needs defusedxml to parse event XML — install the mcp extra: uv pip install '.[mcp]'"
+        ) from exc
+    return fromstring, DefusedXmlException
+
+
 def _raw_fields(value: Any) -> dict[str, Any]:
     try:
         parsed = json.loads(str(value or ""))
     except (TypeError, ValueError):
+        fromstring, defused_error = _defused_xml()
         try:
-            # Event XML is attacker-influenced telemetry: refuse DTDs and entities.
-            root = _safe_fromstring(str(value or ""))
-        except (ET.ParseError, DefusedXmlException):
+            root = fromstring(str(value or ""))
+        except (ET.ParseError, defused_error):
             return {}
         fields: dict[str, Any] = {}
         for node in root.iter():
