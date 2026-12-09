@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from portal.modules.security.core.investigator import jobs as investigations
+from portal.modules.security.core.investigator import risk_hunt
 from portal.modules.security.core.review.contracts import Verdict, to_plain
 from portal.modules.security.core.review.service import (
     ReviewRequest,
@@ -164,6 +165,49 @@ def review_explain(concern_id: str) -> dict[str, Any]:
 def review_doctor(fix: bool = False) -> dict[str, Any]:
     """Check Splunk, reasoning models, databases, and embedder-bound calibrations."""
     return _guard("review_doctor", lambda: _get_runtime().doctor(fix=fix))
+
+
+@mcp.tool()
+def risk_hunt_start(
+    start: float | str,
+    end: float | str,
+    indexes: list[str] | str | None = None,
+    estate: str | None = None,
+) -> dict[str, Any]:
+    """Start a Sigma risk hunt on Splunk indexes or a recorded DuckDB estate."""
+    names = [name.strip() for name in indexes.split(",")] if isinstance(indexes, str) else indexes
+    return _guard("risk_hunt_start", lambda: risk_hunt.start(start, end, names, estate))
+
+
+@mcp.tool()
+def risk_hunt_status(run_id: str) -> dict[str, Any]:
+    """Read a Sigma risk-hunt job status and stage counts."""
+    return _guard("risk_hunt_status", lambda: risk_hunt.status(run_id))
+
+
+@mcp.tool()
+def risk_hunt_read(
+    run_id: str,
+    section: str = "report",
+    offset: int = 0,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Read the risk-hunt report, ranked entities, cases, or exact evidence rows."""
+    return _guard(
+        "risk_hunt_read", lambda: risk_hunt.read(run_id, section, offset=offset, limit=limit)
+    )
+
+
+@mcp.tool()
+def risk_hunt_cancel(run_id: str) -> dict[str, Any]:
+    """Request that a running Sigma risk hunt stop at its next checkpoint."""
+    return _guard("risk_hunt_cancel", lambda: risk_hunt.cancel(run_id))
+
+
+@mcp.tool()
+def risk_hunt_replay(run_id: str) -> dict[str, Any]:
+    """Check a stored risk-hunt record's deterministic calculations and evidence references."""
+    return _guard("risk_hunt_replay", lambda: risk_hunt.replay(run_id))
 
 
 @mcp.tool()
