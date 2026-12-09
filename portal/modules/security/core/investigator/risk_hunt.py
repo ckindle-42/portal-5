@@ -14,9 +14,12 @@ import statistics
 import tarfile
 import tempfile
 import threading
+import time
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -32,6 +35,7 @@ _LOOKBACK = 7 * 86_400
 _MAX_EXPORT_ROWS = 250_000
 _MAX_EXPORT_CHARS = 256_000_000
 _MAX_EXPORT_CELL = 256_000
+_MAX_PROGRESS_SECONDS = 15.0
 _MAX_SEARCH_SECONDS = 300.0
 _MAX_EVENTS_PER_DETECTION = 100
 _MAX_MODEL_EVENTS = 25
@@ -180,13 +184,17 @@ def _extract_rules(archive_data: bytes, destination: Path) -> int:
     return count
 
 
-def _sigma_rules() -> tuple[Path, str, str]:
+def _sigma_rules(on_commit: Any = None) -> tuple[Path, str, str]:
     base = _cache_root()
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     commit = _sigma_commit()
+    if on_commit:
+        on_commit(commit, "checking")
     version_path = base / "SIGMA_VERSION.txt"
     rules = base / "rules"
     if version_path.is_file() and version_path.read_text().strip() == commit and rules.is_dir():
+        if on_commit:
+            on_commit(commit, "cached")
         return rules, commit, "cached"
     temporary = Path(tempfile.mkdtemp(prefix="sigma-refresh-", dir=base))
     backup = base / "rules.previous"
@@ -203,6 +211,8 @@ def _sigma_rules() -> tuple[Path, str, str]:
         version_path.write_text(f"{commit}\n", encoding="utf-8")
         if backup.exists():
             shutil.rmtree(backup)
+        if on_commit:
+            on_commit(commit, "refreshed")
         return rules, commit, "refreshed"
     except Exception:
         if backup.exists() and not rules.exists():
@@ -224,6 +234,14 @@ def _rule_source(rule: Any) -> str:
     return ":".join(value for value in (product, service or category) if value) or "unclassified"
 
 
+def _rule_logsource(rule: Any) -> dict[str, str]:
+    source = getattr(rule, "logsource", None)
+    return {
+        name: str(getattr(source, name, "") or "").lower()
+        for name in ("product", "service", "category")
+    }
+
+
 def _level(rule: Any) -> str:
     level = getattr(rule, "level", None)
     return str(getattr(level, "name", level) or "unknown").lower()
@@ -233,7 +251,9 @@ def _attack_tags(rule: Any) -> list[str]:
     return sorted({str(tag) for tag in getattr(rule, "tags", ()) if str(tag).startswith("attack.")})
 
 
-def _rule_specs(rules_path: Path) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
+def _rule_specs(
+    rules_path: Path, progress: Any = None
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
     from sigma.backends.sqlite import sqliteBackend  # type: ignore[attr-defined]
     from sigma.collection import SigmaCollection
     from sigma.pipelines.sysmon import sysmon_pipeline  # type: ignore[attr-defined]
@@ -252,13 +272,24 @@ def _rule_specs(rules_path: Path) -> tuple[list[dict[str, Any]], dict[str, int],
     unsupported: Counter[str] = Counter()
     failures: Counter[str] = Counter()
     windows = sysmon_pipeline() + windows_logsource_pipeline()
+    seen = 0
+    updated = time.monotonic()
     for path in sorted(rules_path.rglob("*.y*ml")):
         try:
             collection = SigmaCollection.from_yaml(path.read_text(encoding="utf-8"))
         except Exception:
             failures["parse_error"] += 1
+            if progress and time.monotonic() - updated >= _MAX_PROGRESS_SECONDS:
+                progress(seen, len(specs), dict(unsupported), dict(failures))
+                updated = time.monotonic()
             continue
         for number, rule in enumerate(collection.rules, start=1):
+            seen += 1
+            if progress and (
+                seen % 100 == 0 or time.monotonic() - updated >= _MAX_PROGRESS_SECONDS
+            ):
+                progress(seen, len(specs), dict(unsupported), dict(failures))
+                updated = time.monotonic()
             source = _rule_source(rule)
             if not isinstance(rule, SigmaRule):
                 failures[f"{source}:unsupported_rule_type"] += 1
@@ -285,9 +316,12 @@ def _rule_specs(rules_path: Path) -> tuple[list[dict[str, Any]], dict[str, int],
                     "tags": tags,
                     "tactics": tactics,
                     "source": source,
+                    "logsource": _rule_logsource(rule),
                     "queries": [str(query) for query in queries],
                 }
             )
+    if progress:
+        progress(seen, len(specs), dict(unsupported), dict(failures))
     return specs, dict(unsupported), dict(failures)
 
 
@@ -362,123 +396,337 @@ def _raw_fields(value: Any) -> dict[str, Any]:
     try:
         parsed = json.loads(str(value or ""))
     except (TypeError, ValueError):
-        return {}
+        try:
+            root = ET.fromstring(str(value or ""))
+        except ET.ParseError:
+            return {}
+        fields: dict[str, Any] = {}
+        for node in root.iter():
+            name = node.tag.rsplit("}", 1)[-1]
+            if name == "Data" and node.attrib.get("Name") and node.text is not None:
+                fields.setdefault(node.attrib["Name"], node.text)
+            elif name in {"EventID", "Computer"} and node.text is not None:
+                fields.setdefault(name, node.text)
+        return fields
     return _flatten(parsed)
 
 
-def _field_union(columns: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> list[str]:
-    names: dict[str, str] = {}
-    for name in columns:
-        names.setdefault(name.casefold(), name)
-    raw_index = next((i for i, name in enumerate(columns) if name.casefold() == "event_raw"), None)
-    if raw_index is not None:
-        for row in rows:
-            for name in _raw_fields(row[raw_index]):
-                names.setdefault(name.casefold(), name)
-    for name in ("event_raw", "_raw", "__event_id", "__event_epoch"):
-        names.setdefault(name.casefold(), name)
-    return list(names.values())
+def _new_ingest(connection: Any) -> dict[str, Any]:
+    columns = {name.casefold(): name for name in ("__event_id", "__event_epoch")}
+    connection.execute('CREATE TABLE events ("__event_id" VARCHAR, "__event_epoch" DOUBLE)')
+    return {
+        "columns": columns,
+        "populated": set(),
+        "rows_seen": 0,
+        "rows": 0,
+        "invalid": 0,
+        "chars": 0,
+        "source_counts": Counter(),
+    }
 
 
-def _insert_events(connection: Any, result: Any) -> tuple[int, int, set[str], dict[str, str]]:
-    columns = _field_union(result.columns, result.rows)
-    source_columns = {name.casefold(): index for index, name in enumerate(result.columns)}
-    canonical = {name.casefold(): name for name in columns}
-    sql_columns = ", ".join(
-        f"{_quote(name)} {'DOUBLE' if name == '__event_epoch' else 'VARCHAR'}" for name in columns
-    )
-    connection.execute(f"CREATE TABLE events ({sql_columns})")
+def _insert_event_page(
+    connection: Any, page: Sequence[Mapping[str, Any]], state: dict[str, Any]
+) -> None:
+    rows: list[dict[str, Any]] = []
+    for source_row in page:
+        state["rows_seen"] += 1
+        if state["rows_seen"] > _MAX_EXPORT_ROWS:
+            raise RuntimeError(f"event export exceeded {_MAX_EXPORT_ROWS:,} rows")
+        values = {str(name).casefold(): value for name, value in source_row.items()}
+        raw = values.get("event_raw") or values.get("_raw") or ""
+        values["event_raw"] = raw
+        for name, value in _raw_fields(raw).items():
+            values.setdefault(name.casefold(), value)
+        at = _epoch(values.get("_time"))
+        if at is None:
+            state["invalid"] += 1
+            continue
+        values["__event_id"] = f"E{state['rows_seen']:09d}"
+        values["__event_epoch"] = at
+        source = str(values.get("sourcetype") or values.get("source") or "")
+        state["source_counts"][source] += 1
+        output: dict[str, Any] = {}
+        for folded, value in values.items():
+            if value is None:
+                output[folded] = None
+                continue
+            text = (
+                json.dumps(value, ensure_ascii=False)
+                if isinstance(value, list | dict)
+                else str(value)
+            )
+            if len(text) > _MAX_EXPORT_CELL:
+                raise RuntimeError(
+                    f"event export cell {folded!r} exceeded {_MAX_EXPORT_CELL:,} characters"
+                )
+            state["chars"] += len(text)
+            if state["chars"] > _MAX_EXPORT_CHARS:
+                raise RuntimeError(f"event export exceeded {_MAX_EXPORT_CHARS:,} characters")
+            output[folded] = at if folded == "__event_epoch" else text
+            if text:
+                state["populated"].add(folded)
+            if folded not in state["columns"]:
+                column = str(source_row.get(folded) or folded)
+                state["columns"][folded] = column
+                sql_type = "DOUBLE" if folded == "__event_epoch" else "VARCHAR"
+                connection.execute(f"ALTER TABLE events ADD COLUMN {_quote(column)} {sql_type}")
+        rows.append(output)
+        if len(rows) >= 1000:
+            _flush_event_rows(connection, rows, state)
+    if rows:
+        _flush_event_rows(connection, rows, state)
+
+
+def _flush_event_rows(connection: Any, rows: list[dict[str, Any]], state: dict[str, Any]) -> None:
+    columns = list(state["columns"].values())
     fields = ", ".join(_quote(name) for name in columns)
     placeholders = ", ".join("?" for _ in columns)
-    insert = f"INSERT INTO events ({fields}) VALUES ({placeholders})"
-    populated: set[str] = set()
-    source_time = source_columns.get("_time")
-    batch: list[tuple[Any, ...]] = []
-    valid, invalid = 0, 0
-    for number, row in enumerate(result.rows, start=1):
-        values = {name.casefold(): value for name, value in zip(result.columns, row, strict=False)}
-        raw = values.get("event_raw", "")
-        for key, value in _raw_fields(raw).items():
-            if value is not None and str(value) != "":
-                values.setdefault(key.casefold(), value)
-        at = _epoch(row[source_time]) if source_time is not None else None
-        if at is None:
-            invalid += 1
-            continue
-        values.setdefault("_raw", raw)
-        values["__event_id"] = f"E{number:09d}"
-        values["__event_epoch"] = at
-        output: list[Any] = []
-        for name in columns:
-            value = values.get(name.casefold())
-            if value is not None and str(value) != "":
-                populated.add(name.casefold())
-            output.append(
-                value if name == "__event_epoch" else (None if value is None else str(value))
-            )
-        batch.append(tuple(output))
-        valid += 1
-        if len(batch) >= 2000:
-            connection.executemany(insert, batch)
-            batch.clear()
-    if batch:
-        connection.executemany(insert, batch)
-    return valid, invalid, populated, canonical
+    values = [tuple(row.get(folded) for folded in state["columns"]) for row in rows]
+    connection.executemany(f"INSERT INTO events ({fields}) VALUES ({placeholders})", values)
+    state["rows"] += len(rows)
+    rows.clear()
 
 
-def _estate_events(source: Any, window: Window, first: float) -> QueryResult:
-    import time as clock
+_SOURCE_ALIASES = {
+    "windows": ("windows", "wineventlog"),
+    "paloalto": ("paloalto", "pan"),
+    "firewall": ("firewall", "pan"),
+    "zeek": ("zeek", "bro"),
+    "network": ("network", "firewall", "proxy", "traffic", "pan", "paloalto", "zeek", "suricata"),
+}
+_NETWORK_LOGSOURCE_WORDS = frozenset(_SOURCE_ALIASES["network"])
 
-    columns = {
-        str(row[0]).casefold(): str(row[0])
-        for row in source.db.execute("DESCRIBE events").fetchall()
-    }
-    required = {name for name in ("t", "host", "source", "raw") if name not in columns}
-    if required:
-        raise ValueError(
-            f"DuckDB estate is missing required event columns: {', '.join(sorted(required))}"
+
+def _source_matches(logsource: dict[str, Any], sourcetype: str) -> bool:
+    name = sourcetype.casefold()
+    product = str(logsource.get("product") or "").casefold()
+    service = str(logsource.get("service") or "").casefold()
+    category = str(logsource.get("category") or "").casefold()
+    if not product and not service and not category:
+        return False
+    if product == "windows":
+        return any(alias in name for alias in _SOURCE_ALIASES["windows"]) and (
+            not service or service in name
         )
-    index = (
-        f", CAST({_quote(columns['index'])} AS VARCHAR) AS {_quote('index')}"
-        if "index" in columns
-        else ""
+    if product == "network":
+        return any(alias in name for alias in _SOURCE_ALIASES["network"])
+    product_aliases = _SOURCE_ALIASES.get(product, (product,))
+    product_found = not product or any(alias in name for alias in product_aliases)
+    detail = service or category
+    return product_found and (not detail or detail in name)
+
+
+def _eligible_sourcetypes(specs: list[dict[str, Any]], names: Sequence[str]) -> list[str]:
+    sources = [spec.get("logsource", {}) for spec in specs]
+    return sorted(
+        {name for name in names if any(_source_matches(source, name) for source in sources)},
+        key=str.casefold,
     )
-    query = (
-        f"SELECT epoch({_quote(columns['t'])}) AS _time{index}, "
-        f"CAST({_quote(columns['source'])} AS VARCHAR) AS sourcetype, "
-        f"CAST({_quote(columns['host'])} AS VARCHAR) AS host, "
-        f"CAST({_quote(columns['raw'])} AS VARCHAR) AS event_raw "
-        f"FROM events WHERE epoch({_quote(columns['t'])}) >= ? "
-        f"AND epoch({_quote(columns['t'])}) < ? LIMIT {_MAX_EXPORT_ROWS + 1}"
+
+
+def _family_sourcetypes(
+    specs: list[dict[str, Any]], sourcetypes: list[str], family: str
+) -> list[str]:
+    if family == "cloud":
+        rules = [
+            spec.get("logsource", {})
+            for spec in specs
+            if spec.get("logsource", {}).get("product") == "aws"
+            and spec.get("logsource", {}).get("service") == "cloudtrail"
+        ]
+    else:
+        rules = [
+            spec.get("logsource", {})
+            for spec in specs
+            if spec.get("logsource", {}).get("product") == "windows"
+            or any(
+                word in str(spec.get("logsource", {}).get(key) or "")
+                for key in ("product", "service", "category")
+                for word in _NETWORK_LOGSOURCE_WORDS
+            )
+        ]
+    filtered = [{"logsource": rule} for rule in rules]
+    return _eligible_sourcetypes(filtered, sourcetypes)
+
+
+def _spl_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _sourcetype_clause(names: Sequence[str]) -> str:
+    if not names:
+        return ""
+    return "sourcetype IN (" + ", ".join(_spl_quote(name) for name in names) + ")"
+
+
+def _rule_fields(specs: list[dict[str, Any]]) -> list[str]:
+    fields = {field for spec in specs for query in spec["queries"] for field in _sql_fields(query)}
+    fields.update(name for names in _ENTITY_FIELDS.values() for name in names)
+    fields.update(_MAPPING_HOST_FIELDS + _MAPPING_IP_FIELDS)
+    fields.update(_SOURCE_IP_FIELDS + _DESTINATION_IP_FIELDS)
+    fields.update(("eventName", "eventSource", "readOnly", "errorCode"))
+    return sorted(fields, key=str.casefold)
+
+
+def _splunk_sourcetypes(source: Any, window: Window) -> list[str]:
+    result = source.query("| tstats count where index=* by sourcetype", window)
+    if result.error or result.truncated:
+        raise ValueError(f"Splunk sourcetype inventory failed: {result.error or 'answer was cut'}")
+    columns = [name.casefold() for name in result.columns]
+    if "sourcetype" not in columns:
+        return []
+    index = columns.index("sourcetype")
+    return sorted({row[index] for row in result.rows if row[index]}, key=str.casefold)
+
+
+def _history_tables(connection: Any) -> None:
+    connection.execute("CREATE TABLE history_destinations (address VARCHAR)")
+    connection.execute(
+        "CREATE TABLE history_cloud_calls (identity VARCHAR, event_source VARCHAR, event_name VARCHAR)"
     )
-    began = clock.monotonic()
-    cursor = source.db.execute(query, [first, window.end])
-    names = tuple(str(item[0]) for item in cursor.description)
-    rows: list[tuple[str, ...]] = []
-    used = 0
-    truncated = False
-    while batch := cursor.fetchmany(1000):
-        for row in batch:
-            cells: list[str] = []
-            size = 0
-            for value in row:
-                cell = "" if value is None else str(value)
-                if len(cell) > _MAX_EXPORT_CELL:
-                    cell = cell[:_MAX_EXPORT_CELL]
-                    truncated = True
-                cells.append(cell)
-                size += len(cell)
-            if len(rows) >= _MAX_EXPORT_ROWS or used + size > _MAX_EXPORT_CHARS:
-                truncated = True
-                break
-            rows.append(tuple(cells))
-            used += size
-        if truncated:
-            break
-    if len(rows) > _MAX_EXPORT_ROWS:
-        rows = rows[:_MAX_EXPORT_ROWS]
-        truncated = True
-    return QueryResult(names, tuple(rows), truncated, round(clock.monotonic() - began, 3))
+
+
+def _history_query(source: Any, query: str, window: Window, kind: str) -> QueryResult:
+    result = cast(QueryResult, source.query(query, window))
+    if result.error or result.truncated:
+        raise ValueError(
+            f"Splunk {kind} history aggregate failed: {result.error or 'answer was cut'}"
+        )
+    return result
+
+
+def _splunk_history(
+    source: Any,
+    connection: Any,
+    window: Window,
+    first: float,
+    network_sourcetypes: list[str],
+    cloud_sourcetypes: list[str],
+) -> dict[str, int]:
+    _history_tables(connection)
+    network_count = 0
+    network_groups = 0
+    if network_sourcetypes:
+        expanded = (
+            f"search earliest={first:.6f} latest={window.start:.6f} "
+            f"{_sourcetype_clause(network_sourcetypes)} | spath input=_raw"
+        )
+        destination_fields = [f"'{name}'" for name in _DESTINATION_IP_FIELDS]
+        network_query = (
+            f"{expanded} | eval risk_destination=coalesce({', '.join(destination_fields)}) "
+            "| where isnotnull(risk_destination) "
+            "| stats count as event_count by risk_destination"
+        )
+        network = _history_query(source, network_query, window, "network")
+        for row in network.rows:
+            values = _row_dict(list(network.columns), row)
+            address = str(values.get("risk_destination") or "").strip()
+            if address:
+                connection.execute("INSERT INTO history_destinations VALUES (?)", [address])
+                network_count += int(values.get("event_count") or 0)
+        network_groups = len(network.rows)
+    cloud_count = 0
+    cloud_groups = 0
+    if cloud_sourcetypes:
+        expanded = (
+            f"search earliest={first:.6f} latest={window.start:.6f} "
+            f"{_sourcetype_clause(cloud_sourcetypes)} | spath input=_raw"
+        )
+        identity_fields = [f"'{name}'" for name in _ENTITY_FIELDS["cloud_identity"]]
+        cloud_query = (
+            f"{expanded} | eval risk_identity=coalesce({', '.join(identity_fields)}) "
+            "| where isnotnull(risk_identity) AND isnotnull(eventSource) AND isnotnull(eventName) "
+            "| stats count as event_count by risk_identity eventSource eventName"
+        )
+        cloud = _history_query(source, cloud_query, window, "CloudTrail")
+        for row in cloud.rows:
+            values = _row_dict(list(cloud.columns), row)
+            identity = str(values.get("risk_identity") or "").strip()
+            event_source = str(values.get("eventSource") or "").strip()
+            event_name = str(values.get("eventName") or "").strip()
+            if identity and event_source and event_name:
+                connection.execute(
+                    "INSERT INTO history_cloud_calls VALUES (?, ?, ?)",
+                    [identity, event_source, event_name],
+                )
+                cloud_count += int(values.get("event_count") or 0)
+        cloud_groups = len(cloud.rows)
+    return {
+        "aggregate_events": network_count + cloud_count,
+        "aggregate_groups": network_groups + cloud_groups,
+        "network_events": network_count,
+        "network_groups": network_groups,
+        "cloud_events": cloud_count,
+        "cloud_groups": cloud_groups,
+    }
+
+
+def _duck_json_field(name: str) -> str:
+    path = json.dumps("$." + name)
+    return f"try(json_extract_string(try_cast(raw AS JSON), {path}))"
+
+
+def _duckdb_history(
+    source: Any,
+    connection: Any,
+    window: Window,
+    first: float,
+    network_sourcetypes: list[str],
+    cloud_sourcetypes: list[str],
+) -> dict[str, int]:
+    _history_tables(connection)
+    network_events = network_groups = 0
+    cloud_events = cloud_groups = 0
+    if network_sourcetypes:
+        marks = ", ".join("?" for _ in network_sourcetypes)
+        filter_source = f"source IN ({marks})"
+        destination = (
+            "coalesce(" + ", ".join(_duck_json_field(name) for name in _DESTINATION_IP_FIELDS) + ")"
+        )
+        network = source.db.execute(
+            f"SELECT {destination} AS address, count(*) AS event_count FROM events "
+            f"WHERE epoch(t) >= ? AND epoch(t) < ? AND {filter_source} "
+            f"AND {destination} IS NOT NULL GROUP BY 1",
+            [first, window.start, *network_sourcetypes],
+        )
+        while batch := network.fetchmany(1000):
+            connection.executemany(
+                "INSERT INTO history_destinations VALUES (?)", [(row[0],) for row in batch]
+            )
+            network_events += sum(int(row[1]) for row in batch)
+            network_groups += len(batch)
+    if cloud_sourcetypes:
+        marks = ", ".join("?" for _ in cloud_sourcetypes)
+        filter_source = f"source IN ({marks})"
+        cloud_identity = (
+            "coalesce("
+            + ", ".join(_duck_json_field(name) for name in _ENTITY_FIELDS["cloud_identity"])
+            + ")"
+        )
+        cloud = source.db.execute(
+            f"SELECT {cloud_identity} AS identity, {_duck_json_field('eventSource')} AS event_source, "
+            f"{_duck_json_field('eventName')} AS event_name, count(*) AS event_count FROM events "
+            f"WHERE epoch(t) >= ? AND epoch(t) < ? AND {filter_source} "
+            f"AND {cloud_identity} IS NOT NULL GROUP BY 1, 2, 3",
+            [first, window.start, *cloud_sourcetypes],
+        )
+        while batch := cloud.fetchmany(1000):
+            usable = [row for row in batch if row[0] and row[1] and row[2]]
+            connection.executemany(
+                "INSERT INTO history_cloud_calls VALUES (?, ?, ?)",
+                [(row[0], row[1], row[2]) for row in usable],
+            )
+            cloud_events += sum(int(row[3]) for row in usable)
+            cloud_groups += len(usable)
+    return {
+        "aggregate_events": network_events + cloud_events,
+        "aggregate_groups": network_groups + cloud_groups,
+        "network_events": network_events,
+        "network_groups": network_groups,
+        "cloud_events": cloud_events,
+        "cloud_groups": cloud_groups,
+    }
 
 
 def _ensure_rule_fields(
@@ -608,10 +856,19 @@ def _score_query(
     evidence: dict[str, dict[str, Any]],
     counts: Counter[str],
 ) -> bool:
+    source_types = spec.get("sourcetypes")
+    if source_types is not None and not source_types:
+        counts["rules_without_readable_sourcetype"] += 1
+        return False
     sql = _duck_sql(converted)
+    source_filter = ""
+    if source_types is not None:
+        quoted = ", ".join("'" + value.replace("'", "''") + "'" for value in source_types)
+        source_filter = f" AND sourcetype IN ({quoted})"
     query = (
         f"SELECT * FROM ({sql}) AS sigma_match "
         f"WHERE __event_epoch >= {window.start!r} AND __event_epoch < {window.end!r}"
+        f"{source_filter}"
     )
     try:
         cursor = connection.execute(query)
@@ -645,10 +902,12 @@ def _score_rules(
     window: Window,
     missing_by_rule: dict[str, list[str]],
     stopped: Any,
+    progress: Any = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, int]]:
     entities: dict[str, dict[str, Any]] = {}
     evidence: dict[str, dict[str, Any]] = {}
     counts: Counter[str] = Counter()
+    updated = time.monotonic()
     for index, spec in enumerate(specs, start=1):
         if stopped():
             break
@@ -666,7 +925,12 @@ def _score_rules(
         counts["rules_with_hits"] += int(bool(unique_by_entity))
         if index % 100 == 0:
             counts["progress_rules"] = index
+        if progress and (index % 100 == 0 or time.monotonic() - updated >= _MAX_PROGRESS_SECONDS):
+            progress(index, dict(counts))
+            updated = time.monotonic()
     counts["progress_rules"] = min(len(specs), counts.get("progress_rules", 0))
+    if progress:
+        progress(counts["progress_rules"], dict(counts))
     return entities, evidence, dict(counts)
 
 
@@ -861,11 +1125,7 @@ def _first_seen_destinations(
     flagged_by_host: dict[str, dict[str, Any]],
     window: Window,
 ) -> tuple[int, set[str]]:
-    previous = connection.execute(
-        f"SELECT DISTINCT {destination_expr} FROM events WHERE __event_epoch >= ? "
-        f"AND __event_epoch < ? AND {destination_expr} IS NOT NULL",
-        [window.start - _LOOKBACK, window.start],
-    ).fetchall()
+    previous = connection.execute("SELECT DISTINCT address FROM history_destinations").fetchall()
     seen_before = {_ip(row[0]) for row in previous}
     required: set[str] = set()
     count = 0
@@ -904,20 +1164,17 @@ def _first_seen_cloud_rows(
     if not identity_fields or not event_name or not event_source:
         return None
     identity_expr = _coalesce(identity_fields, "e.")
-    past_identity = _coalesce(identity_fields, "h.")
     current_identity = _coalesce(identity_fields, "c.")
     event_expr = f"e.{_quote(event_name[0])}"
-    past_event = f"h.{_quote(event_name[0])}"
     current_event = f"c.{_quote(event_name[0])}"
     event_source_expr = f"e.{_quote(event_source[0])}"
     sql = (
         f"SELECT e.* FROM events e WHERE e.__event_epoch >= ? AND e.__event_epoch < ? "
         f"AND nullif({identity_expr}, '') IS NOT NULL "
         f"AND e.{_quote(event_source[0])} IS NOT NULL AND {event_expr} IS NOT NULL "
-        f"AND NOT EXISTS (SELECT 1 FROM events h WHERE h.__event_epoch >= ? "
-        f"AND h.__event_epoch < ? AND h.{_quote(event_source[0])} IS NOT NULL "
-        f"AND h.{_quote(event_source[0])}={event_source_expr} "
-        f"AND lower({past_identity})=lower({identity_expr}) AND {past_event}={event_expr}) "
+        f"AND NOT EXISTS (SELECT 1 FROM history_cloud_calls h "
+        f"WHERE lower(h.identity)=lower({identity_expr}) "
+        f"AND h.event_source={event_source_expr} AND h.event_name={event_expr}) "
         f"AND NOT EXISTS (SELECT 1 FROM events c WHERE c.__event_epoch >= ? AND ("
         f"c.__event_epoch < e.__event_epoch OR (c.__event_epoch=e.__event_epoch "
         f"AND c.__event_id<e.__event_id)) AND c.{_quote(event_source[0])} IS NOT NULL "
@@ -929,8 +1186,6 @@ def _first_seen_cloud_rows(
         [
             window.start,
             window.end,
-            window.start - _LOOKBACK,
-            window.start,
             window.start,
         ],
     )
@@ -1225,12 +1480,16 @@ def _case_record(
 
 
 def _triage(
-    entities: list[dict[str, Any]], evidence: dict[str, dict[str, Any]], stopped: Any
+    entities: list[dict[str, Any]],
+    evidence: dict[str, dict[str, Any]],
+    stopped: Any,
+    progress: Any = None,
 ) -> list[dict[str, Any]]:
     from portal.modules.security.core.review.model_client import PortalModelClient
 
     client = PortalModelClient()
     cases: list[dict[str, Any]] = []
+    total = sum(bool(entity["flagged"]) for entity in entities)
     for entity in entities:
         if not entity["flagged"]:
             continue
@@ -1243,6 +1502,8 @@ def _triage(
         receipts = client.call_receipts
         receipt = receipts[receipt_count] if len(receipts) > receipt_count else None
         cases.append(_case_record(entity, all_rows, model_rows, any_cut, reply, receipt))
+        if progress:
+            progress(len(cases), total)
     return cases
 
 
@@ -1255,22 +1516,151 @@ def _progress(record: dict[str, Any], stage: str, **counts: Any) -> None:
     record["updated_at"] = datetime.now(UTC).isoformat()
 
 
+def _save_progress(path: Path, record: dict[str, Any], stage: str, **counts: Any) -> None:
+    _progress(record, stage, **counts)
+    _persist_progress_state(path, record)
+
+
+def _persist_progress_state(path: Path, record: dict[str, Any]) -> None:
+    temporary = path / "progress.new"
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(
+            {
+                "progress": record.get("progress"),
+                "sigma": record.get("sigma"),
+                "coverage": record.get("coverage"),
+            },
+            stream,
+            ensure_ascii=False,
+        )
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path / "progress.json")
+
+
 def _record_window(record: dict[str, Any]) -> Window:
     return Window(**record["window"])
+
+
+def _compiled_cache(commit: str) -> Path:
+    return _cache_root() / "compiled" / f"{commit}.json"
+
+
+def _load_compiled_cache(
+    commit: str,
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]] | None:
+    path = _compiled_cache(commit)
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cached, dict):
+        return None
+    if cached.get("version") != 1 or cached.get("commit") != commit:
+        return None
+    specs, unsupported, failures = (
+        cached.get("specs"),
+        cached.get("unsupported"),
+        cached.get("failures"),
+    )
+    if (
+        not isinstance(specs, list)
+        or not isinstance(unsupported, dict)
+        or not isinstance(failures, dict)
+    ):
+        return None
+    if any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("queries"), list)
+        or not isinstance(item.get("logsource"), dict)
+        for item in specs
+    ):
+        return None
+    return specs, unsupported, failures
+
+
+def _write_compiled_cache(
+    commit: str,
+    specs: list[dict[str, Any]],
+    unsupported: dict[str, int],
+    failures: dict[str, int],
+) -> None:
+    target = _compiled_cache(commit)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = target.with_suffix(".new")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(
+            {
+                "version": 1,
+                "commit": commit,
+                "specs": specs,
+                "unsupported": unsupported,
+                "failures": failures,
+            },
+            stream,
+            ensure_ascii=False,
+        )
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(target)
 
 
 def _compile_record(
     path: Path, record: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int]]:
-    rules_path, commit, refresh = _sigma_rules()
-    record["sigma"] = {
-        "repository": "https://github.com/SigmaHQ/sigma",
-        "commit": commit,
-        "refresh": refresh,
-        "retrieved_at": datetime.now(UTC).isoformat(),
-    }
-    _progress(record, "compile_rules")
-    specs, unsupported, failures = _rule_specs(rules_path)
+    _save_progress(path, record, "fetch_sigma")
+
+    def commit_known(commit: str, refresh: str) -> None:
+        record["sigma"] = {
+            "repository": "https://github.com/SigmaHQ/sigma",
+            "commit": commit,
+            "refresh": refresh,
+            "retrieved_at": datetime.now(UTC).isoformat(),
+        }
+        _save_progress(path, record, "fetch_sigma", sigma_commit=commit)
+        _save(path, record)
+
+    rules_path, commit, refresh = _sigma_rules(commit_known)
+    record["sigma"]["refresh"] = refresh
+    _save_progress(path, record, "compile_rules", sigma_commit=commit)
+    cached = _load_compiled_cache(commit)
+    if cached is not None:
+        specs, unsupported, failures = cached
+        _save_progress(
+            path,
+            record,
+            "compile_rules",
+            sigma_commit=commit,
+            compile_cache="hit",
+            compiled_rules=len(specs),
+        )
+    else:
+
+        def report(
+            seen: int, compiled: int, rejected: dict[str, int], failed: dict[str, int]
+        ) -> None:
+            _save_progress(
+                path,
+                record,
+                "compile_rules",
+                sigma_commit=commit,
+                compile_cache="miss",
+                rules_seen=seen,
+                compiled_rules=compiled,
+                unsupported_rules=sum(rejected.values()),
+                conversion_failures=sum(failed.values()),
+            )
+
+        specs, unsupported, failures = _rule_specs(rules_path, report)
+        _write_compiled_cache(commit, specs, unsupported, failures)
+        _save_progress(
+            path,
+            record,
+            "compile_rules",
+            sigma_commit=commit,
+            compile_cache="written",
+            compiled_rules=len(specs),
+        )
     record["coverage"] = {
         "rules_compiled": len(specs),
         "unsupported_rules_by_source": unsupported,
@@ -1303,52 +1693,265 @@ def _new_source(record: dict[str, Any], path: Path) -> Any:
     )
 
 
-def _export_events(source: Any, record: dict[str, Any]) -> QueryResult:
-    kind = record["source"]["kind"]
-    window = _record_window(record)
-    first = max(0.0, window.start - _LOOKBACK)
-    if kind == "splunk":
-        indices = tuple(record["source"].get("indexes") or ()) or None
+def _select_sourcetypes(
+    source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
+) -> list[str]:
+    if record["source"]["kind"] == "splunk":
+        requested = tuple(record["source"].get("indexes") or ()) or None
         available = source.available_indexes(window)
-        missing = sorted(set(indices or ()) - set(available))
+        missing = sorted(set(requested or ()) - set(available))
         if missing:
             raise ValueError(
                 f"Splunk indexes are not readable in this window: {', '.join(missing)}"
             )
         if not available:
             raise ValueError("Splunk listed no readable indexes for this window and lookback")
-        record["source"]["indexes"] = list(indices or available)
-        query = (
-            f"search earliest={first:.6f} latest={window.end:.6f} * "
-            "| spath input=_raw | rename _raw as event_raw | fields - _raw | fields *"
-        )
-        _progress(record, "export_events", start=first, end=window.end)
-        result = cast(QueryResult, source.query(query, window))
+        record["source"]["indexes"] = list(requested or available)
+        names = _splunk_sourcetypes(source, window)
     else:
-        _progress(record, "export_events", start=first, end=window.end)
-        result = _estate_events(source, window, first)
-    if result.error and not result.rows and not result.absent:
-        raise ValueError(f"{kind} event export failed: {result.error}")
-    record["coverage"].update(
-        exported_events=len(result.rows),
-        export_truncated=result.truncated,
-        export_note=result.error,
+        names = [
+            str(row[0])
+            for row in source.db.execute(
+                "SELECT DISTINCT source FROM events WHERE epoch(t) >= ? AND epoch(t) < ?",
+                [window.start, window.end],
+            ).fetchall()
+            if row[0]
+        ]
+    return _eligible_sourcetypes(specs, names)
+
+
+def _event_consumer(
+    connection: Any,
+    state: dict[str, Any],
+    path: Path,
+    record: dict[str, Any],
+    sourcetypes: list[str],
+) -> Any:
+    last_saved = time.monotonic()
+
+    def consume(page: Sequence[Mapping[str, Any]]) -> None:
+        nonlocal last_saved
+        _insert_event_page(connection, page, state)
+        if (
+            state["rows_seen"] % 10_000 < len(page)
+            or time.monotonic() - last_saved >= _MAX_PROGRESS_SECONDS
+        ):
+            _save_progress(
+                path,
+                record,
+                "export_events",
+                sourcetypes=len(sourcetypes),
+                rows=state["rows_seen"],
+                row_limit=_MAX_EXPORT_ROWS,
+                chars=state["chars"],
+                char_limit=_MAX_EXPORT_CHARS,
+            )
+            last_saved = time.monotonic()
+
+    return consume
+
+
+def _export_splunk_events(
+    source: Any,
+    connection: Any,
+    path: Path,
+    record: dict[str, Any],
+    specs: list[dict[str, Any]],
+    window: Window,
+    first: float,
+    sourcetypes: list[str],
+    network_sourcetypes: list[str],
+    cloud_sourcetypes: list[str],
+    consume: Any,
+) -> dict[str, int]:
+    if sourcetypes:
+        fields = ["_time", "index", "sourcetype", "host", "event_raw", *_rule_fields(specs)]
+        query = (
+            f"search earliest={window.start:.6f} latest={window.end:.6f} "
+            f"{_sourcetype_clause(sourcetypes)} | spath input=_raw "
+            "| rename _raw as event_raw | fields " + " ".join(dict.fromkeys(fields))
+        )
+        result = source.query_pages(query, window, consume)
+        if result.error or result.truncated:
+            raise ValueError(
+                f"Splunk event export failed: {result.error or 'configured row/time bound was exceeded'}"
+            )
+    _save_progress(
+        path,
+        record,
+        "lookback_aggregates",
+        start=first,
+        end=window.start,
+        network_sourcetypes=len(network_sourcetypes),
+        cloud_sourcetypes=len(cloud_sourcetypes),
     )
-    return result
+    return _splunk_history(
+        source, connection, window, first, network_sourcetypes, cloud_sourcetypes
+    )
+
+
+def _export_duckdb_events(
+    source: Any,
+    connection: Any,
+    path: Path,
+    record: dict[str, Any],
+    window: Window,
+    first: float,
+    sourcetypes: list[str],
+    network_sourcetypes: list[str],
+    cloud_sourcetypes: list[str],
+    consume: Any,
+) -> dict[str, int]:
+    columns = {
+        str(row[0]).casefold(): str(row[0])
+        for row in source.db.execute("DESCRIBE events").fetchall()
+    }
+    required = {name for name in ("t", "host", "source", "raw") if name not in columns}
+    if required:
+        raise ValueError(
+            f"DuckDB estate is missing required event columns: {', '.join(sorted(required))}"
+        )
+    if sourcetypes:
+        index = (
+            f", CAST({_quote(columns['index'])} AS VARCHAR) AS {_quote('index')}"
+            if "index" in columns
+            else ""
+        )
+        marks = ", ".join("?" for _ in sourcetypes)
+        query = (
+            f"SELECT epoch({_quote(columns['t'])}) AS _time{index}, "
+            f"CAST({_quote(columns['source'])} AS VARCHAR) AS sourcetype, "
+            f"CAST({_quote(columns['host'])} AS VARCHAR) AS host, "
+            f"CAST({_quote(columns['raw'])} AS VARCHAR) AS event_raw "
+            f"FROM events WHERE epoch({_quote(columns['t'])}) >= ? "
+            f"AND epoch({_quote(columns['t'])}) < ? AND {_quote(columns['source'])} IN ({marks})"
+        )
+        cursor = source.db.execute(query, [window.start, window.end, *sourcetypes])
+        names = [str(item[0]) for item in cursor.description]
+        while batch := cursor.fetchmany(1000):
+            consume([dict(zip(names, row, strict=False)) for row in batch])
+    _save_progress(
+        path,
+        record,
+        "lookback_aggregates",
+        start=first,
+        end=window.start,
+        network_sourcetypes=len(network_sourcetypes),
+        cloud_sourcetypes=len(cloud_sourcetypes),
+    )
+    return _duckdb_history(
+        source, connection, window, first, network_sourcetypes, cloud_sourcetypes
+    )
+
+
+def _export_sources(
+    specs: list[dict[str, Any]], sourcetypes: list[str], record: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    for spec in specs:
+        logsource = spec.get("logsource", {})
+        spec["sourcetypes"] = [name for name in sourcetypes if _source_matches(logsource, name)]
+    network = _family_sourcetypes(specs, sourcetypes, "network")
+    cloud = _family_sourcetypes(specs, sourcetypes, "cloud")
+    record["source"]["sourcetypes"] = sourcetypes
+    record["source"]["propagation_sourcetypes"] = {"network": network, "cloud": cloud}
+    return network, cloud
+
+
+def _record_export_coverage(
+    record: dict[str, Any],
+    state: dict[str, Any],
+    sourcetypes: list[str],
+    history: dict[str, int],
+) -> None:
+    record["coverage"]["lookback_aggregate"] = history
+    record["coverage"].update(
+        exported_events=state["rows"],
+        raw_window_events=state["rows_seen"],
+        raw_window_chars=state["chars"],
+        raw_window_source_counts=dict(state["source_counts"]),
+        sourcetypes_read=sourcetypes,
+        lookback_raw_events=0,
+        export_truncated=False,
+    )
+
+
+def _export_events(
+    source: Any,
+    record: dict[str, Any],
+    specs: list[dict[str, Any]],
+    connection: Any,
+    path: Path,
+) -> tuple[dict[str, Any], list[str]]:
+    kind = record["source"]["kind"]
+    window = _record_window(record)
+    first = max(0.0, window.start - _LOOKBACK)
+    _save_progress(
+        path,
+        record,
+        "select_sources",
+        total_rules=len(specs),
+        raw_rows_limit=_MAX_EXPORT_ROWS,
+        raw_chars_limit=_MAX_EXPORT_CHARS,
+    )
+    sourcetypes = _select_sourcetypes(source, record, specs, window)
+    network_sourcetypes, cloud_sourcetypes = _export_sources(specs, sourcetypes, record)
+    state = _new_ingest(connection)
+    _save_progress(
+        path,
+        record,
+        "export_events",
+        start=window.start,
+        end=window.end,
+        sourcetypes=len(sourcetypes),
+        rows=0,
+        row_limit=_MAX_EXPORT_ROWS,
+    )
+    consume = _event_consumer(connection, state, path, record, sourcetypes)
+    if kind == "splunk":
+        history = _export_splunk_events(
+            source,
+            connection,
+            path,
+            record,
+            specs,
+            window,
+            first,
+            sourcetypes,
+            network_sourcetypes,
+            cloud_sourcetypes,
+            consume,
+        )
+    elif kind == "duckdb":
+        history = _export_duckdb_events(
+            source,
+            connection,
+            path,
+            record,
+            window,
+            first,
+            sourcetypes,
+            network_sourcetypes,
+            cloud_sourcetypes,
+            consume,
+        )
+    else:
+        raise ValueError(f"unsupported event source kind: {kind}")
+    _record_export_coverage(record, state, sourcetypes, history)
+    return state, sourcetypes
 
 
 def _prepare_events(
-    connection: Any, result: QueryResult, specs: list[dict[str, Any]], record: dict[str, Any]
+    connection: Any, specs: list[dict[str, Any]], record: dict[str, Any], state: dict[str, Any]
 ) -> tuple[int, dict[str, list[str]]]:
-    rows, invalid, populated, canonical = _insert_events(connection, result)
-    missing_fields, missing_counts = _ensure_rule_fields(connection, specs, populated, canonical)
+    missing_fields, missing_counts = _ensure_rule_fields(
+        connection, specs, state["populated"], state["columns"]
+    )
     record["coverage"].update(
-        exported_events=rows,
-        unreadable_events=invalid,
+        unreadable_events=state["invalid"],
         field_missing_rules=len(missing_fields),
         field_missing_counts=missing_counts,
     )
-    return invalid, missing_fields
+    return state["invalid"], missing_fields
 
 
 def _score_and_link(
@@ -1359,13 +1962,32 @@ def _score_and_link(
     missing_by_rule: dict[str, list[str]],
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     window = _record_window(record)
-    _progress(record, "score_rules", total_rules=len(specs))
+    _save_progress(path, record, "score_rules", total_rules=len(specs), evaluated_rules=0)
+
+    def report_scoring(index: int, counts: dict[str, int]) -> None:
+        _save_progress(
+            path,
+            record,
+            "score_rules",
+            total_rules=len(specs),
+            evaluated_rules=index,
+            **counts,
+        )
+
     entities_by_key, evidence, counts = _score_rules(
-        connection, specs, window, missing_by_rule, lambda: _cancelled(path)
+        connection, specs, window, missing_by_rule, lambda: _cancelled(path), report_scoring
     )
     record["coverage"]["scoring"] = counts
+    _save_progress(path, record, "link_cloud", entities=len(entities_by_key))
     cloud_links = _cloud_links(connection, entities_by_key, evidence, window)
     entities, median, threshold = _rank(entities_by_key)
+    _save_progress(
+        path,
+        record,
+        "link_network",
+        entities=len(entities),
+        flagged=sum(bool(item["flagged"]) for item in entities),
+    )
     host_links, destination_links, network_coverage = _network_links(
         connection, entities, evidence, window
     )
@@ -1381,6 +2003,14 @@ def _score_and_link(
         "cut": threshold,
     }
     record["entities"], record["events"] = entities, evidence
+    _save_progress(
+        path,
+        record,
+        "link_complete",
+        entities=len(entities),
+        flagged=sum(bool(item["flagged"]) for item in entities),
+        evidence_rows=len(evidence),
+    )
     return entities, evidence
 
 
@@ -1391,8 +2021,20 @@ def _finish_run(
     evidence: dict[str, dict[str, Any]],
     partial: bool,
 ) -> None:
-    _progress(record, "triage_entities", flagged=sum(item["flagged"] for item in entities))
-    record["cases"] = _triage(entities, evidence, lambda: _cancelled(path))
+    flagged = sum(item["flagged"] for item in entities)
+
+    def report_triage(completed: int, total: int) -> None:
+        _save_progress(
+            path,
+            record,
+            "triage_entities",
+            flagged=flagged,
+            total=total,
+            completed=completed,
+        )
+
+    _save_progress(path, record, "triage_entities", flagged=flagged, total=flagged, completed=0)
+    record["cases"] = _triage(entities, evidence, lambda: _cancelled(path), report_triage)
     partial = partial or any(case.get("model_error") for case in record["cases"])
     record["status"] = "cancelled" if _cancelled(path) else ("partial" if partial else "complete")
     record["finished_at"] = datetime.now(UTC).isoformat()
@@ -1411,23 +2053,28 @@ def _engine_run(path: Path, record: dict[str, Any]) -> None:
         return
     source = _new_source(record, path)
     try:
-        result = _export_events(source, record)
-        connection = duckdb.connect(":memory:")
+        temp_dir = path / "duckdb-tmp"
+        temp_dir.mkdir(mode=0o700, exist_ok=True)
+        connection = duckdb.connect(
+            str(path / "events.duckdb"),
+            config={
+                "memory_limit": "1GB",
+                "threads": "2",
+                "max_temp_directory_size": "1GB",
+                "temp_directory": str(temp_dir),
+            },
+        )
         try:
-            invalid, missing_fields = _prepare_events(connection, result, specs, record)
-            export_truncated = result.truncated
-            del result
+            state, _sourcetypes = _export_events(source, record, specs, connection, path)
+            _save_progress(path, record, "prepare_events", exported_events=state["rows"])
+            invalid, missing_fields = _prepare_events(connection, specs, record, state)
             entities, evidence = _score_and_link(connection, specs, path, record, missing_fields)
-            partial = (
-                export_truncated
-                or bool(unsupported)
-                or bool(failures)
-                or bool(missing_fields)
-                or bool(invalid)
-            )
+            partial = bool(unsupported) or bool(failures) or bool(missing_fields) or bool(invalid)
             _finish_run(path, record, entities, evidence, partial)
         finally:
             connection.close()
+            (path / "events.duckdb").unlink(missing_ok=True)
+            shutil.rmtree(temp_dir, ignore_errors=True)
     finally:
         source.close()
 
@@ -1448,6 +2095,7 @@ def _work(run_id: str) -> None:
     record["started_at"] = record.get("started_at") or datetime.now(UTC).isoformat()
     _progress(record, "starting")
     _save(path, record)
+    _persist_progress_state(path, record)
     try:
         _engine_run(path, record)
     except Exception as exc:
@@ -1455,6 +2103,7 @@ def _work(run_id: str) -> None:
         record["finished_at"] = datetime.now(UTC).isoformat()
     finally:
         _save(path, record)
+        _persist_progress_state(path, record)
         lock.close()
 
 
@@ -1516,14 +2165,21 @@ def status(run_id: str) -> dict[str, Any]:
     if record["status"] in {"queued", "running"}:
         _schedule(run_id)
         record = _load(run_id)
+    progress_state: dict[str, Any] = {}
+    try:
+        loaded = json.loads((_directory(run_id) / "progress.json").read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            progress_state = loaded
+    except (OSError, ValueError):
+        pass
     return {
         "run_id": run_id,
         "status": record["status"],
         "source": record["source"],
         "window": record["window"],
-        "sigma": record.get("sigma"),
-        "progress": record.get("progress"),
-        "coverage": record.get("coverage"),
+        "sigma": progress_state.get("sigma", record.get("sigma")),
+        "progress": progress_state.get("progress", record.get("progress")),
+        "coverage": progress_state.get("coverage", record.get("coverage")),
         "entity_count": len(record.get("entities") or []),
         "flagged_count": sum(bool(item.get("flagged")) for item in record.get("entities") or []),
         "case_count": len(record.get("cases") or []),
