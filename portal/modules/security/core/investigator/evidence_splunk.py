@@ -641,7 +641,12 @@ class SplunkEvidence(EvidenceSource):
             ),
             ("hosts_before", f"| tstats count where {where} by index host", history_start, start),
             ("hosts_inside", f"| tstats count where {where} by index host", start, window.end),
-            ("search_names", f"{where} | stats count as count by sourcetype", start, window.end),
+            (
+                "search_names",
+                f"search {where} | stats count as count by sourcetype",
+                start,
+                window.end,
+            ),
         ]
         answers: dict[str, _Answer] = {}
         for name, search, query_start, latest in plan:
