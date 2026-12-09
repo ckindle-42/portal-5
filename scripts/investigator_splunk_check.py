@@ -389,6 +389,7 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
         _rule_specs,
         _sigma_rules,
     )
+    from portal.modules.security.core.investigator.spl_guard import check
 
     window = Window(
         datetime(2017, 8, 24, tzinfo=UTC).timestamp(),
@@ -405,6 +406,8 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
     rules_path, commit, _ = _sigma_rules()
     cached = _load_compiled_cache(commit)
     specs = cached[0] if cached is not None else _rule_specs(rules_path)[0]
+    rule_fields = _rule_fields(specs)
+    print(f"FIELD_COUNT\t{len(rule_fields)}")
     record: dict[str, Any] = {"source": {"kind": "splunk", "indexes": ["botsv2"]}}
     sourcetypes, sources, _network_sources, _cloud_sources = _event_export_selection(
         source, record, specs, window
@@ -412,12 +415,17 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
     if not sourcetypes or not sources:
         print("FAIL export query: no eligible event sources were selected")
         return 1
-    fields = ["_time", "index", "sourcetype", "source", "host", "event_raw", *_rule_fields(specs)]
+    fields = ["_time", "index", "sourcetype", "source", "host", "event_raw", *rule_fields]
     query = _event_export_query(
         window,
         sources,
         fields,
     )
+    refusal = check(query)
+    if refusal:
+        print(f"FAIL export query guard: {refusal}")
+        return 1
+    print("PASS export query guard: exact export query accepted")
     for name in sources:
         print(f"SELECTED\t{name}")
     counts: Counter[str] = Counter()
