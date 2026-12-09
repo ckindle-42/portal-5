@@ -177,12 +177,16 @@ def _dispatch_validation_arguments(
     if (
         trusted_internal
         and tool_name == "compliance_ask"
-        and (arguments.get("structured_judgment") is True or arguments.get("store") is False)
+        and (
+            arguments.get("structured_judgment") is True
+            or arguments.get("store") is False
+            or arguments.get("evidence_blend") is True
+        )
     ):
         return {
             key: value
             for key, value in arguments.items()
-            if key not in {"store", "structured_judgment"}
+            if key not in {"store", "structured_judgment", "evidence_blend"}
         }
     return arguments
 
