@@ -251,6 +251,7 @@ corpora = [
 [project.scripts]
 portal-pipeline = "portal.platform.inference.__main__:main"
 portal = "portal.platform.inference.cli:app"
+casefile = "portal.modules.security.core.casefile.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["portal_channels", "portal_mcp", "portal", "portal_wiki"]
