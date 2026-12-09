@@ -42,7 +42,14 @@ def served_ids() -> list[str]:
 def turn(model: str, timeout: float) -> dict:
     body = {"model": model, "stream": True, "messages": [{"role": "user", "content": PROMPT}]}
     started = time.monotonic()
-    out = {"model": model, "status": None, "content_chars": 0, "done": False, "error": None}
+    out = {
+        "model": model,
+        "status": None,
+        "content_chars": 0,
+        "done": False,
+        "error": None,
+        "content_head": "",
+    }
     try:
         with urllib.request.urlopen(_req("/v1/chat/completions", body), timeout=timeout) as resp:
             out["status"] = resp.status
@@ -61,7 +68,10 @@ def turn(model: str, timeout: float) -> dict:
                 if chunk.get("error"):
                     out["error"] = str(chunk["error"])[:200]
                 for choice in chunk.get("choices") or []:
-                    out["content_chars"] += len((choice.get("delta") or {}).get("content") or "")
+                    piece = (choice.get("delta") or {}).get("content") or ""
+                    out["content_chars"] += len(piece)
+                    if len(out["content_head"]) < 300:
+                        out["content_head"] = (out["content_head"] + piece)[:300]
     except urllib.error.HTTPError as exc:
         out["status"] = exc.code
         out["error"] = exc.read().decode("utf-8", "replace")[:200]
@@ -86,6 +96,9 @@ def main() -> int:
         row = turn(model, args.timeout)
         rows.append(row)
         mark = "PASS" if row["ok"] else "FAIL"
+        # An instant, long answer to a one-word prompt is usually a canned notice, not the model.
+        if row["ok"] and row["secs"] < 1 and row["content_chars"] > 50:
+            mark = "WARN"
         print(
             f"{mark} {model:40} {row['status']} {row['secs']:>6}s chars={row['content_chars']} {row['error'] or ''}",
             flush=True,
