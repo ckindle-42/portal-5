@@ -78,6 +78,10 @@ def turn(model: str, timeout: float) -> dict:
     except Exception as exc:  # noqa: BLE001 - any transport failure is a failed route
         out["error"] = f"{type(exc).__name__}: {exc}"[:200]
     out["secs"] = round(time.monotonic() - started, 1)
+    # The Pipeline's own code-owned non-answers count as failures, not content.
+    head = out["content_head"].lstrip()
+    if head.startswith(("ABSTAIN —", "⚠️ **")):
+        out["error"] = out["error"] or f"pipeline non-answer: {head[:80]}"
     out["ok"] = (
         out["status"] == 200 and out["done"] and out["content_chars"] > 0 and not out["error"]
     )
