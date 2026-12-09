@@ -574,10 +574,23 @@ def _selected_standard_rows(repo: Any, requirement_ids: list[str]) -> list[Any]:
     return selected
 
 
+def _continuation_end(carrier: list[dict[str, Any]], end: int) -> int:
+    """How far the declared list of the section holding ``end`` reaches, else ``end``."""
+    for entry in carrier:
+        carried = int(entry.get("continued_to") or 0)
+        if carried > end and int(entry.get("char_start") or 0) <= end <= int(
+            entry.get("char_end") or 0
+        ):
+            return carried
+    return end
+
+
 def _render_standard_sections(
     repo: Any, spans: list[dict[str, Any]], requirement_ids: list[str]
 ) -> list[dict[str, Any]]:
     """Render anchored spans with their relation, address, and source citation."""
+    from portal.modules.compliance.core import section_index
+
     spans.sort(
         key=lambda span: (
             min(requirement_ids.index(ref) for ref in span["requirement_ids"]),
@@ -585,13 +598,23 @@ def _render_standard_sections(
             span["start"],
         )
     )
+    carrier = [
+        entry
+        for entry in section_index.resolve_sections(
+            repo, [sid for span in spans for sid in span["section_ids"]]
+        ).values()
+        if entry.get("continued_to")
+    ]
     text_cache: dict[str, str] = {}
     sections: list[dict[str, Any]] = []
     for entry in spans:
         revision_id = entry["revision_id"]
         if revision_id not in text_cache:
             text_cache[revision_id] = repo.get_document_text(revision_id) or ""
-        source_text = text_cache[revision_id][entry["start"] : entry["end"]].strip()
+        held = [row for row in carrier if str(row.get("revision_id") or "") == revision_id]
+        source_text = text_cache[revision_id][
+            int(entry["start"]) : _continuation_end(held, int(entry["end"]))
+        ].strip()
         if not source_text:
             continue
         sources = "; ".join(f"{document} § {heading}" for document, heading in entry["sources"])
