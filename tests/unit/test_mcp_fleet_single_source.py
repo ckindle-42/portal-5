@@ -327,8 +327,7 @@ NATIVE_TOOL_NAMES = {
     "data": ["attach_source", "list_session", "profile_table", "run_sql"],
     "netforensics": ["conversations", "extract_fields", "protocol_hierarchy", "recon_scan"],
     "review": [
-        "investigation_cancel",
-        "investigation_follow",
+        *("investigation_cancel", "investigation_follow"),
         "investigation_hold",
         "investigation_read",
         "investigation_start",
@@ -340,6 +339,7 @@ NATIVE_TOOL_NAMES = {
         "review_start",
         "review_status",
         "review_verdict",
+        *[f"risk_hunt_{name}" for name in ("cancel", "read", "replay", "start", "status")],
     ],
     "git": [
         "git_commit",
