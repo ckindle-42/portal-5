@@ -90,7 +90,7 @@ def env(name: str) -> str:
 # ── parsers (unit-tested; no live access) ─────────────────────────────────────
 
 _RE_EVICTED = re.compile(
-    r"load_guard: evicted (?P<model>\S+) on (?P<engine>\w+), (?P<gib>[\d.]+) GiB freed \(reason=(?P<reason>[^)]+)\)"
+    r"load_guard: evicted (?P<model>\S+) on (?P<engine>\w+), (?P<gib>[\d.]+) GiB.*\(reason=(?P<reason>[^)]+)\)"
 )
 _RE_EVICTION_PASS = re.compile(
     r"load_guard: eviction pass for (?P<for>.+?): shortage_gib=(?P<gib>[\d.]+) evicted=(?P<models>\S+)"

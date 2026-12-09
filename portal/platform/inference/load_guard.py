@@ -23,12 +23,21 @@ reports it here. The guard keeps five things true:
    in-flight work to drain, re-checking on every request completion and at least
    every 5 s, and frees idle oMLX models on each pass. A free it issues stays
    pending until /api/ps drops the model and oMLX's ceiling covers its bytes. It is
-   refused with HTTP 507 only when the caller's wait runs out. A quiet refusal
-   (nothing in flight, no pending frees) first waits out oMLX's async-unload settle
-   window: a 202 unload reclaims Metal memory for seconds while the counter reads
-   flat. The wait is the request's ``X-Portal-Load-Wait`` header (seconds; batch
-   callers send a large value) or ``LOAD_GUARD_WAIT_S``. The 507 says "would exceed",
-   which the router already cascades as a capacity rejection. Protection orders
+   refused with HTTP 507 only when the caller's wait runs out. Every accepted free is
+   published host-wide, so an admission that did not issue it waits out that release
+   too, and a free whose bytes the host has not accounted for by the expected settle
+   stops being credited to anyone: the pending set is private to the request that
+   issued it, so a release still landing otherwise reads as a quiet host to the next
+   request (2026-12-09 route sweep: seven refusals within 1 s of an idle eviction, and
+   one admission spending its whole 120 s wait on a free whose gain a growing resident
+   swallowed). A quiet refusal (nothing in flight, no pending frees, no release
+   landing) first waits out oMLX's async-unload settle window: a 202 unload reclaims
+   Metal memory for seconds while the counter reads flat. The wait is the request's
+   ``X-Portal-Load-Wait`` header (seconds; batch callers send a large value) or
+   ``LOAD_GUARD_WAIT_S``. The 507 says "would exceed", which the router already
+   cascades as a capacity rejection. An eviction line names what the engine held when
+   the free was issued, never what it gave back: that is only knowable at the settle,
+   which reports the bytes the host actually recovered. Protection orders
    eviction and never refuses a request: keeper-protected residents yield after
    ordinary idle memory, failover-protected after them, and an idle shield yields
    when its bytes are what stands between a request and a refusal. Busy,
@@ -303,17 +312,20 @@ def _log_eviction(
     reason: str,
     job_workspace: str = "",
     override: bool = False,
+    projected: float = 0.0,
 ) -> None:
+    """What the engine held when the free was issued — not yet what it gave back."""
     if job_workspace and override:
         logger.info(
             "load_guard: evicted %s for job %s (idle, hot-seat override)", model, job_workspace
         )
     else:
         logger.info(
-            "load_guard: evicted %s on %s, %.1f GiB freed (reason=%s)",
+            "load_guard: evicted %s on %s, %.1f GiB resident%s, release pending (reason=%s)",
             model,
             engine,
             size / _GIB,
+            f", projected {projected / _GIB:.1f} GiB" if projected > 0 else "",
             reason,
         )
 
@@ -816,6 +828,13 @@ class _Free:
         self.baseline = baseline
         self.size = size
         self.started = time.monotonic()
+
+
+def _release_path(engine: str, model: str) -> Path:
+    """One file per pending release, read by every worker's admissions."""
+    key = model_key(model) if engine == OLLAMA else model
+    digest = hashlib.sha256(f"{engine}\0{key}".encode()).hexdigest()
+    return _PROCESS_LOCK_DIR / f"release-{engine}-{digest}.json"
 
 
 class LoadGuard:
@@ -1714,6 +1733,32 @@ class LoadGuard:
         except Exception:
             return False
 
+    def _note_omlx_free(
+        self,
+        url: str,
+        name: str,
+        size: float,
+        used: float,
+        last_models: set[str],
+        protected: set[str],
+        failover: set[str],
+        hot_seat: str | None,
+    ) -> None:
+        """Account for one accepted oMLX unload: publish its release, then log and clear it."""
+        reason = _evict_reason(
+            self.eviction_class(OMLX, name) == 0,
+            (
+                (name in last_models, "requested seat copy"),
+                (name in failover, "failover shield"),
+                (name in protected, "preferred resident"),
+            ),
+        )
+        self._note_release(OMLX, name, size, used, "used")
+        from portal.platform.inference.router.placement import clear_omlx_activity
+
+        clear_omlx_activity(url, name)
+        self._log_omlx_eviction(name, size, reason, hot_seat)
+
     async def _free_omlx(
         self,
         client: httpx.AsyncClient,
@@ -1759,14 +1804,6 @@ class LoadGuard:
                 r = await client.post(f"{url}/admin/api/models/{quote(m['id'], safe='')}/unload")
                 any_post = True
                 size = _omlx_admin_bytes(m)
-                reason = _evict_reason(
-                    self.eviction_class(OMLX, str(m["id"])) == 0,
-                    (
-                        (str(m["id"]) in last_models, "requested seat copy"),
-                        (str(m["id"]) in failover, "failover shield"),
-                        (str(m["id"]) in protected, "preferred resident"),
-                    ),
-                )
                 if r.status_code == 200:
                     posted += size
                     covered += size
@@ -1786,10 +1823,9 @@ class LoadGuard:
                     )
                     unloads.append({"engine": OMLX, "model": str(m["id"]), "status": "failed"})
                     continue
-                from portal.platform.inference.router.placement import clear_omlx_activity
-
-                clear_omlx_activity(url, str(m["id"]))
-                self._log_omlx_eviction(str(m["id"]), size, reason, hot_seat)
+                self._note_omlx_free(
+                    url, str(m["id"]), size, used, last_models, protected, failover, hot_seat
+                )
             if not any_post:
                 return 0.0, queued, None, 0.0, unloads
             after = await self._omlx_used(client)
@@ -1872,6 +1908,7 @@ class LoadGuard:
             requested[name] = _Free(float(self._ollama_size(name, resident[name])), baseline)
             covered += requested[name].size
             _record_unload(OLLAMA, "idle_ollama")
+            self._note_release(OLLAMA, name, requested[name].size, baseline, "headroom")
             reason = _evict_reason(
                 self.eviction_class(OLLAMA, name) == 0,
                 (
@@ -1887,6 +1924,7 @@ class LoadGuard:
                 reason,
                 job_workspace,
                 bool(job_workspace and model_key(name) in self.keeper_protected(OLLAMA)),
+                self._needs.get((base, model_key(name)), 0.0),
             )
         return requested
 
@@ -2010,7 +2048,8 @@ class LoadGuard:
         )
         if resumed is not None:
             return resumed
-        quiet = not (activity_seen or pending_change)
+        landing = self._releases_landing(headroom, used)
+        quiet = not (activity_seen or pending_change or landing)
         remaining = deadline - time.monotonic()
         if quiet and remaining > 0:
             quiet = not await self._omlx_settle_drops_used(client, used, deadline)
@@ -2038,7 +2077,9 @@ class LoadGuard:
         )
         started = time.monotonic()
         await self._wait_change(min(5.0, remaining, max(_POLL_S, 0.01)))
-        _record_wait(OLLAMA, _wait_stage(pending_change), time.monotonic() - started)
+        _record_wait(
+            OLLAMA, _wait_stage(pending_change or bool(landing)), time.monotonic() - started
+        )
         release = await self._acquire(OLLAMA, deadline, model)
         held.append(release)
         return release, activity_seen, deadline
@@ -2294,24 +2335,61 @@ class LoadGuard:
         post = used if after is None else after
         return did_free, self._pending_baseline(used, after, synchronous), post
 
-    @staticmethod
-    def _retire_ollama_frees(
-        pending: dict[str, _Free], resident: dict[str, int], headroom: float
-    ) -> tuple[dict[str, _Free], list[tuple[str, float]]]:
-        """Retire a free once /api/ps drops it and headroom covers its bytes."""
+    def _account_ollama_frees(
+        self, pending: dict[str, _Free], resident: dict[str, int], headroom: float
+    ) -> None:
+        """Retire frees in place and log what came back, crediting none past the settle."""
         now = time.monotonic()
         remaining: dict[str, _Free] = {}
-        settled: list[tuple[str, float]] = []
         for name, free in pending.items():
+            measured = free.baseline is not None
             if free.baseline is None:
                 free.baseline = headroom
             baseline = free.baseline
             landed = name not in resident and (_CEILING > 0 or headroom >= baseline + free.size)
-            if landed:
-                settled.append((name, now - free.started))
-            else:
+            if not landed and now - free.started < _FREE_SETTLE_EXPECTED_S:
                 remaining[name] = free
-        return remaining, settled
+                continue
+            self._drop_release(OLLAMA, name)
+            _record_settle(OLLAMA, now - free.started)
+            gained = headroom - baseline if measured else None
+            self._log_settled_free(name, now - free.started, free.size, gained, landed)
+        pending.clear()
+        pending.update(remaining)
+
+    @staticmethod
+    def _log_settled_free(
+        name: str, elapsed: float, size: float, gained: float | None, landed: bool
+    ) -> None:
+        """Report a retired free in the host's own numbers, not the engine's promise."""
+        back = "unmeasurable" if gained is None else f"{max(0.0, gained) / _GIB:.1f} GiB"
+        if not landed:
+            logger.warning(
+                "load_guard: free of %s unattributable after %.1fs: host moved %s of the "
+                "%.1f GiB promised",
+                name,
+                elapsed,
+                back,
+                size / _GIB,
+            )
+        elif elapsed >= _FREE_SETTLE_EXPECTED_S:
+            logger.warning(
+                "load_guard: free of %s settled in %.1fs (expected %.1fs), host gained %s "
+                "of %.1f GiB",
+                name,
+                elapsed,
+                _FREE_SETTLE_EXPECTED_S,
+                back,
+                size / _GIB,
+            )
+        else:
+            logger.info(
+                "load_guard: free of %s settled in %.1fs, host gained %s of %.1f GiB",
+                name,
+                elapsed,
+                back,
+                size / _GIB,
+            )
 
     def _settle_ollama_frees(
         self,
@@ -2323,19 +2401,8 @@ class LoadGuard:
         pending: dict[str, _Free],
         deadline: float,
     ) -> dict[str, _Free]:
-        """Record and log landed frees, warn past the expected settle, refuse only at the wait."""
-        pending, settled = self._retire_ollama_frees(pending, resident, headroom)
-        for name, elapsed in settled:
-            _record_settle(OLLAMA, elapsed)
-            if elapsed >= _FREE_SETTLE_EXPECTED_S:
-                logger.warning(
-                    "load_guard: free of %s settled in %.1fs (expected %.1fs)",
-                    name,
-                    elapsed,
-                    _FREE_SETTLE_EXPECTED_S,
-                )
-            else:
-                logger.info("load_guard: free of %s settled in %.1fs", name, elapsed)
+        """Account for landed frees, then refuse only with the wait spent and bytes owed."""
+        self._account_ollama_frees(pending, resident, headroom)
         if pending and need > available and time.monotonic() >= deadline:
             raise self._free_settle_refusal(
                 model, list(pending), need, available, _waited_s(deadline)
@@ -2354,6 +2421,113 @@ class LoadGuard:
         )
         logger.warning("load_guard: %s", message)
         return LoadRefusedError(message, "free-settle")
+
+    def _note_release(
+        self, engine: str, model: str, size: float, baseline: float | None, basis: str
+    ) -> None:
+        """Publish an accepted free, so an admission that did not issue it still sees it."""
+        if size <= 0:
+            return
+        record = {
+            "engine": engine,
+            "model": model,
+            "bytes": int(size),
+            "basis": basis,
+            "baseline": None if baseline is None else int(baseline),
+            "at": time.time(),
+        }
+        try:
+            _PROCESS_LOCK_DIR.mkdir(parents=True, exist_ok=True)
+            _release_path(engine, model).write_text(json.dumps(record))
+        except OSError as e:
+            logger.debug("load_guard: could not publish release of %s: %s", model, e)
+
+    @staticmethod
+    def _drop_path(path: Path) -> None:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
+    def _drop_release(self, engine: str, model: str) -> None:
+        self._drop_path(_release_path(engine, model))
+
+    @staticmethod
+    def _release_moved(record: dict[str, Any], headroom: float, used: float) -> float | None:
+        """Bytes the host has given back since the release was issued; None if unmeasurable."""
+        baseline = record.get("baseline")
+        if baseline is None:
+            return None
+        if record.get("basis") == "used":
+            return float(baseline) - used
+        return headroom - float(baseline)
+
+    def _read_release(self, path: Path, headroom: float, used: float) -> dict[str, Any] | None:
+        """One published release: dropped and returned as None once landed or uncreditable."""
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            record = None
+        if not isinstance(record, dict):
+            self._drop_path(path)
+            return None
+        size = _positive_bytes(record.get("bytes"))
+        if size <= 0:
+            self._drop_path(path)
+            return None
+        moved = self._release_moved(record, headroom, used)
+        if moved is not None and moved >= size:
+            self._drop_path(path)
+            return None
+        age = time.time() - float(record.get("at") or time.time())
+        if age > _FREE_SETTLE_EXPECTED_S:
+            logger.warning(
+                "load_guard: release of %s on %s unattributable after %.1fs: host moved %s of "
+                "the %.1f GiB promised",
+                record.get("model"),
+                record.get("engine"),
+                age,
+                "unmeasurable" if moved is None else f"{max(0.0, moved) / _GIB:.1f} GiB",
+                size / _GIB,
+            )
+            self._drop_path(path)
+            return None
+        return record
+
+    def _releases_landing(self, headroom: float, used: float) -> list[dict[str, Any]]:
+        """Releases any worker has issued that the host has not accounted for yet."""
+        try:
+            paths = list(_PROCESS_LOCK_DIR.glob("release-*.json"))
+        except OSError:
+            return []
+        live: list[dict[str, Any]] = []
+        for path in paths:
+            record = self._read_release(path, headroom, used)
+            if record is not None:
+                live.append(record)
+        return live
+
+    async def _wait_for_landing_releases(self, client: httpx.AsyncClient, deadline: float) -> bool:
+        """Wait out releases other admissions issued; True once they have all landed."""
+        seen = False
+        while True:
+            capacity = await self._headroom(client)
+            if capacity is None:
+                return seen
+            landing = self._releases_landing(capacity[0], capacity[1])
+            if not landing:
+                return seen
+            if not seen:
+                logger.info(
+                    "load_guard: waiting for release(s) issued by another request: %s",
+                    ";".join(f"{r.get('engine')}:{r.get('model')}" for r in landing),
+                )
+            seen = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _admit_waited.set(True)
+            started = time.monotonic()
+            await self._wait_change(min(remaining, max(_POLL_S, 0.01)))
+            _record_wait(OMLX, "free_settle", time.monotonic() - started)
 
     @staticmethod
     def _pending_baseline(used: float, after: float | None, synchronous: float) -> float:
@@ -2378,6 +2552,7 @@ class LoadGuard:
                 break
             drop -= free.size
             used -= free.size
+            self._drop_release(OMLX, name)
             del remaining[name]
             _record_settle(OMLX, time.monotonic() - free.started)
         return remaining, len(remaining) < len(models), used
@@ -3050,9 +3225,7 @@ class LoadGuard:
         """True when a pending free needs another pass. False when none are pending or the wait is spent."""
         if not pending:
             return False
-        remaining_frees, _ = self._retire_ollama_frees(pending, resident, headroom)
-        pending.clear()
-        pending.update(remaining_frees)
+        self._account_ollama_frees(pending, resident, headroom)
         if not pending:
             return True
         remaining = deadline - time.monotonic()
@@ -3172,6 +3345,8 @@ class LoadGuard:
             and available + releasable >= need
             and await self._wait_for_ollama_release(deadline, waiting_models)
         ):
+            return
+        if await self._wait_for_landing_releases(client, deadline):
             return
         self._refuse_blocked_omlx(
             model,
