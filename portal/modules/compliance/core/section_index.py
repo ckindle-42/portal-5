@@ -956,6 +956,77 @@ def section_population_fingerprint(repo: Any, jurisdiction: str = "") -> str:
 
 # ── resolution: a section id back to its verbatim text and provenance ───────
 
+#: a colon-declaring lead-in; bracketed VRF/Time-Horizon trailers are metadata, not prose
+_LEADIN_TAIL = re.compile(r":\s*(?:\[[^\]]*\]\s*)*$")
+
+#: the unit's own number, from the dotted section path or the text it opens with
+_PATH_NUMBER = re.compile(r"\d+(?:\.\d+)*")
+_TEXT_NUMBER = re.compile(r"^\s*(?:(\d+(?:\.\d+)*)|R(\d+))\.?(?:\s|\.)")
+
+
+def _unit_number(entry: dict[str, Any], text: str) -> str:
+    """The number the document gives this unit, or '' when it has none."""
+    path = str(entry.get("path") or "").strip()
+    if _PATH_NUMBER.fullmatch(path):
+        return path
+    match = _TEXT_NUMBER.match(text or "")
+    if match is None:
+        return ""
+    return match.group(1) or match.group(2) or ""
+
+
+def _ordered_units(repo: Any, revision_id: str) -> list[dict[str, Any]]:
+    """Every unit of a revision in reading order."""
+    return [
+        dict(row)
+        for row in repo._conn.execute(
+            "SELECT section_id, path, ordinal, char_start, char_end FROM source_sections"
+            " WHERE revision_id = ? AND char_start >= 0 ORDER BY ordinal",
+            (revision_id,),
+        ).fetchall()
+    ]
+
+
+def _declared_list_end(full: str, units: list[dict[str, Any]], at: int, number: str) -> int:
+    """Exclusive char end of the unbroken run of descendants of ``number``; -1 if none."""
+    end = -1
+    for unit in units[at + 1 :]:
+        child = _unit_number(unit, full[int(unit["char_start"]) : int(unit["char_end"])])
+        if not child.startswith(f"{number}."):
+            break
+        end = int(unit["char_end"])
+    return end
+
+
+def _attach_declared_lists(
+    repo: Any, entries: dict[str, dict[str, Any]], texts: dict[str, str]
+) -> None:
+    """Hand a colon-terminated lead-in the list it declares, naming the source ids."""
+    leadins = [
+        entry
+        for entry in entries.values()
+        if _LEADIN_TAIL.search((entry.get("text") or "").rstrip("\n"))
+    ]
+    for revision_id in {str(entry.get("revision_id") or "") for entry in leadins}:
+        full = texts.get(revision_id) or ""
+        units = _ordered_units(repo, revision_id) if full else []
+        position = {str(unit["section_id"]): i for i, unit in enumerate(units)}
+        for entry in leadins:
+            if str(entry.get("revision_id") or "") != revision_id:
+                continue
+            at = position.get(str(entry.get("section_id")), -1)
+            number = _unit_number(entry, entry.get("text", ""))
+            if at < 0 or not number:
+                continue
+            end = _declared_list_end(full, units, at, number)
+            if end < 0:
+                continue
+            entry["text"] = full[int(entry["char_start"]) : end]
+            entry["continued_to"] = end
+            entry["continued_by"] = [
+                str(unit["section_id"]) for unit in units[at + 1 :] if int(unit["char_start"]) < end
+            ]
+
 
 def resolve_sections(repo: Any, section_ids: list[str]) -> dict[str, dict[str, Any]]:
     """``section_id -> verbatim text plus everything needed to cite it``.
@@ -1008,6 +1079,7 @@ def resolve_sections(repo: Any, section_ids: list[str]) -> dict[str, dict[str, A
         )
         _attach_register_facts(repo, entry)
         out[str(entry["section_id"])] = entry
+    _attach_declared_lists(repo, out, texts)
     return out
 
 

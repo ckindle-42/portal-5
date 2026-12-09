@@ -123,6 +123,7 @@ def provenance(entry: dict[str, Any]) -> dict[str, Any]:
                 "lifecycle_state",
                 "register_authority_tier",
                 "authority_tier_disagreement",
+                "continued_by",
             )
             if entry.get(key)
         },
