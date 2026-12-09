@@ -103,6 +103,11 @@ class _OutOfScopeError(Exception):
     """The search asks for an index this source may not read."""
 
 
+class _ConsumerError(Exception):
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+
 @dataclass
 class _Answer:
     """What one job gave back: rows read, its final properties, and why (if) it is not the whole answer."""
@@ -645,8 +650,19 @@ class SplunkEvidence(EvidenceSource):
         start, end = asked.clamped(floor, ceiling)
         if start >= end:
             start, end = floor, ceiling
+
+        def consume_page(page: Sequence[Mapping[str, Any]]) -> None:
+            try:
+                consume(page)
+            except Exception as exc:
+                raise _ConsumerError(exc) from exc
+
         try:
-            answer = self._run_pages(_search_text(scoped), start, end, self.max_rows + 1, consume)
+            answer = self._run_pages(
+                _search_text(scoped), start, end, self.max_rows + 1, consume_page
+            )
+        except _ConsumerError as exc:
+            raise exc.error from None
         except _TimeoutError as exc:
             return _result(
                 (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
