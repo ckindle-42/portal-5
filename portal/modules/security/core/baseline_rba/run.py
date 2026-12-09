@@ -29,8 +29,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--start", type=int)
     parser.add_argument("--end", type=int)
     parser.add_argument("--mode", choices=("windows", "cloudtrail"), required=True)
-    parser.add_argument("--sysmon-sourcetype")
-    parser.add_argument("--security-sourcetype")
+    parser.add_argument("--sysmon-source")
+    parser.add_argument("--security-source")
     parser.add_argument("--cloudtrail-sourcetype")
     parser.add_argument("--sigma-root", type=Path, required=True)
     parser.add_argument("--result", type=Path, required=True)
@@ -50,11 +50,11 @@ def _validate(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         parser.error("nonsealed runs require explicit --start and --end")
     if args.start is not None and args.end is not None and args.end <= args.start:
         parser.error("--end must be later than --start")
-    windows_sources = args.sysmon_sourcetype or args.security_sourcetype
+    windows_sources = args.sysmon_source or args.security_source
     if args.mode == "windows" and args.cloudtrail_sourcetype:
         parser.error("Windows mode does not accept a CloudTrail sourcetype")
     if args.mode == "cloudtrail" and windows_sources:
-        parser.error("CloudTrail mode does not accept Windows sourcetypes")
+        parser.error("CloudTrail mode does not accept Windows sources")
 
 
 def _check_result_slot(index: str, result: Path) -> None:
@@ -73,15 +73,17 @@ def _request(query: str, args: argparse.Namespace) -> tuple[Request, ssl.SSLCont
     user = os.environ["LAB_SPLUNK_USER"]
     password = os.environ["LAB_SPLUNK_PASSWORD"]
     credentials = base64.b64encode(f"{user}:{password}".encode()).decode()
+    parameters = {
+        "search": query,
+        "output_mode": "json",
+        "enable_lookups": "false",
+    }
+    if args.start is not None and args.end is not None:
+        parameters["earliest_time"] = str(args.start)
+        parameters["latest_time"] = str(args.end)
     request = Request(
         f"{base_url}/services/search/jobs/export",
-        data=urlencode(
-            {
-                "search": query,
-                "output_mode": "json",
-                "enable_lookups": "false",
-            }
-        ).encode(),
+        data=urlencode(parameters).encode(),
         headers={"Authorization": f"Basic {credentials}"},
     )
     context = ssl._create_unverified_context() if base_url.startswith("https:") else None
@@ -112,38 +114,73 @@ def _metadata_sourcetypes(args: argparse.Namespace) -> list[dict[str, str]]:
     return [rows[source] for source in sorted(rows)]
 
 
-def _selected_sources(args: argparse.Namespace) -> list[str]:
+def _metadata_sources(args: argparse.Namespace) -> list[dict[str, str]]:
+    query = f"| metadata type=sources index={args.index}"
+    rows: dict[str, dict[str, str]] = {}
+    for line in _splunk_request(query, args).splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        row = event.get("result")
+        if isinstance(row, dict) and row.get("source"):
+            source = str(row["source"])
+            rows[source] = {
+                key: str(row[key])
+                for key in ("source", "totalCount", "firstTime", "lastTime")
+                if row.get(key) is not None
+            }
+    return [rows[source] for source in sorted(rows)]
+
+
+def _selected_inputs(args: argparse.Namespace) -> list[str]:
     if args.mode == "windows":
-        return [source for source in (args.sysmon_sourcetype, args.security_sourcetype) if source]
+        return [source for source in (args.sysmon_source, args.security_source) if source]
     return [args.cloudtrail_sourcetype] if args.cloudtrail_sourcetype else []
 
 
-def _missing_sources(selected: list[str], metadata: list[dict[str, str]]) -> list[str]:
-    available = {row["sourcetype"] for row in metadata}
-    return [source for source in selected if source not in available]
+def _missing_sources(
+    selected: list[str],
+    metadata: list[dict[str, str]],
+    field: str,
+    start: int | None,
+    end: int | None,
+) -> list[str]:
+    rows = {row[field]: row for row in metadata if row.get(field)}
+    missing = []
+    for source in selected:
+        row = rows.get(source)
+        if row is None:
+            missing.append(source)
+            continue
+        if field == "source":
+            try:
+                if int(float(row["totalCount"])) <= 0:
+                    missing.append(source)
+                    continue
+                if start is not None and end is not None:
+                    first = int(float(row["firstTime"]))
+                    last = int(float(row["lastTime"]))
+                    if last < start or first >= end:
+                        missing.append(source)
+            except (KeyError, TypeError, ValueError):
+                missing.append(source)
+    return missing
 
 
-def _has_metadata_source(metadata: list[dict[str, str]], sourcetype: str) -> bool:
+def _has_metadata_sourcetype(metadata: list[dict[str, str]], sourcetype: str) -> bool:
     return any(row["sourcetype"] == sourcetype for row in metadata)
 
 
-def _metadata_window(selected: list[str], metadata: list[dict[str, str]]) -> tuple[int, int] | None:
-    rows = {row["sourcetype"]: row for row in metadata}
+def _metadata_window(
+    selected: list[str], metadata: list[dict[str, str]], field: str
+) -> tuple[int, int] | None:
+    rows = {row[field]: row for row in metadata}
     try:
         starts = [int(float(rows[source]["firstTime"])) for source in selected]
         ends = [int(float(rows[source]["lastTime"])) for source in selected]
-    except (KeyError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return None
     return min(starts), max(ends) + 1
-
-
-def _wrong_source_roles(args: argparse.Namespace) -> list[str]:
-    roles = (
-        (args.sysmon_sourcetype, "sysmon"),
-        (args.security_sourcetype, "security"),
-        (args.cloudtrail_sourcetype, "cloudtrail"),
-    )
-    return [source for source, role in roles if source and role not in source.casefold()]
 
 
 def _verify_sigma_pin(sigma_root: Path) -> tuple[Path, str]:
@@ -166,13 +203,25 @@ def _verify_sigma_pin(sigma_root: Path) -> tuple[Path, str]:
     return rules_dir, expected
 
 
-def _export_source(args: argparse.Namespace, sourcetype: str, output_path: Path) -> None:
+def _export_sourcetype(args: argparse.Namespace, sourcetype: str, output_path: Path) -> None:
     if '"' in sourcetype or "\n" in sourcetype:
         raise ValueError("sourcetype must not contain a quote or newline")
     query = (
         f'search index={args.index} sourcetype="{sourcetype}" '
         f"earliest={args.start} latest={args.end}"
     )
+    request, context = _request(query, args)
+    with (
+        urlopen(request, timeout=900, context=context) as response,
+        output_path.open("wb") as output,
+    ):
+        shutil.copyfileobj(response, output, length=1024 * 1024)
+
+
+def _export_source(args: argparse.Namespace, source: str, output_path: Path) -> None:
+    if '"' in source or "\n" in source:
+        raise ValueError("source must not contain a quote or newline")
+    query = f'search index={args.index} source="{source}" earliest={args.start} latest={args.end}'
     request, context = _request(query, args)
     with (
         urlopen(request, timeout=900, context=context) as response,
@@ -212,21 +261,27 @@ def _write_result(path: Path, result: dict[str, Any]) -> None:
 def _not_covered_result(
     args: argparse.Namespace,
     metadata: list[dict[str, str]],
+    metadata_sourcetypes: list[dict[str, str]],
     missing: list[str],
-    wrong_roles: list[str],
     reason: str,
 ) -> dict[str, Any]:
-    return {
+    result: dict[str, Any] = {
         "status": "not_covered",
         "index": args.index,
         "day": args.day,
         "window": {"start": args.start, "end": args.end},
-        "metadata_sourcetypes": metadata,
-        "selected_sourcetypes": _selected_sources(args),
-        "missing_sourcetypes": missing,
-        "wrong_role_sourcetypes": wrong_roles,
         "reason": reason,
     }
+    if args.mode == "windows":
+        result["metadata_sources"] = metadata
+        result["metadata_sourcetypes"] = metadata_sourcetypes
+        result["selected_sources"] = _selected_inputs(args)
+        result["missing_sources"] = missing
+    else:
+        result["metadata_sourcetypes"] = metadata
+        result["selected_sourcetypes"] = _selected_inputs(args)
+        result["missing_sourcetypes"] = missing
+    return result
 
 
 def _load_events(
@@ -236,21 +291,21 @@ def _load_events(
     if args.mode == "windows":
         sysmon_path = work / f"{args.day}_sysmon.json"
         security_path = work / f"{args.day}_security.json"
-        if args.sysmon_sourcetype:
-            _export_source(args, args.sysmon_sourcetype, sysmon_path)
+        if args.sysmon_source:
+            _export_source(args, args.sysmon_source, sysmon_path)
         else:
             sysmon_path.touch()
-        if args.security_sourcetype:
-            _export_source(args, args.security_sourcetype, security_path)
+        if args.security_source:
+            _export_source(args, args.security_source, security_path)
         else:
             security_path.touch()
-        source_output["sysmon"] = str(args.sysmon_sourcetype or "")
-        source_output["security"] = str(args.security_sourcetype or "")
+        source_output["sysmon"] = str(args.sysmon_source or "")
+        source_output["security"] = str(args.security_source or "")
         load_output = _run_script("load.py", str(work), args.day, str(database))
     else:
         cloudtrail_path = work / f"{args.day}_cloudtrail.json"
         source_output["cloudtrail"] = str(args.cloudtrail_sourcetype or "")
-        _export_source(args, str(args.cloudtrail_sourcetype), cloudtrail_path)
+        _export_sourcetype(args, str(args.cloudtrail_sourcetype), cloudtrail_path)
         load_output = _run_script("load_cloudtrail.py", str(cloudtrail_path), str(database))
     return load_output, source_output
 
@@ -258,6 +313,7 @@ def _load_events(
 def _run_pipeline(
     args: argparse.Namespace,
     metadata: list[dict[str, str]],
+    metadata_sourcetypes: list[dict[str, str]],
     rules_dir: Path,
     sigma_commit: str,
 ) -> dict[str, Any]:
@@ -272,8 +328,8 @@ def _run_pipeline(
         sigma_result = json.loads(sigma_path.read_text(encoding="utf-8"))
         if (
             args.mode == "windows"
-            and args.security_sourcetype
-            and _has_metadata_source(metadata, "pan:traffic")
+            and args.security_source
+            and _has_metadata_sourcetype(metadata_sourcetypes, "pan:traffic")
         ):
             propagation = subprocess.run(
                 [
@@ -305,15 +361,13 @@ def _run_pipeline(
                 "status": "not_applicable",
                 "reason": "CloudTrail mode has no preserved host-to-IP propagation path",
             }
-        return {
+        result: dict[str, Any] = {
             "status": "complete",
             "index": args.index,
             "day": args.day,
             "mode": args.mode,
             "window": {"start": args.start, "end": args.end},
             "sigma_commit": sigma_commit,
-            "metadata_sourcetypes": metadata,
-            "selected_sourcetypes": source_output,
             "sigma": sigma_result,
             "steps": {
                 "load": load_output,
@@ -321,6 +375,14 @@ def _run_pipeline(
                 "propagate": propagation_result,
             },
         }
+        if args.mode == "windows":
+            result["metadata_sources"] = metadata
+            result["metadata_sourcetypes"] = metadata_sourcetypes
+            result["selected_sources"] = source_output
+        else:
+            result["metadata_sourcetypes"] = metadata
+            result["selected_sourcetypes"] = source_output
+        return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -329,32 +391,36 @@ def main(argv: list[str] | None = None) -> int:
     _validate(args, parser)
     try:
         _check_result_slot(args.index, args.result)
-        metadata = _metadata_sourcetypes(args)
-        selected = _selected_sources(args)
-        missing = _missing_sources(selected, metadata)
-        wrong_roles = _wrong_source_roles(args)
-        if not selected or missing or wrong_roles:
+        metadata_sourcetypes = _metadata_sourcetypes(args)
+        metadata_field = "source" if args.mode == "windows" else "sourcetype"
+        metadata = _metadata_sources(args) if args.mode == "windows" else metadata_sourcetypes
+        selected = _selected_inputs(args)
+        missing = _missing_sources(selected, metadata, metadata_field, args.start, args.end)
+        if not selected or missing:
             reason = (
-                "no source selected"
+                "no input selected"
                 if not selected
-                else "selected source absent from metadata or outside its registered role"
+                else "selected input absent from metadata, empty, or outside the requested window"
             )
             _write_result(
                 args.result,
-                _not_covered_result(args, metadata, missing, wrong_roles, reason),
+                _not_covered_result(args, metadata, metadata_sourcetypes, missing, reason),
             )
-            print(f"not covered: metadata_sourcetypes={len(metadata)}")
+            print(
+                f"not covered: metadata_{'sources' if args.mode == 'windows' else 'sourcetypes'}="
+                f"{len(metadata)}"
+            )
             return 0
         if args.index in SEALED_INDICES:
-            window = _metadata_window(selected, metadata)
+            window = _metadata_window(selected, metadata, metadata_field)
             if window is None:
                 _write_result(
                     args.result,
                     _not_covered_result(
                         args,
                         metadata,
+                        metadata_sourcetypes,
                         missing,
-                        wrong_roles,
                         "selected metadata lacks numeric firstTime/lastTime",
                     ),
                 )
@@ -362,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             args.start, args.end = window
         rules_dir, sigma_commit = _verify_sigma_pin(args.sigma_root)
-        result = _run_pipeline(args, metadata, rules_dir, sigma_commit)
+        result = _run_pipeline(args, metadata, metadata_sourcetypes, rules_dir, sigma_commit)
         _write_result(args.result, result)
     except Exception as error:
         print(f"baseline_rba: {error}", file=sys.stderr)
