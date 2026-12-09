@@ -1613,22 +1613,22 @@ async def _dispatch_non_streaming(
 
 
 _PART_ADDRESS_IN_TEXT = re.compile(
-    r"\bCIP-\d{3}(?:-[\w.]+)?\s+"
-    r"(?:Req(?:uirements?)?|R)\.?\s*\d+"
-    r"(?:\s+Part\s+\d+(?:\.\d+)*|\.\d+(?:\.\d+)*)\b",
+    r"\b(?P<standard>CIP-\d{3}(?:-[\w.]+)?)\s+"
+    r"(?:Req(?:uirements?)?|R)\.?\s*(?P<req>\d+)"
+    r"(?:\s+Part\s+(?P<part>\d+(?:\.\d+)*)|\.(?P<sub>\d+(?:\.\d+)*))\b",
     re.IGNORECASE,
 )
 
 
 def _named_part_addresses(text: str) -> list[str]:
-    """Return explicit Part addresses in the current question."""
-    from portal.modules.compliance.core.reading_assembly import parse_ref
-
-    refs = {
-        str(parsed)
-        for match in _PART_ADDRESS_IN_TEXT.finditer(text)
-        if (parsed := parse_ref(match.group(0))) is not None and parsed.part
-    }
+    """Return explicit Part addresses in the current question, canonical spelling
+    ``CIP-007-6 R2 Part 2.2``. Parsed here: the Pipeline image carries no module code."""
+    refs = set()
+    for match in _PART_ADDRESS_IN_TEXT.finditer(text):
+        standard = re.sub(r"^cip", "CIP", match.group("standard"), flags=re.IGNORECASE)
+        req = match.group("req")
+        part = match.group("part") or f"{req}.{match.group('sub')}"
+        refs.add(f"{standard} R{req} Part {part}")
     return sorted(refs)
 
 
