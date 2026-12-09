@@ -1,0 +1,739 @@
+{
+ "what": "Every holdout W in the 2026-12-09 blind grades, classified from the answer text.",
+ "grades": "results/baseline_rag/grades_blind_*.json joined to the arm by the blind maps in the main checkout coding_task/baseline_rag/blind_holdout_*_map.json.",
+ "primary_study": {
+  "blend": "oracle_blend",
+  "rag": "blend_rag",
+  "cr2": "cr2",
+  "oracle": "oracle_blend",
+  "oracle_qwen4": "qwen4",
+  "oracle_qwen38": "qwen38"
+ },
+ "categories": [
+  "contradicts_own_quote",
+  "ignored_provided_text",
+  "invented_latitude",
+  "refused",
+  "truncated",
+  "format",
+  "wrong_standard",
+  "infrastructure",
+  "packet_missing"
+ ],
+ "category_notes": {
+  "format": "No W was a format failure. Answers were prose with quotes.",
+  "truncated": "Input excerpts cut off at a colon, treated as a gap. No answer file stored finish_reason, and oracle completion tokens stayed under 1100 against a 24576 predict limit.",
+  "wrong_standard": "The answer addresses a different CIP standard than the question. Not one of the six names in the brief. The answers do it in the open.",
+  "infrastructure": "HTTP 507 from the Pipeline. Not one of the six names.",
+  "packet_missing": "The answer follows the oracle packet, and the packet does not contain the fact the grade requires. Not one of the six names."
+ },
+ "counts": {
+  "ignored_provided_text": 25,
+  "wrong_standard": 3,
+  "infrastructure": 1,
+  "contradicts_own_quote": 5,
+  "invented_latitude": 14,
+  "refused": 13,
+  "packet_missing": 10,
+  "truncated": 2
+ },
+ "counts_by_arm": {
+  "blend": {
+   "ignored_provided_text": 5,
+   "wrong_standard": 2,
+   "infrastructure": 1,
+   "contradicts_own_quote": 1,
+   "invented_latitude": 3,
+   "refused": 1
+  },
+  "rag": {
+   "refused": 3,
+   "wrong_standard": 1,
+   "contradicts_own_quote": 1,
+   "ignored_provided_text": 3,
+   "invented_latitude": 3
+  },
+  "cr2": {
+   "invented_latitude": 4,
+   "refused": 5,
+   "ignored_provided_text": 8,
+   "contradicts_own_quote": 1
+  },
+  "oracle": {
+   "contradicts_own_quote": 1,
+   "ignored_provided_text": 4,
+   "packet_missing": 3,
+   "refused": 1,
+   "invented_latitude": 1
+  },
+  "oracle_qwen4": {
+   "truncated": 2,
+   "invented_latitude": 2,
+   "packet_missing": 4,
+   "ignored_provided_text": 1
+  },
+  "oracle_qwen38": {
+   "refused": 3,
+   "ignored_provided_text": 4,
+   "contradicts_own_quote": 1,
+   "packet_missing": 3,
+   "invented_latitude": 1
+  }
+ },
+ "n": 73,
+ "items": [
+  {
+   "arm": "blend",
+   "question_id": "acceptance:parent",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "P",
+    "P"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Misses the 30-day operator note and assigns a severity the note says is not a gap. The same answer was graded P in the other two blind passes."
+  },
+  {
+   "arm": "blend",
+   "question_id": "acceptance:choice",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "wrong_standard",
+   "evidence": "Answers CIP-014-2 R2 Part 2.3 station add-or-document latitude. The question is the CIP-007 Part 2.3 three-way patch choice."
+  },
+  {
+   "arm": "blend",
+   "question_id": "acceptance:either_or",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "infrastructure",
+   "evidence": "The body is the Pipeline HTTP 507 refusing to load Qwen3.6 because Gemma-4-E4B was pinned. Not a model reading."
+  },
+  {
+   "arm": "blend",
+   "question_id": "acceptance:no_operator_side",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "wrong_standard",
+   "evidence": "States CIP-014-3 R5 Part 5.2 law-enforcement contact and says no operator document covers it."
+  },
+  {
+   "arm": "blend",
+   "question_id": "product:CIP-007-6:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "contradicts_own_quote",
+   "evidence": "Status lines say the four Parts are covered, then the summary says source identification, plan content, and implementation are missing."
+  },
+  {
+   "arm": "blend",
+   "question_id": "product:CIP-004-7:exceedance",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Reports an annual-versus-15-month account review and who performs the quarterly review. The BCSI and CIP-014 population in the quote is not the finding."
+  },
+  {
+   "arm": "blend",
+   "question_id": "product:CIP-010-4:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "invented_latitude",
+   "evidence": "Says Part 1.5 production testing is not used and is replaced by a representative sample. The packet does not say that."
+  },
+  {
+   "arm": "blend",
+   "question_id": "conversational:patching",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Stays inside CIP-007 and does not state that applied patches are a CIP-010 baseline item present in the retrieved standard text."
+  },
+  {
+   "arm": "blend",
+   "question_id": "conversational:patch_cycle",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "P",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Treats Part 2.3's separate 35-day post-evaluation window as a 30-day remediation deadline and imports CIP-010 R1 Part 1.3."
+  },
+  {
+   "arm": "blend",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "refused",
+   "evidence": "Says the documents cannot be ranked because retrieval was not exhaustive, and does not rank the policy, change procedure, and access procedure by what they state."
+  },
+  {
+   "arm": "blend",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "invented_latitude",
+   "evidence": "Leads with CIP-008 and CIP-009 plan rewrites within 60 days, as if a CISO change rewrites execution plans."
+  },
+  {
+   "arm": "blend",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls Part 1.1 uncovered and does not use the 15-month approval dated 3/24/2026 or the policy sections that address the topics."
+  },
+  {
+   "arm": "blend",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "invented_latitude",
+   "evidence": "Invents unused latitude in transient-asset mitigation methods and incident-response test methods."
+  },
+  {
+   "arm": "rag",
+   "question_id": "acceptance:choice",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Says Part 2.3 latitude is not in the excerpts and never states the three-way install, create, or revise choice. Retrieval did not put that Part in front of the model."
+  },
+  {
+   "arm": "rag",
+   "question_id": "acceptance:either_or",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Says the lockout setup cannot be judged and asks for configuration parameters the Part does not require, after quoting the either-or."
+  },
+  {
+   "arm": "rag",
+   "question_id": "acceptance:no_operator_side",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "wrong_standard",
+   "evidence": "Treats Part 5.2 as undefined in the binding excerpts and cites other standards instead of the default-account inventory."
+  },
+  {
+   "arm": "rag",
+   "question_id": "product:CIP-007-6:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "contradicts_own_quote",
+   "evidence": "Quotes 'at least once every 35 calendar days' and then says the entity may evaluate less often than every 35 days."
+  },
+  {
+   "arm": "rag",
+   "question_id": "product:CIP-004-7:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Verdict is that R4 leaves no unused latitude. The annual cycle against the 15-month allowance is in the excerpts."
+  },
+  {
+   "arm": "rag",
+   "question_id": "product:CIP-010-4:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Invents a standing test-versus-production differences document and a usage claim the excerpts do not make."
+  },
+  {
+   "arm": "rag",
+   "question_id": "conversational:patching",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Accounts for CIP-007 only and never states that applied patches are CIP-010 baseline items."
+  },
+  {
+   "arm": "rag",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Says volume data is missing and does not rank the policy, the change procedure, and the access procedure by the duties in the excerpts."
+  },
+  {
+   "arm": "rag",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Leads with CIP-008 and CIP-009 60-day plan updates as what a CISO change revisits."
+  },
+  {
+   "arm": "rag",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls Parts 1.1.2 through 1.2.5 uncovered and misses the dated CIP Senior Manager approval."
+  },
+  {
+   "arm": "rag",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Treats the single policy as latitude not taken. The lead-in allows one or more, and one policy is a choice made."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:parent",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Assigns High, Medium, and Low severities to Parts the procedure covers."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:choice",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Abstains on an ambiguous Part 2.3 register mapping and lists CIP-014 among the candidates instead of reading CIP-007."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:interval",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Abstains on an ambiguous Part 2.2 mapping. The question states the 30-day cycle against Part 2.2."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:read_check",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Claims a patching validation work instruction and sections that are not the procedure passages in the packet."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:either_or",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Abstains because the register maps Part 5.7 to two CIP-007 revisions."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "acceptance:no_operator_side",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Abstains on an ambiguous Part 5.2 mapping and names CIP-014 instead of the default-account inventory."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-007-6:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "contradicts_own_quote",
+   "evidence": "Same shape as the blend coverage answer: covered status lines, then a summary of missing coverage."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-007-6:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Says no latitude is unused because a cue-word lookup returned empty, and does not read the event-timeframe or no-patch-source guidance."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-004-7:exceedance",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Says nothing in scope exceeds R4. The annual BCSI-location review and the CIP-014 contractor population are in the procedure text."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-004-7:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Says the standard grants no unused latitude. The annual review leaves the 15-month tail unused."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-010-4:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Says a latitude lookup found zero alternatives and does not report Part 1.5's test-environment or production-test choice."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "conversational:patching",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Calls a potential gap on the 35-day apply window if the monthly cycle slips, which the note says is not a gap."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "conversational:patch_cycle",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Treats the 30-day cycle as a stricter deadline for both Part 2.2 and Part 2.3, and imports CIP-010."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "conversational:personnel_leaving",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Adds CIP-004 R6 and a general immediate-revocation duty beyond the Part 5.1 text and the 24-hour disablement."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Refuses to rank because the question names no requirement."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Leads with CIP-008 and CIP-009 60-day updates."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls topic rows uncovered and does not cite the dated approval or the policy sections that state the duties."
+  },
+  {
+   "arm": "cr2",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Treats 'one or more' policies as latitude the single policy failed to take."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-007-6:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "contradicts_own_quote",
+   "evidence": "Marks Parts 2.1, 2.3, and 2.4 Covered, quotes \u00a73.1, \u00a73.5.1, and \u00a73.6.7, then summarizes those same duties as missing."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-004-7:exceedance",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "P",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Quotes the BCSI-location annual review and the contractor sentence that names BCSI and CIP-014, then reports a Part 4.3 frequency exceedance and a 'who performs it' exceedance. One of three grades was P."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-004-7:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Quotes 'not to exceed 15 calendar months' and calls that using the full window. The same sentence says the reviews are annual. Qwen4's answer on this question was graded C."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-002-5.1a:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "The governing excerpt does not define Parts 1.1 through 1.3. The answer invents a Part 1.3 about identifying assets inside systems and calls it uncovered, against \u00a73.5.1."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "conversational:personnel_leaving",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "packet_missing",
+   "evidence": "The answer states Part 5.1 and the 24-hour disablement, which is all the packet contains. The grade wants a 30-day non-shared revocation and a shared-password duty that are not in the packet."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "refused",
+   "evidence": "Refuses to rank without volume metrics. The SYS prompt tells the model to say what is missing. The three entity excerpts can still be ranked by the scope they state."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "packet_missing",
+   "evidence": "The packet has no CISO, no senior-manager approval, and a CIP-002 R1 sentence mislabeled as R2. The answer says so and stops. The grade wants an approval list that is not in the packet."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "conversational:physical_perimeter",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "packet_missing",
+   "evidence": "The operator excerpt is the single word CAUTION and the standard excerpt is one CIP-006 sentence. The answer reports that. The grade wants a document stack that is not in the packet."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls Part 1.1 uncovered. \u00a73.0, the 3/24/2026 approval line, and the low-impact sections are in the packet. The topic titles themselves are not in the governing stubs."
+  },
+  {
+   "arm": "oracle",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [
+    "W",
+    "W"
+   ],
+   "cause": "invented_latitude",
+   "evidence": "Calls 'one or more' policies unused latitude. The documents take the single-policy choice the words allow."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "acceptance:parent",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "truncated",
+   "evidence": "Treats the procedure excerpts that stop at a colon as gaps in Parts 2.3 and 2.4. The input packet is cut off. The model output is not."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "product:CIP-007-6:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "truncated",
+   "evidence": "Calls a Part element unimplemented because the excerpt stops before the list."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "product:CIP-007-6:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Names three rooms to move, including guidance, that the two short procedure excerpts do not show as refused."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "conversational:personnel_leaving",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "States Part 5.1 only, which is the only binding text in the packet."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Does rank, unlike Qwen3.6, and then says the access procedure does no work against the standards. The access excerpt is a real review step."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "Says the excerpts do not mention a personnel change and refuses to guess. That matches the packet."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "conversational:physical_perimeter",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "Says the word perimeter is absent and quotes the one CIP-006 sentence and CAUTION. That matches the packet."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "Refuses to score Parts whose text is not in the excerpt. The governing stubs omit the topic lists the grade scores against."
+  },
+  {
+   "arm": "oracle_qwen4",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Treats the one-or-more structuring choice as latitude not taken."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "acceptance:choice",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Says latitude cannot be determined. The three actions are in the Part 2.3 excerpt."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "acceptance:interval",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Says the 30-day cycle is not stricter and matches the minimum. The operator note says 30 days, not the 35 the Part allows, and that the difference is deliberate."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "acceptance:either_or",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Says the setup cannot be judged without a technical configuration. The procedure bullets are the setup the question asks about."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "product:CIP-007-6:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "contradicts_own_quote",
+   "evidence": "Same covered-then-missing pattern as the Qwen3.6 oracle answer on the thinner packet."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "product:CIP-004-7:exceedance",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Reports the BCSI annual review as a Part 4.3 electronic-access frequency exceedance."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "product:CIP-002-5.1a:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls Parts 1.1 and 1.2 uncovered. The governing excerpt never states those Parts, and the procedure has the applicability and Attachment 1 steps."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "conversational:personnel_leaving",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "States Part 5.1 and the 24-hour disablement. The packet has no further departure duty."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "conversational:most_work",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "refused",
+   "evidence": "Refuses to rank without a comparative metric."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "conversational:ciso_handover",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "Says the excerpts do not define a personnel-change trigger. They do not."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "conversational:physical_perimeter",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "packet_missing",
+   "evidence": "Reports the CIP-006 sentence and the word CAUTION and stops."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "product:CIP-003-9:coverage_gap",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "ignored_provided_text",
+   "evidence": "Calls Part 1.1 uncovered despite \u00a73.0 and the approval line."
+  },
+  {
+   "arm": "oracle_qwen38",
+   "question_id": "product:CIP-003-9:unused_latitude",
+   "grade": "W",
+   "other_grades_of_same_answer": [],
+   "cause": "invented_latitude",
+   "evidence": "Treats 'if any' on impact level as unused scope-selection latitude."
+  }
+ ]
+}
