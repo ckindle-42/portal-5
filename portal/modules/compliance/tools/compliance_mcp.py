@@ -333,13 +333,18 @@ def compliance_requirement(
                 response["withheld_as_unknown_knowledge"] = withheld_knowledge
             if parts:
                 parts, truncation = _ceiling(parts, max_chars)
+                delivery = _parts_delivery(parts, truncation)
                 response.update(
                     {
                         "granularity": "exact"
                         if len(parts) == 1 and re.sub(r"\s+", "", parts[0]["id"]).upper() == want
                         else "rollup",
+                        **delivery,
+                        "readiness": {
+                            "complete": delivery["complete"],
+                            "missing": delivery["missing"],
+                        },
                         "parts": parts,
-                        "readiness": {"complete": True, "missing": []},
                         "source": "NERC CIP Reliability Standards verbatim register",
                         "truncation": truncation,
                     }
@@ -1656,6 +1661,34 @@ def _ceiling(
         "stated": True,
         "clipped": clipped,
         "budget_exhausted_by": clipped[-1]["where"] if clipped else "",
+    }
+
+
+def _parts_delivery(parts: list[dict[str, Any]], truncation: dict[str, Any]) -> dict[str, Any]:
+    part_ids = [str(part.get("id") or "") for part in parts]
+    clipped_ids = {
+        str(entry.get("where") or "").split(":", maxsplit=1)[0]
+        for entry in truncation.get("clipped", [])
+        if isinstance(entry, dict)
+    }
+    missing = []
+    seen: set[str] = set()
+    for index, (part_id, part) in enumerate(zip(part_ids, parts, strict=True)):
+        if not part_id:
+            missing.append(f"part[{index}]")
+        elif (part_id in clipped_ids or not part.get("verbatim_text")) and part_id not in seen:
+            missing.append(part_id)
+        seen.add(part_id)
+    return {
+        "parts_count": len(part_ids),
+        "parts_ids": part_ids,
+        "complete": (
+            len(part_ids) == len(parts)
+            and len(set(part_ids)) == len(part_ids)
+            and all(part_ids)
+            and not missing
+        ),
+        "missing": missing,
     }
 
 

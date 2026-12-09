@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterable, Iterator
 from contextlib import aclosing
 from typing import Any
 
@@ -22,7 +22,6 @@ _SOURCE_TOOLS = {
     "nerc_cip_requirement",
     "compliance_context",
 }
-_SOURCE_FIELDS = {"text", "verbatim_text"}
 _SCOPE_NOTICE = (
     "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
 )
@@ -40,6 +39,18 @@ _QUOTE_REQUIRED_NOTICE = (
     "against this turn's tool text."
 )
 _REQUIREMENT_ID = re.compile(r"\b(CIP-\d{3}-[\w.]+\s+R\d+)\b", re.IGNORECASE)
+_PART_ID = re.compile(
+    r"\b(?P<part_id>CIP-\d{3}-[\w.]+\s+R\d+\s+Part\s+\d+(?:\.\d+)*)\b",
+    re.IGNORECASE,
+)
+#: A Part named by number alone, as a heading or bullet label writes it: ``(Parts 2.1 & 2.2)``.
+_BARE_PART_ID = re.compile(
+    r"\bParts?\s+(?P<numbers>\d+(?:\.\d+)*(?:(?:\s*(?:&|/|,)\s*|\s+(?:and|or)\s+)\d+(?:\.\d+)*)*)",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"\d+(?:\.\d+)*")
+_MIN_VERIFIED_QUOTE_CHARS = 4
+_MIN_IDENTIFYING_QUOTE_WORDS = 3
 _IDENTITY_FIELDS = frozenset(
     {
         "id",
@@ -58,16 +69,178 @@ def is_compliance_workspace(workspace_id: str) -> bool:
     return workspace_id.split("::", maxsplit=1)[0] == "auto-compliance"
 
 
-def _source_texts(payload: Any) -> Iterator[str]:
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            if key in _SOURCE_FIELDS and isinstance(value, str):
-                yield normalize_verbatim(value)
-            elif isinstance(value, (dict, list)):
-                yield from _source_texts(value)
-    elif isinstance(payload, list):
-        for item in payload:
-            yield from _source_texts(item)
+def _canonical_part_id(value: str) -> str:
+    return re.sub(r"\s+", " ", value).upper()
+
+
+def _requirement_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    valid_at = payload.get("valid_at")
+    if not isinstance(valid_at, str) or not valid_at:
+        return
+    parts = payload.get("parts")
+    candidates = parts if isinstance(parts, list) else []
+    if not candidates and payload.get("verbatim_text"):
+        candidates = [payload]
+    for part in candidates:
+        if not isinstance(part, dict):
+            continue
+        identity = str(part.get("id") or part.get("req_id") or part.get("part_id") or "")
+        match = _PART_ID.fullmatch(identity.strip())
+        text = part.get("verbatim_text")
+        if match is None or not isinstance(text, str) or not text:
+            continue
+        standard = part.get("standard")
+        if (
+            isinstance(standard, str)
+            and standard.casefold() != match.group("part_id").split()[0].casefold()
+        ):
+            continue
+        effectivity = part.get("effectivity")
+        if isinstance(effectivity, dict):
+            valid_from = str(effectivity.get("valid_from") or "")
+            valid_to = str(effectivity.get("valid_to") or "")
+            if valid_from and valid_at < valid_from:
+                continue
+            if valid_to and valid_at >= valid_to:
+                continue
+        yield _canonical_part_id(match.group("part_id")), text
+
+
+def _read_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    """``compliance_read`` units, keyed by the address asked for, never by the row's ties."""
+    if payload.get("resolved") is not True:
+        return
+    units = payload.get("units")
+    if not isinstance(units, list):
+        return
+    asked = str(payload.get("address") or payload.get("ref") or "").strip()
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        identity = str(unit.get("requirement_id") or asked).strip()
+        text = unit.get("text")
+        if not isinstance(text, str) or not text:
+            continue
+        match = _PART_ID.fullmatch(identity)
+        if match is not None:
+            yield _canonical_part_id(match.group("part_id")), text
+
+
+def _part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    yield from _requirement_part_sources(payload)
+    yield from _read_part_sources(payload)
+
+
+def _line_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    return line_start, len(text) if line_end < 0 else line_end
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _occurrences(needle: str, haystack: str) -> Iterator[int]:
+    start = haystack.find(needle)
+    while start >= 0:
+        yield start
+        start = haystack.find(needle, start + 1)
+
+
+def _inside(match: re.Match[str], quoted: list[tuple[int, int]]) -> bool:
+    return any(start <= match.start() and match.end() <= end for start, end in quoted)
+
+
+def _citations(matches: list[tuple[int, int, set[str]]], at: int | None) -> set[str] | None:
+    """The cited Parts, from the reference nearest the quote; ``at=None`` merges them all."""
+    if not matches:
+        return None
+    if at is None:
+        return set().union(*(ids for _, _, ids in matches))
+    distances = [min(abs(at - start), abs(at - end)) for start, end, _ in matches]
+    tied = [ids for (_, _, ids), d in zip(matches, distances, strict=True) if d == min(distances)]
+    return set().union(*tied)
+
+
+def _line_citations(line: str, at: int | None = None) -> set[str] | None:
+    """Parts the answer cites in its own words on a line, never one inside quoted text."""
+    quoted = [(span.start(), span.end()) for span in QUOTED_SPAN.finditer(line)]
+    full = [
+        (match.start(), match.end(), {_canonical_part_id(match.group("part_id"))})
+        for match in _PART_ID.finditer(line)
+        if not _inside(match, quoted)
+    ]
+    if full:
+        return _citations(full, at)
+    bare = [
+        (match.start(), match.end(), set(_NUMBER.findall(match.group("numbers"))))
+        for match in _BARE_PART_ID.finditer(line)
+        if not _inside(match, quoted)
+    ]
+    return _citations([entry for entry in bare if entry[2]], at)
+
+
+def _resolved(cited: set[str], grounded: Iterable[str]) -> set[str]:
+    """Cited addresses resolved against the Parts this turn delivered, sub-items included."""
+    resolved: set[str] = set()
+    for name in cited:
+        while True:
+            if name in grounded:
+                resolved.add(name)
+                break
+            hits = {part_id for part_id in grounded if part_id.endswith(f" PART {name}")}
+            if len(hits) == 1:
+                resolved |= hits
+                break
+            if "." not in name:
+                break
+            name = name.rsplit(".", 1)[0]
+    return resolved
+
+
+def _enclosing_citations(text: str, line_start: int, indent: int) -> set[str] | None:
+    """Part references on the heading or bullet label the quoted line sits under."""
+    position = line_start
+    bound = indent
+    while position > 0:
+        previous_end = position - 1
+        start = text.rfind("\n", 0, previous_end) + 1
+        line = text[start:previous_end]
+        position = start
+        stripped = line.strip()
+        if not stripped:
+            continue
+        heading = stripped.startswith("#")
+        if not heading and _indent(line) >= bound:
+            continue
+        cited = _line_citations(line)
+        if cited is not None:
+            return cited
+        if heading:
+            return None
+        bound = _indent(line)
+    return None
+
+
+def _attributed_part_ids(text: str, quote: re.Match[str]) -> set[str] | None:
+    """The Parts the answer attributes this quote to; ``None`` when it attributes none."""
+    line_start, line_end = _line_bounds(text, quote.start(), quote.end())
+    line = text[line_start:line_end]
+    cited = _line_citations(line, quote.start() - line_start)
+    if cited is not None:
+        return cited
+    return _enclosing_citations(text, line_start, _indent(line))
+
+
+def _enumeration_lead_in(folded: str, sources: Iterable[str]) -> bool:
+    """Whether the Part only ever continues the span with an enumeration the quote drops."""
+    for source in sources:
+        for start in _occurrences(folded, source):
+            end = start + len(folded)
+            if source[end : end + 1] != ":":
+                return False
+    return True
 
 
 def _payload_facts(payload: Any) -> tuple[bool, set[str]]:
@@ -114,7 +287,7 @@ class ComplianceQuotes:
     """Ground displayed quotes against text returned by this turn's source tools."""
 
     def __init__(self) -> None:
-        self.sources: set[str] = set()
+        self.part_sources: dict[str, set[str]] = {}
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
@@ -177,7 +350,30 @@ class ComplianceQuotes:
             if payload.get("error"):
                 self._failed_read()
                 continue
-            self.sources.update(_source_texts(payload))
+            for part_id, source in _part_sources(payload):
+                self.part_sources.setdefault(part_id, set()).add(normalize_verbatim(source))
+
+    def _identifies_one_part(self, folded: str) -> bool:
+        """Unattributed: a Part's own words, enough of them, and not a dropped enumeration."""
+        if len(folded.split()) < _MIN_IDENTIFYING_QUOTE_WORDS:
+            return False
+        bearing = [
+            sources
+            for sources in self.part_sources.values()
+            if any(folded in source for source in sources)
+        ]
+        if len(bearing) != 1:
+            return False
+        return not _enumeration_lead_in(folded, bearing[0])
+
+    def _verified(self, text: str, quote: re.Match[str], folded: str) -> bool:
+        cited = _attributed_part_ids(text, quote)
+        if cited is None:
+            return self._identifies_one_part(folded)
+        parts = _resolved(cited, self.part_sources)
+        return any(
+            folded in source for part_id in parts for source in self.part_sources.get(part_id, ())
+        )
 
     def clean(self, text: str) -> str:
         folded_text = " ".join(normalize_verbatim(text).upper().split())
@@ -187,7 +383,7 @@ class ComplianceQuotes:
         def replace(match: re.Match[str]) -> str:
             words = match.group(1) or match.group(2)
             folded = normalize_verbatim(words).rstrip(".,")
-            if folded and any(folded in source for source in self.sources):
+            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS and self._verified(text, match, folded):
                 self.verified_quote_seen = True
                 return match.group()
             self.changed = True
@@ -199,7 +395,7 @@ class ComplianceQuotes:
         tail = self.clean(self.pending)
         self.pending = ""
         notices = []
-        if self.source_tools_seen or self.sources:
+        if self.source_tools_seen or self.part_sources:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_NOTICE)
@@ -217,7 +413,7 @@ class ComplianceQuotes:
         template: dict[str, Any] | None = None
         async with aclosing(frames):
             async for frame in frames:
-                event = _read_event(frame) if self.source_tools_seen or self.sources else {}
+                event = _read_event(frame) if self.source_tools_seen or self.part_sources else {}
                 choices = event.get("choices") or []
                 choice = choices[0] if choices else {}
                 delta = choice.get("delta") or {}

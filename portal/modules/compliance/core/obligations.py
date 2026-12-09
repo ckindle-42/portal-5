@@ -41,6 +41,7 @@ _ALT_LIST_RE = re.compile(r"\b(?:one|any)\s+of\s+the\s+following[a-z ]{0,30}:", 
 _BULLET_SPLIT_RE = re.compile(r"\s*-\s+")
 # A cross-reference to a sibling Part ("identified in Part 2.1").
 _PART_REF_RE = re.compile(r"\bPart\s+(\d+(?:\.\d+)+)")
+_NUMBERED_ITEM_RE = re.compile(r"(?P<number>\d+(?:\.\d+){2,})\.\s+")
 # Sentence boundary: . ! ? followed by whitespace and a capital / bullet —
 # abbreviations like "e.g.," do not match the capital requirement.
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=(?:[A-Z“\"'-]))")
@@ -71,7 +72,7 @@ class ObligationAtom:
     clause_kind: str = "duty"  # duty | alternative
     alt_group: int = -1  # >=0 only for alternatives of one declared list
     alt_group_kind: str = ""  # ANY_OF | ALL_OF — the declared list's logic
-    modality_basis: str = ""  # explicit | inherited_lead_in | none
+    modality_basis: str = ""  # explicit | inherited_lead_in | imperative | none
     depends_on: list[str] = field(default_factory=list)
 
     def to_record(self) -> dict[str, Any]:
@@ -177,6 +178,61 @@ def _first_modal_pos(text: str) -> re.Match[str] | None:
     return _MODAL.search(text)
 
 
+def _has_imperative_action(text: str) -> bool:
+    from portal.modules.compliance.core.policy_graph import _IMPERATIVE
+
+    candidates = [text, *(piece.strip() for piece in re.split(r"[,;]\s*", text))]
+    return any(
+        (match := _IMPERATIVE.match(candidate)) is not None and match.group("action")
+        for candidate in candidates
+    )
+
+
+def _numbered_item_groups(text: str, excluded: list[tuple[int, int]]) -> list[list[re.Match[str]]]:
+    markers = []
+    for match in _NUMBERED_ITEM_RE.finditer(text):
+        if any(start <= match.start() < end for start, end in excluded):
+            continue
+        before = text[: match.start()].rstrip()
+        if not before.endswith((":", ";", "-")) and not re.search(r";\s+(?:and|or)$", before, re.I):
+            continue
+        markers.append(match)
+
+    groups: list[list[re.Match[str]]] = []
+    current: list[re.Match[str]] = []
+    current_parent = ""
+    last_number = -1
+    for marker in markers:
+        number = marker.group("number")
+        parent, _, leaf = number.rpartition(".")
+        leaf_number = int(leaf)
+        if current and parent == current_parent and leaf_number == last_number + 1:
+            current.append(marker)
+        else:
+            if len(current) > 1:
+                groups.append(current)
+            current = [marker]
+        current_parent = parent
+        last_number = leaf_number
+    if len(current) > 1:
+        groups.append(current)
+    return groups
+
+
+def _numbered_item_regions(
+    text: str, excluded: list[tuple[int, int]]
+) -> list[tuple[int, int, list[re.Match[str]]]]:
+    regions = []
+    for group in _numbered_item_groups(text, excluded):
+        first, last = group[0], group[-1]
+        previous = list(_SENTENCE_SPLIT_RE.finditer(text[: first.start()]))
+        start = previous[-1].start() if previous else 0
+        following = _SENTENCE_SPLIT_RE.search(text, last.end())
+        end = following.start() if following else len(text)
+        regions.append((start, end, group))
+    return regions
+
+
 def _make_atom(
     *,
     node_id: str,
@@ -191,6 +247,7 @@ def _make_atom(
     clause_kind: str = "duty",
     alt_group: int = -1,
     alt_group_kind: str = "",
+    lead_modality_basis: str = "inherited_lead_in",
     inherited_conditions: list[str] | None = None,
     inherited_cadence: str = "",
 ) -> ObligationAtom:
@@ -204,7 +261,13 @@ def _make_atom(
         interpretation_status = "accepted"
     elif lead_modal:
         modality = lead_modal
-        modality_basis = "inherited_lead_in"
+        modality_basis = lead_modality_basis
+        actor = lead_actor
+        remainder = norm_clause
+        interpretation_status = "accepted"
+    elif _has_imperative_action(norm_clause):
+        modality = "SHALL"
+        modality_basis = "imperative"
         actor = lead_actor
         remainder = norm_clause
         interpretation_status = "accepted"
@@ -264,32 +327,19 @@ def _make_atom(
     )
 
 
-def decompose(
-    node_id: str, text: str, *, lead_in: str = "", anchor_ids: list[str] | None = None
-) -> list[ObligationAtom]:
-    """Decompose one duty's text into its verbatim clauses.
-
-    Declared alternative lists become one atom per item sharing the
-    introducing clause's conditions/cadence; remaining sentences become one
-    atom each. Modality is explicit, inherited from the requirement lead-in,
-    or absent with ``interpretation_status="proposed"`` — never invented.
-    """
-    source = _norm(text)
-    if not source:
-        return []
-    anchors = anchor_ids or []
-    lead_modal = _leadin_modality(lead_in)
-    lead_actor = _leadin_actor(lead_in)
-
-    atoms: list[ObligationAtom] = []
-    regions = _find_list_regions(source)
-    consumed = [(r.head_start, r.end) for r in regions]
-
-    def _outside(span: tuple[int, int]) -> bool:
-        return all(e <= span[0] or s >= span[1] for s, e in consumed)
-
+def _alternative_item_atoms(
+    node_id: str,
+    source: str,
+    regions: list[_ListRegion],
+    *,
+    lead_in: str,
+    lead_modal: str,
+    lead_actor: str,
+    anchors: list[str],
+) -> tuple[list[ObligationAtom], int]:
+    atoms = []
     index = 0
-    for region in regions:
+    for group_index, region in enumerate(regions):
         head = _norm(source[region.head_start : region.start])
         intro = re.search(_ALT_LIST_RE, source[region.head_start : region.end])
         body_start = region.head_start + (intro.end() if intro else 0)
@@ -297,9 +347,10 @@ def decompose(
         head_conditions = _leading_conditions(head)
         cadence_match = _CADENCE.search(head)
         head_cadence = cadence_match.group(0) if cadence_match else ""
-        head_depends = [f"Part {r}" for r in _PART_REF_RE.findall(head)]
-        if not items:
-            continue
+        head_modal = _leadin_modality(head) or lead_modal
+        if not head_modal and _has_imperative_action(head):
+            head_modal = "SHALL"
+        head_depends = [f"Part {ref}" for ref in _PART_REF_RE.findall(head)]
         for item in items:
             pos = source.find(item, body_start)
             span = (pos, pos + len(item)) if pos >= 0 else (body_start, body_start + len(item))
@@ -310,11 +361,11 @@ def decompose(
                 start=span[0],
                 end=span[1],
                 lead_in=lead_in,
-                lead_modal=lead_modal,
+                lead_modal=head_modal,
                 lead_actor=lead_actor,
                 anchor_ids=anchors,
                 clause_kind="alternative",
-                alt_group=len([r for r in regions if r is region]),
+                alt_group=group_index + 1,
                 alt_group_kind=region.kind,
                 inherited_conditions=head_conditions,
                 inherited_cadence=head_cadence,
@@ -323,6 +374,115 @@ def decompose(
                 atom.depends_on = sorted(set(atom.depends_on) | set(head_depends))
             atoms.append(atom)
             index += 1
+    return atoms, index
+
+
+def _numbered_item_atoms(
+    node_id: str,
+    source: str,
+    regions: list[tuple[int, int, list[re.Match[str]]]],
+    *,
+    lead_in: str,
+    lead_modal: str,
+    lead_actor: str,
+    anchors: list[str],
+    index: int,
+    group_offset: int,
+) -> tuple[list[ObligationAtom], int]:
+    atoms = []
+    for group_index, (head_start, end, markers) in enumerate(regions):
+        first = markers[0]
+        header_start = head_start
+        header_end = first.start()
+        while header_start < header_end and source[header_start].isspace():
+            header_start += 1
+        while header_end > header_start and source[header_end - 1].isspace():
+            header_end -= 1
+        header = source[header_start:header_end]
+        if header:
+            atoms.append(
+                _make_atom(
+                    node_id=node_id,
+                    index=index,
+                    clause=header,
+                    start=header_start,
+                    end=header_end,
+                    lead_in=lead_in,
+                    lead_modal=lead_modal,
+                    lead_actor=lead_actor,
+                    anchor_ids=anchors,
+                )
+            )
+            index += 1
+        item_modal = _leadin_modality(header) or lead_modal
+        if not item_modal and _has_imperative_action(header):
+            item_modal = "SHALL"
+        for marker_index, marker in enumerate(markers):
+            item_start = marker.start()
+            item_end = markers[marker_index + 1].start() if marker_index + 1 < len(markers) else end
+            while item_end > item_start and source[item_end - 1].isspace():
+                item_end -= 1
+            atoms.append(
+                _make_atom(
+                    node_id=node_id,
+                    index=index,
+                    clause=source[item_start:item_end],
+                    start=item_start,
+                    end=item_end,
+                    lead_in=lead_in,
+                    lead_modal=item_modal,
+                    lead_actor=lead_actor,
+                    anchor_ids=anchors,
+                    clause_kind="alternative",
+                    alt_group=group_offset + group_index + 1,
+                    alt_group_kind="ALL_OF",
+                )
+            )
+            index += 1
+    return atoms, index
+
+
+def decompose(
+    node_id: str, text: str, *, lead_in: str = "", anchor_ids: list[str] | None = None
+) -> list[ObligationAtom]:
+    """Decompose one duty into source-anchored clauses and its declared expression."""
+    source = _norm(text)
+    if not source:
+        return []
+    anchors = anchor_ids or []
+    lead_modal = _leadin_modality(lead_in)
+    lead_actor = _leadin_actor(lead_in)
+
+    regions = _find_list_regions(source)
+    consumed = [(r.head_start, r.end) for r in regions]
+    numbered_regions = _numbered_item_regions(source, consumed)
+    consumed.extend((head_start, end) for head_start, end, _ in numbered_regions)
+
+    def _outside(span: tuple[int, int]) -> bool:
+        return all(e <= span[0] or s >= span[1] for s, e in consumed)
+
+    atoms, index = _alternative_item_atoms(
+        node_id,
+        source,
+        regions,
+        lead_in=lead_in,
+        lead_modal=lead_modal,
+        lead_actor=lead_actor,
+        anchors=anchors,
+    )
+
+    numbered_atoms, index = _numbered_item_atoms(
+        node_id,
+        source,
+        numbered_regions,
+        lead_in=lead_in,
+        lead_modal=lead_modal,
+        lead_actor=lead_actor,
+        anchors=anchors,
+        index=index,
+        group_offset=len(regions),
+    )
+    atoms.extend(numbered_atoms)
 
     for start, end, sentence in _split_sentences(source):
         if not _outside((start, end)):
@@ -341,7 +501,7 @@ def decompose(
             )
         )
         index += 1
-    return atoms
+    return sorted(atoms, key=lambda atom: (atom.clause_start, atom.clause_end))
 
 
 def _leading_conditions(head: str) -> list[str]:
