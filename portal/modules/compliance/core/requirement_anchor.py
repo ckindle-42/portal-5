@@ -10,14 +10,7 @@ there is no way to retrieve *the sections constituting R2 Part 2.2*) and
 `resolve_governing_bundle` had to re-parse the PDF at call time to get text for
 an identity it already held. This module supplies the missing key.
 
-**The method is exact, not fuzzy, and that is the point.** The Register carries
-each requirement's `verbatim_text`. `document_texts.full_text` is the captured
-revision's character space with a byte-exact reconstruction guarantee, and
-every section carries `char_start`/`char_end` in it. Locate the verbatim text
-in that space by exact match after one normalisation whose only licensed
-transformations are NFKC, the PDF-rendering substitutions below, and
-whitespace collapse; the sections whose half-open span overlaps the located
-range ARE that requirement's sections.
+Part anchors use their leading source number and parent as the key, with exact normalized text or its alphanumeric signature checking the scope; other anchors use exact normalized text.
 
 **Two renderings of the same bytes.** The Register's text comes from pymupdf
 reading the PDF as flowing text. The capture's `full_text` is the byte-exact
@@ -37,6 +30,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -164,9 +158,7 @@ class Anchor:
     section_ids: list[str] = field(default_factory=list)
     occurrences: int = 0
     reason: str = ""
-    #: how the anchor was found: ``exact`` (verbatim text located in the
-    #: capture) or ``heading`` (a Technical Rationale section placed by the
-    #: requirement its own heading names — see :func:`anchor_rationale_document`)
+    #: how the anchor was found: exact text, numbered Part with text check, or heading
     method: str = "exact"
 
 
@@ -202,6 +194,208 @@ def sections_overlapping(repo: Any, revision_id: str, start: int, end: int) -> l
         (revision_id, start, end),
     ).fetchall()
     return [str(r[0]) for r in rows]
+
+
+_PART_LEAD = re.compile(r"^\s*(?:Section\s+)?(\d+(?:\.\d+)*)(?=[.)]?\s)", re.I)
+_ATTACHMENT_LEAD = re.compile(r"^\s*Attachment\s+(\d+)\b", re.I)
+_SECTION_LEAD = re.compile(r"^\s*Section\s+(\d+)\s*\.", re.I)
+_REQUIREMENT_LEAD = re.compile(r"^\s*R\s*(\d+)\s*\.", re.I)
+_MEASURE_LEAD = re.compile(r"^\s*M\s*\d+\s*\.", re.I)
+
+
+def _leading_part(text: str) -> str:
+    match = _PART_LEAD.match(text)
+    return match.group(1) if match else ""
+
+
+def _part_windows(rows: list[dict[str, Any]], requirement: str) -> list[list[dict[str, Any]]]:
+    req_match = re.fullmatch(r"R\s*(\d+)", requirement, re.I)
+    if req_match:
+        target = req_match.group(1)
+        windows = []
+        for parent in rows:
+            parent_match = _REQUIREMENT_LEAD.match(parent["text"])
+            if not parent_match or parent_match.group(1) != target:
+                continue
+            siblings = [
+                row
+                for row in rows
+                if row["heading_path"] == parent["heading_path"]
+                and row["ordinal"] > parent["ordinal"]
+            ]
+            next_requirement = next(
+                (row["ordinal"] for row in siblings if _REQUIREMENT_LEAD.match(row["text"])),
+                None,
+            )
+            windows.append(
+                [
+                    row
+                    for row in siblings
+                    if next_requirement is None or row["ordinal"] < next_requirement
+                ]
+            )
+        return windows
+
+    attachment = re.fullmatch(r"Attachment\s+(\d+)(?:\s+Section\s+(\d+))?", requirement, re.I)
+    if not attachment:
+        return []
+    number, section = attachment.groups()
+    windows = []
+    headers = [
+        (index, match.group(1))
+        for index, row in enumerate(rows)
+        if (match := _ATTACHMENT_LEAD.match(row["text"]))
+    ]
+    for index, header_number in headers:
+        if header_number != number:
+            continue
+        end = next(
+            (candidate for candidate, _num in headers if candidate > index),
+            len(rows),
+        )
+        window = rows[index + 1 : end]
+        if not section:
+            windows.append(window)
+            continue
+        for section_index, row in enumerate(window):
+            section_match = _SECTION_LEAD.match(row["text"])
+            if not section_match or section_match.group(1) != section:
+                continue
+            next_section = next(
+                (
+                    candidate
+                    for candidate, following in enumerate(
+                        window[section_index + 1 :], section_index + 1
+                    )
+                    if _SECTION_LEAD.match(following["text"])
+                ),
+                len(window),
+            )
+            windows.append(window[section_index:next_section])
+    return windows
+
+
+def _section_rows(repo: Any, revision_id: str, full: str) -> list[dict[str, Any]]:
+    rows = [
+        dict(row)
+        for row in repo._conn.execute(
+            """SELECT section_id, path, heading_path, ordinal, char_start, char_end
+                 FROM source_sections WHERE revision_id = ? AND char_start >= 0
+                   AND char_end > char_start ORDER BY ordinal""",
+            (revision_id,),
+        ).fetchall()
+    ]
+    for row in rows:
+        row["text"] = full[row["char_start"] : row["char_end"]]
+    return rows
+
+
+def _part_extent(window: list[dict[str, Any]], index: int, part: str) -> tuple[int, int]:
+    row = window[index]
+    start, end = row["char_start"], row["char_end"]
+    depth = len(part.split("."))
+    for following in window[index + 1 :]:
+        number = _leading_part(following["text"])
+        if _REQUIREMENT_LEAD.match(following["text"]) or _MEASURE_LEAD.match(following["text"]):
+            break
+        if number and len(number.split(".")) <= depth:
+            break
+        end = following["char_end"]
+    return start, end
+
+
+def _part_text_signature(text: str) -> str:
+    return "".join(char.casefold() for char in normalise(text) if char.isalnum())
+
+
+def _locate_scoped(text: str, offsets: OffsetMap, start: int, end: int) -> tuple[int, int, int]:
+    needle = normalise(text)
+    lo = bisect_left(offsets.origin, start)
+    hi = bisect_left(offsets.origin, end)
+    found = offsets.normalised.find(needle, lo, hi) if needle else -1
+    if found < 0:
+        return -1, -1, 0
+    anchor_start, anchor_end = offsets.to_original(found, found + len(needle))
+    return anchor_start, anchor_end, offsets.normalised.count(needle)
+
+
+def _part_candidates(
+    repo: Any,
+    revision_id: str,
+    full: str,
+    offsets: OffsetMap,
+    window: list[dict[str, Any]],
+    req_id: str,
+    part: str,
+    text: str,
+) -> list[Anchor]:
+    candidates = []
+    for index, row in enumerate(window):
+        if _leading_part(row["text"]) != part:
+            continue
+        start, end = _part_extent(window, index, part)
+        anchor_start, anchor_end, occurrences = _locate_scoped(text, offsets, start, end)
+        if anchor_start >= 0:
+            candidates.append(
+                Anchor(
+                    req_id,
+                    revision_id,
+                    "governing",
+                    True,
+                    anchor_start,
+                    anchor_end,
+                    sections_overlapping(repo, revision_id, anchor_start, anchor_end),
+                    occurrences,
+                    method="part_number",
+                )
+            )
+        elif _part_text_signature(text) and _part_text_signature(text) in _part_text_signature(
+            full[start:end]
+        ):
+            candidates.append(
+                Anchor(
+                    req_id,
+                    revision_id,
+                    "governing",
+                    True,
+                    start,
+                    end,
+                    sections_overlapping(repo, revision_id, start, end),
+                    1,
+                    method="part_number_text_check",
+                )
+            )
+    return candidates
+
+
+def _numbered_part_anchor(
+    repo: Any,
+    revision_id: str,
+    full: str,
+    rows: list[dict[str, Any]],
+    offsets: OffsetMap,
+    req_id: str,
+    requirement: str,
+    part: str,
+    text: str,
+) -> Anchor:
+    candidates: list[Anchor] = []
+    windows = _part_windows(rows, requirement)
+    for window in windows:
+        candidates = _part_candidates(repo, revision_id, full, offsets, window, req_id, part, text)
+        if candidates:
+            return min(candidates, key=lambda anchor: anchor.char_start)
+    if re.fullmatch(r"Attachment\s+\d+(?:\s+Section\s+\d+)?", requirement, re.I):
+        candidates = _part_candidates(repo, revision_id, full, offsets, rows, req_id, part, text)
+        if len({anchor.char_start for anchor in candidates}) == 1:
+            return candidates[0]
+    return Anchor(
+        req_id,
+        revision_id,
+        "governing",
+        False,
+        reason=f"no numbered unit for Part {part} under {requirement} passed its text check",
+    )
 
 
 def _anchor_one(
@@ -246,13 +440,19 @@ def anchor_revision(repo: Any, revision_id: str, nodes: list[Any]) -> list[Ancho
             for n in nodes
         ]
     offsets = OffsetMap.build(full)
+    section_rows = _section_rows(repo, revision_id, full)
     out: list[Anchor] = []
     for node in nodes:
         req_id = str(node.id)
+        text = str(node.verbatim_text or "")
+        part = str(getattr(node, "part", "") or "")
+        requirement = str(getattr(node, "requirement", "") or "")
         out.append(
-            _anchor_one(
-                repo, revision_id, offsets, req_id, str(node.verbatim_text or ""), "governing"
+            _numbered_part_anchor(
+                repo, revision_id, full, section_rows, offsets, req_id, requirement, part, text
             )
+            if part
+            else _anchor_one(repo, revision_id, offsets, req_id, text, "governing")
         )
         for attr, relation in (
             ("measure_text", "measure"),
