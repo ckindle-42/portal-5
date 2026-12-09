@@ -14,6 +14,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
@@ -105,6 +106,7 @@ from portal.platform.inference.router.streaming import (
     _STREAM_ACTIVITY,
     _STREAM_ENGINE,
     _build_streaming_request,
+    _completion_finish_chunk,
     _content_chunk,
     _EngineRequestRef,
     _error_terminal_frames,
@@ -1610,6 +1612,334 @@ async def _dispatch_non_streaming(
     return await _give_up(workspace_id, body, None, [r for r in tried.values() if r], persona)
 
 
+_PART_ADDRESS_IN_TEXT = re.compile(
+    r"\bCIP-\d{3}(?:-[\w.]+)?\s+"
+    r"(?:Req(?:uirements?)?|R)\.?\s*\d+"
+    r"(?:\s+Part\s+\d+(?:\.\d+)*|\.\d+(?:\.\d+)*)\b",
+    re.IGNORECASE,
+)
+
+
+def _named_part_addresses(text: str) -> list[str]:
+    """Return explicit Part addresses in the current question."""
+    from portal.modules.compliance.core.reading_assembly import parse_ref
+
+    refs = {
+        str(parsed)
+        for match in _PART_ADDRESS_IN_TEXT.finditer(text)
+        if (parsed := parse_ref(match.group(0))) is not None and parsed.part
+    }
+    return sorted(refs)
+
+
+_COMPLIANCE_JUDGMENT_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
+Return one JSON object: {"intent":"judgment"} or {"intent":"conversation"}.
+Use judgment only when the user asks whether a described or recorded practice,
+procedure, or evidence satisfies an obligation, or asks for gaps in that practice
+or evidence against obligations. Use conversation for requests to explain or
+compare rules, discuss applicability or implications, or describe evidence to
+collect. A Part reference alone does not make a request a judgment. If uncertain,
+choose conversation."""
+
+
+async def _classify_compliance_judgment(
+    question: str,
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    start_time: float,
+) -> bool:
+    """Use the routed seat to classify the current compliance request."""
+    if not candidates:
+        return False
+    classify_body = {
+        **body,
+        "messages": [
+            {"role": "system", "content": _COMPLIANCE_JUDGMENT_INTENT_SYSTEM},
+            {"role": "user", "content": question},
+        ],
+        "stream": False,
+        "tools": [],
+        "tool_choice": "none",
+        "portal_no_tools": True,
+        "temperature": 0,
+        "max_tokens": 96,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        response = await _try_non_streaming(
+            candidates[0],
+            classify_body,
+            workspace_id,
+            start_time,
+            persona=persona,
+            tried={},
+            max_hops=1,
+        )
+        payload = json.loads(bytes(response.body)) if response is not None else {}
+        content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
+        intent = str(json.loads(content).get("intent") or "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - routing uncertainty stays conversational
+        trace_span("compliance.judgment.classifier", outcome="unavailable", detail=str(exc)[:120])
+        return False
+    is_judgment = intent == "judgment"
+    trace_span(
+        "compliance.judgment.classifier",
+        outcome="judgment" if is_judgment else "conversation",
+    )
+    return is_judgment
+
+
+async def _dispatch_code_owned_compliance_judgment(
+    question: str, ref: str, workspace_id: str
+) -> str | None:
+    """Call the structured compliance reader for a code-owned named-Part turn."""
+    from portal.platform.inference.tool_registry import tool_registry
+
+    request_id = get_correlation_id()
+    tool_call_id = "code-owned-compliance-judgment"
+    trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
+    started = time.monotonic()
+    result = await tool_registry.dispatch(
+        "compliance_ask",
+        {"question": question, "ref": ref, "store": False, "structured_judgment": True},
+        request_id=request_id,
+        workspace_id=workspace_id,
+        trusted_internal=True,
+    )
+    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+    if not isinstance(result, dict) or result.get("error"):
+        failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="error",
+            error_type="compliance_judgment_unavailable",
+            detail=failure[:120],
+            duration_ms=elapsed_ms,
+        )
+        trace_note(compliance_judgment="unavailable", compliance_judgment_ref=ref)
+        return None
+    answer = str(result.get("answer") or "").strip()
+    verdict = str(result.get("verdict") or "UNRESOLVED")
+    _trace_compliance_guidance(ref, result.get("guidance_trace"), result.get("window_fit"))
+    if not answer or result.get("failed") or verdict == "UNRESOLVED":
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="unresolved",
+            duration_ms=elapsed_ms,
+            verdict=verdict,
+        )
+        trace_note(compliance_judgment="unresolved", compliance_judgment_ref=ref)
+        return None
+    trace_span(
+        "tool.completed",
+        tool="compliance_ask",
+        tool_call_id=tool_call_id,
+        outcome="ok",
+        duration_ms=elapsed_ms,
+        verdict=verdict,
+    )
+    trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
+    return answer
+
+
+async def _dispatch_code_owned_compliance_conversation(
+    question: str, ref: str, workspace_id: str
+) -> str | None:
+    """Use the reader bootstrap for a named-Part conversation, with no projection."""
+    from portal.platform.inference.tool_registry import tool_registry
+
+    request_id = get_correlation_id()
+    tool_call_id = "code-owned-compliance-reading"
+    trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
+    started = time.monotonic()
+    result = await tool_registry.dispatch(
+        "compliance_ask",
+        {"question": question, "ref": ref, "store": False},
+        request_id=request_id,
+        workspace_id=workspace_id,
+        trusted_internal=True,
+    )
+    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+    if not isinstance(result, dict) or result.get("error"):
+        failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="error",
+            error_type="compliance_reading_unavailable",
+            detail=failure[:120],
+            duration_ms=elapsed_ms,
+        )
+        trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
+        return None
+    answer = str(result.get("answer") or "").strip()
+    guidance_trace = result.get("guidance_trace")
+    window_fit = result.get("window_fit")
+    _trace_compliance_guidance(ref, guidance_trace, window_fit)
+    if not answer:
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="empty",
+            duration_ms=elapsed_ms,
+        )
+        trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
+        return None
+    answer = _reader_delivery_disclosure(answer, guidance_trace, window_fit)
+    trace_span(
+        "tool.completed",
+        tool="compliance_ask",
+        tool_call_id=tool_call_id,
+        outcome="ok_with_disclosed_gaps" if result.get("failed") else "ok",
+        duration_ms=elapsed_ms,
+        guidance_counts=(guidance_trace or {}).get("delivered_component_counts")
+        or (guidance_trace or {}).get("component_counts", {}),
+    )
+    trace_note(compliance_reading="delivered", compliance_reading_ref=ref)
+    return answer
+
+
+def _reader_delivery_disclosure(answer: str, guidance_trace: Any, window_fit: Any) -> str:
+    """Make assembly omissions or a stopped window visible in the user answer."""
+    notes = []
+    if isinstance(window_fit, dict) and window_fit.get("overflowed"):
+        notes.append(
+            "Window fit: the seat's prompt reached its effective context limit; treat this "
+            "answer as incomplete."
+        )
+    omitted = guidance_trace.get("omitted", []) if isinstance(guidance_trace, dict) else []
+    if omitted:
+        labels = [
+            f"{entry.get('component')} ({entry.get('sections')} section(s), "
+            f"{entry.get('tokens')} estimated tokens)"
+            for entry in omitted
+            if isinstance(entry, dict)
+        ]
+        if labels:
+            notes.append("Guidance omitted by assembly: " + "; ".join(labels) + ".")
+    return answer if not notes else answer + "\n\n" + " ".join(notes)
+
+
+def _trace_compliance_guidance(ref: str, guidance_trace: Any, window_fit: Any = None) -> None:
+    if not isinstance(guidance_trace, dict):
+        guidance_trace = {}
+    counts = guidance_trace.get("delivered_component_counts") or guidance_trace.get(
+        "component_counts", {}
+    )
+    ids = guidance_trace.get("delivered_section_ids") or guidance_trace.get(
+        "component_section_ids", {}
+    )
+    trace_span(
+        "compliance.guidance",
+        ref=ref,
+        component_counts=counts,
+        component_section_ids=ids,
+        omitted=guidance_trace.get("omitted", []),
+        omitted_for_window=guidance_trace.get("omitted_for_window", []),
+        window_fit=window_fit if isinstance(window_fit, dict) else {},
+    )
+    trace_note(compliance_guidance_counts=counts, compliance_guidance_ref=ref)
+
+
+async def _code_owned_compliance_stream(
+    request_id: str, workspace_id: str, text: str, usage_wanted: bool
+) -> AsyncIterator[bytes]:
+    yield _content_chunk(request_id, workspace_id, text)
+    yield _completion_finish_chunk("stop")
+    if usage_wanted:
+        yield terminal_usage_chunk(None)
+    yield b"data: [DONE]\n\n"
+
+
+def _set_turn_context(request: Request, body: dict[str, Any]) -> None:
+    no_answer.set_chat_ui(request.headers, body)
+    set_prompt_estimate(body)
+
+
+async def _maybe_dispatch_compliance_judgment(
+    request: Request,
+    slot: RequestSlot,
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    stream: bool,
+    start_time: float,
+) -> Response | None:
+    internal = bool(body.pop("portal_compliance_judgment", False))
+    if (
+        internal
+        or workspace_id.split("::", maxsplit=1)[0] != "auto-compliance"
+        or "portal_bite_tools" in body
+        or body.get("tool_choice") not in (None, "auto")
+    ):
+        return None
+    question = _capture_current_turn_text(body)
+    refs = _named_part_addresses(question)
+    if not refs:
+        return None
+    is_judgment = await cancel_on_disconnect(
+        request,
+        _classify_compliance_judgment(
+            question, body, workspace_id, persona, candidates, start_time
+        ),
+        "compliance_judgment_classifier",
+    )
+    if not is_judgment:
+        trace_note(compliance_judgment_route="conversation")
+        if len(refs) != 1:
+            return None
+
+    # The MCP reader calls this pipeline again for its pinned seat.
+    slot.release()
+    answers = []
+    for ref in refs:
+        if is_judgment:
+            dispatch = _dispatch_code_owned_compliance_judgment(question, ref, workspace_id)
+            op_name = "compliance_judgment"
+        else:
+            dispatch = _dispatch_code_owned_compliance_conversation(question, ref, workspace_id)
+            op_name = "compliance_reading"
+        answer = await cancel_on_disconnect(request, dispatch, op_name)
+        if answer is None:
+            await slot.reacquire(
+                request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
+                no_answer.user_id(request.headers),
+                workspace_id,
+            )
+            trace_note(compliance_judgment_fallback="unresolved")
+            return None
+        answers.append(answer)
+    answer = "\n\n".join(answers)
+    route_kind = "compliance-judgment" if is_judgment else "compliance-reading"
+    _record_response_time(route_kind, workspace_id, time.monotonic() - start_time)
+    _record_persona(persona, route_kind)
+    route = f"{workspace_id};{route_kind};"
+    if stream:
+        return StreamingResponse(
+            _code_owned_compliance_stream(
+                get_correlation_id(),
+                workspace_id,
+                str(answer),
+                stream_usage_requested(body),
+            ),
+            media_type="text/event-stream",
+            headers={"x-portal-route": route},
+        )
+    return JSONResponse(
+        content=no_answer.completion(workspace_id, str(answer)),
+        headers={"x-portal-route": route},
+    )
+
+
 async def chat_completions(
     request: Request,
     authorization: str | None = Header(None),
@@ -1667,8 +1997,13 @@ async def chat_completions(
         workspace_id, body, stream, persona, candidates = await _resolve_request_route(
             request, slot
         )
-        no_answer.set_chat_ui(request.headers, body)
-        set_prompt_estimate(body)
+        _set_turn_context(request, body)
+        if (
+            judgment_response := await _maybe_dispatch_compliance_judgment(
+                request, slot, body, workspace_id, persona, candidates, stream, start_time
+            )
+        ) is not None:
+            return judgment_response
 
         if not stream:
             # Non-streaming: try each backend until one succeeds; keep the

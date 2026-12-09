@@ -461,7 +461,7 @@ BOOTSTRAP_TOOLS = ("compliance_requirement", "compliance_links")
 
 def _acquire(
     repo: Any, ref: str, *, max_chars: int, trace: list[dict[str, Any]]
-) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The recorded first acquisition: the requirement packet, and the
     deterministic enumeration of the operator sections linked to it.
 
@@ -472,18 +472,22 @@ def _acquire(
     from portal.modules.compliance.core.reading_tools import dispatch
 
     messages: list[dict[str, Any]] = []
-    ids: dict[str, set[str]] = {"examined": set(), "enumerated": set()}
+    ids: dict[str, Any] = {"examined": set(), "enumerated": set()}
     for name in BOOTSTRAP_TOOLS:
         arguments = {"ref": ref}
         acquired = dispatch(repo, name, arguments, max_chars=max_chars)
         bucket = "enumerated" if name == "compliance_links" else "examined"
         ids[bucket].update(str(section_id) for section_id in acquired.get("section_ids", []))
+        guidance_trace = (acquired.get("payload") or {}).get("guidance_trace", {})
+        if name == "compliance_requirement":
+            ids["guidance_trace"] = guidance_trace
         trace.append(
             {
                 "step": 0,
                 "tool": name,
                 "derivation": "bootstrap",
                 "section_ids": acquired.get("section_ids", []),
+                **({"guidance_trace": guidance_trace} if guidance_trace else {}),
                 "error": bool(acquired.get("error")),
             }
         )
@@ -762,7 +766,14 @@ def read(  # noqa: PLR0912, PLR0915
     # because the model is about to be handed them two messages later and a
     # "you have not seen this" that is false on the next line is a lie, not a
     # disclosure.
-    bootstrap_components = {"requirement", "measures", "technical_basis"}
+    bootstrap_components = {
+        "requirement",
+        "measures",
+        "technical_basis",
+        "rationale",
+        "technical_rationale_document",
+        "rsaw",
+    }
     seed_components = context["components"]
     context["components"] = []
     context["omitted"] = [
@@ -1133,6 +1144,8 @@ def read(  # noqa: PLR0912, PLR0915
         "material_tokens": len(material) // CHARS_PER_TOKEN,
         "profile": "agent",
         "components": [c["component"] for c in context["components"]],
+        "guidance_trace": acquired_ids.get("guidance_trace", {}),
+        "window_fit": fit,
         "omitted": context["omitted"],
         "verification": verification,
         "failed": bool(exhausted or ceiling_failure or not answer or closure_failure),

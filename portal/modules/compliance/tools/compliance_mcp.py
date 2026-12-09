@@ -15,6 +15,7 @@ import contextvars
 import dataclasses
 import datetime
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -2376,6 +2377,7 @@ def compliance_ask(
     thread_id: str = "",
     model: str = "",
     store: bool = True,
+    structured_judgment: bool = False,
 ) -> dict[str, Any]:
     """Ask about one NERC CIP address, e.g. CIP-007-6 R2 Part 2.2; put the question in question and omit model to use the workspace seat.
 
@@ -2388,7 +2390,8 @@ def compliance_ask(
     claim rests on (and any section ids it carries are resolved too). Those
     ids are then resolved and reported with **what each one is**, so an argument
     resting on the standard quoting itself as the operator's control is visible
-    as exactly that. Nothing here adjudicates whether the answer is right.
+    as exactly that. Ordinary calls do not adjudicate; the pipeline sets
+    ``structured_judgment`` only for a classified obligation-verdict turn.
 
     ``budget_tokens`` declares 12,000 because that is what the reader enforces
     (the assembly is clamped there regardless of what is asked); the declared
@@ -2414,6 +2417,19 @@ def compliance_ask(
 
     repo = _repo()
     try:
+        if structured_judgment:
+            named_part_result = _ask_named_part(
+                repo,
+                question,
+                ref,
+                profile=profile,
+                model=model,
+                valid_at=valid_at,
+                store=store,
+                thread_id=thread_id,
+            )
+            if named_part_result is not None:
+                return named_part_result
         return read(
             repo,
             question,
@@ -2429,6 +2445,333 @@ def compliance_ask(
         return {"error": str(exc), "question": question, "ref": ref}
     finally:
         repo.close()
+
+
+def _ask_named_part(
+    repo: Any,
+    question: str,
+    ref: str,
+    *,
+    profile: str,
+    model: str,
+    valid_at: str,
+    store: bool,
+    thread_id: str,
+) -> dict[str, Any] | None:
+    from portal.modules.compliance.core import reading_assembly
+
+    parsed = reading_assembly.parse_ref(ref)
+    if parsed is None or not parsed.part:
+        return None
+    if profile:
+        return {
+            "error": (
+                "profile= is closed: the agent chooses material through its tools; "
+                "remove profile and ask the question directly"
+            ),
+            "ref": ref,
+            "failed": True,
+        }
+    if not model:
+        from portal.modules.compliance.core.runtime_config import reading_seat
+
+        model = reading_seat()
+    return _judge_named_part(
+        repo,
+        question,
+        str(reading_assembly.canonical_ref(repo, parsed, valid_at)),
+        model=model,
+        valid_at=valid_at,
+        store=store,
+        thread_id=thread_id,
+    )
+
+
+def _judge_named_part(
+    repo: Any,
+    question: str,
+    ref: str,
+    *,
+    model: str,
+    valid_at: str,
+    store: bool,
+    thread_id: str,
+) -> dict[str, Any]:
+    """Read a named Part against its stored atom expression and render by code."""
+    part, failure = _named_part_contract(ref, valid_at)
+    if failure:
+        answer = (
+            f"ABSTAIN — {ref}: verified governing text and obligation structure were unavailable; "
+            "I will not state the requirements from memory."
+        )
+        return _named_part_abstention(ref, question, answer, failure)
+    atoms = list(part.get("atoms") or [])
+    expression = cast("dict[str, Any]", part["expression"])
+    try:
+        request = _build_named_part_request(
+            repo, question, ref, valid_at, atoms, expression, model=model
+        )
+    except Exception as exc:  # noqa: BLE001 - unavailable acquisition is an abstention
+        return _named_part_abstention(
+            ref,
+            question,
+            f"ABSTAIN — {ref}: a verifiable source set could not be assembled.",
+            f"governing or candidate acquisition failed: {exc}",
+        )
+    judgment = _run_named_part_read(repo, request, model)
+    result = _named_part_result(question, ref, model, expression, atoms, request, judgment)
+    if store:
+        _store_named_part_result(repo, result, request, judgment, thread_id=thread_id)
+    return result
+
+
+def _named_part_contract(ref: str, valid_at: str) -> tuple[dict[str, Any], str]:
+    requirement = compliance_requirement(ref, valid_at=valid_at, max_chars=12000)
+    if requirement.get("error") or not requirement.get("found"):
+        return {}, str(
+            requirement.get("error") or requirement.get("note") or "governing Part unavailable"
+        )
+    part = next(
+        (entry for entry in requirement.get("parts", []) if str(entry.get("id")) == ref),
+        None,
+    )
+    if part is None or not part.get("atoms") or not isinstance(part.get("expression"), dict):
+        return {}, "the delivered Part has no usable stored atom expression"
+    return part, ""
+
+
+def _named_part_abstention(ref: str, question: str, answer: str, failure: str) -> dict[str, Any]:
+    return {
+        "ref": ref,
+        "question": question,
+        "answer": answer,
+        "verdict": "UNRESOLVED",
+        "failed": True,
+        "failure": failure,
+        "stored": False,
+    }
+
+
+def _build_named_part_request(
+    repo: Any,
+    question: str,
+    ref: str,
+    valid_at: str,
+    atoms: list[dict[str, Any]],
+    expression: dict[str, Any],
+    *,
+    model: str,
+) -> Any:
+    from portal.modules.compliance.core.assessment_source import build_assessment_request
+
+    request = build_assessment_request(
+        ref,
+        kb_id="operator_corpus",
+        effective_on=valid_at,
+        top_k=15,
+    )
+    request.metadata.update(
+        {
+            "analyst_question": question,
+            "operator_description": question,
+            "operator_description_id": (
+                "operator-turn-" + hashlib.sha256(f"{ref}|{question}".encode()).hexdigest()[:16]
+            ),
+            "obligation_atoms": atoms,
+            "obligation_expression": expression,
+        }
+    )
+    request.metadata.update(_named_part_guidance(repo, ref, valid_at, model))
+    return request
+
+
+def _named_part_guidance(repo: Any, ref: str, valid_at: str, model: str) -> dict[str, Any]:
+    from portal.modules.compliance.core.reading_assembly import assemble
+    from portal.modules.compliance.core.reading_transport import DEFAULT_NUM_CTX, seat_window
+
+    assembly = assemble(
+        repo,
+        ref,
+        budget_tokens=12_000,
+        include=[
+            "requirement",
+            "measures",
+            "technical_basis",
+            "rationale",
+            "technical_rationale_document",
+            "rsaw",
+        ],
+        valid_at=valid_at,
+    )
+    guidance_names = (
+        "measures",
+        "technical_basis",
+        "rationale",
+        "technical_rationale_document",
+        "rsaw",
+    )
+    by_component = {
+        str(component.get("component")): component
+        for component in assembly.get("components", [])
+        if component.get("component")
+    }
+    guidance_sections = [
+        {**section, "component": name}
+        for name in guidance_names
+        for section in by_component.get(name, {}).get("sections", [])
+    ]
+    guidance_trace = {
+        "component_counts": {
+            name: len(by_component.get(name, {}).get("sections", [])) for name in guidance_names
+        },
+        "component_section_ids": {
+            name: [
+                str(section.get("section_id"))
+                for section in by_component.get(name, {}).get("sections", [])
+                if section.get("section_id")
+            ]
+            for name in guidance_names
+        },
+        "estimated_tokens": {
+            name: int(by_component.get(name, {}).get("tokens", 0)) for name in guidance_names
+        },
+        "omitted": [
+            row for row in assembly.get("omitted", []) if row.get("component") in guidance_names
+        ],
+        "budget_tokens": assembly.get("budget_tokens"),
+        "assembled_tokens": assembly.get("tokens_used"),
+    }
+    window = seat_window(model) or DEFAULT_NUM_CTX
+    return {
+        "guidance_sections": guidance_sections,
+        "guidance_trace": guidance_trace,
+        "effective_window_tokens": window,
+    }
+
+
+def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
+    from portal.modules.compliance.core.determination import AssessmentContext
+    from portal.modules.compliance.core.reading import read_and_judge
+    from portal.modules.compliance.core.reading_transport import (
+        DEFAULT_PRESENCE_PENALTY,
+        DEFAULT_TEMPERATURE,
+    )
+    from portal.modules.compliance.core.reading_transport import (
+        chat as reading_chat,
+    )
+
+    def transport(seat: str, system: str, user: str) -> str:
+        return reading_chat(
+            seat,
+            system,
+            user,
+            budget=8192,
+            fmt="json",
+            temperature=DEFAULT_TEMPERATURE,
+            presence_penalty=DEFAULT_PRESENCE_PENALTY,
+            num_ctx=int(request.metadata.get("effective_window_tokens") or 98304),
+            compliance_judgment=True,
+        ).content
+
+    return read_and_judge(
+        request,
+        AssessmentContext(repository=repo, report_model=model),
+        transport=transport,
+        model=model,
+    )
+
+
+def _named_part_result(
+    question: str,
+    ref: str,
+    model: str,
+    expression: dict[str, Any],
+    atoms: list[dict[str, Any]],
+    request: Any,
+    judgment: Any,
+) -> dict[str, Any]:
+    from portal.modules.compliance.core.reading import render_obligation_answer
+
+    answer = render_obligation_answer(judgment, request, atoms)
+    verdict = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
+    return {
+        "ref": ref,
+        "question": question,
+        "model": model,
+        "answer": answer,
+        "verdict": verdict,
+        "failed": verdict == "UNRESOLVED",
+        "failure": judgment.failure,
+        "expression": expression,
+        "atoms": [
+            {
+                "atom_id": str(atom.get("atom_id") or ""),
+                "text": str(atom.get("text") or ""),
+                "status": str(
+                    (judgment.outcomes.get("atom_statuses") or {}).get(
+                        str(atom.get("atom_id") or ""), "UNRESOLVED"
+                    )
+                ),
+                "basis": str(
+                    (judgment.outcomes.get("atom_bases") or {}).get(
+                        str(atom.get("atom_id") or ""), "no_support"
+                    )
+                ),
+                "guidance_section_ids": list(
+                    (judgment.outcomes.get("atom_guidance") or {}).get(
+                        str(atom.get("atom_id") or ""), []
+                    )
+                ),
+            }
+            for atom in atoms
+        ],
+        "guidance_trace": (judgment.raw.get("request") or {}).get(
+            "guidance_trace", request.metadata.get("guidance_trace", {})
+        ),
+        "window_fit": (judgment.raw.get("request") or {}).get("window_fit", {}),
+        "evidence_basis": "current sources and unverified current-turn operator description",
+        "stored": False,
+    }
+
+
+def _store_named_part_result(
+    repo: Any,
+    result: dict[str, Any],
+    request: Any,
+    judgment: Any,
+    *,
+    thread_id: str,
+) -> None:
+    from portal.modules.compliance.core.reader import store_answer
+
+    citations = [
+        {
+            "cited_ref": str(quote.get("locator") or quote.get("slice_id") or ""),
+            "resolved": True,
+            "resolves_to": str(quote.get("slice_id") or ""),
+            "revision_id": "",
+            "jurisdiction": "operator",
+            "source_kind": "current_reading",
+            "detail": "verbatim evidence quote verified against the selected source slice",
+        }
+        for per_atom in (judgment.outcomes.get("atom_quotes") or {}).values()
+        for quote in per_atom
+        if quote.get("slice_id") != request.metadata["operator_description_id"]
+    ]
+    result["answer_id"] = store_answer(
+        repo,
+        {
+            "question": result["question"],
+            "answer": result["answer"],
+            "model": result["model"],
+            "ref": result["ref"],
+            "verification": {"citations": citations},
+            "latency": {},
+        },
+        {"revision_id": request.governing.revision_id if request.governing else ""},
+        thread_id=thread_id,
+    )
+    result["stored"] = True
 
 
 @mcp.tool()

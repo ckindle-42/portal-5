@@ -346,3 +346,18 @@ class RequestSlot:
         """No-op when detached; otherwise release. Called from handler finally."""
         if not self._detached:
             self.release()
+
+    async def reacquire(self, raw_key: str, user_id: str, workspace_id: str) -> None:
+        """Restore this request's slots after a nested internal call."""
+        if not self._released or self._held:
+            raise RuntimeError("request slots can only be reacquired after release")
+        self._released = False
+        try:
+            await self.acquire_global()
+            await self.acquire_api_key(raw_key)
+            await self.acquire_user(user_id)
+            await self.acquire_workspace(workspace_id)
+            self.mark_active()
+        except BaseException:
+            self.release()
+            raise

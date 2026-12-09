@@ -39,6 +39,7 @@ __all__ = [
     "DEFAULT_ANSWER_BUDGET",
     "DEFAULT_EFFORT",
     "DEFAULT_NUM_CTX",
+    "DEFAULT_PRESENCE_PENALTY",
     "DEFAULT_REASONING_ALLOWANCE",
     "DEFAULT_TEMPERATURE",
     "CapacityRefusalError",
@@ -177,6 +178,9 @@ DEFAULT_REASONING_ALLOWANCE = 4096
 #: ABOVE it) and 0.0 is under 0.3. Greedy decoding is what makes three runs of
 #: one acceptance case comparable, so the transport keeps 0.0 and now says so.
 DEFAULT_TEMPERATURE = 0.0
+
+# Keep compliance sampling deterministic at the transport boundary.
+DEFAULT_PRESENCE_PENALTY = 0.0
 
 #: Requested context window, in tokens, for a compliance call.
 #:
@@ -518,6 +522,8 @@ def chat(
     timeout: int = 900,
     num_ctx: int = DEFAULT_NUM_CTX,
     temperature: float | None = DEFAULT_TEMPERATURE,
+    presence_penalty: float | None = DEFAULT_PRESENCE_PENALTY,
+    compliance_judgment: bool = False,
     keep_alive: str = DEFAULT_KEEP_ALIVE,
     dialect: Any = None,
 ) -> ChatResult:
@@ -537,8 +543,8 @@ def chat(
     ``answer_budget + reasoning_allowance`` when reasoning is on and
     ``answer_budget`` when it is off, so turning reasoning on cannot shrink the
     answer. ``budget`` remains an alias for ``answer_budget``. Passing
-    ``budget=None`` or ``temperature=None`` leaves that request field to the
-    addressed workspace.
+    ``budget=None`` or a sampling value of ``None`` leaves that field to the
+    addressed workspace. Compliance judgments pass explicit sampling values.
 
     A reasoning trace that still leaves the answer empty is a BUDGET ERROR, not
     an answer: it retries once at double the allowance, records both attempts,
@@ -586,8 +592,12 @@ def chat(
                 num_predict=predict,
                 num_ctx=num_ctx,
                 temperature=temperature,
+                presence_penalty=presence_penalty,
                 keep_alive=keep_alive,
             )
+            if compliance_judgment and _dialect.name == "pipeline":
+                # Prevent an internal seat call from recursively entering the named-Part route.
+                built["portal_compliance_judgment"] = True
             return built
         payload: dict[str, Any] = {
             "model": model,
@@ -595,6 +605,7 @@ def chat(
             "stream": False,
             "options": {
                 **({"temperature": temperature} if temperature is not None else {}),
+                **({"presence_penalty": presence_penalty} if presence_penalty is not None else {}),
                 **({"num_predict": predict} if predict is not None else {}),
                 "num_ctx": num_ctx,
             },

@@ -276,11 +276,16 @@ def _ollama_seat(model: str, system: str, user: str, *, workspace_addressed: boo
     downgraded for lacking the capability — which two of the three D0-M seats
     are, so the distinction has to be visible.
     """
-    from portal.modules.compliance.core.reading_transport import DEFAULT_TEMPERATURE, chat
+    from portal.modules.compliance.core.reading_transport import (
+        DEFAULT_PRESENCE_PENALTY,
+        DEFAULT_TEMPERATURE,
+        chat,
+    )
     from portal.platform.inference.model_addressing import workspace_model_hint
 
     if workspace_addressed:
-        budget = temperature = None
+        budget = None
+        temperature = DEFAULT_TEMPERATURE
     else:
         # Preserve legacy model-hint resolution for seats without a workspace.
         tag = workspace_model_hint(model) or model
@@ -293,6 +298,7 @@ def _ollama_seat(model: str, system: str, user: str, *, workspace_addressed: boo
         budget=budget,
         fmt="json",
         temperature=temperature,
+        presence_penalty=DEFAULT_PRESENCE_PENALTY,
     )
     _LAST_TRACE.append(
         {
