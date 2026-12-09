@@ -70,3 +70,18 @@ Repeat with `botsv1` and `hb_kyoushi_s1`. For CloudTrail, use
 Choose only the inputs described in the table above and record the exact returned source
 values or sourcetype name before passing it to the runner. The pinned SigmaHQ revision is
 `06c6890432a01ba6112b448642308ac0e52696d9`.
+
+## Per-day amendment
+
+The sealed runner supports `--per-day` for a metadata-derived window. It clips the full
+window into UTC days and runs the unchanged baseline once for each day, including empty
+days. Each result is written as `results/baseline_rba/sealed/<index>_<YYYY-MM-DD>.json`;
+the summary is `results/baseline_rba/sealed/<index>_per_day_summary.json` and contains
+each day's ranking plus each host's maximum score across the days. The ordinary one-shot
+mode and `results/baseline_rba/sealed/<index>.json` remain available.
+
+This amendment follows the botsv1 full-span export failure: the 28-day, approximately
+15-million-event request ran for about 1025 seconds without producing a result or error.
+The per-day unit is the preserved prototype's proven unit; this changes the run window
+partition only, not sources, rules, weights, or the score cut. A failed step is recorded
+in its result with its exception and elapsed time, and the runner exits nonzero.
