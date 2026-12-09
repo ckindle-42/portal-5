@@ -405,6 +405,22 @@ def _new_ingest(connection: Any) -> dict[str, Any]:
     }
 
 
+def _event_values(source_row: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, Any]]:
+    field_names: dict[str, str] = {}
+    values: dict[str, Any] = {}
+    for name, value in source_row.items():
+        folded = str(name).casefold()
+        field_names.setdefault(folded, str(name))
+        values.setdefault(folded, value)
+    raw = values.get("event_raw") or values.get("_raw") or ""
+    values["event_raw"] = raw
+    for name, value in _raw_fields(raw).items():
+        folded = name.casefold()
+        field_names.setdefault(folded, name)
+        values.setdefault(folded, value)
+    return field_names, values
+
+
 def _insert_event_page(
     connection: Any, page: Sequence[Mapping[str, Any]], state: dict[str, Any]
 ) -> None:
@@ -413,11 +429,7 @@ def _insert_event_page(
         state["rows_seen"] += 1
         if state["rows_seen"] > _MAX_EXPORT_ROWS:
             raise RuntimeError(f"event export exceeded {_MAX_EXPORT_ROWS:,} rows")
-        values = {str(name).casefold(): value for name, value in source_row.items()}
-        raw = values.get("event_raw") or values.get("_raw") or ""
-        values["event_raw"] = raw
-        for name, value in _raw_fields(raw).items():
-            values.setdefault(name.casefold(), value)
+        field_names, values = _event_values(source_row)
         at = _epoch(values.get("_time"))
         if at is None:
             state["invalid"] += 1
@@ -447,7 +459,7 @@ def _insert_event_page(
             if text:
                 state["populated"].add(folded)
             if folded not in state["columns"]:
-                column = str(source_row.get(folded) or folded)
+                column = field_names.get(folded, folded)
                 state["columns"][folded] = column
                 sql_type = "DOUBLE" if folded == "__event_epoch" else "VARCHAR"
                 connection.execute(f"ALTER TABLE events ADD COLUMN {_quote(column)} {sql_type}")
