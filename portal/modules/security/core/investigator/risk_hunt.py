@@ -448,7 +448,7 @@ def _insert_event_page(
             continue
         values["__event_id"] = f"E{state['rows_seen']:09d}"
         values["__event_epoch"] = at
-        source = str(values.get("sourcetype") or values.get("source") or "")
+        source = str(values.get("source") or values.get("sourcetype") or "")
         state["source_counts"][source] += 1
         output: dict[str, Any] = {}
         for folded, value in values.items():
@@ -558,10 +558,18 @@ def _spl_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _sourcetype_clause(names: Sequence[str]) -> str:
+def _source_clause(names: Sequence[str]) -> str:
     if not names:
         return ""
-    return "sourcetype IN (" + ", ".join(_spl_quote(name) for name in names) + ")"
+    return "source IN (" + ", ".join(_spl_quote(name) for name in names) + ")"
+
+
+def _event_export_query(window: Window, sources: Sequence[str], fields: Sequence[str]) -> str:
+    return (
+        f"search earliest={window.start:.6f} latest={window.end:.6f} "
+        f"{_source_clause(sources)} | spath input=_raw "
+        "| rename _raw as event_raw | fields " + " ".join(dict.fromkeys(fields))
+    )
 
 
 def _rule_fields(specs: list[dict[str, Any]]) -> list[str]:
@@ -573,15 +581,22 @@ def _rule_fields(specs: list[dict[str, Any]]) -> list[str]:
     return sorted(fields, key=str.casefold)
 
 
-def _splunk_sourcetypes(source: Any, window: Window) -> list[str]:
-    result = source.query("| tstats count where index=* by sourcetype", window)
+def _splunk_source_map(source: Any, window: Window) -> dict[str, list[str]]:
+    result = source.query("| tstats count where index=* by sourcetype source", window)
     if result.error or result.truncated:
-        raise ValueError(f"Splunk sourcetype inventory failed: {result.error or 'answer was cut'}")
+        raise ValueError(f"Splunk source inventory failed: {result.error or 'answer was cut'}")
     columns = [name.casefold() for name in result.columns]
-    if "sourcetype" not in columns:
-        return []
-    index = columns.index("sourcetype")
-    return sorted({row[index] for row in result.rows if row[index]}, key=str.casefold)
+    if "sourcetype" not in columns or "source" not in columns:
+        return {}
+    type_index, source_index = columns.index("sourcetype"), columns.index("source")
+    mapping: dict[str, set[str]] = defaultdict(set)
+    for row in result.rows:
+        if row[type_index] and row[source_index]:
+            mapping[row[type_index]].add(row[source_index])
+    return {
+        name: sorted(values, key=str.casefold)
+        for name, values in sorted(mapping.items(), key=lambda item: item[0].casefold())
+    }
 
 
 def _history_tables(connection: Any) -> None:
@@ -614,7 +629,7 @@ def _splunk_history(
     if network_sourcetypes:
         expanded = (
             f"search earliest={first:.6f} latest={window.start:.6f} "
-            f"{_sourcetype_clause(network_sourcetypes)} | spath input=_raw"
+            f"{_source_clause(network_sourcetypes)} | spath input=_raw"
         )
         destination_fields = [f"'{name}'" for name in _DESTINATION_IP_FIELDS]
         network_query = (
@@ -635,7 +650,7 @@ def _splunk_history(
     if cloud_sourcetypes:
         expanded = (
             f"search earliest={first:.6f} latest={window.start:.6f} "
-            f"{_sourcetype_clause(cloud_sourcetypes)} | spath input=_raw"
+            f"{_source_clause(cloud_sourcetypes)} | spath input=_raw"
         )
         identity_fields = [f"'{name}'" for name in _ENTITY_FIELDS["cloud_identity"]]
         cloud_query = (
@@ -860,15 +875,15 @@ def _score_query(
     evidence: dict[str, dict[str, Any]],
     counts: Counter[str],
 ) -> bool:
-    source_types = spec.get("sourcetypes")
-    if source_types is not None and not source_types:
+    sources = spec.get("sources")
+    if sources is not None and not sources:
         counts["rules_without_readable_sourcetype"] += 1
         return False
     sql = _duck_sql(converted)
     source_filter = ""
-    if source_types is not None:
-        quoted = ", ".join("'" + value.replace("'", "''") + "'" for value in source_types)
-        source_filter = f" AND sourcetype IN ({quoted})"
+    if sources is not None:
+        quoted = ", ".join("'" + value.replace("'", "''") + "'" for value in sources)
+        source_filter = f" AND source IN ({quoted})"
     query = (
         f"SELECT * FROM ({sql}) AS sigma_match "
         f"WHERE __event_epoch >= {window.start!r} AND __event_epoch < {window.end!r}"
@@ -1697,9 +1712,9 @@ def _new_source(record: dict[str, Any], path: Path) -> Any:
     )
 
 
-def _select_sourcetypes(
+def _select_source_map(
     source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
-) -> list[str]:
+) -> dict[str, list[str]]:
     if record["source"]["kind"] == "splunk":
         requested = tuple(record["source"].get("indexes") or ()) or None
         available = source.available_indexes(window)
@@ -1711,7 +1726,7 @@ def _select_sourcetypes(
         if not available:
             raise ValueError("Splunk listed no readable indexes for this window and lookback")
         record["source"]["indexes"] = list(requested or available)
-        names = _splunk_sourcetypes(source, window)
+        source_map = _splunk_source_map(source, window)
     else:
         names = [
             str(row[0])
@@ -1721,7 +1736,9 @@ def _select_sourcetypes(
             ).fetchall()
             if row[0]
         ]
-    return _eligible_sourcetypes(specs, names)
+        source_map = {name: [name] for name in names}
+    eligible = set(_eligible_sourcetypes(specs, list(source_map)))
+    return {name: sources for name, sources in source_map.items() if name in eligible}
 
 
 def _event_consumer(
@@ -1729,7 +1746,7 @@ def _event_consumer(
     state: dict[str, Any],
     path: Path,
     record: dict[str, Any],
-    sourcetypes: list[str],
+    sources: list[str],
 ) -> Any:
     last_saved = time.monotonic()
 
@@ -1744,7 +1761,7 @@ def _event_consumer(
                 path,
                 record,
                 "export_events",
-                sourcetypes=len(sourcetypes),
+                sources=len(sources),
                 rows=state["rows_seen"],
                 row_limit=_MAX_EXPORT_ROWS,
                 chars=state["chars"],
@@ -1764,17 +1781,22 @@ def _export_splunk_events(
     window: Window,
     first: float,
     sourcetypes: list[str],
-    network_sourcetypes: list[str],
-    cloud_sourcetypes: list[str],
+    sources: list[str],
+    network_sources: list[str],
+    cloud_sources: list[str],
     consume: Any,
 ) -> dict[str, int]:
     if sourcetypes:
-        fields = ["_time", "index", "sourcetype", "host", "event_raw", *_rule_fields(specs)]
-        query = (
-            f"search earliest={window.start:.6f} latest={window.end:.6f} "
-            f"{_sourcetype_clause(sourcetypes)} | spath input=_raw "
-            "| rename _raw as event_raw | fields " + " ".join(dict.fromkeys(fields))
-        )
+        fields = [
+            "_time",
+            "index",
+            "sourcetype",
+            "source",
+            "host",
+            "event_raw",
+            *_rule_fields(specs),
+        ]
+        query = _event_export_query(window, sources, fields)
         result = source.query_pages(query, window, consume)
         if result.error or result.truncated:
             raise ValueError(
@@ -1786,12 +1808,10 @@ def _export_splunk_events(
         "lookback_aggregates",
         start=first,
         end=window.start,
-        network_sourcetypes=len(network_sourcetypes),
-        cloud_sourcetypes=len(cloud_sourcetypes),
+        network_sourcetypes=len(network_sources),
+        cloud_sourcetypes=len(cloud_sources),
     )
-    return _splunk_history(
-        source, connection, window, first, network_sourcetypes, cloud_sourcetypes
-    )
+    return _splunk_history(source, connection, window, first, network_sources, cloud_sources)
 
 
 def _export_duckdb_events(
@@ -1802,8 +1822,9 @@ def _export_duckdb_events(
     window: Window,
     first: float,
     sourcetypes: list[str],
-    network_sourcetypes: list[str],
-    cloud_sourcetypes: list[str],
+    sources: list[str],
+    network_sources: list[str],
+    cloud_sources: list[str],
     consume: Any,
 ) -> dict[str, int]:
     columns = {
@@ -1821,16 +1842,17 @@ def _export_duckdb_events(
             if "index" in columns
             else ""
         )
-        marks = ", ".join("?" for _ in sourcetypes)
+        marks = ", ".join("?" for _ in sources)
         query = (
             f"SELECT epoch({_quote(columns['t'])}) AS _time{index}, "
+            f"CAST({_quote(columns['source'])} AS VARCHAR) AS source, "
             f"CAST({_quote(columns['source'])} AS VARCHAR) AS sourcetype, "
             f"CAST({_quote(columns['host'])} AS VARCHAR) AS host, "
             f"CAST({_quote(columns['raw'])} AS VARCHAR) AS event_raw "
             f"FROM events WHERE epoch({_quote(columns['t'])}) >= ? "
             f"AND epoch({_quote(columns['t'])}) < ? AND {_quote(columns['source'])} IN ({marks})"
         )
-        cursor = source.db.execute(query, [window.start, window.end, *sourcetypes])
+        cursor = source.db.execute(query, [window.start, window.end, *sources])
         names = [str(item[0]) for item in cursor.description]
         while batch := cursor.fetchmany(1000):
             consume([dict(zip(names, row, strict=False)) for row in batch])
@@ -1840,31 +1862,49 @@ def _export_duckdb_events(
         "lookback_aggregates",
         start=first,
         end=window.start,
-        network_sourcetypes=len(network_sourcetypes),
-        cloud_sourcetypes=len(cloud_sourcetypes),
+        network_sourcetypes=len(network_sources),
+        cloud_sourcetypes=len(cloud_sources),
     )
-    return _duckdb_history(
-        source, connection, window, first, network_sourcetypes, cloud_sourcetypes
-    )
+    return _duckdb_history(source, connection, window, first, network_sources, cloud_sources)
 
 
 def _export_sources(
-    specs: list[dict[str, Any]], sourcetypes: list[str], record: dict[str, Any]
-) -> tuple[list[str], list[str]]:
+    specs: list[dict[str, Any]],
+    source_map: dict[str, list[str]],
+    record: dict[str, Any],
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    sourcetypes = _eligible_sourcetypes(specs, list(source_map))
+
+    def mapped_sources(names: Sequence[str]) -> list[str]:
+        return sorted(
+            {value for name in names for value in source_map.get(name, ())},
+            key=str.casefold,
+        )
+
     for spec in specs:
         logsource = spec.get("logsource", {})
-        spec["sourcetypes"] = [name for name in sourcetypes if _source_matches(logsource, name)]
-    network = _family_sourcetypes(specs, sourcetypes, "network")
-    cloud = _family_sourcetypes(specs, sourcetypes, "cloud")
+        rule_types = [name for name in sourcetypes if _source_matches(logsource, name)]
+        spec["sources"] = mapped_sources(rule_types)
+    network_types = _family_sourcetypes(specs, sourcetypes, "network")
+    cloud_types = _family_sourcetypes(specs, sourcetypes, "cloud")
+    sources = mapped_sources(sourcetypes)
+    network = mapped_sources(network_types)
+    cloud = mapped_sources(cloud_types)
     record["source"]["sourcetypes"] = sourcetypes
-    record["source"]["propagation_sourcetypes"] = {"network": network, "cloud": cloud}
-    return network, cloud
+    record["source"]["propagation_sourcetypes"] = {
+        "network": network_types,
+        "cloud": cloud_types,
+    }
+    record["source"]["event_sources"] = sources
+    record["source"]["propagation_sources"] = {"network": network, "cloud": cloud}
+    return sourcetypes, sources, network, cloud
 
 
 def _record_export_coverage(
     record: dict[str, Any],
     state: dict[str, Any],
     sourcetypes: list[str],
+    sources: list[str],
     history: dict[str, int],
 ) -> None:
     record["coverage"]["lookback_aggregate"] = history
@@ -1874,6 +1914,7 @@ def _record_export_coverage(
         raw_window_chars=state["chars"],
         raw_window_source_counts=dict(state["source_counts"]),
         sourcetypes_read=sourcetypes,
+        sources_read=sources,
         lookback_raw_events=0,
         export_truncated=False,
     )
@@ -1897,8 +1938,10 @@ def _export_events(
         raw_rows_limit=_MAX_EXPORT_ROWS,
         raw_chars_limit=_MAX_EXPORT_CHARS,
     )
-    sourcetypes = _select_sourcetypes(source, record, specs, window)
-    network_sourcetypes, cloud_sourcetypes = _export_sources(specs, sourcetypes, record)
+    source_map = _select_source_map(source, record, specs, window)
+    sourcetypes, sources, network_sources, cloud_sources = _export_sources(
+        specs, source_map, record
+    )
     state = _new_ingest(connection)
     _save_progress(
         path,
@@ -1907,10 +1950,11 @@ def _export_events(
         start=window.start,
         end=window.end,
         sourcetypes=len(sourcetypes),
+        sources=len(sources),
         rows=0,
         row_limit=_MAX_EXPORT_ROWS,
     )
-    consume = _event_consumer(connection, state, path, record, sourcetypes)
+    consume = _event_consumer(connection, state, path, record, sources)
     if kind == "splunk":
         history = _export_splunk_events(
             source,
@@ -1921,8 +1965,9 @@ def _export_events(
             window,
             first,
             sourcetypes,
-            network_sourcetypes,
-            cloud_sourcetypes,
+            sources,
+            network_sources,
+            cloud_sources,
             consume,
         )
     elif kind == "duckdb":
@@ -1934,13 +1979,14 @@ def _export_events(
             window,
             first,
             sourcetypes,
-            network_sourcetypes,
-            cloud_sourcetypes,
+            sources,
+            network_sources,
+            cloud_sources,
             consume,
         )
     else:
         raise ValueError(f"unsupported event source kind: {kind}")
-    _record_export_coverage(record, state, sourcetypes, history)
+    _record_export_coverage(record, state, sourcetypes, sources, history)
     return state, sourcetypes
 
 
@@ -2080,7 +2126,9 @@ def _engine_run(path: Path, record: dict[str, Any]) -> None:
             (path / "events.duckdb").unlink(missing_ok=True)
             shutil.rmtree(temp_dir, ignore_errors=True)
     finally:
-        source.close()
+        close = getattr(source, "close", None)
+        if close is not None:
+            close()
 
 
 def _work(run_id: str) -> None:
