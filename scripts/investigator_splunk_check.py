@@ -1,6 +1,7 @@
 """Live, read-only checks for the investigator's Splunk source.
 
 usage: uv run python scripts/investigator_splunk_check.py [--days N] [--max-seconds S]
+       uv run python scripts/investigator_splunk_check.py --risk-hunt-export
 Prints one PASS or FAIL line per check; exits non-zero when any check fails.
 """
 
@@ -9,8 +10,10 @@ from __future__ import annotations
 import argparse
 import re
 import time
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from portal.modules.security.core.investigator.evidence import QueryResult, Window
 from portal.modules.security.core.investigator.evidence_splunk import SplunkEvidence, splunk_source
@@ -371,6 +374,53 @@ def _source(args: argparse.Namespace) -> SplunkEvidence:
     )
 
 
+def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from portal.modules.security.core.investigator.risk_hunt import (
+        _MAX_EXPORT_CELL,
+        _MAX_EXPORT_CHARS,
+        _MAX_EXPORT_ROWS,
+        _MAX_SEARCH_SECONDS,
+        _event_export_query,
+    )
+
+    window = Window(
+        datetime(2017, 8, 24, tzinfo=UTC).timestamp(),
+        datetime(2017, 8, 25, tzinfo=UTC).timestamp(),
+    )
+    source = SplunkEvidence(
+        indexes=("botsv2",),
+        max_seconds=_MAX_SEARCH_SECONDS,
+        max_rows=_MAX_EXPORT_ROWS,
+        max_chars=_MAX_EXPORT_CHARS,
+        max_cell_chars=_MAX_EXPORT_CELL,
+        verify=False if args.insecure else None,
+    )
+    query = _event_export_query(
+        window,
+        ("WinEventLog:Microsoft-Windows-Sysmon/Operational", "WinEventLog:Security"),
+        ["_time", "index", "sourcetype", "source", "host", "event_raw"],
+    )
+    counts: Counter[str] = Counter()
+    rows = 0
+
+    def count_page(page: Sequence[Mapping[str, Any]]) -> None:
+        nonlocal rows
+        for event in page:
+            counts[str(event.get("source") or "")] += 1
+            rows += 1
+
+    result = source.query_pages(query, window, count_page)
+    if result.error or result.truncated:
+        print(f"FAIL export query: {result.error or 'result was truncated'}; rows={rows}")
+        return 1
+    for name in sorted(counts, key=str.casefold):
+        print(f"{counts[name]}\t{name}")
+    print(f"PASS export complete: rows={rows}; source_values={len(counts)}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Read-only live checks for the Splunk evidence source."
@@ -384,8 +434,15 @@ def main() -> int:
         action="store_true",
         help="do not verify the lab's self-signed certificate (overrides LAB_SPLUNK_VERIFY)",
     )
+    parser.add_argument(
+        "--risk-hunt-export",
+        action="store_true",
+        help="count the risk-hunt botsv2 attack-day export sources and exit",
+    )
     args = parser.parse_args()
 
+    if args.risk_hunt_export:
+        return _risk_hunt_export_probe(args)
     source = _source(args)
     print(f"TLS verification: {'on' if source.verify else 'off'}", flush=True)
     probe = source.query(
