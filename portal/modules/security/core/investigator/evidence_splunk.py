@@ -748,15 +748,14 @@ class SplunkEvidence(EvidenceSource):
             self._readable[key] = self._discover(window)
         return self._readable[key]
 
-    def _discover(self, window: Window | None = None) -> tuple[str, ...]:
-        """List indexes with events visible by the window end, or by now for caller validation."""
-        earliest = max(0.0, window.start - _history(window)) if window else 0.0
-        latest = window.end if window else time.time()
+    def _discover(self, window: Window) -> tuple[str, ...]:
+        """List indexes with events in the lookback and window."""
+        earliest = max(0.0, window.start - _history(window))
         try:
             answer = self._run(
                 "| tstats count where index=* by index",
                 earliest,
-                latest,
+                window.end,
                 spl_estate.CENSUS_ROWS,
                 spl_estate.CENSUS_ROWS,
             )
@@ -764,9 +763,9 @@ class SplunkEvidence(EvidenceSource):
             return ()
         return tuple(sorted({str(row.get("index", "")) for row in answer.rows if row.get("index")}))
 
-    def available_indexes(self) -> tuple[str, ...]:
-        """Every index with events the estate reports, whether or not this source is restricted."""
-        return self._discover()
+    def available_indexes(self, window: Window) -> tuple[str, ...]:
+        """Indexes with events in the requested lookback and window."""
+        return self._discover(window)
 
     def _where(self, window: Window) -> str:
         universe = self._universe(window)

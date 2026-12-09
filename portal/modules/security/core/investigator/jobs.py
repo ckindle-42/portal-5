@@ -161,18 +161,18 @@ def window_of(start: float | str, end: float | str) -> Window:
     return Window(first, last)
 
 
-def _indexes(indexes: tuple[str, ...] | list[str] | None) -> tuple[str, ...] | None:
+def _indexes(indexes: tuple[str, ...] | list[str] | None, window: Window) -> tuple[str, ...] | None:
     if indexes is None:
         return None
     names = tuple(dict.fromkeys(str(name).strip() for name in indexes if str(name).strip()))
     if not names:
         return None
     source = splunk_source(names)
-    available = source.available_indexes()
+    available = source.available_indexes(window)
     if not available:
         raise ValueError(
-            "the Splunk server listed no indexes; check LAB_SPLUNK_URL, LAB_SPLUNK_USER and "
-            "LAB_SPLUNK_PASSWORD, or start without indexes to read every readable one"
+            "Splunk listed no indexes with events in this window and its lookback; check the "
+            "connection, dates, or index names"
         )
     unknown = sorted(set(names) - set(available))
     if unknown:
@@ -324,7 +324,7 @@ def create(
     challenge: Record | None = None,
     sampling: Record | None = None,
 ) -> str:
-    checked = _indexes(indexes) if estate is None else None
+    checked = _indexes(indexes, window) if estate is None else None
     record = new_record(
         estate,
         window,
