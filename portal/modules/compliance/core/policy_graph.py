@@ -54,7 +54,7 @@ _MODAL = re.compile(r"\b(shall|must|may not|is required to|are required to|requi
 _IMPERATIVE = re.compile(
     r"^\s*(?:Section \d+\.[^:]*:\s*)?(?:Where technically feasible[,;] )?"
     r"(?:At least once (?:every|each) [^,]+, )?"
-    r"(Identif\w+|Review|Have|Document\w*|Test\w*|Monitor\w*|Conduct|Updat\w+|"
+    r"((?P<action>Identif\w+|Review|Have|Document\w*|Test\w*|Monitor\w*|Conduct|Updat\w+|"
     r"Issue|Provide|Implement\w*|Perform\w*|Authenticat\w+|Determin\w+|Mitigat\w+|"
     r"Includ\w+|Establish\w*|Maintain\w*|Develop\w*|Retain|Verif\w+|Protect\w*|"
     r"Deploy\w*|Disabl\w+|Enforc\w+|Restrict\w*|Detect\w*|Generat\w+|Manag\w+|"
@@ -62,7 +62,7 @@ _IMPERATIVE = re.compile(
     r"Assign\w*|Ensur\w+|Control\w*|Chang\w+|Limit\w*|Authoriz\w+|Remov\w+|"
     r"Initiat\w+|Reinforc\w+|Configur\w+|Coordinat\w+|Notif\w+|Report\w*|"
     r"Respon\w+|Contain\w*|Eradicat\w+|Recover\w*|Preserv\w+|Correct\w*|Take|"
-    r"Stor\w+|Record\w*|Classif\w+|Alert\w*|Log|Patch\w*|Scan\w*|Method|"
+    r"Stor\w+|Record\w*|Classif\w+|Alert\w*|Log|Patch\w*|Scan\w*)|Method|"
     r"One or (?:more|a combination)|For (?:Transient|Removable|electronic|each)|"
     r"Prior to|Where )",
     re.I,

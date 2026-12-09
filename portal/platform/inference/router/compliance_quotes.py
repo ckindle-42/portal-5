@@ -22,7 +22,6 @@ _SOURCE_TOOLS = {
     "nerc_cip_requirement",
     "compliance_context",
 }
-_SOURCE_FIELDS = {"text", "verbatim_text"}
 _SCOPE_NOTICE = (
     "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
 )
@@ -40,6 +39,11 @@ _QUOTE_REQUIRED_NOTICE = (
     "against this turn's tool text."
 )
 _REQUIREMENT_ID = re.compile(r"\b(CIP-\d{3}-[\w.]+\s+R\d+)\b", re.IGNORECASE)
+_PART_ID = re.compile(
+    r"\b(?P<part_id>CIP-\d{3}-[\w.]+\s+R\d+\s+Part\s+\d+(?:\.\d+)*)\b",
+    re.IGNORECASE,
+)
+_MIN_VERIFIED_QUOTE_CHARS = 4
 _IDENTITY_FIELDS = frozenset(
     {
         "id",
@@ -58,16 +62,57 @@ def is_compliance_workspace(workspace_id: str) -> bool:
     return workspace_id.split("::", maxsplit=1)[0] == "auto-compliance"
 
 
-def _source_texts(payload: Any) -> Iterator[str]:
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            if key in _SOURCE_FIELDS and isinstance(value, str):
-                yield normalize_verbatim(value)
-            elif isinstance(value, (dict, list)):
-                yield from _source_texts(value)
-    elif isinstance(payload, list):
-        for item in payload:
-            yield from _source_texts(item)
+def _part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    valid_at = payload.get("valid_at")
+    if not isinstance(valid_at, str) or not valid_at:
+        return
+    parts = payload.get("parts")
+    candidates = parts if isinstance(parts, list) else []
+    if not candidates and payload.get("verbatim_text"):
+        candidates = [payload]
+    for part in candidates:
+        if not isinstance(part, dict):
+            continue
+        identity = str(part.get("id") or part.get("req_id") or part.get("part_id") or "")
+        match = _PART_ID.fullmatch(identity.strip())
+        text = part.get("verbatim_text")
+        if match is None or not isinstance(text, str) or not text:
+            continue
+        standard = part.get("standard")
+        if (
+            isinstance(standard, str)
+            and standard.casefold() != match.group("part_id").split()[0].casefold()
+        ):
+            continue
+        effectivity = part.get("effectivity")
+        if isinstance(effectivity, dict):
+            valid_from = str(effectivity.get("valid_from") or "")
+            valid_to = str(effectivity.get("valid_to") or "")
+            if valid_from and valid_at < valid_from:
+                continue
+            if valid_to and valid_at >= valid_to:
+                continue
+        yield re.sub(r"\s+", " ", match.group("part_id")).upper(), text
+
+
+def _attributed_part_id(text: str, quote: re.Match[str]) -> str:
+    line_start = text.rfind("\n", 0, quote.start()) + 1
+    line_end = text.find("\n", quote.end())
+    if line_end < 0:
+        line_end = len(text)
+    line = text[line_start:line_end]
+    citations = list(_PART_ID.finditer(line))
+    if not citations:
+        return ""
+    quote_start = quote.start() - line_start
+    distances = [min(abs(quote_start - c.start()), abs(quote_start - c.end())) for c in citations]
+    nearest = min(distances)
+    identities = {
+        re.sub(r"\s+", " ", citation.group("part_id")).upper()
+        for citation, distance in zip(citations, distances, strict=True)
+        if distance == nearest
+    }
+    return next(iter(identities)) if len(identities) == 1 else ""
 
 
 def _payload_facts(payload: Any) -> tuple[bool, set[str]]:
@@ -114,7 +159,7 @@ class ComplianceQuotes:
     """Ground displayed quotes against text returned by this turn's source tools."""
 
     def __init__(self) -> None:
-        self.sources: set[str] = set()
+        self.part_sources: dict[str, set[str]] = {}
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
@@ -177,7 +222,8 @@ class ComplianceQuotes:
             if payload.get("error"):
                 self._failed_read()
                 continue
-            self.sources.update(_source_texts(payload))
+            for part_id, source in _part_sources(payload):
+                self.part_sources.setdefault(part_id, set()).add(normalize_verbatim(source))
 
     def clean(self, text: str) -> str:
         folded_text = " ".join(normalize_verbatim(text).upper().split())
@@ -187,7 +233,12 @@ class ComplianceQuotes:
         def replace(match: re.Match[str]) -> str:
             words = match.group(1) or match.group(2)
             folded = normalize_verbatim(words).rstrip(".,")
-            if folded and any(folded in source for source in self.sources):
+            part_id = _attributed_part_id(text, match)
+            if (
+                len(folded) >= _MIN_VERIFIED_QUOTE_CHARS
+                and part_id in self.part_sources
+                and any(folded in source for source in self.part_sources[part_id])
+            ):
                 self.verified_quote_seen = True
                 return match.group()
             self.changed = True
@@ -199,7 +250,7 @@ class ComplianceQuotes:
         tail = self.clean(self.pending)
         self.pending = ""
         notices = []
-        if self.source_tools_seen or self.sources:
+        if self.source_tools_seen or self.part_sources:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_NOTICE)
@@ -217,7 +268,7 @@ class ComplianceQuotes:
         template: dict[str, Any] | None = None
         async with aclosing(frames):
             async for frame in frames:
-                event = _read_event(frame) if self.source_tools_seen or self.sources else {}
+                event = _read_event(frame) if self.source_tools_seen or self.part_sources else {}
                 choices = event.get("choices") or []
                 choice = choices[0] if choices else {}
                 delta = choice.get("delta") or {}
