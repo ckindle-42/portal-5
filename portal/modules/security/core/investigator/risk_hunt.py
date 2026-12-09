@@ -536,6 +536,8 @@ def _entity_values(row: dict[str, Any]) -> list[tuple[str, str]]:
                     continue
             key = (kind, text.casefold())
             found.setdefault(key, text)
+            if kind == "cloud_identity":
+                break
     return [(kind, value) for (kind, _normalized), value in found.items()]
 
 
@@ -672,12 +674,33 @@ def _weight(level: str) -> int:
     return _WEIGHTS.get(level, 1)
 
 
+def _add_signal(
+    entity: dict[str, Any], signal_id: str, title: str, level: str, event_id: str
+) -> None:
+    signals = entity.setdefault("signals", {})
+    signal = signals.setdefault(
+        signal_id,
+        {
+            "id": signal_id,
+            "title": title,
+            "level": level,
+            "weight": _weight(level),
+            "event_ids": [],
+        },
+    )
+    if event_id not in signal["event_ids"]:
+        signal["event_ids"].append(event_id)
+
+
 def _rank(entities: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], float, float]:
     ranked: list[dict[str, Any]] = []
     for entity_key, source in entities.items():
         detections = list(source["detections"].values())
+        signals = sorted(source.get("signals", {}).values(), key=lambda item: item["id"])
         tactics = sorted({tag for detection in detections for tag in detection["tactics"]})
-        score = sum(_weight(item["level"]) for item in detections)
+        score = sum(_weight(item["level"]) for item in detections) + sum(
+            _weight(item["level"]) for item in signals
+        )
         ranked.append(
             {
                 "entity_id": hashlib.sha256(entity_key.encode()).hexdigest()[:16],
@@ -685,9 +708,11 @@ def _rank(entities: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
                 "entity": source["entity"],
                 "score": score,
                 "distinct_detections": len(detections),
+                "distinct_signals": len(signals),
                 "distinct_tactics": len(tactics),
                 "tactics": tactics,
                 "detections": sorted(detections, key=lambda item: item["rule_id"]),
+                "signals": signals,
                 "event_ids": sorted(set(source["event_ids"])),
                 "first_seen_links": [],
             }
@@ -870,73 +895,141 @@ def _first_seen_destinations(
     return count, required
 
 
-def _cloud_links(
-    connection: Any,
-    entities: list[dict[str, Any]],
-    evidence: dict[str, dict[str, Any]],
-    window: Window,
-) -> int:
-    identities = [
-        item for item in entities if item["flagged"] and item["entity_type"] == "cloud_identity"
-    ]
-    if not identities:
-        return 0
+def _first_seen_cloud_rows(
+    connection: Any, window: Window
+) -> tuple[Any, str, str, str | None, str | None] | None:
     identity_fields = _identifier(connection, _ENTITY_FIELDS["cloud_identity"])
     event_name = _identifier(connection, ("eventName",))
-    if not identity_fields or not event_name:
-        return 0
+    event_source = _identifier(connection, ("eventSource",))
+    if not identity_fields or not event_name or not event_source:
+        return None
     identity_expr = _coalesce(identity_fields, "e.")
     past_identity = _coalesce(identity_fields, "h.")
+    current_identity = _coalesce(identity_fields, "c.")
     event_expr = f"e.{_quote(event_name[0])}"
     past_event = f"h.{_quote(event_name[0])}"
-    values = [item["entity"].casefold() for item in identities]
-    placeholders = ", ".join("?" for _ in values)
+    current_event = f"c.{_quote(event_name[0])}"
+    event_source_expr = f"e.{_quote(event_source[0])}"
     sql = (
         f"SELECT e.* FROM events e WHERE e.__event_epoch >= ? AND e.__event_epoch < ? "
-        f"AND lower({identity_expr}) IN ({placeholders}) AND {event_expr} IS NOT NULL "
+        f"AND nullif({identity_expr}, '') IS NOT NULL "
+        f"AND e.{_quote(event_source[0])} IS NOT NULL AND {event_expr} IS NOT NULL "
         f"AND NOT EXISTS (SELECT 1 FROM events h WHERE h.__event_epoch >= ? "
-        f"AND h.__event_epoch < ? AND lower({past_identity})=lower({identity_expr}) "
-        f"AND {past_event}={event_expr}) "
+        f"AND h.__event_epoch < ? AND h.{_quote(event_source[0])} IS NOT NULL "
+        f"AND h.{_quote(event_source[0])}={event_source_expr} "
+        f"AND lower({past_identity})=lower({identity_expr}) AND {past_event}={event_expr}) "
         f"AND NOT EXISTS (SELECT 1 FROM events c WHERE c.__event_epoch >= ? AND ("
         f"c.__event_epoch < e.__event_epoch OR (c.__event_epoch=e.__event_epoch "
-        f"AND c.__event_id<e.__event_id)) AND lower({_coalesce(identity_fields, 'c.')})="
-        f"lower({identity_expr}) AND c.{_quote(event_name[0])}={event_expr})"
+        f"AND c.__event_id<e.__event_id)) AND c.{_quote(event_source[0])} IS NOT NULL "
+        f"AND c.{_quote(event_source[0])}={event_source_expr} "
+        f"AND lower({current_identity})=lower({identity_expr}) AND {current_event}={event_expr})"
     )
-    rows = connection.execute(
+    cursor = connection.execute(
         sql,
         [
             window.start,
             window.end,
-            *values,
             window.start - _LOOKBACK,
             window.start,
             window.start,
         ],
     )
-    columns = [str(item[0]) for item in rows.description]
-    by_value = {item["entity"].casefold(): item for item in identities}
+    read_only = _identifier(connection, ("readOnly",))
+    error_code = _identifier(connection, ("errorCode",))
+    return (
+        cursor,
+        event_name[0],
+        event_source[0],
+        read_only[0] if read_only else None,
+        error_code[0] if error_code else None,
+    )
+
+
+def _cloud_entity(entities: dict[str, dict[str, Any]], identity: str) -> dict[str, Any]:
+    key = f"cloud_identity:{identity.casefold()}"
+    return entities.setdefault(
+        key,
+        {
+            "entity_type": "cloud_identity",
+            "entity": identity,
+            "detections": {},
+            "signals": {},
+            "event_ids": [],
+        },
+    )
+
+
+def _record_cloud_event(
+    entity: dict[str, Any],
+    row: dict[str, Any],
+    evidence: dict[str, dict[str, Any]],
+    event_name: str,
+    event_source: str,
+    read_only: str | None,
+    error_code: str | None,
+) -> bool:
+    event_id = str(row.get("__event_id") or "")
+    api_name = str(row.get(event_name) or "").strip()
+    api_source = str(row.get(event_source) or "").strip()
+    if not event_id or not api_name:
+        return False
+    api_key = f"{api_source.casefold()}:{api_name.casefold()}"
+    _add_signal(entity, f"first_seen_api:{api_key}", "First-seen API call", "low", event_id)
+    if read_only and str(row.get(read_only) or "").strip().casefold() in {"false", "0"}:
+        _add_signal(
+            entity,
+            f"first_seen_write:{api_key}",
+            "First-seen write API call",
+            "high",
+            event_id,
+        )
+    if error_code and str(row.get(error_code) or "").strip():
+        _add_signal(
+            entity,
+            f"first_seen_error:{api_key}",
+            "First-seen API call returned an error",
+            "low",
+            event_id,
+        )
+    _add_link(
+        entity,
+        {
+            "kind": "first_seen_api_call",
+            "value": api_name,
+            "service": api_source,
+            "event_ids": [event_id],
+            "detail": "This CloudTrail API call was absent for the identity in the prior seven days.",
+        },
+    )
+    if event_id not in entity["event_ids"]:
+        entity["event_ids"].append(event_id)
+    evidence.setdefault(event_id, _evidence_row(row))
+    return True
+
+
+def _cloud_links(
+    connection: Any,
+    entities: dict[str, dict[str, Any]],
+    evidence: dict[str, dict[str, Any]],
+    window: Window,
+) -> int:
+    source = _first_seen_cloud_rows(connection, window)
+    if source is None:
+        return 0
+    cursor, event_name, event_source, read_only, error_code = source
+    columns = [str(item[0]) for item in cursor.description]
     count = 0
-    while batch := rows.fetchmany(500):
-        for values_row in batch:
-            row = _db_row(columns, values_row)
+    while batch := cursor.fetchmany(500):
+        for values in batch:
+            row = _db_row(columns, values)
             identity = next(
                 (value for kind, value in _entity_values(row) if kind == "cloud_identity"), None
             )
-            event_id = str(row.get("__event_id") or "")
-            if not identity or not event_id or identity.casefold() not in by_value:
-                continue
-            evidence.setdefault(event_id, _evidence_row(row))
-            _add_link(
-                by_value[identity.casefold()],
-                {
-                    "kind": "first_seen_api_call",
-                    "value": str(row.get(event_name[0]) or ""),
-                    "event_ids": [event_id],
-                    "detail": "This CloudTrail API call was absent for the identity in the prior seven days.",
-                },
-            )
-            by_value[identity.casefold()]["event_ids"].append(event_id)
-            count += 1
+            if identity:
+                entity = _cloud_entity(entities, identity)
+                count += _record_cloud_event(
+                    entity, row, evidence, event_name, event_source, read_only, error_code
+                )
     return count
 
 
@@ -1042,6 +1135,7 @@ def _triage_prompt(
             key: entity[key] for key in ("entity_id", "entity_type", "entity", "score", "tactics")
         },
         "detections": entity["detections"],
+        "signals": entity.get("signals", []),
         "links": entity["first_seen_links"],
         "evidence_rows": model_rows,
         "evidence_total": len(all_rows),
@@ -1270,8 +1364,8 @@ def _score_and_link(
         connection, specs, window, missing_by_rule, lambda: _cancelled(path)
     )
     record["coverage"]["scoring"] = counts
+    cloud_links = _cloud_links(connection, entities_by_key, evidence, window)
     entities, median, threshold = _rank(entities_by_key)
-    cloud_links = _cloud_links(connection, entities, evidence, window)
     host_links, destination_links, network_coverage = _network_links(
         connection, entities, evidence, window
     )
@@ -1282,7 +1376,7 @@ def _score_and_link(
         **network_coverage,
     }
     record["threshold"] = {
-        "formula": "max(5, 3 * median(distinct-rule entity scores))",
+        "formula": "max(5, 3 * median(Sigma detection and behavior signal scores))",
         "median_score": median,
         "cut": threshold,
     }
@@ -1507,12 +1601,20 @@ def replay(run_id: str) -> dict[str, Any]:
     invalid_claims = 0
     for entity in record.get("entities") or []:
         detections = entity.get("detections") or []
+        signals = entity.get("signals") or []
         score = sum(
             _weight(str(item.get("level", "unknown")))
             for item in {item["rule_id"]: item for item in detections}.values()
+        ) + sum(
+            _weight(str(item.get("level", "unknown")))
+            for item in {item["id"]: item for item in signals}.values()
         )
         tactics = sorted({tag for item in detections for tag in item.get("tactics", [])})
-        if score != entity.get("score") or tactics != entity.get("tactics"):
+        if (
+            score != entity.get("score")
+            or tactics != entity.get("tactics")
+            or len(signals) != entity.get("distinct_signals")
+        ):
             incorrect_scores += 1
         missing_events += sum(event_id not in event_ids for event_id in entity.get("event_ids", []))
     ranked_scores = [float(entity.get("score") or 0.0) for entity in record.get("entities") or []]
@@ -1549,7 +1651,8 @@ def replay(run_id: str) -> dict[str, Any]:
     )
     return {
         "run_id": run_id,
-        "matches": digest_ok and not (incorrect_scores or missing_events or invalid_claims),
+        "matches": digest_ok
+        and not (incorrect_scores or incorrect_thresholds or missing_events or invalid_claims),
         "checks": checks,
         "record_digest_valid": digest_ok,
         "incorrect_entity_scores": incorrect_scores,
