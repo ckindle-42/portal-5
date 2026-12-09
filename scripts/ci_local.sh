@@ -36,11 +36,11 @@ run_linux() {
     ruff format --check .
     bash scripts/check_no_coding_task.sh
     python scripts/complexity_report.py --test-budget
-    # Report only: prints findings and the dated JSON report; never fails the build.
-    python scripts/validate_system.py --skip-pytest || true
     # Drop Docker Desktop DNS so host.docker.internal fails resolution like ubuntu-latest instead of tripping netguard at 192.168.65.254.
     : > /etc/resolv.conf
     pytest tests portal -n auto --tb=short -v -m "not browser"
+    # Report only, after pytest as CI does: it bootstraps .venv, un-skipping test_venv_matches_lock.
+    python scripts/validate_system.py --skip-pytest || true
   '
   echo "== ci-local --linux: PASS — safe to push =="
 }
