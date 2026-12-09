@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from math import ceil
 from typing import Any, cast
 
 from portal.modules.compliance.core.comparison import (
@@ -123,10 +124,12 @@ For each atom choose:
 
 A policy or procedure that only repeats a duty is not evidence that an action was performed. For that case use basis=restatement_only and status=UNRESOLVED. Do not infer that an action happened from the rule, a plan template, an analyst note, or a prior answer. The current-turn operator description is unverified; if it supports a result, use basis=described_practice and cite its exact slice id. Recorded performance must be cited to a current operator source whose source_function is EVIDENCE_ARTIFACT. An operative policy, procedure or work instruction may support what the procedure requires, but does not by itself prove completed performance.
 
+The packet may also include guidance_sections from the standard's Measures, Guidelines and Technical Basis, Technical Rationale, or RSAW. These are guidance or example evidence, never additional obligations and never proof that the operator performed an action. They may help distinguish performance evidence from a restatement. For every atom that is not SUPPORTED, choose applicable supplied guidance section ids in guidance_section_ids. Do not add a duty from guidance. If guidance was omitted for the window, do not pretend it was read.
+
 Use only supplied selectable candidate slice ids and exact contiguous quotations from their text. Never cite context_only entries. Do not state rule content beyond the supplied atom text. Do not add conclusions about severity, VSL, or other standards.
 
 Return ONE JSON object, with no prose outside it:
-{"atoms":[{"atom_id":"...","status":"SUPPORTED|CONTRADICTED|UNRESOLVED","basis":"recorded_performance|described_practice|restatement_only|no_support","evidence_quotes":[{"slice_id":"...","quote":"exact contiguous text"}]}]}"""
+{"atoms":[{"atom_id":"...","status":"SUPPORTED|CONTRADICTED|UNRESOLVED","basis":"recorded_performance|described_practice|restatement_only|no_support","evidence_quotes":[{"slice_id":"...","quote":"exact contiguous text"}],"guidance_section_ids":["..."]}]}"""
 
 
 @dataclass
@@ -223,6 +226,57 @@ def _add_obligation_packet_context(packet: dict[str, Any], request: AssessmentRe
     packet["context_only"] = context_only
 
 
+def _context_block(slices_: list[Any], role_label: str, note: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "slice_id": item.slice_id,
+            "ref": item.ref,
+            "role": role_label,
+            "locator": item.locator,
+            "text": item.text,
+            "note": note,
+        }
+        for item in slices_
+    ]
+
+
+def _guidance_packet_context(
+    request: AssessmentRequest, source_slices: list[Any]
+) -> dict[str, dict[str, Any]]:
+    guidance_sections = list(request.metadata.get("guidance_sections") or [])
+    use_assembled = bool(guidance_sections)
+    measures = [item for item in source_slices if item.role == "measure"]
+    basis = [item for item in source_slices if item.role == "technical_basis"]
+    rationale = [item for item in source_slices if item.role == "technical_rationale"]
+    return {
+        "governing": {
+            "measures": _context_block(
+                [] if use_assembled else measures,
+                "MEASURE",
+                "evidence expectation; not an additional duty or selectable duty evidence",
+            ),
+            "technical_basis": _context_block(
+                [] if use_assembled else basis,
+                "TECHNICAL_BASIS",
+                "interpretive context; not binding text or selectable duty evidence",
+            ),
+            "technical_rationale": _context_block(
+                [] if use_assembled else rationale,
+                "TECHNICAL_RATIONALE",
+                "standard guidance, not binding text, an additional duty, or proof of performance",
+            ),
+        },
+        "packet": {
+            "guidance_sections": guidance_sections,
+            "guidance_trace": dict(request.metadata.get("guidance_trace") or {}),
+            "guidance_note": (
+                "Guidance sections are distinct from binding Part text. They explain examples "
+                "and interpretation; they create no additional duty and do not prove performance."
+            ),
+        },
+    }
+
+
 def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) -> dict[str, Any]:
     """Both sides in full, with references marked as context rather than duties.
 
@@ -248,21 +302,7 @@ def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) 
         s for s in (governing.source_slices if governing else []) if s.role == "reference"
     ]
     all_governing_slices = governing.source_slices if governing else []
-    measure_slices = [s for s in all_governing_slices if s.role == "measure"]
-    tb_slices = [s for s in all_governing_slices if s.role == "technical_basis"]
-
-    def _context_block(slices_: list[Any], role_label: str, note: str) -> list[dict[str, Any]]:
-        return [
-            {
-                "slice_id": s.slice_id,
-                "ref": s.ref,
-                "role": role_label,
-                "locator": s.locator,
-                "text": s.text,
-                "note": note,
-            }
-            for s in slices_
-        ]
+    guidance_context = _guidance_packet_context(request, all_governing_slices)
 
     packet: dict[str, Any] = {
         "governing": {
@@ -278,23 +318,7 @@ def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) 
                 }
                 for r in (list(governing.references) if governing else [])
             ],
-            # Measures: evidence expectations from the source's own Measures
-            # column / M-lead-in. Never an additional unstated duty, and never
-            # selectable as duty evidence.
-            "measures": _context_block(
-                measure_slices,
-                "MEASURE",
-                "evidence expectation from the source; not an additional duty and "
-                "not selectable as duty evidence",
-            ),
-            # Technical Basis: the source's own interpretive context. Binding
-            # text lives in part_text/lead_in only.
-            "technical_basis": _context_block(
-                tb_slices,
-                "TECHNICAL_BASIS",
-                "interpretive context from the source's Guidelines and Technical "
-                "Basis; not binding text and not selectable as duty evidence",
-            ),
+            **guidance_context["governing"],
             "applicable_systems": governing.applicable_systems if governing else "",
             "selectable_slice_ids": [s.slice_id for s in gov_slices],
             "source_slices": [
@@ -323,6 +347,7 @@ def build_reading_packet(request: AssessmentRequest, *, repository: Any = None) 
         "allowed_boundary_proof_ids": (
             [boundary_proof_id(request)] if boundary_proof_id(request) else []
         ),
+        **guidance_context["packet"],
     }
     if governing is not None and governing.readiness and not governing.readiness.get("ready", True):
         packet["governing"]["readiness"] = governing.readiness
@@ -967,6 +992,18 @@ def _verify_atom_outputs(
     return statuses, bases, verified_quotes, findings
 
 
+def _fallback_guidance_ids(packet: dict[str, Any]) -> list[str]:
+    selected = []
+    seen_components: set[str] = set()
+    for section in packet.get("guidance_sections", []):
+        component = str(section.get("component") or "")
+        section_id = str(section.get("section_id") or "")
+        if section_id and component not in seen_components:
+            selected.append(section_id)
+            seen_components.add(component)
+    return selected
+
+
 def _verify_obligation_judgment(
     obj: dict[str, Any], request: AssessmentRequest, packet: dict[str, Any]
 ) -> ReadingJudgment:
@@ -981,6 +1018,26 @@ def _verify_obligation_judgment(
     statuses, bases, verified_quotes, findings = _verify_atom_outputs(
         atom_by_id, raw_by_id, duplicate_ids, request, packet
     )
+    guidance_by_id = {
+        str(section.get("section_id")): section
+        for section in packet.get("guidance_sections", [])
+        if section.get("section_id")
+    }
+    atom_guidance: dict[str, list[str]] = {}
+    for atom_id in atom_by_id:
+        raw_ids = raw_by_id.get(atom_id, {}).get("guidance_section_ids") or []
+        selected = list(dict.fromkeys(str(section_id) for section_id in raw_ids))
+        selected = [section_id for section_id in selected if section_id in guidance_by_id]
+        if statuses.get(atom_id) != "SUPPORTED":
+            selected_components = {
+                str(guidance_by_id[section_id].get("component") or "") for section_id in selected
+            }
+            for section_id in _fallback_guidance_ids(packet):
+                component = str(guidance_by_id[section_id].get("component") or "")
+                if component not in selected_components:
+                    selected.append(section_id)
+                    selected_components.add(component)
+        atom_guidance[atom_id] = selected
     expression_status, expression_rationale = evaluate_expression(expression, statuses)
     coverage = {
         "SUPPORTED": "FULL",
@@ -998,9 +1055,86 @@ def _verify_obligation_judgment(
             "atom_statuses": statuses,
             "atom_bases": bases,
             "atom_quotes": verified_quotes,
+            "atom_guidance": atom_guidance,
         },
         raw={"request": packet, "response": obj},
     )
+
+
+_GUIDANCE_LABELS = {
+    "measures": "Measures example evidence",
+    "technical_basis": "Guidelines and Technical Basis",
+    "rationale": "Standard rationale",
+    "technical_rationale_document": "Technical Rationale",
+    "rsaw": "RSAW auditor check",
+}
+
+
+def _append_atom_guidance(
+    lines: list[str],
+    atom_status: str,
+    atom_id: str,
+    atom_guidance: dict[str, list[str]],
+    sections: dict[str, dict[str, Any]],
+) -> None:
+    if atom_status == "SUPPORTED":
+        return
+    selected = atom_guidance.get(atom_id) or []
+    if not selected:
+        lines.append("No standard guidance section was delivered for this element.")
+        return
+    lines.append("Guidance for this element (not obligation or proof of performance):")
+    for section_id in selected:
+        section = sections.get(str(section_id))
+        if section is None:
+            continue
+        component = str(section.get("component") or "guidance")
+        label = _GUIDANCE_LABELS.get(component, component.replace("_", " ").title())
+        cite = f"{label} — {section_id}"
+        if section.get("page"):
+            cite += f", p. {section['page']}"
+        text = str(section.get("text") or "").strip()
+        lines.append(f"{cite}: “{text}”")
+
+
+def _append_window_fit(
+    lines: list[str], window_fit: dict[str, Any], guidance_trace: dict[str, Any]
+) -> None:
+    omitted = window_fit.get("omitted_candidate_ids") or []
+    omitted_guidance = window_fit.get("omitted_guidance_section_ids") or []
+    omitted_context = window_fit.get("omitted_context_candidate_ids") or []
+    assembly_omitted = guidance_trace.get("omitted") or []
+    if not (
+        omitted
+        or omitted_guidance
+        or omitted_context
+        or assembly_omitted
+        or window_fit.get("fits") is False
+    ):
+        return
+    if window_fit.get("fits") is False:
+        lines.append(
+            "Window fit: the mandatory packet exceeds the seat's effective input window; "
+            "no judgment call was made."
+        )
+    else:
+        lines.append(
+            "Window fit: material was omitted to fit the seat. Omitted material was not evaluated."
+        )
+    if omitted:
+        lines.append("Operator candidates omitted: " + ", ".join(str(x) for x in omitted))
+    if omitted_guidance:
+        lines.append("Guidance sections omitted: " + ", ".join(str(x) for x in omitted_guidance))
+    if omitted_context:
+        lines.append("Context candidates omitted: " + ", ".join(str(x) for x in omitted_context))
+    for entry in assembly_omitted:
+        if not isinstance(entry, dict):
+            continue
+        lines.append(
+            "Guidance component omitted during assembly: "
+            f"{entry.get('component')} ({entry.get('sections')} section(s), "
+            f"{entry.get('tokens')} estimated tokens); {entry.get('reason')}."
+        )
 
 
 def render_obligation_answer(
@@ -1018,13 +1152,19 @@ def render_obligation_answer(
     statuses = judgment.outcomes.get("atom_statuses") or {}
     bases = judgment.outcomes.get("atom_bases") or {}
     quotes = judgment.outcomes.get("atom_quotes") or {}
+    atom_guidance = judgment.outcomes.get("atom_guidance") or {}
+    source_packet = judgment.raw.get("request") or {}
+    guidance_sections = {
+        str(section.get("section_id")): section
+        for section in source_packet.get("guidance_sections", [])
+        if section.get("section_id")
+    }
     for atom in atoms:
         atom_id = str(atom.get("atom_id") or "")
         atom_status = str(statuses.get(atom_id) or "UNRESOLVED")
         atom_text = str(atom.get("text") or "").strip()
         lines.append(f"\n{atom_status.replace('_', ' ').title()}: “{atom_text}”")
-        evidence = quotes.get(atom_id) or []
-        for item in evidence:
+        for item in quotes.get(atom_id) or []:
             label = str(item.get("locator") or "source")
             lines.append(f"Source — {label}: “{item['quote']}”")
         if bases.get(atom_id) == "restatement_only":
@@ -1035,12 +1175,169 @@ def render_obligation_answer(
             lines.append(
                 "The delivered material does not establish whether this element was carried out."
             )
+        _append_atom_guidance(lines, atom_status, atom_id, atom_guidance, guidance_sections)
     if status == "UNRESOLVED" and not request.governing:
         return (
             f"UNKNOWN — {ref}: governing Part text was not delivered, so I cannot state its "
             "requirements from memory."
         )
+    _append_window_fit(
+        lines,
+        source_packet.get("window_fit") or {},
+        source_packet.get("guidance_trace") or {},
+    )
     return "\n".join(lines)
+
+
+def _estimated_prompt_tokens(packet: dict[str, Any], system: str) -> int:
+    from portal.modules.compliance.core.reading_assembly import CHARS_PER_TOKEN
+
+    serialized = json.dumps(packet, indent=2, ensure_ascii=False, default=str)
+    return ceil((len(system) + len(serialized)) / CHARS_PER_TOKEN)
+
+
+def _trim_candidate_packet(
+    packet: dict[str, Any], available: int, system: str
+) -> tuple[list[str], list[str]]:
+    omitted: list[str] = []
+    omitted_slices: list[str] = []
+    candidates = packet.get("candidates")
+    if not isinstance(candidates, list):
+        return omitted, omitted_slices
+    while _estimated_prompt_tokens(packet, system) > available and candidates:
+        removed = candidates.pop()
+        if isinstance(removed, dict):
+            if removed.get("candidate_id"):
+                omitted.append(str(removed["candidate_id"]))
+            omitted_slices.extend(
+                str(section_id)
+                for section_id in removed.get("selectable_slice_ids", [])
+                if section_id
+            )
+    return omitted, omitted_slices
+
+
+def _trim_guidance_packet(packet: dict[str, Any], available: int, system: str) -> list[str]:
+    omitted: list[str] = []
+    guidance = packet.get("guidance_sections")
+    if not isinstance(guidance, list):
+        return omitted
+    removal_priority = {
+        "rationale": 0,
+        "technical_rationale_document": 1,
+        "rsaw": 2,
+        "technical_basis": 3,
+        "measures": 4,
+    }
+    while _estimated_prompt_tokens(packet, system) > available and guidance:
+        removable = min(
+            range(len(guidance)),
+            key=lambda index: (
+                removal_priority.get(str(guidance[index].get("component") or ""), -1),
+                -index,
+            ),
+        )
+        removed = guidance.pop(removable)
+        if isinstance(removed, dict) and removed.get("section_id"):
+            omitted.append(str(removed["section_id"]))
+    return omitted
+
+
+def _trim_context_packet(packet: dict[str, Any], available: int, system: str) -> list[str]:
+    omitted: list[str] = []
+    context_only = packet.get("context_only")
+    if not isinstance(context_only, list):
+        return omitted
+    while _estimated_prompt_tokens(packet, system) > available and context_only:
+        removed = context_only.pop()
+        if isinstance(removed, dict) and removed.get("candidate_id"):
+            omitted.append(str(removed["candidate_id"]))
+    return omitted
+
+
+def _record_guidance_delivery(packet: dict[str, Any], omitted: list[str]) -> None:
+    guidance_trace = packet.get("guidance_trace")
+    if not isinstance(guidance_trace, dict):
+        guidance_trace = {}
+    delivered_counts: dict[str, int] = {}
+    delivered_ids: dict[str, list[str]] = {}
+    for section in packet.get("guidance_sections", []):
+        if not isinstance(section, dict):
+            continue
+        component = str(section.get("component") or "unknown")
+        section_id = str(section.get("section_id") or "")
+        delivered_counts[component] = delivered_counts.get(component, 0) + 1
+        if section_id:
+            delivered_ids.setdefault(component, []).append(section_id)
+    guidance_trace["delivered_component_counts"] = delivered_counts
+    guidance_trace["delivered_section_ids"] = delivered_ids
+    guidance_trace["omitted_for_window"] = list(dict.fromkeys(omitted))
+    packet["guidance_trace"] = guidance_trace
+
+
+def _fit_obligation_packet(
+    packet: dict[str, Any], *, system: str, effective_window_tokens: int
+) -> dict[str, Any]:
+    """Fit removable evidence and guidance to the seat while preserving receipts."""
+    answer_budget = _READING_BUDGET
+    reserve = 2048
+    available = max(0, effective_window_tokens - answer_budget - reserve)
+    omitted_candidates, omitted_candidate_slices = _trim_candidate_packet(packet, available, system)
+    omitted_guidance = _trim_guidance_packet(packet, available, system)
+    omitted_context = _trim_context_packet(packet, available, system)
+    _record_guidance_delivery(packet, omitted_guidance)
+    estimated = _estimated_prompt_tokens(packet, system)
+    receipt = {
+        "effective_window_tokens": effective_window_tokens,
+        "answer_budget_tokens": answer_budget,
+        "reserved_tokens": reserve,
+        "available_prompt_tokens": available,
+        "estimated_prompt_tokens": estimated,
+        "fits": estimated <= available,
+        "omitted_candidate_ids": list(dict.fromkeys(omitted_candidates)),
+        "omitted_candidate_slice_ids": list(dict.fromkeys(omitted_candidate_slices)),
+        "omitted_context_candidate_ids": list(dict.fromkeys(omitted_context)),
+        "omitted_guidance_section_ids": list(dict.fromkeys(omitted_guidance)),
+        "reason": (
+            "removed lowest-priority operator candidates and guidance sections until the "
+            "prompt fit; all omissions are listed"
+            if omitted_candidates or omitted_guidance or omitted_context
+            else "no packet material needed removal"
+        ),
+    }
+    packet["window_fit"] = receipt
+    return receipt
+
+
+def _preflight_obligation_packet(
+    request: AssessmentRequest, packet: dict[str, Any], system: str
+) -> ReadingJudgment | None:
+    atoms = request.metadata.get("obligation_atoms")
+    if not atoms:
+        return None
+    from portal.modules.compliance.core.reading_transport import DEFAULT_NUM_CTX
+
+    effective_window = int(request.metadata.get("effective_window_tokens") or DEFAULT_NUM_CTX)
+    fit = _fit_obligation_packet(packet, system=system, effective_window_tokens=effective_window)
+    if fit["fits"]:
+        return None
+    atom_ids = [str(atom.get("atom_id") or "") for atom in atoms if atom.get("atom_id")]
+    return ReadingJudgment(
+        documentary_coverage="UNRESOLVED",
+        valid=False,
+        failure=(
+            "the mandatory governing and delivered guidance material exceeds the "
+            "seat's effective input window; no material was clipped"
+        ),
+        outcomes={
+            "expression_status": "UNRESOLVED",
+            "atom_statuses": dict.fromkeys(atom_ids, "UNRESOLVED"),
+            "atom_bases": dict.fromkeys(atom_ids, "no_support"),
+            "atom_quotes": dict.fromkeys(atom_ids, []),
+            "atom_guidance": dict.fromkeys(atom_ids, _fallback_guidance_ids(packet)),
+        },
+        raw={"request": packet},
+    )
 
 
 # ── entry point ─────────────────────────────────────────────────────────────
@@ -1055,10 +1352,12 @@ def read_and_judge(
 ) -> ReadingJudgment:
     """One reasoning pass over both sides, then verification of what it cited."""
     packet = build_reading_packet(request, repository=getattr(context, "repository", None))
-    user = json.dumps(packet, indent=2, ensure_ascii=False, default=str)
     system = (
         OBLIGATION_READING_SYSTEM if request.metadata.get("obligation_atoms") else READING_SYSTEM
     )
+    if over_window := _preflight_obligation_packet(request, packet, system):
+        return over_window
+    user = json.dumps(packet, indent=2, ensure_ascii=False, default=str)
 
     fn = transport or context.report_fn or context.seat_fn
     chosen = (

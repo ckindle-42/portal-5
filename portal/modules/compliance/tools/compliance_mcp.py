@@ -2475,7 +2475,9 @@ def _judge_named_part(
     atoms = list(part.get("atoms") or [])
     expression = cast("dict[str, Any]", part["expression"])
     try:
-        request = _build_named_part_request(question, ref, valid_at, atoms, expression)
+        request = _build_named_part_request(
+            repo, question, ref, valid_at, atoms, expression, model=model
+        )
     except Exception as exc:  # noqa: BLE001 - unavailable acquisition is an abstention
         return _named_part_abstention(
             ref,
@@ -2518,11 +2520,14 @@ def _named_part_abstention(ref: str, question: str, answer: str, failure: str) -
 
 
 def _build_named_part_request(
+    repo: Any,
     question: str,
     ref: str,
     valid_at: str,
     atoms: list[dict[str, Any]],
     expression: dict[str, Any],
+    *,
+    model: str,
 ) -> Any:
     from portal.modules.compliance.core.assessment_source import build_assessment_request
 
@@ -2543,7 +2548,72 @@ def _build_named_part_request(
             "obligation_expression": expression,
         }
     )
+    request.metadata.update(_named_part_guidance(repo, ref, valid_at, model))
     return request
+
+
+def _named_part_guidance(repo: Any, ref: str, valid_at: str, model: str) -> dict[str, Any]:
+    from portal.modules.compliance.core.reading_assembly import assemble
+    from portal.modules.compliance.core.reading_transport import DEFAULT_NUM_CTX, seat_window
+
+    assembly = assemble(
+        repo,
+        ref,
+        budget_tokens=12_000,
+        include=[
+            "requirement",
+            "measures",
+            "technical_basis",
+            "rationale",
+            "technical_rationale_document",
+            "rsaw",
+        ],
+        valid_at=valid_at,
+    )
+    guidance_names = (
+        "measures",
+        "technical_basis",
+        "rationale",
+        "technical_rationale_document",
+        "rsaw",
+    )
+    by_component = {
+        str(component.get("component")): component
+        for component in assembly.get("components", [])
+        if component.get("component")
+    }
+    guidance_sections = [
+        {**section, "component": name}
+        for name in guidance_names
+        for section in by_component.get(name, {}).get("sections", [])
+    ]
+    guidance_trace = {
+        "component_counts": {
+            name: len(by_component.get(name, {}).get("sections", [])) for name in guidance_names
+        },
+        "component_section_ids": {
+            name: [
+                str(section.get("section_id"))
+                for section in by_component.get(name, {}).get("sections", [])
+                if section.get("section_id")
+            ]
+            for name in guidance_names
+        },
+        "estimated_tokens": {
+            name: int(by_component.get(name, {}).get("tokens", 0)) for name in guidance_names
+        },
+        "omitted": [
+            row for row in assembly.get("omitted", []) if row.get("component") in guidance_names
+        ],
+        "budget_tokens": assembly.get("budget_tokens"),
+        "assembled_tokens": assembly.get("tokens_used"),
+    }
+    window = seat_window(model) or DEFAULT_NUM_CTX
+    return {
+        "guidance_sections": guidance_sections,
+        "guidance_trace": guidance_trace,
+        "effective_window_tokens": window,
+    }
 
 
 def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
@@ -2566,6 +2636,7 @@ def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
             fmt="json",
             temperature=DEFAULT_TEMPERATURE,
             presence_penalty=DEFAULT_PRESENCE_PENALTY,
+            num_ctx=int(request.metadata.get("effective_window_tokens") or 98304),
             compliance_judgment=True,
         ).content
 
@@ -2613,9 +2684,18 @@ def _named_part_result(
                         str(atom.get("atom_id") or ""), "no_support"
                     )
                 ),
+                "guidance_section_ids": list(
+                    (judgment.outcomes.get("atom_guidance") or {}).get(
+                        str(atom.get("atom_id") or ""), []
+                    )
+                ),
             }
             for atom in atoms
         ],
+        "guidance_trace": (judgment.raw.get("request") or {}).get(
+            "guidance_trace", request.metadata.get("guidance_trace", {})
+        ),
+        "window_fit": (judgment.raw.get("request") or {}).get("window_fit", {}),
         "evidence_basis": "current sources and unverified current-turn operator description",
         "stored": False,
     }

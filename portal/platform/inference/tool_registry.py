@@ -173,11 +173,11 @@ def _bash_validation_view(tool_name: str, schema: Any, arguments: Any) -> Any:
 def _dispatch_validation_arguments(
     tool_name: str, arguments: dict[str, Any], trusted_internal: bool
 ) -> dict[str, Any]:
-    """Hide only code-owned compliance arguments from public-schema validation."""
+    """Hide code-owned compliance arguments from public-schema validation."""
     if (
         trusted_internal
         and tool_name == "compliance_ask"
-        and arguments.get("structured_judgment") is True
+        and (arguments.get("structured_judgment") is True or arguments.get("store") is False)
     ):
         return {
             key: value

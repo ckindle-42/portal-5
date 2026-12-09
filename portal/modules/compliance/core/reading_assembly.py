@@ -525,6 +525,8 @@ COMPONENT_ORDER = (
     "applicable_systems",
     "technical_basis",
     "rationale",
+    "technical_rationale_document",
+    "rsaw",
     "glossary",
     "linked_internal",
     "conflicts",
@@ -535,7 +537,6 @@ COMPONENT_ORDER = (
     "compliance_and_evidence_retention",
     "version_history",
     "implementation_plan",
-    "technical_rationale_document",
 )
 
 
@@ -558,6 +559,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "measures",
         "technical_basis",
         "rationale",
+        "technical_rationale_document",
         "glossary",
         "background",
     ),
@@ -571,6 +573,9 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "audit": (
         "requirement",
         "measures",
+        "technical_basis",
+        "technical_rationale_document",
+        "rsaw",
         "vsl",
         "compliance_and_evidence_retention",
         "applicability",
@@ -660,9 +665,8 @@ def assemble(
         req_sections = _requirement_rows(
             _under(sections, "requirements and measures") or sections, requirement, part
         )
-    gtb = _under(sections, f"requirement r{requirement}:") if requirement else []
-    rationale = (
-        _under(sections, f"rationale for requirement r{requirement}:") if requirement else []
+    measures, gtb, rationale, technical_rationale = _requirement_guidance(
+        repo, str(parsed), requirement, sections
     )
 
     components: list[Component] = [
@@ -676,14 +680,7 @@ def assemble(
             "the Measures — what the standard offers as example evidence, not an "
             "additional duty. Empty for a table-shaped requirement, where the "
             "Measures cell travels inside its own Part row rather than separately",
-            [
-                s
-                for s in _under(sections, "requirements and measures")
-                if s.get("unit_kind") != "table_row"
-                and re.match(rf"^\s*M{requirement}\.", str(s.get("text", "")))
-            ]
-            if requirement
-            else [],
+            measures,
         ),
         Component(
             "technical_basis",
@@ -691,7 +688,16 @@ def assemble(
             "own statement of what it is for",
             gtb,
         ),
-        Component("rationale", "the drafting team's recorded rationale", rationale),
+        Component(
+            "rationale",
+            "the standard's recorded rationale — explanatory context, not an obligation",
+            rationale,
+        ),
+        Component(
+            "technical_rationale_document",
+            "the drafting team's technical rationale — guidance, not binding text",
+            technical_rationale,
+        ),
         Component(
             "vsl",
             "Violation Severity Levels — what a shortfall is graded as",
@@ -869,8 +875,7 @@ def _glossary_component(repo: Any, duty_text: str, valid_at: str) -> Component:
 
 
 def _companion_documents(repo: Any, parsed: Ref, valid_at: str) -> list[Component]:
-    """The implementation plan, technical rationale and RSAW for this standard,
-    whole. They are short and they answer 'when does this bite' and 'why'."""
+    """Resolve companion material, limiting RSAW sections to the addressed Part."""
     out: list[Component] = []
     for suffix, name, why in (
         (
@@ -898,8 +903,133 @@ def _companion_documents(repo: Any, parsed: Ref, valid_at: str) -> list[Componen
             # CIP-004-7 and CIP-010-4 material at ~100k chars against a 32k-token
             # seat (measured 2026-09-22).
             continue
-        out.append(Component(name, why, _sections(repo, str(revision["revision_id"]))))
+        sections = _sections(repo, str(revision["revision_id"]))
+        if name == "rsaw" and parsed.requirement:
+            sections = _rsaw_sections(sections, parsed.requirement, parsed.part)
+        out.append(Component(name, why, sections))
     return out
+
+
+def _linked_guidance_sections(
+    repo: Any, refs: tuple[str, ...], relation: str
+) -> list[dict[str, Any]]:
+    if not refs:
+        return []
+    from portal.modules.compliance.core.section_index import resolve_sections
+
+    marks = ",".join("?" for _ in refs)
+    rows = repo._conn.execute(
+        f"""SELECT DISTINCT section_id FROM requirement_sections
+            WHERE requirement_id IN ({marks}) AND relation = ?""",  # noqa: S608
+        (*refs, relation),
+    ).fetchall()
+    resolved = resolve_sections(repo, [str(row[0]) for row in rows])
+    return _merge_sections(list(resolved.values()))
+
+
+def _requirement_guidance(
+    repo: Any, ref: str, requirement: str, sections: list[dict[str, Any]]
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    if requirement:
+        gtb = [
+            section
+            for section in _under(sections, f"requirement r{requirement}:")
+            if "rationale for requirement" not in str(section.get("heading_path") or "").lower()
+        ]
+        rationale = _under(sections, f"rationale for requirement r{requirement}:")
+        direct_measures = [
+            section
+            for section in _under(sections, "requirements and measures")
+            if section.get("unit_kind") != "table_row"
+            and re.match(rf"^\s*M{requirement}\.", str(section.get("text", "")))
+        ]
+    else:
+        gtb, rationale, direct_measures = [], [], []
+    anchored_measures, gtb, rationale, technical_rationale = _anchored_guidance(
+        repo, ref, requirement, gtb, rationale
+    )
+    return _merge_sections(direct_measures, anchored_measures), gtb, rationale, technical_rationale
+
+
+def _anchored_guidance(
+    repo: Any,
+    ref: str,
+    requirement: str,
+    gtb: list[dict[str, Any]],
+    rationale: list[dict[str, Any]],
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    from portal.modules.compliance.core import requirement_scope
+
+    refs = tuple(requirement_scope.resolve(repo, ref).refs)
+    measures = _linked_guidance_sections(repo, refs, "measure")
+    anchored_basis = _linked_guidance_sections(repo, refs, "technical_basis")
+    rationale_ids = {str(section.get("section_id") or "") for section in rationale}
+    technical_rationale = []
+    for section in anchored_basis:
+        logical_id = str(section.get("logical_id") or "").lower()
+        heading = str(section.get("headings") or section.get("heading_path") or "").lower()
+        section_id = str(section.get("section_id") or "")
+        if "technical rationale" in logical_id:
+            technical_rationale.append(section)
+        elif "rationale for requirement" in heading:
+            if section_id not in rationale_ids:
+                rationale.append(section)
+                rationale_ids.add(section_id)
+        else:
+            gtb.append(section)
+    return (
+        measures,
+        _merge_sections(gtb),
+        _merge_sections(rationale),
+        _merge_sections(technical_rationale),
+    )
+
+
+def _merge_sections(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    unique = {
+        str(section.get("section_id") or ""): section
+        for group in groups
+        for section in group
+        if section.get("section_id")
+    }
+    return sorted(
+        unique.values(),
+        key=lambda item: (
+            str(item.get("logical_id") or ""),
+            int(item.get("ordinal") or 0),
+            str(item.get("section_id") or ""),
+        ),
+    )
+
+
+def _rsaw_sections(
+    sections: list[dict[str, Any]], requirement: str, part: str
+) -> list[dict[str, Any]]:
+    evidence_heading = f"r{requirement} supporting evidence and documentation".lower()
+    findings_prefix = f"p{requirement}.".lower()
+    selected = []
+    for section in sections:
+        heading = str(section.get("heading_path") or "").strip().lower()
+        title = str(section.get("title") or "").strip().lower()
+        is_evidence_row = heading == evidence_heading and section.get("unit_kind") == "table_row"
+        is_finding_row = heading == "findings" and section.get("unit_kind") == "table_row"
+        evidence_matches = title == part.lower() if part else title.startswith(f"{requirement}.")
+        finding_matches = title.startswith(findings_prefix) and (
+            not part or title == f"p{part}".lower()
+        )
+        if (is_evidence_row and evidence_matches) or (is_finding_row and finding_matches):
+            selected.append(section)
+    return selected
 
 
 def _anchored_per_requirement(repo: Any, revision_id: str) -> bool:

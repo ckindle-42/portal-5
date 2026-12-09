@@ -95,7 +95,20 @@ say so.
 
 The standard's own interpretive material. It is citable as such, and for many
 questions it is the answer source. It is never binding duty text, and never
-evidence that the operator does anything.
+evidence that the operator does anything. Keep these sources distinct in the
+answer: Measures are example evidence, Guidelines and Technical Basis explain
+the standard, Technical Rationale explains drafting context, and RSAW passages
+describe auditor checks or example records. Each is guidance, not an extra
+obligation or proof that the operator performed the work. Use these sections to
+explain what evidence could demonstrate performance and to distinguish
+performance evidence from a procedure that only restates the requirement. Cite
+the section id and page supplied for each passage; do not cite these materials
+as binding text.
+
+If an assembled packet or seat window omits guidance, name the omitted section
+ids or component and state that the omitted material was not read. Do not say
+the guidance is absent from the standard when it was only omitted from this
+answer.
 
 ## Honesty rules
 

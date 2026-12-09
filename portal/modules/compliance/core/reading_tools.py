@@ -88,8 +88,40 @@ def compliance_read(repo: Any, ref: str, neighbors: bool = False) -> dict[str, A
 
 def compliance_requirement(repo: Any, ref: str) -> dict[str, Any]:
     payload = reading_assembly.assemble(
-        repo, ref, budget_tokens=12_000, include=["requirement", "measures", "technical_basis"]
+        repo,
+        ref,
+        budget_tokens=12_000,
+        include=[
+            "requirement",
+            "measures",
+            "technical_basis",
+            "rationale",
+            "technical_rationale_document",
+            "rsaw",
+        ],
     )
+    guidance = {
+        str(component.get("component")): component
+        for component in payload.get("components", [])
+        if component.get("component")
+    }
+    names = ("measures", "technical_basis", "rationale", "technical_rationale_document", "rsaw")
+    payload["guidance_trace"] = {
+        "component_counts": {
+            name: len(guidance.get(name, {}).get("sections", [])) for name in names
+        },
+        "component_section_ids": {
+            name: [
+                str(section.get("section_id"))
+                for section in guidance.get(name, {}).get("sections", [])
+                if section.get("section_id")
+            ]
+            for name in names
+        },
+        "estimated_tokens": {name: int(guidance.get(name, {}).get("tokens", 0)) for name in names},
+        "omitted": [row for row in payload.get("omitted", []) if row.get("component") in names],
+        "budget_tokens": payload.get("budget_tokens"),
+    }
     ids = [
         str(section["section_id"])
         for component in payload.get("components", [])
@@ -147,7 +179,10 @@ _DECLARATIONS: list[dict[str, Any]] = [
     },
     {
         "name": "compliance_requirement",
-        "description": "Read the requirement, Measures, and Technical Basis packet.",
+        "description": (
+            "Read the requirement with its Measures, Guidelines and Technical Basis, "
+            "Technical Rationale, and Part-specific RSAW guidance."
+        ),
         "parameters": {
             "type": "object",
             "properties": {"ref": {"type": "string"}},

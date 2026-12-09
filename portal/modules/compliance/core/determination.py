@@ -390,6 +390,7 @@ class GoverningBundle:
     revision_id: str = ""
     definitions_disposition: str = ""  # inline | external_glossary
     readiness: dict[str, Any] = field(default_factory=dict)
+    technical_rationale: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

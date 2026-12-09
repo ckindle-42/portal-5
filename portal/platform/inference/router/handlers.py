@@ -1724,6 +1724,7 @@ async def _dispatch_code_owned_compliance_judgment(
         return None
     answer = str(result.get("answer") or "").strip()
     verdict = str(result.get("verdict") or "UNRESOLVED")
+    _trace_compliance_guidance(ref, result.get("guidance_trace"), result.get("window_fit"))
     if not answer or result.get("failed") or verdict == "UNRESOLVED":
         trace_span(
             "tool.completed",
@@ -1745,6 +1746,107 @@ async def _dispatch_code_owned_compliance_judgment(
     )
     trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
     return answer
+
+
+async def _dispatch_code_owned_compliance_conversation(
+    question: str, ref: str, workspace_id: str
+) -> str | None:
+    """Use the reader bootstrap for a named-Part conversation, with no projection."""
+    from portal.platform.inference.tool_registry import tool_registry
+
+    request_id = get_correlation_id()
+    tool_call_id = "code-owned-compliance-reading"
+    trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
+    started = time.monotonic()
+    result = await tool_registry.dispatch(
+        "compliance_ask",
+        {"question": question, "ref": ref, "store": False},
+        request_id=request_id,
+        workspace_id=workspace_id,
+        trusted_internal=True,
+    )
+    elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+    if not isinstance(result, dict) or result.get("error"):
+        failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="error",
+            error_type="compliance_reading_unavailable",
+            detail=failure[:120],
+            duration_ms=elapsed_ms,
+        )
+        trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
+        return None
+    answer = str(result.get("answer") or "").strip()
+    guidance_trace = result.get("guidance_trace")
+    window_fit = result.get("window_fit")
+    _trace_compliance_guidance(ref, guidance_trace, window_fit)
+    if not answer:
+        trace_span(
+            "tool.completed",
+            tool="compliance_ask",
+            tool_call_id=tool_call_id,
+            outcome="empty",
+            duration_ms=elapsed_ms,
+        )
+        trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
+        return None
+    answer = _reader_delivery_disclosure(answer, guidance_trace, window_fit)
+    trace_span(
+        "tool.completed",
+        tool="compliance_ask",
+        tool_call_id=tool_call_id,
+        outcome="ok_with_disclosed_gaps" if result.get("failed") else "ok",
+        duration_ms=elapsed_ms,
+        guidance_counts=(guidance_trace or {}).get("delivered_component_counts")
+        or (guidance_trace or {}).get("component_counts", {}),
+    )
+    trace_note(compliance_reading="delivered", compliance_reading_ref=ref)
+    return answer
+
+
+def _reader_delivery_disclosure(answer: str, guidance_trace: Any, window_fit: Any) -> str:
+    """Make assembly omissions or a stopped window visible in the user answer."""
+    notes = []
+    if isinstance(window_fit, dict) and window_fit.get("overflowed"):
+        notes.append(
+            "Window fit: the seat's prompt reached its effective context limit; treat this "
+            "answer as incomplete."
+        )
+    omitted = guidance_trace.get("omitted", []) if isinstance(guidance_trace, dict) else []
+    if omitted:
+        labels = [
+            f"{entry.get('component')} ({entry.get('sections')} section(s), "
+            f"{entry.get('tokens')} estimated tokens)"
+            for entry in omitted
+            if isinstance(entry, dict)
+        ]
+        if labels:
+            notes.append("Guidance omitted by assembly: " + "; ".join(labels) + ".")
+    return answer if not notes else answer + "\n\n" + " ".join(notes)
+
+
+def _trace_compliance_guidance(ref: str, guidance_trace: Any, window_fit: Any = None) -> None:
+    if not isinstance(guidance_trace, dict):
+        guidance_trace = {}
+    counts = guidance_trace.get("delivered_component_counts") or guidance_trace.get(
+        "component_counts", {}
+    )
+    ids = guidance_trace.get("delivered_section_ids") or guidance_trace.get(
+        "component_section_ids", {}
+    )
+    trace_span(
+        "compliance.guidance",
+        ref=ref,
+        component_counts=counts,
+        component_section_ids=ids,
+        omitted=guidance_trace.get("omitted", []),
+        omitted_for_window=guidance_trace.get("omitted_for_window", []),
+        window_fit=window_fit if isinstance(window_fit, dict) else {},
+    )
+    trace_note(compliance_guidance_counts=counts, compliance_guidance_ref=ref)
 
 
 async def _code_owned_compliance_stream(
@@ -1793,17 +1895,20 @@ async def _maybe_dispatch_compliance_judgment(
     )
     if not is_judgment:
         trace_note(compliance_judgment_route="conversation")
-        return None
+        if len(refs) != 1:
+            return None
 
     # The MCP reader calls this pipeline again for its pinned seat.
     slot.release()
     answers = []
     for ref in refs:
-        answer = await cancel_on_disconnect(
-            request,
-            _dispatch_code_owned_compliance_judgment(question, ref, workspace_id),
-            "compliance_judgment",
-        )
+        if is_judgment:
+            dispatch = _dispatch_code_owned_compliance_judgment(question, ref, workspace_id)
+            op_name = "compliance_judgment"
+        else:
+            dispatch = _dispatch_code_owned_compliance_conversation(question, ref, workspace_id)
+            op_name = "compliance_reading"
+        answer = await cancel_on_disconnect(request, dispatch, op_name)
         if answer is None:
             await slot.reacquire(
                 request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
@@ -1814,9 +1919,10 @@ async def _maybe_dispatch_compliance_judgment(
             return None
         answers.append(answer)
     answer = "\n\n".join(answers)
-    _record_response_time("compliance-judgment", workspace_id, time.monotonic() - start_time)
-    _record_persona(persona, "compliance-judgment")
-    route = f"{workspace_id};compliance-judgment;"
+    route_kind = "compliance-judgment" if is_judgment else "compliance-reading"
+    _record_response_time(route_kind, workspace_id, time.monotonic() - start_time)
+    _record_persona(persona, route_kind)
+    route = f"{workspace_id};{route_kind};"
     if stream:
         return StreamingResponse(
             _code_owned_compliance_stream(

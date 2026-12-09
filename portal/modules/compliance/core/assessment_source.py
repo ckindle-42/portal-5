@@ -232,8 +232,8 @@ def resolve_governing_bundle(requirement_id: str, *, policy_graph: Any = None) -
     technical_basis = [
         *pb.get("technical_basis", []),
         *pb.get("technical_basis_parts", []),
-        *pb.get("technical_basis_rationale", []),
     ]
+    technical_rationale = list(pb.get("technical_basis_rationale", []))
     applicable_systems = (getattr(node, "applicable_systems", "") or "") or pb.get(
         "applicable_systems", ""
     )
@@ -242,6 +242,8 @@ def resolve_governing_bundle(requirement_id: str, *, policy_graph: Any = None) -
         slices.append(_context_slice(m, role="measure", document_id=document_id))
     for span in technical_basis:
         slices.append(_context_slice(span, role="technical_basis", document_id=document_id))
+    for span in technical_rationale:
+        slices.append(_context_slice(span, role="technical_rationale", document_id=document_id))
 
     lead_in = ""
     lead = _lead_in_node(node, requirement_id, reg, by_id, extracted)
@@ -290,6 +292,7 @@ def resolve_governing_bundle(requirement_id: str, *, policy_graph: Any = None) -
         source_slices=slices,
         measures=measures,
         technical_basis=technical_basis,
+        technical_rationale=technical_rationale,
         applicable_systems=applicable_systems,
         revision_id=pb.get("revision_id", ""),
         definitions_disposition=pb.get("definitions_disposition", ""),
