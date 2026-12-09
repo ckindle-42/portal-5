@@ -4,7 +4,8 @@
 
 # fmt: off
 """RBA step 2: hosts flagged by Sigma risk -> data-derived host->IP map -> first-seen external destinations\nreached only by flagged hosts (pan:traffic, 7-day lookback). Usage: propagate.py <day.db> <sigma.json> <index> <start> <end>"""
-import argparse, json, os, sqlite3, statistics, subprocess, sys, csv, io  # noqa: E401,F401
+import argparse, json, sqlite3, statistics, sys, csv, io  # noqa: E401,F401
+from run import _splunk_request
 _parser = argparse.ArgumentParser()
 _parser.add_argument("db")
 _parser.add_argument("sigma")
@@ -38,8 +39,6 @@ spl = (f'search index={index} sourcetype=pan:traffic earliest={start - 7*86400} 
        '| stats min(w) as minw values(src_ip) as srcs sum(bytes_out) as bout by dest_ip | where minw=1 '
        f'| eval flagged=mvcount(mvfilter(match(srcs,"{rx}"))) | where flagged=mvcount(srcs) AND flagged>=2 '
        '| sort - flagged - bout | head 10 | table dest_ip flagged bout')
-env = os.environ
-out = subprocess.run(["curl", "-sk", "-u", f"{env['LAB_SPLUNK_USER']}:{env['LAB_SPLUNK_PASSWORD']}", f"{env['LAB_SPLUNK_URL']}/services/search/jobs/export",
-                      "--data-urlencode", f"search={spl}", "-d", "output_mode=csv", "-d", "enable_lookups=false", "-m", "300"], capture_output=True, text=True).stdout
-print(out.strip())
+out = _splunk_request(spl, output_mode="csv", extra_parameters={"enable_lookups": "false"}, timeout=300)
+print(out.decode().strip())
 # fmt: on
