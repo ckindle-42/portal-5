@@ -101,7 +101,6 @@ _BLEND_REF_RE = re.compile(
     r"(?:\s+(?:Part\s+\d+(?:\.\d+)*|Section\s+\d+))?",
     re.I,
 )
-_BLEND_BARE_PART_RE = re.compile(r"\bParts?\s+(?P<part>\d+(?:\.\d+)*)\b", re.I)
 
 
 def _catalog(name: str) -> dict[str, Any]:
@@ -2152,13 +2151,14 @@ def _coverage_pointer(entry: dict[str, Any], include_dual_document: bool) -> dic
     return {key: provenance[key] for key in ("section_id", "cite_as")}
 
 
-def _blend_parse_refs(repo: Any, values: list[str]) -> list[Any]:
+def _blend_refs(repo: Any, question: str, ref: str) -> list[Any]:
     from portal.modules.compliance.core import reading_assembly
 
+    values = [ref, *(match.group(0) for match in _BLEND_REF_RE.finditer(question))]
     parsed_refs = []
     seen: set[str] = set()
     for value in values:
-        parsed = reading_assembly.parse_ref(value.strip(" \t\r\n,.;:()[]{}"))
+        parsed = reading_assembly.parse_ref(str(value).strip(" \t\r\n,.;:()[]{}"))
         if parsed is None:
             continue
         canonical = reading_assembly.canonical_ref(repo, parsed)
@@ -2167,151 +2167,6 @@ def _blend_parse_refs(repo: Any, values: list[str]) -> list[Any]:
             seen.add(identity)
             parsed_refs.append(canonical)
     return parsed_refs
-
-
-def _blend_part_candidates(
-    repo: Any,
-    bare_parts: list[str],
-    parent_filter: set[tuple[str, str]] | None,
-    standard_filter: set[str],
-) -> dict[str, list[tuple[str, str, str, str]]]:
-    marks = ",".join("?" for _ in bare_parts)
-    rows = repo._conn.execute(
-        "SELECT node_id, standard_revision_id, requirement, part FROM requirement_nodes "
-        f"WHERE part IN ({marks})",
-        tuple(bare_parts),
-    ).fetchall()
-    candidates: dict[str, list[tuple[str, str, str, str]]] = {part: [] for part in bare_parts}
-    for node_id, standard, requirement, part in rows:
-        candidate = (str(node_id), str(standard), str(requirement), str(part))
-        identity = (candidate[1], candidate[2])
-        if parent_filter is not None:
-            if identity not in parent_filter:
-                continue
-        elif standard_filter and candidate[1] not in standard_filter:
-            continue
-        candidates.setdefault(candidate[3], []).append(candidate)
-    return candidates
-
-
-def _blend_common_part_parent(
-    bare_parts: list[str], candidates: dict[str, list[tuple[str, str, str, str]]]
-) -> tuple[tuple[str, str] | None, list[str]]:
-    parent_sets = [{(row[1], row[2]) for row in candidates.get(part, [])} for part in bare_parts]
-    common = set.intersection(*parent_sets) if parent_sets and all(parent_sets) else set()
-    candidate_refs = sorted({row[0] for rows in candidates.values() for row in rows})
-    return (next(iter(common)) if len(common) == 1 else None), candidate_refs
-
-
-def _blend_prior_user_refs(repo: Any, conversation_context: str) -> list[Any]:
-    for turn in reversed(re.split(r"\n\n(?=user:\s)", conversation_context)):
-        refs = _blend_parse_refs(repo, [m.group(0) for m in _BLEND_REF_RE.finditer(turn)])
-        if refs:
-            return refs
-    return []
-
-
-def _blend_resolve_bare_parts(
-    repo: Any,
-    bare_parts: list[str],
-    current_refs: list[Any],
-    conversation_context: str,
-) -> tuple[list[Any], dict[str, Any]]:
-    prior_refs = _blend_prior_user_refs(repo, conversation_context)
-    current_parents = {
-        (item.standard, item.requirement) for item in current_refs if item.requirement
-    }
-    prior_parents = {(item.standard, item.requirement) for item in prior_refs if item.requirement}
-    current_standards = {item.standard for item in current_refs}
-    parent_filter = current_parents or prior_parents or None
-    if current_standards and parent_filter is not None:
-        parent_filter = {item for item in parent_filter if item[0] in current_standards}
-    standard_filter = current_standards or {item.standard for item in prior_refs}
-    candidates = _blend_part_candidates(repo, bare_parts, parent_filter, standard_filter)
-    selected_parent, candidate_refs = _blend_common_part_parent(bare_parts, candidates)
-    if selected_parent is None:
-        status = "ambiguous" if candidate_refs else "unresolved"
-        detail = (
-            "more than one register requirement can supply the requested Part(s)"
-            if status == "ambiguous"
-            else "the requested Part(s) do not resolve to one requirement in the register"
-        )
-        return [], {
-            "status": status,
-            "basis": "current turn and prior-turn references",
-            "detail": detail,
-            "requested_parts": bare_parts,
-            "candidate_references": candidate_refs,
-        }
-
-    standard, requirement = selected_parent
-    chosen = [
-        row
-        for part in bare_parts
-        for row in candidates[part]
-        if (row[1], row[2]) == selected_parent
-    ]
-    if len(chosen) != len(bare_parts):
-        ambiguous = any(sum(row[3] == part for row in chosen) > 1 for part in bare_parts)
-        return [], {
-            "status": "ambiguous" if ambiguous else "unresolved",
-            "basis": "register requirement_nodes",
-            "detail": "register Parts are missing or duplicated under the resolved requirement",
-            "requested_parts": bare_parts,
-            "candidate_references": sorted(row[0] for row in chosen),
-        }
-
-    resolved = _blend_parse_refs(repo, [row[0] for row in chosen])
-    keep = [
-        item
-        for item in current_refs
-        if not (
-            item.standard == standard
-            and (
-                (not item.part and (not item.requirement or item.requirement == requirement))
-                or (not item.requirement and item.part in bare_parts)
-            )
-        )
-    ]
-    refs = list({str(item): item for item in [*keep, *resolved]}.values())
-    source = (
-        "current turn"
-        if current_parents
-        else "prior conversation"
-        if prior_parents
-        else "register uniqueness"
-    )
-    return refs, {
-        "status": "resolved",
-        "basis": f"{source} plus register requirement_nodes",
-        "requested_parts": bare_parts,
-        "candidate_references": [str(item) for item in resolved],
-    }
-
-
-def _blend_refs(
-    repo: Any, question: str, ref: str, conversation_context: str = ""
-) -> tuple[list[Any], dict[str, Any]]:
-
-    current_refs = _blend_parse_refs(
-        repo, [ref, *(m.group(0) for m in _BLEND_REF_RE.finditer(question))]
-    )
-    explicit_parts = {item.part for item in current_refs if item.requirement and item.part}
-    bare_parts = list(
-        dict.fromkeys(
-            match.group("part")
-            for match in _BLEND_BARE_PART_RE.finditer(question)
-            if match.group("part") not in explicit_parts
-        )
-    )
-    if not bare_parts:
-        return current_refs, {
-            "status": "resolved" if current_refs else "unscoped",
-            "basis": "explicit reference" if current_refs else "no register address in question",
-            "candidate_references": [],
-        }
-
-    return _blend_resolve_bare_parts(repo, bare_parts, current_refs, conversation_context)
 
 
 def _blend_query(question: str, refs: list[Any]) -> tuple[str, dict[str, Any]]:
@@ -2406,7 +2261,6 @@ def _blend_add_source(
             "kind": _blend_kind(entry),
             "jurisdiction": entry.get("jurisdiction", ""),
             "source_kind": entry.get("source_kind", ""),
-            "revision_id": entry.get("revision_id", ""),
             "page": entry.get("page_start"),
             "requirement_ids": [],
             "retrieval": [],
@@ -2514,63 +2368,6 @@ def _blend_retrieval_sources(
     return retrieved_ids, errors
 
 
-def _blend_coverage_item(standard: str, identity: str) -> tuple[bool, dict[str, Any], set[str]]:
-    from portal.modules.compliance.core import reading_assembly
-
-    coverage = compliance_coverage(standard=standard, requirement=identity)
-    complete = not coverage.get("error") and coverage.get("deterministic") is True
-    item = cast(
-        dict[str, Any],
-        next(
-            (
-                row
-                for row in coverage.get("requirements", [])
-                if str(row.get("requirement") or "") == identity
-            ),
-            {
-                "requirement": identity,
-                "linked_sections": [],
-                "operator_declared_sections": [],
-                "unverified_proposals": [],
-                "unresolvable_links": [],
-                "has_link": False,
-            },
-        ),
-    )
-    if reading_assembly.parse_ref(identity) is None or item.get("unresolvable_links"):
-        complete = False
-    allowed = {
-        str(section.get("section_id") or "")
-        for key in ("linked_sections", "operator_declared_sections")
-        for section in item.get(key, [])
-        if section.get("section_id")
-    }
-    return complete, {"reference": identity, **coverage, "requirements": [item]}, allowed
-
-
-def _blend_whole_standard_coverage(
-    standard: str, reference: str
-) -> tuple[bool, dict[str, Any], dict[str, set[str]], list[str]]:
-    coverage = compliance_coverage(standard=standard, requirement=reference)
-    complete = not coverage.get("error") and coverage.get("deterministic") is True
-    items = coverage.get("requirements", [])
-    allowed_by_ref: dict[str, set[str]] = {}
-    target_refs = []
-    for item in items:
-        identity = str(item.get("requirement") or "")
-        if identity:
-            target_refs.append(identity)
-        if item.get("unresolvable_links"):
-            complete = False
-        allowed_by_ref[identity] = {
-            str(section.get("section_id") or "")
-            for key in ("linked_sections", "operator_declared_sections")
-            for section in item.get(key, [])
-            if section.get("section_id")
-        }
-    return complete, {"reference": reference, **coverage}, allowed_by_ref, target_refs
-
-
 def _blend_traceability_coverage(
     repo: Any, refs: list[Any]
 ) -> tuple[bool, list[dict[str, Any]], dict[str, set[str]], list[str]]:
@@ -2581,21 +2378,23 @@ def _blend_traceability_coverage(
     allowed_by_ref: dict[str, set[str]] = {}
     target_refs: list[str] = []
     for ref in refs:
-        if not ref.requirement:
-            ok, payload, standard_allowed, targets = _blend_whole_standard_coverage(
-                ref.standard, str(ref)
-            )
-            coverage_payloads.append(payload)
-            allowed_by_ref.update(standard_allowed)
-            target_refs.extend(targets or requirement_scope.resolve(repo, str(ref)).refs)
-            complete &= ok
-            continue
-        for identity in requirement_scope.resolve(repo, str(ref)).refs:
-            ok, payload, part_allowed = _blend_coverage_item(ref.standard, identity)
-            coverage_payloads.append(payload)
-            allowed_by_ref[identity] = part_allowed
-            target_refs.append(identity)
-            complete &= ok
+        target_refs.extend(requirement_scope.resolve(repo, str(ref)).refs)
+        coverage = compliance_coverage(standard=ref.standard, requirement=str(ref))
+        coverage_payloads.append({"reference": str(ref), **coverage})
+        if coverage.get("error") or coverage.get("deterministic") is not True:
+            complete = False
+        for item in coverage.get("requirements", []):
+            identity = str(item.get("requirement") or "")
+            if identity and identity not in target_refs:
+                target_refs.append(identity)
+            allowed = allowed_by_ref.setdefault(identity, set())
+            for key in ("linked_sections", "operator_declared_sections"):
+                for section in item.get(key, []):
+                    section_id = str(section.get("section_id") or "")
+                    if section_id:
+                        allowed.add(section_id)
+            if item.get("unresolvable_links"):
+                complete = False
     return complete, coverage_payloads, allowed_by_ref, list(dict.fromkeys(target_refs))
 
 
@@ -2658,56 +2457,6 @@ def _blend_traceability_edges(
     return complete, part_rows, all_link_ids, link_sources
 
 
-def _blend_coverage_walk(
-    coverage_payloads: list[dict[str, Any]], sources: dict[str, dict[str, Any]]
-) -> tuple[list[dict[str, Any]], bool]:
-    retrieved_operator_ids = sorted(
-        section_id
-        for section_id, source in sources.items()
-        if source.get("retrieval")
-        and source.get("jurisdiction") in {"internal", "operator_note"}
-        and source.get("text")
-    )
-    walk = []
-    complete = True
-    for payload in coverage_payloads:
-        for item in payload.get("requirements", []):
-            identity = str(item.get("requirement") or "")
-            linked = [
-                str(section.get("section_id") or "")
-                for section in item.get("linked_sections", [])
-                if section.get("section_id")
-            ]
-            declared = [
-                str(section.get("section_id") or "")
-                for section in item.get("operator_declared_sections", [])
-                if section.get("section_id")
-            ]
-            linked_and_declared = list(dict.fromkeys([*linked, *declared]))
-            read_links = [
-                section_id
-                for section_id in linked_and_declared
-                if section_id in sources and sources[section_id].get("text")
-            ]
-            missing_text = [
-                section_id for section_id in linked_and_declared if section_id not in read_links
-            ]
-            walk.append(
-                {
-                    "requirement": identity,
-                    "linked_sections": linked,
-                    "operator_declared_sections": declared,
-                    "retrieved_operator_sections": retrieved_operator_ids,
-                    "read_sections": list(dict.fromkeys([*read_links, *retrieved_operator_ids])),
-                    "linked_or_declared_without_text": missing_text,
-                    "stored_link_walk_complete": not missing_text,
-                }
-            )
-            if missing_text:
-                complete = False
-    return walk, complete
-
-
 def _blend_traceability(
     repo: Any, refs: list[Any], sources: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
@@ -2749,13 +2498,10 @@ def _blend_traceability(
             link={"edges": link_sources.get(section_id, [])},
         ):
             linked_ids.add(section_id)
-    coverage_walk, walk_complete = _blend_coverage_walk(coverage_payloads, sources)
-    complete &= walk_complete
     return {
         "applicable": True,
         "complete": complete,
         "parts": part_rows,
-        "coverage_walk": coverage_walk,
         "coverage": [
             {
                 "reference": payload["reference"],
@@ -2768,179 +2514,27 @@ def _blend_traceability(
     }
 
 
-def _blend_standard_material(
-    repo: Any, refs: list[Any], sources: dict[str, dict[str, Any]]
-) -> dict[str, Any]:
-    from portal.modules.compliance.core import reading_assembly, requirement_scope, section_index
-
-    complete = True
-    assemblies = []
-    for ref in refs:
-        scope = requirement_scope.resolve(repo, str(ref)).refs
-        assembled = reading_assembly.assemble(
-            repo,
-            str(ref),
-            budget_tokens=8000,
-            include=["requirement", "measures", "technical_basis"],
-        )
-        if assembled.get("error"):
-            complete = False
-            assemblies.append({"reference": str(ref), "error": assembled["error"]})
-            continue
-        required = {"requirement", "technical_basis"}
-        present = {component.get("component") for component in assembled.get("components", [])}
-        missing_components = sorted(required - present)
-        omitted = [
-            item.get("component")
-            for item in assembled.get("omitted", [])
-            if item.get("component") in {"requirement", "measures", "technical_basis"}
-        ]
-        if omitted or missing_components:
-            complete = False
-        section_ids = list(
-            dict.fromkeys(
-                str(section.get("section_id") or "")
-                for component in assembled.get("components", [])
-                for section in component.get("sections", [])
-                if section.get("section_id")
-            )
-        )
-        resolved = section_index.resolve_sections(repo, section_ids)
-        missing = []
-        for section_id in section_ids:
-            entry = resolved.get(section_id)
-            if entry is None or not entry.get("resolvable"):
-                missing.append(section_id)
-                continue
-            if entry.get("jurisdiction") != "US" or not entry.get("text"):
-                missing.append(section_id)
-                continue
-            _blend_add_source(sources, entry, requirement_ids=scope)
-        if missing:
-            complete = False
-        assemblies.append(
-            {
-                "reference": str(ref),
-                "scope": scope,
-                "components": [
-                    {
-                        "component": component.get("component"),
-                        "section_ids": [
-                            str(section.get("section_id") or "")
-                            for section in component.get("sections", [])
-                            if section.get("section_id")
-                        ],
-                    }
-                    for component in assembled.get("components", [])
-                ],
-                "omitted": omitted,
-                "missing_components": missing_components,
-                "unresolved_sections": missing,
-            }
-        )
-    return {"complete": complete, "assemblies": assemblies}
-
-
-def _blend_latitude_records(
-    repo: Any, refs: list[Any], sources: dict[str, dict[str, Any]]
-) -> list[dict[str, Any]]:
-    from portal.modules.compliance.core import requirement_scope
-
-    targets = []
-    for ref in refs:
-        scope = requirement_scope.resolve(repo, str(ref))
-        targets.extend(scope.leaves or [scope.ref])
-    records = []
-    for requirement_id in dict.fromkeys(targets):
-        flexibility = compliance_flexibility(requirement_id)
-        operator_sources = [
-            source
-            for source in sources.values()
-            if requirement_id in source.get("requirement_ids", [])
-            and source.get("jurisdiction") in {"internal", "operator_note"}
-            and source.get("text")
-        ]
-        comparisons = []
-        control_ids_by_revision: dict[str, list[str]] = {}
-        for source in operator_sources:
-            revision_id = str(source.get("revision_id") or "")
-            if revision_id and revision_id not in control_ids_by_revision:
-                control_ids_by_revision[revision_id] = [
-                    str(row[0])
-                    for row in repo._conn.execute(
-                        "SELECT control_id FROM internal_controls WHERE revision_id = ?",
-                        (revision_id,),
-                    ).fetchall()
-                ]
-            control_ids = control_ids_by_revision.get(revision_id, [])
-            control_id = control_ids[0] if len(control_ids) == 1 else ""
-            comparison = compliance_intentionality(
-                requirement_id, str(source["text"]), control_id=control_id
-            )
-            if comparison.get("comparisons") or comparison.get("error"):
-                comparisons.append(
-                    {
-                        "operator_section_id": source.get("section_id", ""),
-                        "control_id": control_id,
-                        "result": comparison,
-                    }
-                )
-        records.append(
-            {
-                "requirement_id": requirement_id,
-                "standard_flexibility": flexibility,
-                "operator_latitude_comparisons": comparisons,
-                "operator_sections_compared": [
-                    source.get("section_id", "") for source in operator_sources
-                ],
-            }
-        )
-    return records
-
-
-def _build_evidence_packet(
-    repo: Any, question: str, ref: str, conversation_context: str = ""
-) -> dict[str, Any]:
-    refs, resolution = _blend_refs(repo, question, ref, conversation_context)
-    if resolution.get("status") in {"ambiguous", "unresolved"}:
-        return {
-            "references": [],
-            "requirement_ids": [],
-            "resolution": resolution,
-            "query_expansion": {"status": "not_run"},
-            "retrieval": {"complete": False, "source_count": 0},
-            "traceability": {"applicable": False, "complete": False, "source_count": 0},
-            "sources": [],
-        }
+def _build_evidence_packet(repo: Any, question: str, ref: str) -> dict[str, Any]:
+    refs = _blend_refs(repo, question, ref)
     query, expansion = _blend_query(question, refs)
     sources: dict[str, dict[str, Any]] = {}
-    standard_material = _blend_standard_material(repo, refs, sources)
     retrieval = _blend_retrieval(repo, query, refs, sources)
     traceability = _blend_traceability(repo, refs, sources)
-    latitude_records = _blend_latitude_records(repo, refs, sources)
     return {
         "references": [str(item) for item in refs],
         "requirement_ids": [str(item) for item in refs if item.requirement],
-        "resolution": resolution,
         "query_expansion": expansion,
-        "standard_material": standard_material,
         "retrieval": retrieval,
         "traceability": traceability,
-        "latitude_records": latitude_records,
         "sources": list(sources.values()),
     }
 
 
-def _render_evidence_packet_metadata(packet: dict[str, Any]) -> list[str]:
+def _render_evidence_packet(packet: dict[str, Any]) -> str:
     retrieval = packet.get("retrieval", {})
     traceability = packet.get("traceability", {})
     expansion = packet.get("query_expansion", {})
-    resolution = packet.get("resolution", {})
-    standard_material = packet.get("standard_material", {})
     lines = [
-        f"Requirement resolution={resolution.get('status', 'unknown')}; "
-        f"basis={resolution.get('basis', '')}; "
-        f"references={', '.join(packet.get('references', []))}",
         "Evidence packet status:",
         f"retrieval complete={retrieval.get('complete', False)}; "
         f"reason={retrieval.get('incomplete_reason', '')}; "
@@ -2952,20 +2546,6 @@ def _render_evidence_packet_metadata(packet: dict[str, Any]) -> list[str]:
         f"references={', '.join(expansion.get('requirement_ids', []))}",
         "Do not claim an absence unless the corresponding completeness field is true.",
     ]
-    lines.append(
-        f"Register material complete={standard_material.get('complete', False)}; "
-        "included components=requirement, Measures, Guidelines and Technical Basis"
-    )
-    for assembly in standard_material.get("assemblies", []):
-        lines.append(
-            f"Register material {assembly.get('reference')}: scope="
-            f"{', '.join(assembly.get('scope', []))}; omitted="
-            f"{', '.join(assembly.get('omitted', [])) or 'none'}; "
-            f"missing components="
-            f"{', '.join(assembly.get('missing_components', [])) or 'none'}; "
-            f"unresolved sections="
-            f"{', '.join(assembly.get('unresolved_sections', [])) or 'none'}"
-        )
     for scope in retrieval.get("scopes", []):
         lines.append(
             f"Retrieval scope {scope.get('scope_type')}={scope.get('scope') or 'all'}; "
@@ -2978,27 +2558,6 @@ def _render_evidence_packet_metadata(packet: dict[str, Any]) -> list[str]:
             "declared/machine/approved section(s); "
             f"proposed={len(part.get('proposed_section_ids', []))}"
         )
-    for part in traceability.get("coverage_walk", []):
-        lines.append(
-            f"Coverage walk {part.get('requirement')}: linked="
-            f"{', '.join(part.get('linked_sections', [])) or 'none'}; declared="
-            f"{', '.join(part.get('operator_declared_sections', [])) or 'none'}; "
-            f"retrieved operator sections="
-            f"{', '.join(part.get('retrieved_operator_sections', [])) or 'none'}; "
-            f"read sections={', '.join(part.get('read_sections', [])) or 'none'}; "
-            f"linked/declared without text="
-            f"{', '.join(part.get('linked_or_declared_without_text', [])) or 'none'}"
-        )
-    for record in packet.get("latitude_records", []):
-        lines.append(
-            "Requirement-scoped latitude/flexibility lookup: "
-            + json.dumps(record, ensure_ascii=False, sort_keys=True)
-        )
-    return lines
-
-
-def _render_evidence_packet(packet: dict[str, Any]) -> str:
-    lines = _render_evidence_packet_metadata(packet)
     for source in packet.get("sources", []):
         refs = ", ".join(source.get("requirement_ids", [])) or "unscoped"
         links = source.get("traceability_links", [])
@@ -3020,31 +2579,6 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
 
 
 def _answer_evidence_packet(question: str, packet: dict[str, Any], model: str) -> dict[str, Any]:
-    resolution = packet.get("resolution", {})
-    if resolution.get("status") in {"ambiguous", "unresolved"}:
-        candidates = resolution.get("candidate_references", [])
-        if resolution.get("status") == "ambiguous":
-            answer = (
-                "ABSTAIN — the register has an ambiguous Part mapping for "
-                f"Part {', Part '.join(resolution.get('requested_parts', []))}: "
-                f"{', '.join(candidates)}. Please name the governing standard and requirement."
-            )
-        else:
-            answer = (
-                "ABSTAIN — I could not resolve "
-                f"Part {', Part '.join(resolution.get('requested_parts', []))} "
-                "to a requirement in the register using this question and prior turns. "
-                "Please name the governing standard and requirement."
-            )
-        return {
-            "question": question,
-            "answer": answer,
-            "evidence_packet": packet,
-            "model": model,
-            "model_calls": 0,
-            "failed": False,
-            "stored": False,
-        }
     from portal.modules.compliance.core.reader import load_prompt
     from portal.modules.compliance.core.reading_transport import chat
 
@@ -3312,7 +2846,6 @@ def compliance_ask(
     store: bool = True,
     structured_judgment: bool = False,
     evidence_blend: bool = False,
-    conversation_context: str = "",
 ) -> dict[str, Any]:
     """Ask about one NERC CIP address, e.g. CIP-007-6 R2 Part 2.2; put the question in question and omit model to use the workspace seat.
 
@@ -3366,7 +2899,7 @@ def compliance_ask(
             if named_part_result is not None:
                 return named_part_result
         if evidence_blend:
-            packet = _build_evidence_packet(repo, question, ref, conversation_context)
+            packet = _build_evidence_packet(repo, question, ref)
             return _answer_evidence_packet(question, packet, model or reading_seat())
         return read(
             repo,
