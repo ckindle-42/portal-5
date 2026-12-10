@@ -20,6 +20,7 @@ import httpx
 import yaml
 
 from portal.modules.security.core.review.model_client import _default_base_url, _setting
+from portal.platform import untrusted
 
 from . import challenge, loop, spl_time
 from .evidence import EvidenceSource, Window
@@ -717,10 +718,14 @@ def read(
             raise ValueError(f"turn must be between 1 and {len(rows)}")
         data = rows[turn - 1]
     text = json.dumps(data, ensure_ascii=False)
-    return {
+    text, scan = untrusted.guard_text("investigation_read", text, "investigation store")
+    response: Record = {
         **_status(record),
         "page": data.get("page") if isinstance(data, dict) else None,
         "offset": offset,
         "text": text[offset : offset + _PAGE],
         "next_offset": offset + _PAGE if offset + _PAGE < len(text) else None,
     }
+    if scan is not None:
+        response["untrusted_scan"] = scan
+    return response
