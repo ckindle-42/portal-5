@@ -17,8 +17,8 @@ ceilings:
     value: 0
     reason: "B4 initial ceiling: census 0 — zero tolerance (5% of 0 is 0), 2026-10-20"
   committed_blob_bytes:
-    value: 1873616
-    reason: "B4 initial ceiling: census 1784396 + 5% headroom (2026-10-20)"
+    value: 2601046
+    reason: "operator 2026-12-10: curated NERC CIP corpus (610 KB verified reference data); census 2477186 + 5% headroom"
 ratchet:
   test_ratio_bp:
     value: 500
