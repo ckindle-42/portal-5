@@ -781,7 +781,7 @@
     },
     "matched": [
      "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page text agrees verbatim"
    }
@@ -2646,8 +2646,8 @@
     },
     "matched": [
      "register.verbatim_text",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 23-24"
    }
@@ -2975,8 +2975,8 @@
     },
     "matched": [
      "register.verbatim_text",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 24-25"
    }
@@ -4023,8 +4023,8 @@
     },
     "matched": [
      "register.verbatim_text",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 4-5"
    }
@@ -4766,8 +4766,8 @@
     },
     "matched": [
      "register.verbatim_text",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 22-23"
    }
@@ -5184,7 +5184,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5271,8 +5271,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(9 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 6-7"
    }
@@ -5319,7 +5319,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5367,7 +5367,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5505,8 +5505,8 @@
     "matched": [
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(12 segments)",
+     "pypdfium2.page_text(5 segments)"
     ],
     "reconciliation": "page-break join across pages 8-9"
    }
@@ -5553,7 +5553,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5602,7 +5602,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page-break join across pages 9-10"
@@ -5650,7 +5650,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5740,7 +5740,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5789,7 +5789,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page-break join across pages 11-12"
@@ -5837,7 +5837,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5927,7 +5927,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -5975,7 +5975,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6020,8 +6020,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(6 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 13-14"
    }
@@ -6158,7 +6158,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6206,7 +6206,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6254,7 +6254,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6344,7 +6344,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6392,7 +6392,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6440,7 +6440,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6488,7 +6488,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6536,7 +6536,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6626,7 +6626,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6674,7 +6674,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6722,7 +6722,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6770,7 +6770,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6817,7 +6817,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6906,7 +6906,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -6954,7 +6954,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7044,7 +7044,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7092,7 +7092,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7140,7 +7140,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7188,7 +7188,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7236,7 +7236,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7284,7 +7284,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7332,7 +7332,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7380,7 +7380,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7428,7 +7428,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7475,7 +7475,7 @@
     "matched": [
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7564,7 +7564,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7611,7 +7611,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7658,7 +7658,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7835,7 +7835,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7883,7 +7883,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -7973,7 +7973,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(11 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8021,7 +8021,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8068,7 +8068,7 @@
     "matched": [
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(14 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8116,7 +8116,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8206,7 +8206,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8254,7 +8254,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8302,7 +8302,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8440,7 +8440,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8488,7 +8488,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8536,7 +8536,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8626,7 +8626,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8674,7 +8674,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8721,7 +8721,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8769,7 +8769,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8816,7 +8816,7 @@
     "matched": [
      "register.verbatim_text",
      "docling.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(12 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8864,7 +8864,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -8911,7 +8911,7 @@
     "matched": [
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9001,7 +9001,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9049,7 +9049,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(13 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9097,7 +9097,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9145,7 +9145,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9283,7 +9283,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9469,7 +9469,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(12 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9559,7 +9559,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9607,7 +9607,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9655,7 +9655,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9745,7 +9745,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(2 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9841,7 +9841,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9889,7 +9889,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -9937,7 +9937,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10027,7 +10027,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10123,7 +10123,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(9 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10213,7 +10213,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(16 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10261,7 +10261,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10400,7 +10400,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page-break join across pages 6-7"
@@ -10448,7 +10448,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(4 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10496,7 +10496,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10544,8 +10544,8 @@
     "matched": [
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(12 segments)",
+     "pypdfium2.page_text(6 segments)"
     ],
     "reconciliation": "page-break join across pages 7-8"
    }
@@ -10593,7 +10593,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(10 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page-break join across pages 8-9"
@@ -10683,7 +10683,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(5 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10773,7 +10773,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10869,7 +10869,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -10917,7 +10917,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(8 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -11099,7 +11099,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(3 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page-break join across pages 6-7"
@@ -11189,7 +11189,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(7 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -11237,7 +11237,7 @@
      "register.verbatim_text",
      "docling.table_cell",
      "pdfplumber.table_cell",
-     "pdfplumber.page_text",
+     "pdfplumber.page_text(6 segments)",
      "pypdfium2.page_text"
     ],
     "reconciliation": "page text agrees verbatim"
@@ -12213,8 +12213,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 3-4"
    }
@@ -12392,8 +12392,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 4-5"
    }
@@ -12659,8 +12659,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 5-6"
    }
@@ -12930,8 +12930,8 @@
      "pypdfium2_text": true
     },
     "matched": [
-     "pdfplumber.page_text",
-     "pypdfium2.page_text"
+     "pdfplumber.page_text(2 segments)",
+     "pypdfium2.page_text(2 segments)"
     ],
     "reconciliation": "page-break join across pages 6-7"
    }
