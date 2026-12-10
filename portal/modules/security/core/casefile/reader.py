@@ -35,6 +35,9 @@ def _setting(name: str, default: str) -> str:
     value = os.environ.get(name, "").strip()
     if value:
         return value
+    if name == "PIPELINE_URL":
+        # .env holds the container hostname; host runners use the default (as _data.py does).
+        return default
     configured = dotenv_values(_ENV_PATH).get(name)
     return str(configured).strip() if configured else default
 
