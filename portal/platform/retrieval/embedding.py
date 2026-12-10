@@ -37,21 +37,31 @@ _MODEL_ID_TTL = float(os.environ.get("VL_MODEL_ID_TTL", "300"))
 _MEDIA_B64 = False
 
 
-def _inline_images(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Page images as `image_b64` — the transport for a client the embedder cannot see."""
+def _inline_images(items: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Items with their page images as `image_b64`; None if a path is unreadable here too."""
     out: list[dict[str, Any]] = []
     for it in items:
         path = it.get("image_path")
         if path and not it.get("image_b64"):
-            it = {**it, "image_b64": base64.b64encode(Path(str(path)).read_bytes()).decode()}
+            try:
+                data = Path(str(path)).read_bytes()
+            except OSError:
+                return None
+            it = {**it, "image_b64": base64.b64encode(data).decode()}
             del it["image_path"]
         out.append(it)
-    return out
+    return out or None
 
 
 def _path_rejected(detail: str) -> bool:
-    """The server's two path-visibility refusals: outside its roots, or absent for it."""
-    return "not under an allowed media root" in detail or " not found: " in detail
+    """The servers' path-visibility refusals: outside the media roots, absent for them,
+    or the reranker's upstream 400 for a file it could not open."""
+    return (
+        "not under an allowed media root" in detail
+        or " not found: " in detail
+        or "image not found" in detail
+        or "400 Bad Request" in detail
+    )
 
 
 class VLUnavailableError(Exception):
@@ -109,14 +119,15 @@ async def vl_embed_batch(items: list[dict[str, Any]]) -> list[list[float]]:
             for start in range(0, len(items), VL_EMBED_MAX_ITEMS):
                 batch = items[start : start + VL_EMBED_MAX_ITEMS]
                 if _MEDIA_B64:
-                    batch = _inline_images(batch)
+                    batch = _inline_images(batch) or batch
                 r = await c.post(f"{VL_URL}/embed_batch", json={"items": batch})
-                if r.status_code == 400 and not _MEDIA_B64 and _path_rejected(r.text):
-                    _MEDIA_B64 = True
-                    logger.info(
-                        "VL embedder cannot read our media paths; sending page images inline (b64)"
-                    )
-                    r = await c.post(f"{VL_URL}/embed_batch", json={"items": _inline_images(batch)})
+                if r.status_code == 400 and _path_rejected(r.text) and not _MEDIA_B64:
+                    inline = _inline_images(batch)
+                    if inline is not None:
+                        _MEDIA_B64 = True
+                        logger.info("VL embedder cannot read our media paths; inlining (b64)")
+                        batch = inline
+                        r = await c.post(f"{VL_URL}/embed_batch", json={"items": batch})
                 r.raise_for_status()
                 vecs.extend(r.json()["embeddings"])
     except httpx.HTTPError as e:
@@ -143,12 +154,20 @@ async def vl_rerank(
 ) -> list[dict[str, Any]]:
     """candidates: list of {text?, image_path?}. One call; the server chunks it
     at VL_RERANK_CHUNK. Returns [{index, score}] ordered best-first."""
+    global _MEDIA_B64
+    body: dict[str, Any] = {"query": {"text": query}, "documents": candidates, "top_n": top_n}
     try:
         async with httpx.AsyncClient(timeout=300) as c:
-            r = await c.post(
-                f"{VL_URL}/rerank",
-                json={"query": {"text": query}, "documents": candidates, "top_n": top_n},
-            )
+            if _MEDIA_B64:
+                body["documents"] = _inline_images(candidates) or candidates
+            r = await c.post(f"{VL_URL}/rerank", json=body)
+            if r.status_code in (400, 502) and _path_rejected(r.text) and not _MEDIA_B64:
+                inline = _inline_images(candidates)
+                if inline is not None:
+                    _MEDIA_B64 = True
+                    logger.info("VL reranker cannot read our media paths; inlining (b64)")
+                    body["documents"] = inline
+                    r = await c.post(f"{VL_URL}/rerank", json=body)
             r.raise_for_status()
             return cast(list[dict[str, Any]], r.json()["results"])
     except httpx.HTTPError as e:
