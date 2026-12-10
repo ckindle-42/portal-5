@@ -1844,6 +1844,15 @@ def _set_turn_context(request: Request, body: dict[str, Any]) -> None:
     set_prompt_estimate(body)
 
 
+def _explicit_roster_tools(body: dict[str, Any], workspace_id: str, persona: str) -> list[str]:
+    """Roster tools the current user turn names with call, use, invoke, or run."""
+    from portal.platform.inference.router.tools import _select_explicit_required_tools
+    from portal.platform.inference.router.workspaces import _PERSONA_MAP, _resolve_persona_tools
+
+    roster = set(_resolve_persona_tools(_PERSONA_MAP.get(persona, {}), workspace_id))
+    return list(_select_explicit_required_tools(body.get("messages") or [], roster) or [])
+
+
 async def _maybe_dispatch_compliance_judgment(
     request: Request,
     slot: RequestSlot,
@@ -1863,6 +1872,11 @@ async def _maybe_dispatch_compliance_judgment(
     ):
         return None
     question = _capture_current_turn_text(body)
+    named = _explicit_roster_tools(body, workspace_id, persona)
+    if named:
+        # Skip the code-owned compliance_ask dispatch so this tool reaches the model.
+        trace_note(compliance_explicit_tools=named)
+        return None
     refs = _named_part_addresses(question)
     is_judgment = False
     if refs:

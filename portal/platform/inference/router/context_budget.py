@@ -415,6 +415,16 @@ def _fallback_working_set(
     return set(kept)
 
 
+def _protected_tool_names(body: dict[str, Any], names: set[str]) -> set[str]:
+    """Tools already called, plus tools the current user turn names."""
+    from portal.platform.inference.router.tools import _explicitly_requested_tool
+    from portal.platform.inference.router.user_text import own_user_text
+
+    text = own_user_text(body.get("messages") or []).lower()
+    named = {name for name in names if text and _explicitly_requested_tool(text, name)}
+    return (_conversation_tool_names(body.get("messages")) | named) & names
+
+
 def _working_set(
     body: dict[str, Any],
     schemas: dict[str, dict[str, Any]],
@@ -428,7 +438,7 @@ def _working_set(
 ) -> tuple[set[str], str, int]:
     """The tools to send, how they were chosen, and how many the conversation pins."""
     names = set(schemas)
-    pinned = _conversation_tool_names(body.get("messages") or []) & names
+    pinned = _protected_tool_names(body, names)
     if subset < names:
         return subset, "ranked", len(pinned)
     if not fit_required:
@@ -505,7 +515,7 @@ async def _rank_request_tools(
         ollama_url(),
         definition_bytes=definition_bytes,
         force=fit_required,
-        required_tools=_conversation_tool_names(body.get("messages")) & names,
+        required_tools=_protected_tool_names(body, names),
         tool_descriptions=descriptions,
     )
     return subset, outcome
@@ -590,6 +600,23 @@ async def _preselect_tool_schemas(
     return True
 
 
+def log_tools_sent(body: dict[str, Any], workspace_id: str) -> None:
+    """One INFO line: schemas about to be sent, after any narrowing."""
+    tools = body.get("tools")
+    if not isinstance(tools, list) or not tools:
+        logger.info("Tool offer: workspace=%s count=0 sha256=- names=-", workspace_id)
+        return
+    names = list(_named_tool_schemas(tools)[0])
+    digest = hashlib.sha256(",".join(names).encode()).hexdigest()[:12]
+    logger.info(
+        "Tool offer: workspace=%s count=%d sha256=%s names=%s",
+        workspace_id,
+        len(tools),
+        digest,
+        ",".join(names) if names else "-",
+    )
+
+
 async def fit_prompt_for_request(
     body: dict[str, Any],
     *,
@@ -605,6 +632,7 @@ async def fit_prompt_for_request(
         engine=engine,
         source=source,
     )
+    log_tools_sent(body, workspace_id)
     return fit_prompt(
         body,
         workspace_id=workspace_id,
