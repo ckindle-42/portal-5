@@ -795,6 +795,30 @@ holding a correct build hostage to a multi-hour eval.
 
 ---
 
+### OSCAL Assessment Results lack a resolvable Assessment Plan
+
+- **ID**: P5-COMP-OSCAL-AP-001
+- **Status**: OPEN — Portal has no persisted Assessment Plan or System Security Plan reference from which the exporter can create a valid OSCAL plan.
+- **Description**: `portal/modules/compliance/core/oscal_export.py:75-104` sets `import-ap.href` to a Portal assessment/run URN. `Repository.assessment_records` (`portal/modules/compliance/core/repository.py:963-982`) returns only each result and its timestamp; `analysis_runs.request_json` (`portal/modules/compliance/core/repository.py:991-1015`) stores the assessment request, with no AP or SSP reference. The [OSCAL 1.2.3 Assessment Results schema](https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-results_schema.json) requires `import-ap`; the [Assessment Plan schema](https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-plan_schema.json) requires `import-ssp`, whose [href must resolve to the SSP](https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/assessment-plan/json-reference/) for the system being assessed. Run scope and requirement IDs alone do not provide that SSP. Emitting an invented plan or SSP would misrepresent the assessment.
+- **Impact**: Assessment Results JSON can pass the structural schema while its `import-ap.href` fails to resolve to a real Assessment Plan.
+- **Mitigation**: Persist or import a real Assessment Plan tied to a real SSP, then export the plan with its results and verify both references against the OSCAL v1.2.3 schemas and the actual documents.
+
+## Why
+
+OSCAL defines Assessment Results in the context of an Assessment Plan, and the Assessment Plan imports the system security plan. The current canonical store persists assessment records and run requests but has no source for either linked document. A resolvable link therefore needs real assessment and system data before the export can claim to be complete.
+
+### QAT pipeline trace lookup returned no serving receipt
+
+- **ID**: P5-QAT-TRACE-001
+- **Status**: OPEN — the 2026-12-10 `lc-oscal-export` receipt had tool telemetry but no pipeline trace/model or backend.
+- **Description**: The receipt recorded one completed `compliance_ask` call and `served_model` as the workspace slug `auto-compliance`, but `backend` was empty and QAT reported `missing pipeline trace or served_model; cannot verify serving model`. `live/qat/owui_client.py:804-846` can recover tool calls from the Open WebUI message independently of the trace lookup at `live/qat/owui_client.py:896-943`; `live/qat/runner.py:305-320` then fails the row when the trace does not name a serving model. The tool-choice miss and missing trace are separate observations; the receipt does not include enough lookup detail to distinguish an absent trace from a failed trace match.
+- **Impact**: QAT can confirm a tool call while remaining unable to verify which backend/model served the turn.
+- **Mitigation**: On the next live run, retain the `/v1/trace` lookup result and matched correlation ID alongside the row so trace absence can be distinguished from a matcher miss.
+
+## Why
+
+QAT's tool telemetry can come from the committed Open WebUI assistant message even when its separate Pipeline trace query returns no record. The live QAT rerun must inspect that trace query independently of the expected-tool assertion.
+
 ### Image / Video Generation Run Outside Docker (MLX, host layer)
 
 - **Status**: OPEN BY CHOICE — generation requires host-native MLX services and manual installation on Apple Silicon.
