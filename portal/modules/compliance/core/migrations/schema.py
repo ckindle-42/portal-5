@@ -1004,4 +1004,41 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         );
         """,
     ),
+    (
+        21,
+        "policy-versus-requirement gap reports and their element records",
+        # Both revision ids sit on every element record so a later read can flag NEEDS-REVALIDATION.
+        """
+        CREATE TABLE gap_reports (
+            report_id            TEXT PRIMARY KEY,
+            requirement_ref      TEXT NOT NULL,
+            standard_revision_id TEXT NOT NULL,
+            status               TEXT NOT NULL,
+            judge_model          TEXT NOT NULL DEFAULT '',
+            verifier_model       TEXT NOT NULL DEFAULT '',
+            generated_at         TEXT NOT NULL,
+            report_json          TEXT NOT NULL,
+            org_id               TEXT NOT NULL DEFAULT 'default'
+        );
+        CREATE TABLE gap_records (
+            record_id            TEXT PRIMARY KEY,
+            report_id            TEXT NOT NULL REFERENCES gap_reports(report_id),
+            requirement_id       TEXT NOT NULL,
+            standard_revision_id TEXT NOT NULL,
+            element              TEXT NOT NULL,
+            status               TEXT NOT NULL,
+            obligation_quote     TEXT NOT NULL DEFAULT '',
+            policy_quote         TEXT NOT NULL DEFAULT '',
+            policy_section_id    TEXT NOT NULL DEFAULT '',
+            document_revision_id TEXT NOT NULL DEFAULT '',
+            verifier_score       REAL,
+            rationale            TEXT NOT NULL DEFAULT '',
+            recommendation       TEXT NOT NULL DEFAULT '',
+            record_json          TEXT NOT NULL,
+            org_id               TEXT NOT NULL DEFAULT 'default'
+        );
+        CREATE INDEX ix_gap_records_report ON gap_records(report_id);
+        CREATE INDEX ix_gap_records_requirement ON gap_records(requirement_id, element);
+        """,
+    ),
 ]
