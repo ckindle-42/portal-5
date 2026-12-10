@@ -57,3 +57,16 @@ uv run python scripts/trials/zircolite_head_to_head.py run-evtx \
 ## OPEN / RISK
 - `scripts/ci_local.sh` uses `env -i HOME="$FAKE_HOME"`, causing `scripts/validation/lab.py:74` (`lab_ready.run_readiness()`) to prompt for `root@10.0.0.203`'s SSH password; pre-existing CI script / validation interaction.
 - In `run-window`, Zircolite runs over `events.jsonl` exported from Splunk (`_flatten_splunk_row_for_zircolite` normalizes XML `<Event>` and WinEventLog `EventCode`/`LogName` aliases), whereas on raw `.evtx` (`run-evtx`) Zircolite reads binary EVTX chunks natively; compare both latency and rule parity separately.
+
+## Live receipt (orchestrator, 2026-12-10)
+
+`run-window --indexes botsv2 --start 2017-08-24T00:00:00Z --end 2017-08-25T00:00:00Z --rules-dir ~/AI_Output/review/sigmahq/rules`, run against the lab Splunk:
+
+| Arm | Status | Events | Rules matched | Wall time |
+|---|---|---|---|---|
+| Zircolite v4.10.2 | complete | 170,572 exported (33.5 s) | 36 (319,876 matched events) | 22.1 s scan, 55.5 s total; peak RSS 1.03 GB |
+| risk_hunt (incumbent) | **failed**: `RuntimeError: event export exceeded 256,000,000 characters` | 0 | — (3,077 rules compiled) | 222.3 s |
+
+- **Finding:** the incumbent risk_hunt cannot export one full botsv2 day. Zircolite scans that same day in seconds.
+- **Not yet measured:** precision. Some of the 36 matched rules are high-volume, for example `Failed Logon From Public IP`. Grade the matches against the botsv2 attack steps before any adoption decision.
+- **Next:** the incumbent has to complete on the same window, through smaller windows or a raised export cap, so the detection sets can be compared rule by rule.
