@@ -75,6 +75,14 @@ PIVOT_BASELINES = {
     "hash": ("processes", "Processes.process_hash", 7),
     "process": ("processes", "Processes.process_name", 1),
 }
+PREVALENCE_FIELDS = {
+    "Endpoint.Processes": ("Processes.dest", "Processes.user"),
+    "Authentication": ("Authentication.dest", "Authentication.user"),
+    "Network_Traffic": ("All_Traffic.src", "All_Traffic.user"),
+    "Network_Resolution": ("DNS.dest", "DNS.user"),
+    "Web": ("Web.dest", "Web.user"),
+    "Intrusion_Detection": ("IDS_Attacks.src", None),
+}
 HUNT_QUERY_IDS = {
     "processes": "H-PROC-NEW-IN-7D",
     "authentication": "H-AUTH-NEW-PAIR-IN-7D",
@@ -101,13 +109,15 @@ def casefile_config() -> dict[str, Any]:
     share = float(pivot.get("volume_share_threshold", -1))
     fraction = float(pivot.get("distinct_entity_fraction", -1))
     row_cap = int(hunt.get("max_aggregate_rows", 0))
-    max_auto_pivots = int(investigation.get("max_auto_pivots", 4))
+    phase2_queries = int(investigation.get("phase2_max_queries", 30))
+    phase2_seconds = float(investigation.get("phase2_max_seconds", 600))
+    common_prevalence = float(investigation.get("common_entity_prevalence", 0.5))
     if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
         raise ValueError("casefile score and pivot thresholds are outside their valid range")
     if row_cap < 1:
         raise ValueError("casefile hunt aggregate row cap must be positive")
-    if not 0 <= max_auto_pivots <= 4:
-        raise ValueError("casefile automatic pivot count must be between zero and four")
+    if phase2_queries < 1 or phase2_seconds <= 0 or not 0 < common_prevalence <= 1:
+        raise ValueError("casefile phase 2 limits and prevalence threshold are invalid")
     return settings
 
 
@@ -146,14 +156,16 @@ class QueryBudget:
     model_seconds: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    query_limit: int = QUERY_LIMIT
+    wall_limit_seconds: float = WALL_LIMIT_SECONDS
 
     @property
     def elapsed(self) -> float:
         return time.monotonic() - self.began
 
     def check(self) -> None:
-        if self.queries >= QUERY_LIMIT or self.elapsed >= WALL_LIMIT_SECONDS:
-            raise BudgetReachedError("the 60-query or 30-minute hard limit was reached")
+        if self.queries >= self.query_limit or self.elapsed >= self.wall_limit_seconds:
+            raise BudgetReachedError("the query or wall-time budget was reached")
 
     def cost(self) -> dict[str, int | float]:
         return {
@@ -164,6 +176,8 @@ class QueryBudget:
             "model_seconds": round(self.model_seconds, 3),
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
+            "query_limit": self.query_limit,
+            "wall_limit_seconds": self.wall_limit_seconds,
         }
 
 
@@ -441,14 +455,22 @@ def _escu_context(seed: dict[str, Any] | None) -> dict[str, Any] | None:
 class EvidenceCollector:
     """Run fixed data-model and raw-event templates under one shared budget."""
 
-    def __init__(self, index: str, start: float, end: float, budget: QueryBudget) -> None:
+    def __init__(
+        self,
+        index: str,
+        start: float,
+        end: float,
+        budget: QueryBudget,
+        first_reference: int = 1,
+    ) -> None:
         self.index, self.start, self.end, self.budget = index, start, end, budget
         self._sources: dict[tuple[str, int], SplunkEvidence] = {}
         self._catalog: dict[str, Any] | None = None
-        self._next_reference = 1
+        self._next_reference = first_reference
         self._metadata_limits: dict[str, dict[str, Any]] = {}
         self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
+        self._prevalence_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self.pivot_guard_results: list[dict[str, Any]] = []
 
     def _source(self, index: str | None = None, row_limit: int = ROW_LIMIT) -> SplunkEvidence:
@@ -565,12 +587,12 @@ class EvidenceCollector:
                 summaries_only=True,
             )
             section = self._section(pack, f"CIM coverage: {model}", query, retain_query_rows=True)
-            if section.status in {"empty", "no_coverage"} and coverage[key] == "no_coverage":
+            if section.status in {"empty", "no_coverage"} and coverage.get(key) == "no_coverage":
                 section.status = "no_coverage"
                 section.error = "the selected index/window has no CIM summary rows; zero rows are not evidence of absence"
             elif (
                 section.status == "no_coverage"
-                and coverage[key] in {"ok", "partial"}
+                and coverage.get(key) in {"ok", "partial"}
                 and section.result_rows == 0
                 and not section.query_error
             ):
@@ -617,7 +639,112 @@ class EvidenceCollector:
             )
             self._next_reference += len(summary.rows)
 
-    def _entity_query(self, pack: EvidencePack, key: str) -> EvidenceSection | None:
+    def scope_prevalence(self, entity_type: str, entity: str, model: str) -> dict[str, Any]:
+        dimensions = PREVALENCE_FIELDS.get(model)
+        if not dimensions:
+            return {"status": "unknown", "reason": "model has no prevalence dimensions"}
+        host_field, user_field = dimensions
+        unit_field = user_field if entity_type == "host" else host_field
+        if not unit_field:
+            return {"status": "unknown", "reason": "model has no comparable entity dimension"}
+        days = PIVOT_BASELINES.get(entity_type, ("", "", 7))[2]
+        window = Window(max(0.0, self.start - days * 86_400), self.start)
+        cache_key = (model, unit_field, window.start, window.end)
+        if cache_key not in self._prevalence_totals:
+            query = _tstats(
+                model,
+                f"dc({unit_field}) as distinct_units",
+                None,
+                self.index,
+                window.start,
+                window.end,
+            )
+            self._prevalence_totals[cache_key] = self._prevalence_count(query, window)
+        denominator = self._prevalence_totals[cache_key]
+        if denominator["error"] or denominator["units"] <= 0:
+            return {
+                "status": "unknown",
+                "reason": denominator["error"] or "empty baseline population",
+                "window": {"start": window.start, "end": window.end},
+            }
+        numerator_query = _tstats(
+            model,
+            f"dc({unit_field}) as distinct_units",
+            None,
+            self.index,
+            window.start,
+            window.end,
+            entity_type,
+            entity,
+        )
+        numerator = self._prevalence_count(numerator_query, window)
+        threshold = float(casefile_config()["investigation"]["common_entity_prevalence"])
+        if numerator["error"]:
+            return {
+                "status": "unknown",
+                "reason": numerator["error"],
+                "window": {"start": window.start, "end": window.end},
+            }
+        share = numerator["units"] / denominator["units"]
+        return {
+            "status": "common" if share >= threshold else "not_common",
+            "unit": "users" if entity_type == "host" else "hosts",
+            "entity_units": numerator["units"],
+            "baseline_units": denominator["units"],
+            "prevalence": round(share, 6),
+            "threshold": threshold,
+            "window": {"start": window.start, "end": window.end},
+        }
+
+    def _prevalence_count(self, query: str, window: Window) -> dict[str, Any]:
+        result = self.query(query, window, row_limit=1)
+        try:
+            units = int(float(result.rows[0][result.columns.index("distinct_units")]))
+        except (IndexError, TypeError, ValueError):
+            units = 0
+        return {
+            "units": units,
+            "error": result.error or ("query result was truncated" if result.truncated else None),
+        }
+
+    def build_scope_pack(self, entity_type: str, entity: str, model: str) -> EvidencePack:
+        pack = EvidencePack(self.index, entity_type, entity, self.start, self.end)
+        key = next((name for name, value in MODEL_ROOTS.items() if value == model), None)
+        if key is None:
+            pack.sections.append(EvidenceSection("Scope evidence", "not_applicable"))
+            return pack
+        coverage_query = _tstats(
+            model,
+            "count as events",
+            "sourcetype",
+            self.index,
+            self.start,
+            self.end,
+            summaries_only=True,
+        )
+        coverage = self._section(
+            pack, f"CIM coverage: {model}", coverage_query, retain_query_rows=True
+        )
+        if coverage.status in {"empty", "no_coverage"}:
+            coverage.status = "no_coverage"
+            coverage.error = "the selected index/window has no CIM summary rows"
+        section = self._entity_query(pack, key, compact=True)
+        if (
+            section
+            and section.status == "no_coverage"
+            and section.result_rows == 0
+            and not section.query_error
+            and coverage.status in {"ok", "partial"}
+        ):
+            section.status = "empty"
+            section.error = None
+        self.refresh_result_summaries(pack)
+        pack.prompt_text()
+        return pack
+
+    def _entity_query(
+        self, pack: EvidencePack, key: str, compact: bool = False
+    ) -> EvidenceSection | None:
         model = MODEL_ROOTS[key]
         filt = _fields_for(model, pack.entity_type, pack.entity)
         if not filt:
@@ -660,7 +787,9 @@ class EvidenceCollector:
         if key in {"processes", "network_traffic", "authentication"}:
             query += " | sort 0 events"
         row_cap = (
-            int(casefile_config()["hunt"]["max_aggregate_rows"])
+            20
+            if compact
+            else int(casefile_config()["hunt"]["max_aggregate_rows"])
             if key == "network_traffic"
             else ROW_LIMIT
         )
@@ -670,7 +799,7 @@ class EvidenceCollector:
             query,
             row_cap=row_cap,
             row_limit=row_cap,
-            retain_query_rows=key == "network_traffic",
+            retain_query_rows=key == "network_traffic" and not compact,
         )
 
     def _prior_network_coverage(

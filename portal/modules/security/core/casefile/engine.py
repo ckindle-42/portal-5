@@ -13,7 +13,6 @@ from .evidence import (
     BudgetReachedError,
     EvidenceCollector,
     EvidencePack,
-    EvidenceSection,
     QueryBudget,
     casefile_config,
 )
@@ -66,28 +65,33 @@ def _claim_mentions(claim: str, entity: str) -> bool:
     )
 
 
-def _row_entities(row: dict[str, Any]) -> list[tuple[str, str, bool]]:
-    entities: list[tuple[str, str, bool]] = []
-    for fields in ENTITY_FIELDS.values():
-        for kind in ("host", "user", "ip", "hash"):
-            for field_name in fields.get(kind, ()):
-                raw = row.get(field_name)
-                if raw is None:
-                    continue
-                value = str(raw).strip()
-                if not value:
-                    continue
-                detected_kind = kind
-                if kind in {"host", "ip"}:
-                    detected_kind = _entity_key(kind, value)[0]
-                entities.append((detected_kind, value, field_name.endswith(".dest")))
-    destination = row.get("destination")
+def _row_entities(row: dict[str, Any], model: str | None) -> list[tuple[str, str, str, bool]]:
+    entities: list[tuple[str, str, str, bool]] = []
+    for kind in ("host", "user", "ip", "hash"):
+        for field_name in ENTITY_FIELDS.get(model or "", {}).get(kind, ()):
+            raw = row.get(field_name)
+            if raw is None:
+                continue
+            value = str(raw).strip()
+            if not value:
+                continue
+            detected_kind = kind
+            if kind in {"host", "ip"}:
+                detected_kind = _entity_key(kind, value)[0]
+            entities.append((model or "", detected_kind, value, field_name.endswith(".dest")))
+    destination = row.get("destination") if model == "Network_Traffic" else None
     if destination is not None:
         value = str(destination).strip()
         if value:
             kind = _entity_key("ip", value)[0]
-            entities.append((kind, value, True))
+            entities.append(("Network_Traffic", kind, value, True))
     return entities
+
+
+def _reference_model(section: str) -> str | None:
+    if section == "Network destination first-seen comparison":
+        return "Network_Traffic"
+    return next((model for model in ENTITY_FIELDS if section.startswith(model)), None)
 
 
 def _grounded_pivot_candidates(
@@ -97,18 +101,11 @@ def _grounded_pivot_candidates(
     root_entity: str,
 ) -> list[dict[str, Any]]:
     references = {key: value for pack in packs for key, value in pack.references.items()}
-    malicious_ids = {
-        str(item.get("id"))
-        for item in answer.get("explanations", [])
-        if isinstance(item, dict) and item.get("assessment") == "malicious"
-    }
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
     for claim_number, claim in enumerate(answer.get("claims", []), 1):
         if not isinstance(claim, dict):
             continue
         claim_text = str(claim.get("text", ""))
-        claim_ids = set(claim.get("explanation_ids", []))
-        malicious_claim = bool(claim_ids & malicious_ids)
         for row_id in claim.get("row_ids", []):
             reference = references.get(str(row_id))
             if not reference:
@@ -117,15 +114,14 @@ def _grounded_pivot_candidates(
             if row.get("_casefile_summary"):
                 continue
             section = str(reference.get("section", ""))
+            source_model = _reference_model(section)
             network_row = section.startswith("Network_Traffic evidence") or section in {
                 "Network destination first-seen comparison"
             }
-            for kind, value, is_destination in _row_entities(row):
+            for model, kind, value, is_destination in _row_entities(row, source_model):
                 if _same_lead(kind, value, root_type, root_entity):
                     continue
-                automatic_destination = (
-                    malicious_claim and network_row and is_destination and kind == "ip"
-                )
+                automatic_destination = network_row and is_destination and kind == "ip"
                 if not automatic_destination and not _claim_mentions(claim_text, value):
                     continue
                 key = _entity_key(kind, value)
@@ -136,11 +132,13 @@ def _grounded_pivot_candidates(
                         "entity": value,
                         "claim_numbers": set(),
                         "row_ids": set(),
+                        "model_row_ids": {},
                         "network_destination_ip": False,
                     },
                 )
                 candidate["claim_numbers"].add(claim_number)
                 candidate["row_ids"].add(str(row_id))
+                candidate["model_row_ids"].setdefault(model, set()).add(str(row_id))
                 candidate["network_destination_ip"] = (
                     candidate["network_destination_ip"] or automatic_destination
                 )
@@ -156,68 +154,13 @@ def _grounded_pivot_candidates(
     for candidate in ordered:
         candidate["claim_numbers"] = sorted(candidate["claim_numbers"])
         candidate["row_ids"] = sorted(candidate["row_ids"])
-    return ordered
-
-
-def _expand_grounded_pivots(
-    answer: dict[str, Any],
-    collector: EvidenceCollector,
-    packs: list[EvidencePack],
-    root_type: str,
-    root_entity: str,
-) -> tuple[dict[str, Any], list[str], bool]:
-    limit = int(casefile_config()["investigation"].get("max_auto_pivots", 4))
-    candidates = _grounded_pivot_candidates(answer, packs, root_type, root_entity)
-    audit: list[dict[str, Any]] = []
-    issues: list[str] = []
-    changed = False
-    selected = candidates[:limit]
-    for candidate in selected:
-        kind = str(candidate["entity_type"])
-        value = str(candidate["entity"])
-        existing = next(
-            (
-                pack
-                for pack in packs
-                if _entity_key(pack.entity_type, pack.entity) == _entity_key(kind, value)
-            ),
-            None,
+        candidate["source_model"] = max(
+            candidate["model_row_ids"],
+            key=lambda model: (len(candidate["model_row_ids"][model]), model),
         )
-        item = {
-            "entity_type": kind,
-            "entity": value,
-            "grounded_claim_numbers": candidate["claim_numbers"],
-            "cited_row_ids": candidate["row_ids"],
-            "network_destination_ip": candidate["network_destination_ip"],
-        }
-        if existing:
-            item["status"] = "already_expanded"
-            audit.append(item)
-            continue
-        try:
-            guard = collector.guard_pivot(
-                packs[0], kind, value, lead_entity=(root_type, root_entity)
-            )
-            collector.refresh_result_summaries(packs[0])
-            changed = True
-            item["guard"] = guard
-            if guard["blocked_full_pack"]:
-                item["status"] = "summary_only"
-            else:
-                packs.append(collector.build_pack(kind, value))
-                item["status"] = "expanded"
-        except (BudgetReachedError, ValueError, KeyError) as exc:
-            item["status"] = "not_expanded"
-            item["error"] = str(exc)
-            issues.append(f"automatic pivot {value!r} was not expanded: {exc}")
-        audit.append(item)
-    answer["_automatic_pivots"] = {
-        "configured_limit": limit,
-        "grounded_candidates": len(candidates),
-        "selected_candidates": len(selected),
-        "items": audit,
-    }
-    return answer, issues, changed
+        candidate["source_models"] = sorted(candidate["model_row_ids"])
+        candidate.pop("model_row_ids")
+    return ordered
 
 
 def _pack_text(packs: list[EvidencePack]) -> str:
@@ -359,65 +302,158 @@ def _follow_up_read(
     budget: QueryBudget,
 ) -> tuple[dict[str, Any], list[str]]:
     grounded_first = _ground_answer(first, packs, budget)
-    grounded_first, issues, auto_changed = _expand_grounded_pivots(
-        grounded_first, collector, packs, entity_type, entity
-    )
-    automatic_pivots = grounded_first.get("_automatic_pivots", {})
-    current = grounded_first
-    if auto_changed:
-        reread = read_pack(_pack_text(packs), seed, budget)
-        current = _ground_answer(reread, packs, budget)
-        current["_automatic_pivots"] = automatic_pivots
-    followups = current.get("followups", [])
-    if not _decision_failures(current, packs) or not followups:
-        current["_pivot_guard"] = collector.pivot_guard_results
-        return current, issues
-    for request in followups[:3]:
+    issues: list[str] = []
+    if not _decision_failures(grounded_first, packs):
+        return grounded_first, issues
+    accepted = 0
+    for request in first.get("followups", [])[:3]:
         problem = _validate_request(request, packs, entity_type, entity)
         if problem:
             issues.append(problem)
             continue
-        target_type, target_entity = request["entity_type"], request["entity"]
-        target = next(
-            (
-                item
-                for item in packs
-                if _entity_key(item.entity_type, item.entity)
-                == _entity_key(target_type, target_entity)
-            ),
-            None,
-        )
-        is_root = _same_lead(target_type, target_entity, entity_type, entity)
-        if target is None:
-            if not is_root:
-                try:
-                    guard = collector.guard_pivot(
-                        packs[0], target_type, target_entity, lead_entity=(entity_type, entity)
-                    )
-                    collector.refresh_result_summaries(packs[0])
-                except (BudgetReachedError, ValueError) as exc:
-                    issues.append(f"pivot {target_entity!r} was not expanded: {exc}")
-                    continue
-                if guard["blocked_full_pack"]:
-                    issues.append(
-                        f"pivot {target_entity!r} met the baseline guard; summary row only"
-                    )
-                    continue
-            target = collector.build_pack(target_type, target_entity)
-            packs.append(target)
         if request["tool"] == "pivot":
+            issues.append("phase 1 does not expand pivots")
+            continue
+        if not _same_lead(request["entity_type"], request["entity"], entity_type, entity):
+            issues.append("phase 1 follow-ups must stay on the lead entity")
             continue
         try:
-            collector.followup(target, request)
+            collector.followup(packs[0], request)
+            accepted += 1
         except (BudgetReachedError, ValueError) as exc:
             issues.append(str(exc))
-    for note in issues:
-        packs[0].sections.append(EvidenceSection("Follow-up request", "rejected", error=note))
-    final = read_pack(_pack_text(packs), seed, budget, final=True)
-    grounded_final = _ground_answer(final, packs, budget)
-    grounded_final["_automatic_pivots"] = automatic_pivots
-    grounded_final["_pivot_guard"] = collector.pivot_guard_results
-    return grounded_final, issues
+    if not accepted:
+        return grounded_first, issues
+    try:
+        final = read_pack(_pack_text(packs), seed, budget, final=True)
+    except BudgetReachedError as exc:
+        issues.append(f"phase 1 stopped before its final read: {exc}")
+        return grounded_first, issues
+    return _ground_answer(final, packs, budget), issues
+
+
+def _unknown_scope(candidate: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "entity_type": candidate["entity_type"],
+        "entity": candidate["entity"],
+        "model": candidate.get("source_model"),
+        "status": "unknown",
+        "reason": reason,
+        "row_ids": candidate["row_ids"],
+        "grounded_claim_numbers": candidate["claim_numbers"],
+    }
+
+
+def _scope_result(
+    candidate: dict[str, Any], pack: EvidencePack, prevalence: dict[str, Any]
+) -> dict[str, Any]:
+    model = str(candidate["source_model"])
+    section = next((item for item in pack.sections if item.name == f"{model} evidence"), None)
+    summary_id, summary = next(
+        (
+            (row_id, reference["row"])
+            for row_id, reference in pack.references.items()
+            if reference["row"].get("_casefile_summary")
+            and reference["row"].get("target_section") == (section.name if section else "")
+        ),
+        (None, None),
+    )
+    denominators = summary.get("coverage_denominators", []) if summary else []
+    coverage_complete = any(item.get("coverage_complete") for item in denominators)
+    if section and section.rows:
+        status = "affected"
+        reason = f"Matching event rows were observed in {model} for this window."
+        row_ids = section.row_ids[:5]
+    elif (
+        section
+        and section.status == "empty"
+        and not section.query_truncated
+        and not section.query_error
+        and coverage_complete
+        and summary_id
+    ):
+        status = "not_affected"
+        reason = f"The complete {model} query returned zero matching rows for this window."
+        row_ids = [summary_id]
+    else:
+        status = "unknown"
+        reason = "The scoped query or its coverage was incomplete."
+        row_ids = [summary_id] if summary_id else candidate["row_ids"]
+    return {
+        "entity_type": candidate["entity_type"],
+        "entity": candidate["entity"],
+        "model": model,
+        "status": status,
+        "reason": reason,
+        "row_ids": row_ids,
+        "grounded_claim_numbers": candidate["claim_numbers"],
+        "prevalence": prevalence,
+    }
+
+
+def _run_scope_phase(
+    index: str,
+    start: float,
+    end: float,
+    answer: dict[str, Any],
+    lead_packs: list[EvidencePack],
+    budget: QueryBudget,
+) -> dict[str, Any]:
+    first_reference = (
+        max(
+            (int(row_id[1:]) for pack in lead_packs for row_id in pack.references),
+            default=0,
+        )
+        + 1
+    )
+    collector = EvidenceCollector(index, start, end, budget, first_reference)
+    candidates = _grounded_pivot_candidates(
+        answer,
+        lead_packs,
+        str(lead_packs[0].entity_type),
+        str(lead_packs[0].entity),
+    )
+    assessed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    packs: list[EvidencePack] = []
+    notes: list[str] = []
+    stopped = False
+    for number, candidate in enumerate(candidates):
+        if stopped:
+            assessed.append(_unknown_scope(candidate, "phase 2 budget was exhausted"))
+            continue
+        try:
+            prevalence = collector.scope_prevalence(
+                candidate["entity_type"], candidate["entity"], candidate["source_model"]
+            )
+            if prevalence["status"] == "common":
+                skipped.append(
+                    {
+                        **_unknown_scope(
+                            candidate, "prevalence reached the common-entity threshold"
+                        ),
+                        "status": "skipped_common",
+                        "prevalence": prevalence,
+                    }
+                )
+                continue
+            pack = collector.build_scope_pack(
+                candidate["entity_type"], candidate["entity"], candidate["source_model"]
+            )
+            packs.append(pack)
+            assessed.append(_scope_result(candidate, pack, prevalence))
+        except Exception as exc:
+            assessed.append(_unknown_scope(candidate, f"phase 2 stopped: {exc}"))
+            notes.append(f"phase 2 stopped at candidate {number + 1}: {exc}")
+            stopped = True
+    return {
+        "status": "partial" if stopped else "complete" if candidates else "no_candidates",
+        "affected_entities": assessed,
+        "skipped_entities": skipped,
+        "evidence_packs": [pack.public() for pack in packs],
+        "notes": notes,
+        "cost": budget.cost(),
+    }
 
 
 def _error_result(
@@ -480,7 +516,6 @@ def _report(
         "missing_evidence": answer.get("missing_evidence", []),
         "followup_notes": issues,
         "pivot_guard": answer.get("_pivot_guard", []),
-        "automatic_pivots": answer.get("_automatic_pivots", {}),
         "citation_gate": {
             "passed": not citation_failures_found,
             "failures": citation_failures_found,
@@ -502,16 +537,53 @@ def investigate(
     end: float,
     seed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Gather one evidence pack, run one follow-up batch, then gate one final reading."""
-    budget = QueryBudget()
-    collector = EvidenceCollector(index, start, end, budget)
+    """Decide the lead first, then spend an independent budget on scope."""
+    phase1_budget = QueryBudget()
+    collector = EvidenceCollector(index, start, end, phase1_budget)
     packs: list[EvidencePack] = []
     try:
         packs.append(collector.build_pack(entity_type, entity, seed))
-        first = read_pack(_pack_text(packs), seed, budget)
-        answer, issues = _follow_up_read(first, collector, packs, entity_type, entity, seed, budget)
+        first = read_pack(_pack_text(packs), seed, phase1_budget)
+        answer, issues = _follow_up_read(
+            first, collector, packs, entity_type, entity, seed, phase1_budget
+        )
     except BudgetReachedError as exc:
-        return _error_result("partial", index, entity_type, entity, exc, packs, budget)
+        result = _error_result("partial", index, entity_type, entity, exc, packs, phase1_budget)
+        result["phase_costs"] = {"phase1": phase1_budget.cost(), "phase2": None}
+        return result
     except Exception as exc:
-        return _error_result("blocked", index, entity_type, entity, exc, packs, budget)
-    return _report(answer, issues, packs, index, entity_type, entity, start, end, budget)
+        result = _error_result("blocked", index, entity_type, entity, exc, packs, phase1_budget)
+        result["phase_costs"] = {"phase1": phase1_budget.cost(), "phase2": None}
+        return result
+    report = _report(answer, issues, packs, index, entity_type, entity, start, end, phase1_budget)
+    report["phase_costs"] = {"phase1": phase1_budget.cost(), "phase2": None}
+    report["affected_entities"] = []
+    report["phase2_evidence_packs"] = []
+    if report["verdict"] != "malicious":
+        report["scope_expansion"] = {
+            "status": "not_run",
+            "reason": "phase 1 did not produce a grounded malicious verdict",
+        }
+        return report
+
+    settings = casefile_config()["investigation"]
+    phase2_budget = QueryBudget(
+        query_limit=int(settings.get("phase2_max_queries", 30)),
+        wall_limit_seconds=float(settings.get("phase2_max_seconds", 600)),
+    )
+    try:
+        scope = _run_scope_phase(index, start, end, answer, packs, phase2_budget)
+    except Exception as exc:
+        scope = {
+            "status": "failed",
+            "affected_entities": [],
+            "skipped_entities": [],
+            "evidence_packs": [],
+            "notes": [f"phase 2 could not run: {type(exc).__name__}: {exc}"],
+            "cost": phase2_budget.cost(),
+        }
+    report["scope_expansion"] = scope
+    report["affected_entities"] = scope["affected_entities"]
+    report["phase2_evidence_packs"] = scope["evidence_packs"]
+    report["phase_costs"]["phase2"] = scope["cost"]
+    return report
