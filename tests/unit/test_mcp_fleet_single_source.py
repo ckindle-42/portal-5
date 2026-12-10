@@ -321,7 +321,7 @@ NATIVE_TOOL_NAMES = {
         "convert_sigma",
         "query_splunk",
         "query_windows_events",
-        "scan_yara",
+        *("scan_evtx", "scan_yara"),
         "validate_sigma",
     ],
     "data": ["attach_source", "list_session", "profile_table", "run_sql"],
