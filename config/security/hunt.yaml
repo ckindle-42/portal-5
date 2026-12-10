@@ -18,3 +18,5 @@ casefile:
     phase2_max_queries: 30
     phase2_max_seconds: 600
     common_entity_prevalence: 0.5
+    benign_min_grounded_fraction: 0.75
+    scope_ipv4_default_prefix: 24

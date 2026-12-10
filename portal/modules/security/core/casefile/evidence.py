@@ -112,11 +112,19 @@ def casefile_config() -> dict[str, Any]:
     phase2_queries = int(investigation.get("phase2_max_queries", 30))
     phase2_seconds = float(investigation.get("phase2_max_seconds", 600))
     common_prevalence = float(investigation.get("common_entity_prevalence", 0.5))
+    benign_fraction = float(investigation.get("benign_min_grounded_fraction", 0.75))
+    scope_ipv4_prefix = int(investigation.get("scope_ipv4_default_prefix", 24))
     if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
         raise ValueError("casefile score and pivot thresholds are outside their valid range")
     if row_cap < 1:
         raise ValueError("casefile hunt aggregate row cap must be positive")
-    if phase2_queries < 1 or phase2_seconds <= 0 or not 0 < common_prevalence <= 1:
+    if (
+        phase2_queries < 1
+        or phase2_seconds <= 0
+        or not 0 < common_prevalence <= 1
+        or not 0 < benign_fraction <= 1
+        or not 1 <= scope_ipv4_prefix <= 30
+    ):
         raise ValueError("casefile phase 2 limits and prevalence threshold are invalid")
     return settings
 
@@ -760,7 +768,11 @@ class EvidenceCollector:
                 "Processes.dest Processes.user Processes.parent_process_name Processes.process_name"
             )
         elif key == "authentication":
-            aggs = "count as events values(Authentication.action) as action"
+            aggs = (
+                "count as events values(Authentication.action) as action "
+                "values(Authentication.dest_nt_domain) as dest_nt_domain "
+                "values(Authentication.src_nt_domain) as src_nt_domain"
+            )
             by = (
                 "Authentication.user Authentication.src_user Authentication.src Authentication.dest"
             )
@@ -799,7 +811,7 @@ class EvidenceCollector:
             query,
             row_cap=row_cap,
             row_limit=row_cap,
-            retain_query_rows=key == "network_traffic" and not compact,
+            retain_query_rows=key in {"network_traffic", "authentication"} and not compact,
         )
 
     def _prior_network_coverage(
