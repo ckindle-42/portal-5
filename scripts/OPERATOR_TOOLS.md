@@ -134,6 +134,9 @@ python3 scripts/defensive_bully_discovery_v3.py     # SA5.7 discovery re-run on 
 python3 scripts/defensive_bully_p04_adoption.py     # P0.4 embed-arm adoption bake-off (A/B/C on deduplicated set)
 python3 scripts/bully_inject_capture.py             # E.5 generate/inject/capture live plural data plane run (fail-closed to the E.3 fixture)
 python3 scripts/bully_universal_intake_run.py       # M.6 universal-intake verification run → BULLY_UNIVERSAL_INTAKE_RUN_M6_V1
+uv run python scripts/pageindex_tree_ab.py CORPUS QUERIES.yaml --llm-model <tag> [--id-prefix prose-,mixed-cip,mixed-nist] [--reuse]
+                                    # TRIAL_T002 A/B: PageIndex local tree RAG (isolated venv, scripts/pageindex_tree_arm.py) vs the incumbent
+                                    # rag_multimodal fusion retrieval over the same PDFs/questions → receipt + blind X/Y package + key
 ```
 
 ## Media variant screen (docs/media/MEDIA_VARIANT_SCREEN_202611.md)
