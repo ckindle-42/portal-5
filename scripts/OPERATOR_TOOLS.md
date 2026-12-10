@@ -266,4 +266,10 @@ uv run python scripts/trials/vigil_head_to_head.py run-botsv2 --vigil-url http:/
                                     # T001: run botsv2 btun/klagerf/hunt24/hunt21 leads and compare against casefile
 uv run python scripts/trials/vigil_head_to_head.py down --vigil-dir data/trials/vigil
                                     # T001: stop vigil-trial containers without touching Portal 5
+uv run python scripts/trials/zircolite_head_to_head.py bootstrap --zircolite-dir data/trials/Zircolite
+                                    # T036: clone Zircolite v4.10.2, verify LGPL-3.0, and uv sync arm64 venv
+uv run python scripts/trials/zircolite_head_to_head.py run-window --indexes botsv2 --start 2017-08-24T00:00:00Z --end 2017-08-25T00:00:00Z
+                                    # T036: export Splunk window and diff Zircolite vs risk_hunt Sigma hits
+uv run python scripts/trials/zircolite_head_to_head.py run-evtx --evtx <path> --compare-risk-hunt
+                                    # T036: run Zircolite on raw .evtx and optionally diff vs DuckDB risk_hunt
 ```

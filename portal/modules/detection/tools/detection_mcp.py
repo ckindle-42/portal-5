@@ -260,13 +260,18 @@ def _resolve_zircolite_command() -> tuple[list[str], Path | None] | None:
 
 
 def _resolve_zircolite_ruleset(ruleset_path: str | None, root: Path, zdir: Path | None) -> Path:
+    ai_out = Path(os.environ.get("AI_OUTPUT_DIR", os.path.expanduser("~/AI_Output"))).expanduser()
+    sigmahq_dir = (ai_out / "review" / "sigmahq").resolve()
     if not ruleset_path:
         if zdir is not None:
-            for name in ("rules_windows_sysmon.json", "rules_windows_generic.json"):
+            for name in (
+                "rules_windows_merged.json",
+                "rules_windows_sysmon.json",
+                "rules_windows_generic.json",
+            ):
                 if (candidate := zdir / "rules" / name).is_file():
                     return candidate
-        ai_out = Path(os.environ.get("AI_OUTPUT_DIR", os.path.expanduser("~/AI_Output")))
-        if (cached := ai_out.expanduser() / "review" / "sigmahq" / "rules").is_dir():
+        if (cached := sigmahq_dir / "rules").is_dir():
             return cached
         raise FileNotFoundError("no default ruleset found; pass ruleset_path")
     raw = Path(ruleset_path).expanduser()
@@ -274,7 +279,8 @@ def _resolve_zircolite_ruleset(ruleset_path: str | None, root: Path, zdir: Path 
         resolved = raw.resolve()
         outside_root = resolved != root and root not in resolved.parents
         outside_zdir = zdir is None or (resolved != zdir and zdir not in resolved.parents)
-        if outside_root and outside_zdir:
+        outside_sigma = resolved != sigmahq_dir and sigmahq_dir not in resolved.parents
+        if outside_root and outside_zdir and outside_sigma:
             raise ValueError(f"ruleset escapes sandbox root {root}")
         return resolved
     if zdir is not None and (zdir / "rules" / raw).exists():
@@ -311,7 +317,7 @@ def _zircolite_args(
     ]
     if zdir is not None and (zdir / "config" / "config.yaml").is_file():
         args.extend(["-c", str(zdir / "config" / "config.yaml")])
-    if json_input:
+    if json_input or (target.is_file() and target.suffix.lower() in {".jsonl", ".ndjson"}):
         args.append("--json-input")
     if ruleset.is_dir() or ruleset.suffix.lower() in {".yml", ".yaml"}:
         for pipe in pipelines if pipelines is not None else ["sysmon", "windows-logsources"]:
