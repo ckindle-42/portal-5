@@ -343,10 +343,10 @@ def _rule_specs(
             if not isinstance(rule, SigmaRule):
                 failures[f"{source}:unsupported_rule_type"] += 1
                 continue
-            backend = EventBackend(windows if source == "windows" else None)
+            backend = EventBackend(windows if source == "windows" else None)  # type: ignore[no-untyped-call]
             rule_id = str(getattr(rule, "id", "") or f"{path.name}:{number}")
             try:
-                queries = backend.convert_rule(rule)
+                queries = backend.convert_rule(rule)  # type: ignore[no-untyped-call]
             except Exception:
                 failures[f"{source}:convert_error"] += 1
                 continue
