@@ -399,3 +399,266 @@ A run stops when **(a)** every open candidate clause is `SUPPORTED`, `REFUTED` o
 ceiling is hit. The receipt records which criterion stopped it. Budget exhaustion produces
 `INSUFFICIENT`, never a verdict — the inverse of the casefile's current behaviour, where 18 queries
 end in `malicious` with seven named gaps. **[OURS]**
+
+---
+
+## 4. Evidence basis
+
+Every choice, with its status. "ESTABLISHED (ours)" means a receipt or a `file:line` in this
+repository; "PUBLISHED" means the cited work measured it; "HYPOTHESIS" means I am guessing and the
+validation in §5 is what would settle it.
+
+| # | Design choice | Status | Basis |
+|---|---|---|---|
+| 1 | Split the work into localise / explain / discriminate / account, and give each its own engine | **ESTABLISHED (ours)** for the cost separation | diagnosis classification: 264 productive vs 127 empty vs 38 dead ends, and challenge = 248 queries / 15,155 s |
+| 2 | Never let the model write SPL against a schema it cannot see | **ESTABLISHED (ours)** for the failure; **HYPOTHESIS** for the size of the fix | diagnosis "Empty breakdown": 23 Windows event sourcetypes, 38 no sourcetype, 15 `stream:`; 3,043 model s on empty turns |
+| 3 | A schema dictionary answers questions the estate cannot | **HYPOTHESIS** | the capability exists (`evidence.py:1014-1023`, `:1059-1071`) but is not used as a guard; V2 below measures the payoff |
+| 4 | Typed reach operators recover F1–F12 at ~1 query each | **ESTABLISHED (ours)** that a deterministic typed read is what each fact needed; **HYPOTHESIS** that the operator set is complete | diagnosis "Which steps needed judgement"; every F-row's "Deterministic step" column |
+| 5 | The casefile was shallow because of plumbing, not reasoning | **ESTABLISHED (ours)** | receipt sections + `evidence.py:21-26` caps + `raw_catalog` top-20-by-volume; diagnosis "Casefile gap" |
+| 6 | Aggregate-first, entity-weighted localisation | **ESTABLISHED (ours)** that flat sampling fails | 0.117% of 226.3M events read; a 4,854-event scanner missed (`docs/hunt/PRACTITIONER_REVIEW.md` §A); 3/15 steps at top-50 on botsv2 |
+| 7 | Self-normalisation (own prior window + in-window peers) instead of a benign corpus | **HYPOTHESIS**; **ESTABLISHED (ours)** that the corpus does not exist | `docs/BULLY_REVIEW_STATE.md:78-82`: 0 unexcluded benign seconds on BOTSv1/2 |
+| 8 | A hypothesis must name its refuting observation; a non-discriminating plan is refused | **PUBLISHED** | PEAK hypothesis-driven hunting ("make it testable", ABLE); Heuer ACH "Diagnostics" (diagnosticity; work across the matrix) |
+| 9 | The model reads only discriminating rows, not a page of context | **ESTABLISHED (ours)** for the cost; **HYPOTHESIS** for the sufficiency | casefile: 2,696 completion tokens → correct verdict; reference: 353 turns, transcript compaction at `loop.py:720-731`; segmentation bought 3.2× tokens for +0.16 reward (`SECURITY_T048_20261210.md`) |
+| 10 | Verification is a re-read of the matrix plus a citation check, not a new investigation | **ESTABLISHED (ours)** for the cost; **PUBLISHED** for the method | challenge = 248 queries / 15,155 s re-deriving known pivots; Elastic rejects findings whose cited id is absent |
+| 11 | The model never classifies volume and never produces the benign verdict | **PUBLISHED** | SOCBench: 36–86% of fully benign traffic flagged by frontier LLMs; LogLM <2%; "let the LLM work on a top of a recognition layer" |
+| 12 | "Benign" needs positive benign evidence + core coverage + a named read set | **ESTABLISHED (ours)** for the mechanism; **PUBLISHED** for the principle | `engine.py:190-240` (`_benign_gate`) already requires it; Actaeon/soc-ai/Atlas coverage vocabulary |
+| 13 | A dropped verdict-bearing claim forces INSUFFICIENT | **ESTABLISHED (ours)** that today it does not | receipt: `verdict: malicious`, `grounding.passed: false`, 9/11 grounded; `engine.py:337-343` |
+| 14 | Truncated rows are PARTIAL evidence, not support | **ESTABLISHED (ours)** | `PACK_CELL_LIMIT = 2_000` (`evidence.py:26`) dropped the `-enc` command; receipt `missing_evidence[1]` |
+| 15 | Scope is a stage, with per-entity coverage | **HYPOTHESIS** for the coverage object; **ESTABLISHED (ours)** that the join exists | `scope.py:609-622`; diagnosis disposition of T054 (keep scope, run it from the lead) |
+| 16 | One cheap Sigma bit (Zircolite), never a verdict | **ESTABLISHED (ours)** live | 36 rules over a full botsv2 day in 55.5 s; incumbent `risk_hunt` failed on the same day (`TRIAL_T036_ZIRCOLITE_20261210.md`) |
+| 17 | Append-only disposition memory with scoped benign and non-suppressing UNSURE | **PUBLISHED** pattern, unproven here | Vigil / ATHF / HEARTH; the diagnosis is explicit that a ledger would **not** have created the missing `stream:ftp` rows, so this is a cost/precision multiplier, not a depth mechanism |
+| 18 | Beacon operator (interval + jitter) for F12 | **PUBLISHED** method, **HYPOTHESIS** on this corpus | RITA v5 interval/jitter scoring; the reference's own F12 chain is `min/max _time` by src_ip for one destination |
+| 19 | Two seats, 4–7 calls per lead | **HYPOTHESIS** | seat config is real (`config/portal.yaml` `security-investigator` :2987, `hunt-reasoning` :3004, 8k, temp 0); the call count is an estimate |
+| 20 | The estate verdict is a function of the coverage ledger | **HYPOTHESIS** | no prior implementation found; the principle is the field's coverage-ledger pattern |
+| 21 | Localisation can rank a compromised host top-10 on an unseen estate | **PARTLY ESTABLISHED (ours)** | `casefile hunt` on the botsv2 day scored 6 of 12 case-1 anchors from 12 queries and 9.1 s with **no model calls** (`T001` restating `results/security_casefile/hunt24.json`) — the ranking itself is unmeasured |
+
+---
+
+## 5. Cheapest decisive validations
+
+Four checks, in this order, all before any build. The first three are the ones that sink the design;
+the fourth decides whether the biggest lever is real. Each names what a *failure* would change.
+
+### V1 — Blind localisation (no lead given). **The design's riskiest claim.**
+
+Run the **existing** deterministic baseline hunt on the attack day and on a quiet day, and ask two
+questions: does a compromised host appear, and at what rank?
+
+```bash
+cd /Users/chris/projects/portal-5      # live checkout, .env holds LAB_SPLUNK_*
+uv run python -m portal.modules.security.core.casefile.cli hunt \
+  --index botsv2 --start 2017-08-24T00:00:00Z --end 2017-08-25T00:00:00Z \
+  > results/security_casefile/hunt_v1_attack.json
+uv run python -m portal.modules.security.core.casefile.cli hunt \
+  --index botsv2 --start 2017-08-22T00:00:00Z --end 2017-08-23T00:00:00Z \
+  > results/security_casefile/hunt_v1_quiet.json
+```
+
+- **Pass:** `wrk-btun` (or ≥2 hosts from case 1's compromised set) appears in the top 10 ranked
+  leads, attack-day lead count materially exceeds quiet-day, ≤12 queries, 0 model calls.
+- **Fail:** no compromised host in the top 50, or the quiet day ranks as many leads as the attack
+  day. **What changes:** localisation cannot be the discovery path. The design then has to say
+  plainly that proactive discovery remains model-led (the `--explore` arm), the estate verdict is
+  lead-driven only, and the cost claim in §3.3 is withdrawn for the discovery phase.
+- **Already known:** 6 of 12 case-1 anchors came from 12 queries and 9.1 s with no model calls
+  (`hunt24.json`, restated in `TRIAL_T001_VIGIL_SOC_20261210.md`). That is anchor *presence*, not
+  rank, and it is one day. This validation measures the ranking and the quiet-day contrast.
+
+### V2 — Operator reach on a known lead. **The depth claim.**
+
+Using `SplunkEvidence` directly (the snippet in
+`git show lane/casefile-reach-20261210:docs/findings/CASEFILE_EVIDENCE_REACH_20261210.RESULT.md`
+already does this shape), run the O1–O11 operator reads for `wrk-btun` → `billy.tun` →
+`10.0.2.107` over `2017-08-24 00:00–12:00Z` and score F1–F12 by *row presence with a row id*.
+
+- **Pass:** ≥8 of 12 facts present in returned rows, ≤40 queries, ≤120 s of search time, and no
+  fact that requires a string absent from the estate (the diagnosis showed `admin/get.php` and
+  `amsi` are in **zero** rows — score F7 on the IP and port only, and count the URL path as zero).
+- **Fail:** <8 facts, or >40 queries. **What changes:** the operator set is incomplete, and the
+  missing operator is named by the failed fact. This is the cheapest way to discover that the
+  library is a dictionary after all (§8 risk 2) — before a line of product code is written.
+
+### V3 — Precision and verdict integrity. **The defensibility claim.**
+
+Two halves, both cheap:
+
+1. **Offline, free:** apply R1 and R2 to the saved `casefile_btun_live_20261210.json`. R1 alone flips
+   `malicious` → `insufficient` (one dropped claim; `grounding.passed: false`). Read the dropped
+   claim (`Network destinations FROTHLY.LOCAL … first seen …`) and decide whether the design's O1/O2
+   reads would recover its evidence. If yes, R1 is a gate that costs one operator, not a verdict.
+2. **Live, 2 benign leads:** run `investigate` on two hosts that are *not* compromised in the
+   reference case, and on one compromised host that the operator did **not** name (a scope test —
+   e.g. `wrk-klagerf`, where the current casefile returned `insufficient` with 2 of 12 anchors,
+   `r7_klagerf.json`). Require: no `HOSTILE` on the benign leads; the wrong-lead run must reach the
+   real host through O5/O13 and declare what it did not read.
+
+- **Pass:** 0 false `HOSTILE` in 2 benign leads; the wrong lead's receipt names the true host via a
+  cited row, or states `UNREAD` with the reason.
+- **Fail:** any `HOSTILE` on a benign lead. **What changes:** precision, not recall, becomes the
+  primary constraint, and the localiser's rarity score has to be recalibrated before anything else.
+  (SOCBench's 36–86% benign-FP result is the warning that this is the likely failure.)
+
+### V4 — Is the schema dictionary the lever? **Offline, no live run.**
+
+Replay the 442 saved questions from the reference record against a dictionary built from one
+`metadata` + `fieldsummary` pass: classify each question's named sourcetypes and fields as
+*present*, *absent*, or *not named*.
+
+- **Pass:** ≥60% of the 127 empty searches name a sourcetype or field the dictionary would have
+  answered as absent (or would have substituted). **Fail:** <30%. **What changes:** if the dictionary
+  explains little of the emptiness, the empty searches are a *reasoning* failure and lever 1 in §3.2
+  loses most of its value — the design would then need the model to see the dictionary as a menu
+  (which it already does in the design) but could not claim to delete the class.
+
+**Order matters:** V4 and V3.1 are free. V1 is 24 queries and no model. V2 is ~40 queries and no
+model. None of them needs the product to exist.
+
+---
+
+## 6. End-to-end evaluation of the objective
+
+The objective is not "facts found". It is: discovers without an alert, develops hypotheses, gathers
+and pivots, establishes scope, concludes in three verdicts, and does it inside practical limits —
+**on more than one lead**. The evaluation is therefore built to punish a design tuned to `wrk-btun`.
+
+### 6.1 The run set
+
+| Run | Content | What it tests |
+|---|---|---|
+| E1 attack day, no lead | botsv2 2017-08-24, keys held outside | proactive discovery; estate verdict |
+| E2 quiet day, no lead | a botsv2 day with no known intrusion | false raises on an estate |
+| E3 eight leads | 4 malicious (2 named correctly, 1 named wrong, 1 with the account not the host), 4 benign (1 quiet, 1 noisy SSH, 1 scanner, 1 admin script) | per-lead verdicts; precision; scope |
+| E4 held-out corpus | one family never used while designing (e.g. AIT-LDS multi-day benign + multi-step, or the `kyoushi`/`santos`/`russell` bed) | generalisation; no per-corpus parameters |
+| E5 second estate | any other index with a field dictionary (the only proof the dictionary guard is not BOTS-shaped) | schema-agnosticism |
+
+### 6.2 Metrics, with the bar for "useful"
+
+| Metric | Definition | Bar |
+|---|---|---|
+| discovery recall@10 | fraction of truly compromised hosts in the top-10 candidates, no lead given | ≥ 2 of 3 on E1; ≥ 1 on E4 |
+| fact recall | F1–F12 present in **grounded, row-cited** claims | ≥ 8 of 12 on the reference lead; ≥ 50% of the held-out fact list on E4 |
+| precision | `HOSTILE` verdicts on benign leads | ≤ 1 in 6 leads across E3/E2 |
+| scope recall | fraction of compromised hosts named (read or `UNREAD` by name) by the scope stage | ≥ 80% on E1, with unread named |
+| gap honesty | fraction of `gaps[]` entries that a blind reviewer agrees are real gaps | ≥ 90%; and no real gap that the receipt omits, checked against the reference's "unsupported"/"unshown" lists |
+| verdict correctness | on E3, the verdict matches an analyst's blind reading | ≥ 6 of 8, with the 2 misses `INSUFFICIENT` rather than wrong |
+| cost | model seconds, model calls, queries, wall, per lead and per confirmed fact | ≤ 10% of the reference's model seconds; ≤ 40 queries per lead |
+| defensibility | a second reader can confirm each verdict clause from cited row ids **without re-running anything** | ≥ 90% of clauses accepted |
+| coverage | entities read / entities in scope, by model | reported always, never a pass/fail on its own |
+
+### 6.3 Anti-tuning rules (fixed before the first run)
+
+1. Freeze the operator library, thresholds, prompts and seat before E1. Version them in the receipt.
+2. One corpus (E4) is **never** used to choose a parameter. If a change is made after a failed run, a
+   fresh E4 run is required; the old E4 number is void.
+3. Report **per corpus and per lead**, with min and median. A pooled mean over leads is how a design
+   tuned to one host hides.
+4. No parameter may be selected by its result on E1–E3. If a threshold "needed" moving, that is a new
+   hypothesis with its own held-out check.
+5. Cost is reported beside coverage on every row. Cost per confirmed finding alone rewards
+   suppressing hard evidence (**[PUB·repo]** the same caution in `DESIGN_HUNT_BLEND_20261208.md` §cost).
+6. A verdict is not scored as correct if it is right for the wrong reason: every clause must be
+   grounded and its refutation check executed (§2.3 R1).
+
+### 6.4 What would show the analyst is *not* useful
+
+- It finds the reference facts on `wrk-btun` and nothing on the held-out corpus (memorised, not
+  general).
+- The estate verdict is `INSUFFICIENT` on every run because coverage can never be met (then the
+  design has replaced a wrong answer with no answer, which is honest but not a product).
+- More than one `HOSTILE` on benign leads (it is a false-raise engine with a nice ledger).
+- The receipt cannot be read without re-running (defensibility fails).
+
+---
+
+## 7. Assessment against the stated criteria
+
+| Criterion | Assessment | Why |
+|---|---|---|
+| **Functional capability** | **4 / 5** | Covers all six verbs. Strong on gather/pivot/scope/account because they are deterministic and complete-able. Weakest on *discriminate* when the competing explanations are both consistent with the rows — Heuer's own critique: the matrix cannot represent subordinate argumentation, and the evidence set is static. The design's answer (execute the discriminating read instead of listing evidence) narrows that weakness but does not remove it. |
+| **Reliability** | **High** | The majority of a run is deterministic and replayable; there are 4–7 model calls per lead, each a short JSON decision at temperature 0. The variance that remains is the estate's schema and the model's reading of ambiguous rows, both of which are recorded. The schema guard removes the largest single source of wasted, flaky work (127 empty searches). |
+| **Accuracy** | **Grounded by construction; precision-limited** | Every clause resolves to row ids, and a dropped claim cannot survive (R1). Recall is bounded by the operator library. Precision is bounded by localisation, and the published prior (36–86% benign false positives for LLM classifiers) says localisation precision, not narration, is where this will fail if it fails. |
+| **Operating efficiency** | **High** | Model seconds are the dominant cost in the reference (24× search seconds) and this design cuts them by an order of magnitude by removing SPL authoring. Search time is inherently small (2.09 s mean). The real cost is coverage, and coverage is a declared choice. |
+| **Maintainability** | **Better than the incumbent** | Five small engines, one declarative operator table, one hypothesis schema, one page of prompt. To compare: today's `investigator/` is ≈14.7k lines (incl. `risk_hunt.py` 2.5k) and `casefile/` ≈3.9k, with three parallel hunting lineages and four record schemas. Adding a fact type becomes one table row instead of a prompt change that must be proved live. |
+| **Suitability for local models** | **High — this is the design's main local-model argument** | Decision calls are short, schema-constrained JSON on the 8k `hunt-reasoning` seat (`config/portal.yaml:3004`); the one long call (narrative) runs on `security-investigator` at 262k (`:2987`). No model ever reads a volume slice — the exact split SOCBench's measurement supports. Nothing needs a second resident model; the optional TSFM is <500 MB. |
+| **Integration effort** *(reported, not weighted)* | **Medium** | Reuse: `evidence.py` pack/budget/quoting/untrusted shell, `reader.py` grounding, `engine.py` gates, `scope.py` joins, `SplunkEvidence`, `spl_estate`, `review_mcp`. New: dictionary, operator library, hypothesis/ACH ledger, coverage, verdict engine. Removed from the default path: `challenge.py` as a re-investigation, the model SPL loop. By surface count this is 1–2 weeks of code, not a rewrite; the risk is in the operator library's completeness, not in the plumbing. |
+
+---
+
+## 8. Risks, and what I am least sure of
+
+1. **Localisation on a one-day index without a benign baseline — least sure.** The strongest
+   signals in the reference are first-seen pairs and off-hours activity, which need a prior window.
+   If the corpus holds one day, the design leans on the in-window peer distribution, which has its
+   own false positives (a batch job on one host looks like an outlier). Cold start is declared, but
+   declared is not solved. **V1 is the test.** If it fails, discovery stays model-led and the design
+   is a casefile with better plumbing — a smaller claim than this document makes.
+2. **The operator library is a dictionary in disguise.** Operators are generic mechanisms, not
+   attack shapes, and the *selection* is ledger-driven, so a novel technique built from known
+   mechanisms is reachable. A technique that needs a mechanism nobody wrote is not. Mitigation:
+   report "operator coverage" per run (fraction of grounded claims that needed no new operator), and
+   keep the `--explore` arm as the only route to the unknown. **V2 names the first missing operator.**
+3. **`INSUFFICIENT` saturation.** A design that refuses to conclude could produce `INSUFFICIENT` on
+   most leads and be useless while being unimpeachable. Needs a rate target (say ≤30% on leads with
+   full coverage) and a rule that the analyst can see which gap to close to move it.
+4. **The model's ordinary-vs-hostile judgement is still the quality ceiling.** The design narrows it
+   (fewer, more discriminating rows) but does not remove it. SOCBench's over-flagging result is the
+   warning; the mitigation is that the model never produces `BENIGN` and never sees volume.
+5. **The coverage ledger can be gamed** — declaring everything `UNREAD` makes every verdict
+   defensible and the product useless. Mitigation: report coverage beside cost and lead count on
+   every receipt, and require the analyst to accept the read set as part of the disposition.
+6. **Entity identity across sources is the weakest join.** Host vs IP vs account vs FQDN vs
+   short-name is the problem ORTHRUS names as attribution-quality collapse. The diagnosis shows the
+   reference itself resolving `wrk-btun` → `10.0.2.107` → `billy.tun` through three different
+   sources. One wrong join puts a benign host in a hostile case. I have no measurement of join error.
+7. **Fields hidden in `_raw`.** `stream:ftp`'s USER/PASS are not indexed fields; they need a
+   per-sourcetype parser. That is the Auto-Prov problem, and this design assumes the *dictionary plus
+   a small parser table* handles it. For a sourcetype nobody wrote a parser for, the operator returns
+   `ABSENT_FIELD_NOT_INDEXED` — honest, and shallow.
+8. **Cost of the beacon and fan-out operators over long windows.** A11/O11 are cheap when restricted
+   to a candidate; unrestricted they are the 60-second `stats count by host` again. The design
+   restricts them by construction, but the restriction is a code invariant that must be tested, not a
+   hope.
+9. **Novelty is weak.** Every component is borrowed; the combination is the claim, and the
+   combination is unmeasured. A challenge round should treat §2.6 as the weakest paragraph here.
+10. **The only fact list is the reference's, and the diagnosis shows it overstates one fact.** F7's
+    URL path (`admin/get.php`) appears in no row; the IP and port are evidenced. Any evaluation that
+    scores against the reference's prose rather than row-cited facts will overstate recall. The
+    evaluation in §6 must score row presence and treat "the model's reading of the payload" as
+    judgement, not evidence.
+
+---
+
+## Sources
+
+Fetched 2026-12-10 by me:
+
+- Cyber Defense Benchmark, Chona, Kozlov, Kumar, arXiv:2604.19533v3 (23 Apr 2026) — <https://arxiv.org/abs/2604.19533>
+- PEAK — hypothesis-driven hunting, David Bianco, Splunk SURGe, 8 May 2023 — <https://www.splunk.com/en_us/blog/security/peak-hypothesis-driven-threat-hunting.html>
+- Analysis of Competing Hypotheses (Heuer, CIA 1999) — <https://en.wikipedia.org/wiki/Analysis_of_competing_hypotheses>, citing Heuer, *Psychology of Intelligence Analysis*, ch. 8
+- SOCBench / "The 36 Percent False Positive Problem", DeepTempo, 30 Jun 2026 — <https://www.deeptempo.ai/blogs/the-36-percent-false-positive-problem-with-llm-in-the-soc>
+
+Read in this repository (fetched by the note's author, not re-fetched by me):
+
+- Sec-ACE leaderboard / blog (Cisco Foundation AI, 2026-12-02) — `docs/research/LANDSCAPE_DEEP_20261210_deep-flash.md` §2.1, §2.4
+- ExCyTIn-Bench (ICML 2026) — <https://proceedings.mlr.press/v306/wu26bd.html>, via `docs/research/TRIAL_CATALOG_20261210.md` T004
+- Elastic alert-triage and auto-close notes (2026) — via `docs/research/APPROACH_COMPLIANCE_HUNT_20261208.md` §2.1
+- Elastic uncited-alert filter, kibana#247965 — same
+- Actaeon, soc-ai, SHERLOCK, Spoor, Atlas, Vigil, ATHF — via `docs/findings/SECURITY_T047_20261210.md`, `docs/research/LANDSCAPE_DEEP_20261210_flash.md` §1.3, `docs/research/TRIAL_CATALOG_20261210.md` T001/T006
+- RITA v5, ICSNPP, Zircolite, Hayabusa — via `docs/research/LANDSCAPE_DEEP_20261210_agy-neon.md` §1.2 and `docs/research/TRIAL_CATALOG_20261210.md` T036
+- KAIROS, ORTHRUS, Auto-Prov, SLOT, Policy-Guided Threat Hunting — via `docs/research/LANDSCAPE_DEEP_20261210_agy-neon.md` §1.2 rank 7
+- Timestral / Chronos-2 TSFM — via `docs/research/LANDSCAPE_DEEP_20261210_agy-neon.md` §2.2
+- Context segmentation (arXiv:2609.12839) — via `docs/findings/SECURITY_T048_20261210.md`
+
+Repository evidence:
+
+- `docs/findings/DIAG_SECURITY_INVESTIGATION_20261210.md` — cost anatomy, fact provenance, casefile gap
+- `/Users/chris/AI_Output/review/investigations/767da6769ffa4e0e9223c007f5409210/record.json` — read-only reference record
+- `/Users/chris/projects/portal-5/coding_task/scratch/casefile_btun_live_20261210.json` — read-only casefile receipt
+- `docs/findings/SECURITY_T0{20,32,47,48,54}_20261210.md` — the four blocked trials
+- `docs/findings/TRIAL_T0{01,36}_20261210.md` — Vigil and Zircolite
+- `git show lane/casefile-reach-20261210:docs/findings/CASEFILE_EVIDENCE_REACH_20261210.RESULT.md` — R2 reach work
+- `docs/hunt/PRACTITIONER_REVIEW.md` — 0.117% read, aggregate-to-localise
+- `docs/BULLY_REVIEW_STATE.md:78-82` — no benign comparator
+- `portal/modules/security/core/casefile/{engine,evidence,reader,scope}.py`
+- `portal/modules/security/core/investigator/{team,loop,challenge,jobs}.py`
+- `config/portal.yaml` `security-investigator` / `hunt-reasoning` seats
