@@ -161,9 +161,12 @@ def _write_vigil_env(vigil_dir: Path, portal_env: dict[str, str]) -> None:
 
 
 def _export_secrets(vigil_dir: Path) -> dict[str, str]:
+    state_dir = vigil_dir / ".vigil-state"
+    state_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
         ["bash", "./start.sh", "secrets"],
         cwd=str(vigil_dir),
+        env={**os.environ, "VIGIL_DIR": str(state_dir)},
         capture_output=True,
         text=True,
         check=True,
@@ -175,8 +178,12 @@ def _export_secrets(vigil_dir: Path) -> dict[str, str]:
             continue
         for token in shlex.split(line[len("export ") :]):
             k, sep, v = token.partition("=")
-            if sep:
-                secrets[k] = v
+            if not sep:
+                continue
+            if v.startswith("$(cat ") and v.endswith(")"):
+                secret_file = Path(v[6:-1].strip())
+                v = secret_file.read_text(encoding="utf-8").strip()
+            secrets[k] = v
     return secrets
 
 
