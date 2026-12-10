@@ -54,13 +54,15 @@ def _parser() -> argparse.ArgumentParser:
         "--end", required=True, help="exclusive UTC date, ISO timestamp or epoch seconds"
     )
     guard = actions.add_parser(
-        "pivot-guard", help="check whether one entity is baseline top-15 and can be fully pivoted"
+        "pivot-guard", help="check whether an entity should receive a summary-only pivot"
     )
     guard.add_argument("--index", required=True)
     guard.add_argument("--entity", required=True)
     guard.add_argument("--entity-type", choices=ENTITY_TYPES, required=True)
     guard.add_argument("--start", required=True, help="baseline UTC start, inclusive")
     guard.add_argument("--end", required=True, help="baseline UTC end, exclusive")
+    guard.add_argument("--lead-entity-type", choices=ENTITY_TYPES)
+    guard.add_argument("--lead-entity")
     return parser
 
 
@@ -84,7 +86,17 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.action == "pivot-guard":
         if not args.entity or len(args.entity) > 160:
             raise ValueError("--entity must contain 1 to 160 characters")
-        return pivot_guard(args.index, args.entity_type, args.entity, start, end)
+        if bool(args.lead_entity_type) != bool(args.lead_entity):
+            raise ValueError("--lead-entity-type and --lead-entity must be supplied together")
+        return pivot_guard(
+            args.index,
+            args.entity_type,
+            args.entity,
+            start,
+            end,
+            args.lead_entity_type,
+            args.lead_entity,
+        )
     if not args.entity or len(args.entity) > 160:
         raise ValueError("--entity must contain 1 to 160 characters")
     return investigate(

@@ -5,3 +5,12 @@ models:
     tool: tool_model
     reasoning: reasoning_model
     expert: expert_model
+casefile:
+  grounding:
+    model: bespoke-minicheck
+    score_threshold: 0.5
+  pivot_guard:
+    volume_share_threshold: 0.2
+    distinct_entity_fraction: 0.05
+  hunt:
+    max_aggregate_rows: 10000

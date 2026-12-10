@@ -97,10 +97,12 @@ def _supported_weight(answer: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _ground_answer(answer: dict[str, Any], packs: list[EvidencePack]) -> dict[str, Any]:
+def _ground_answer(
+    answer: dict[str, Any], packs: list[EvidencePack], budget: QueryBudget
+) -> dict[str, Any]:
     """Drop unsupported prose before the controller evaluates explanation support."""
     references = {key: value for pack in packs for key, value in pack.references.items()}
-    claims, audit = ground_claims(answer, references)
+    claims, audit = ground_claims(answer, references, budget)
     grounded = dict(answer)
     grounded["claims"] = claims
     grounded["_grounding"] = audit
@@ -165,7 +167,7 @@ def _follow_up_read(
     budget: QueryBudget,
 ) -> tuple[dict[str, Any], list[str]]:
     followups = first.get("followups", [])
-    grounded_first = _ground_answer(first, packs)
+    grounded_first = _ground_answer(first, packs, budget)
     if not _decision_failures(grounded_first, packs) or not followups:
         grounded_first["_pivot_guard"] = collector.pivot_guard_results
         return grounded_first, []
@@ -188,13 +190,15 @@ def _follow_up_read(
         if target is None:
             if not is_root:
                 try:
-                    guard = collector.guard_pivot(packs[0], target_type, target_entity)
+                    guard = collector.guard_pivot(
+                        packs[0], target_type, target_entity, lead_entity=(entity_type, entity)
+                    )
                 except (BudgetReachedError, ValueError) as exc:
                     issues.append(f"pivot {target_entity!r} was not expanded: {exc}")
                     continue
-                if guard["in_top15"]:
+                if guard["blocked_full_pack"]:
                     issues.append(
-                        f"pivot {target_entity!r} is in the baseline top 15; summary row only"
+                        f"pivot {target_entity!r} met the baseline guard; summary row only"
                     )
                     continue
             target = collector.build_pack(target_type, target_entity)
@@ -208,7 +212,7 @@ def _follow_up_read(
     for note in issues:
         packs[0].sections.append(EvidenceSection("Follow-up request", "rejected", error=note))
     final = read_pack(_pack_text(packs), seed, budget, final=True)
-    grounded_final = _ground_answer(final, packs)
+    grounded_final = _ground_answer(final, packs, budget)
     grounded_final["_pivot_guard"] = collector.pivot_guard_results
     return grounded_final, issues
 

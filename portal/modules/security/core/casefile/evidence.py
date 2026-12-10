@@ -8,6 +8,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,6 +23,7 @@ QUERY_TIMEOUT_SECONDS = 30.0
 ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
 PACK_CELL_LIMIT = 2_000
+_MODULE_CONFIG = Path(__file__).resolve().parents[5] / "config" / "security" / "hunt.yaml"
 MODEL_ROOTS = {
     "processes": "Endpoint.Processes",
     "authentication": "Authentication",
@@ -78,6 +80,31 @@ HUNT_QUERY_IDS = {
     "authentication": "H-AUTH-NEW-PAIR-IN-7D",
     "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
 }
+
+
+@lru_cache(maxsize=1)
+def casefile_config() -> dict[str, Any]:
+    """Read the casefile settings from the security module configuration."""
+    document = yaml.safe_load(_MODULE_CONFIG.read_text(encoding="utf-8")) or {}
+    settings = document.get("casefile")
+    if not isinstance(settings, dict):
+        raise ValueError(f"casefile settings are missing from {_MODULE_CONFIG}")
+    grounding = settings.get("grounding", {})
+    pivot = settings.get("pivot_guard", {})
+    hunt = settings.get("hunt", {})
+    if not all(isinstance(section, dict) for section in (grounding, pivot, hunt)):
+        raise ValueError(f"casefile settings are invalid in {_MODULE_CONFIG}")
+    if not str(grounding.get("model", "")).strip():
+        raise ValueError("casefile grounding model must be configured")
+    threshold = float(grounding.get("score_threshold", -1))
+    share = float(pivot.get("volume_share_threshold", -1))
+    fraction = float(pivot.get("distinct_entity_fraction", -1))
+    row_cap = int(hunt.get("max_aggregate_rows", 0))
+    if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
+        raise ValueError("casefile score and pivot thresholds are outside their valid range")
+    if row_cap < 1:
+        raise ValueError("casefile hunt aggregate row cap must be positive")
+    return settings
 
 
 @dataclass(frozen=True)
@@ -288,7 +315,7 @@ def _fields_for(model: str, entity_type: str, entity: str) -> str | None:
 def _tstats(
     model: str,
     aggregations: str,
-    by: str,
+    by: str | None,
     index: str,
     start: float,
     end: float,
@@ -306,7 +333,7 @@ def _tstats(
     return (
         f"| tstats summariesonly={'true' if summaries_only else 'false'} "
         f"{aggregations} from datamodel={model} "
-        f"where {' AND '.join(filters)} {_time(start, end)} by {by}"
+        f"where {' AND '.join(filters)} {_time(start, end)}" + (f" by {by}" if by else "")
     )
 
 
@@ -379,27 +406,33 @@ class EvidenceCollector:
 
     def __init__(self, index: str, start: float, end: float, budget: QueryBudget) -> None:
         self.index, self.start, self.end, self.budget = index, start, end, budget
-        self._sources: dict[str, SplunkEvidence] = {}
+        self._sources: dict[tuple[str, int], SplunkEvidence] = {}
         self._catalog: dict[str, Any] | None = None
         self._next_reference = 1
         self._metadata_limits: dict[str, dict[str, Any]] = {}
         self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
+        self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self.pivot_guard_results: list[dict[str, Any]] = []
 
-    def _source(self, index: str | None = None) -> SplunkEvidence:
+    def _source(self, index: str | None = None, row_limit: int = ROW_LIMIT) -> SplunkEvidence:
         key = index or self.index
-        if key not in self._sources:
-            self._sources[key] = SplunkEvidence(
+        cache_key = (key, row_limit)
+        if cache_key not in self._sources:
+            self._sources[cache_key] = SplunkEvidence(
                 indexes=(key,),
                 max_seconds=QUERY_TIMEOUT_SECONDS,
-                max_rows=ROW_LIMIT,
-                max_chars=24_000,
+                max_rows=row_limit,
+                max_chars=max(24_000, row_limit * 512),
                 max_cell_chars=PACK_CELL_LIMIT,
             )
-        return self._sources[key]
+        return self._sources[cache_key]
 
     def query(
-        self, query: str, window: Window | None = None, index: str | None = None
+        self,
+        query: str,
+        window: Window | None = None,
+        index: str | None = None,
+        row_limit: int = ROW_LIMIT,
     ) -> QueryResult:
         self.budget.check()
         refusal = spl_guard.check(query)
@@ -409,7 +442,7 @@ class EvidenceCollector:
         began = time.monotonic()
         self.budget.queries += 1
         try:
-            result = self._source(index).query(query, cast(Any, selected_window))
+            result = self._source(index, row_limit).query(query, cast(Any, selected_window))
         finally:
             self.budget.splunk_seconds += time.monotonic() - began
         return cast(QueryResult, result)
@@ -441,11 +474,16 @@ class EvidenceCollector:
             return section
 
     @staticmethod
-    def _limits(window: Window, row_cap: int, elapsed: float) -> dict[str, Any]:
+    def _limits(
+        window: Window,
+        row_cap: int,
+        elapsed: float,
+        client_row_cap: int = ROW_LIMIT,
+    ) -> dict[str, Any]:
         return {
             "window": {"start": window.start, "end": window.end},
             "row_cap": row_cap,
-            "client_row_cap": ROW_LIMIT,
+            "client_row_cap": client_row_cap,
             "display_row_cap": DISPLAY_LIMIT,
             "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
             "elapsed_seconds": round(elapsed, 3),
@@ -647,74 +685,164 @@ class EvidenceCollector:
         entity_type: str,
         entity: str,
         baseline: Window | None = None,
+        lead_entity: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Summarize baseline-common pivots and allow full packs for other entities."""
+        """Summarize pivots that dominate baseline model volume or entity count."""
         key, field_name, days = PIVOT_BASELINES[entity_type]
         model = MODEL_ROOTS[key]
         window = baseline or Window(max(0.0, self.start - days * 86_400), self.start)
-        cache_key = (model, field_name, window.start, window.end)
-        if cache_key not in self._pivot_cache:
-            query = (
-                _tstats(model, "count as events", field_name, self.index, window.start, window.end)
-                + " | sort 0 - events | head 15"
-            )
-            began = time.monotonic()
-            result = self.query(query, window)
-            rows = rows_from(result)
-            self._pivot_cache[cache_key] = {
-                "query_id": f"PIVOT-{key.upper()}-{field_name.replace('.', '_').upper()}",
-                "rows": rows,
-                "error": result.error,
-                "truncated": result.truncated,
-                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
-                "window": window,
-                "field": field_name,
-                "model": model,
-            }
-        baseline_result = self._pivot_cache[cache_key]
-        row = next(
-            (
-                item
-                for item in baseline_result["rows"]
-                if str(item.get(field_name, "")).casefold() == entity.casefold()
-            ),
-            None,
+        baseline_result = self._pivot_aggregate(key, model, field_name, window)
+        total = self._pivot_total(model, field_name, window)
+        decision, row = self._pivot_assessment(
+            entity_type, entity, lead_entity, baseline_result, total
         )
-        complete = not baseline_result["error"] and not baseline_result["truncated"]
-        common = row is not None
-        disposition = "summary_only" if common else "full_pack_permitted"
-        if not complete and not common:
-            disposition = "unknown_full_pack_permitted"
-        decision = {
-            "entity_type": entity_type,
-            "entity": entity,
-            "model": model,
-            "field": field_name,
-            "query_id": baseline_result["query_id"],
-            "baseline_window": {"start": window.start, "end": window.end},
-            "top15_count": len(baseline_result["rows"]),
-            "in_top15": common,
-            "disposition": disposition,
-            "error": baseline_result["error"],
-            "query_limits": self._limits(window, 15, baseline_result["elapsed_seconds"]),
-        }
         self.pivot_guard_results.append(decision)
-        if common and row is not None:
+        if decision["blocked_full_pack"] and row is not None:
             section = pack.add_rows(
-                f"Pivot summary only: baseline top 15 for {model}",
+                f"Pivot summary only: {decision['reason']} in {model}",
                 [row],
                 self._next_reference,
-                query_limits=self._limits(window, 15, baseline_result["elapsed_seconds"])
-                | {"summary_only": True},
+                query_limits=decision["query_limits"] | {"summary_only": True},
             )
             self._next_reference += len(section.rows)
             section.status = "summary_only"
             section.error = (
-                "the entity is common in the baseline top 15; its full pivot pack was withheld"
+                f"the entity met the baseline {decision['reason']} guard; "
+                "its full pivot pack was withheld"
             )
         else:
             pack.add_context("Pivot baseline guard", decision)
         return decision
+
+    def _pivot_aggregate(
+        self, key: str, model: str, field_name: str, window: Window
+    ) -> dict[str, Any]:
+        cache_key = (model, field_name, window.start, window.end)
+        if cache_key not in self._pivot_cache:
+            row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+            query = (
+                _tstats(model, "count as events", field_name, self.index, window.start, window.end)
+                + " | sort 0 - events"
+            )
+            began = time.monotonic()
+            result = self.query(query, window, row_limit=row_limit)
+            self._pivot_cache[cache_key] = {
+                "query_id": f"PIVOT-{key.upper()}-{field_name.replace('.', '_').upper()}",
+                "rows": rows_from(result),
+                "error": result.error,
+                "truncated": result.truncated,
+                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
+                "row_limit": row_limit,
+                "window": window,
+                "field": field_name,
+                "model": model,
+            }
+        return self._pivot_cache[cache_key]
+
+    def _pivot_assessment(
+        self,
+        entity_type: str,
+        entity: str,
+        lead_entity: tuple[str, str] | None,
+        baseline: dict[str, Any],
+        total: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, str] | None]:
+        field_name, window = baseline["field"], baseline["window"]
+        row, rank = self._ranked_pivot_row(baseline["rows"], field_name, entity)
+        total_events = total["events"]
+        entity_events = _count(row) if row else 0
+        volume_share = entity_events / total_events if total_events else 0.0
+        distinct_entities = total["distinct_entities"]
+        settings = casefile_config()["pivot_guard"]
+        top_k = min(
+            int(distinct_entities * float(settings["distinct_entity_fraction"])),
+            baseline["row_limit"],
+        )
+        is_lead = lead_entity == (entity_type, entity)
+        baseline_complete = (
+            not baseline["error"]
+            and not baseline["truncated"]
+            and not total["error"]
+            and not total["truncated"]
+        )
+        high_volume = volume_share >= float(settings["volume_share_threshold"])
+        top_k_entity = rank is not None and rank <= top_k
+        common = baseline_complete and not is_lead and (high_volume or top_k_entity)
+        reason = (
+            "lead_entity"
+            if is_lead
+            else "volume_share"
+            if common and high_volume
+            else "top_k"
+            if common
+            else "none"
+            if baseline_complete
+            else "baseline_incomplete"
+        )
+        disposition = "summary_only" if common else "full_pack_permitted"
+        if not baseline_complete:
+            disposition = "unknown_full_pack_permitted"
+        decision = {
+            "entity_type": entity_type,
+            "entity": entity,
+            "model": baseline["model"],
+            "field": field_name,
+            "query_id": baseline["query_id"],
+            "baseline_window": {"start": window.start, "end": window.end},
+            "events": entity_events,
+            "baseline_model_events": total_events,
+            "volume_share": round(volume_share, 6),
+            "distinct_entities": distinct_entities,
+            "aggregate_truncated": baseline["truncated"],
+            "volume_query_truncated": total["truncated"],
+            "rank": rank,
+            "top_k_limit": top_k,
+            "lead_entity": is_lead,
+            "blocked_full_pack": common,
+            "reason": reason,
+            "disposition": disposition,
+            "error": baseline["error"] or total["error"],
+            "query_limits": self._limits(
+                window,
+                baseline["row_limit"],
+                baseline["elapsed_seconds"],
+                baseline["row_limit"],
+            ),
+            "volume_query_limits": self._limits(window, 1, total["elapsed_seconds"], 1),
+        }
+        return decision, row
+
+    @staticmethod
+    def _ranked_pivot_row(
+        rows: list[dict[str, str]], field_name: str, entity: str
+    ) -> tuple[dict[str, str] | None, int | None]:
+        for position, row in enumerate(rows, 1):
+            if str(row.get(field_name, "")).casefold() == entity.casefold():
+                return row, position
+        return None, None
+
+    def _pivot_total(self, model: str, field_name: str, window: Window) -> dict[str, Any]:
+        cache_key = (model, field_name, window.start, window.end)
+        if cache_key not in self._pivot_totals:
+            query = _tstats(
+                model,
+                f"count as events dc({field_name}) as distinct_entities",
+                None,
+                self.index,
+                window.start,
+                window.end,
+            )
+            began = time.monotonic()
+            result = self.query(query, window, row_limit=1)
+            row = rows_from(result)[0] if result.rows else {}
+            self._pivot_totals[cache_key] = {
+                "events": _count(row),
+                "distinct_entities": _count({"events": row.get("distinct_entities", "0") or "0"}),
+                "error": result.error,
+                "truncated": result.truncated,
+                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
+            }
+        return self._pivot_totals[cache_key]
 
     def _metadata_rows(self, kind: str) -> tuple[list[dict[str, str]], str | None]:
         query = (
@@ -947,14 +1075,22 @@ def rows_from(result: QueryResult) -> list[dict[str, str]]:
 
 
 def pivot_guard(
-    index: str, entity_type: str, entity: str, baseline_start: float, baseline_end: float
+    index: str,
+    entity_type: str,
+    entity: str,
+    baseline_start: float,
+    baseline_end: float,
+    lead_entity_type: str | None = None,
+    lead_entity: str | None = None,
 ) -> dict[str, Any]:
-    """Compute one top-15 baseline guard without invoking the model reader."""
+    """Compute one relative-size guard without invoking the model reader."""
     budget = QueryBudget()
     collector = EvidenceCollector(index, baseline_end, baseline_end + 1, budget)
-    pack = EvidencePack(index, entity_type, entity, baseline_start, baseline_end)
+    lead = (lead_entity_type, lead_entity) if lead_entity_type and lead_entity else None
+    pack_type, pack_entity = lead or (entity_type, entity)
+    pack = EvidencePack(index, pack_type, pack_entity, baseline_start, baseline_end)
     decision = collector.guard_pivot(
-        pack, entity_type, entity, Window(baseline_start, baseline_end)
+        pack, entity_type, entity, Window(baseline_start, baseline_end), lead
     )
     return {
         "status": "complete" if decision["error"] is None else "blocked",
@@ -980,6 +1116,7 @@ def _run_hunt_queries(
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
     no_coverage: list[str] = []
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
         coverage_now = _tstats(
@@ -1001,8 +1138,8 @@ def _run_hunt_queries(
             _tstats(model, "count as events", by, index, prior.start, prior.end)
             + " | sort 0 events"
         )
-        now_result = collector.query(query_now, current)
-        prior_result = collector.query(query_prior, prior)
+        now_result = collector.query(query_now, current, row_limit=row_limit)
+        prior_result = collector.query(query_prior, prior, row_limit=row_limit)
         current_no_coverage = (
             not coverage_now_result.rows and not coverage_now_result.error and not now_result.rows
         )
@@ -1166,7 +1303,10 @@ def _hunt_result(query_id: str, window: Window, events: int) -> dict[str, Any]:
         "query_id": query_id,
         "window": [window.start, window.end],
         "events": events,
-        "query_limits": {"rows": ROW_LIMIT, "seconds": QUERY_TIMEOUT_SECONDS},
+        "query_limits": {
+            "rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            "seconds": QUERY_TIMEOUT_SECONDS,
+        },
     }
 
 
@@ -1180,9 +1320,16 @@ def _host_fallback(
     incomplete: list[str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     base = f"| tstats summariesonly=false count as events where index={_quote(index)} "
-    now = collector.query(base + f"{_time(start, end)} by host | sort 0 events", current)
-    then = collector.query(base + f"{_time(prior.start, prior.end)} by host | sort 0 events", prior)
+    now = collector.query(
+        base + f"{_time(start, end)} by host | sort 0 events", current, row_limit=row_limit
+    )
+    then = collector.query(
+        base + f"{_time(prior.start, prior.end)} by host | sort 0 events",
+        prior,
+        row_limit=row_limit,
+    )
     if _incomplete(now) or _incomplete(then):
         incomplete.append("index_host_fallback")
     previous = {row.get("host", "") for row in rows_from(then)}
@@ -1262,12 +1409,20 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
         "hypothesis_cap": 50,
         "incomplete_components": incomplete,
         "no_coverage_components": no_coverage,
+        "query_limits": {
+            "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
+        },
         "automatic_investigation": {
             "performed": False,
             "reason": "baseline-only hypotheses have no co-occurring ESCU/risk row",
         },
         "baseline_rows": {
-            key: {"window": len(rows[key]), "prior_7d": len(rows[f"{key}_prior"])}
+            key: {
+                "window": len(rows[key]),
+                "prior_7d": len(rows[f"{key}_prior"]),
+                "row_cap": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            }
             for key in components
         },
         "cost": budget.cost(),
