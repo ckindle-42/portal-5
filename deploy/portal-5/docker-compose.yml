@@ -213,6 +213,8 @@ services:
       - MCP_DATA_URL=http://host.docker.internal:8939
       - MCP_NETFORENSICS_URL=http://host.docker.internal:8941
       - MCP_REVIEW_URL=http://host.docker.internal:8943
+      # Mermaid render/validate (:8951, host-native; ./launch.sh install-diagram)
+      - MCP_DIAGRAM_URL=http://host.docker.internal:8951
       # J-R2 Jarvis tool surfaces (host-native)
       - MCP_UNIFI_URL=http://host.docker.internal:8949
       - MCP_GIT_URL=http://host.docker.internal:8950
