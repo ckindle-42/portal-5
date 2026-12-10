@@ -292,8 +292,11 @@ def _resolve_zircolite_ruleset(ruleset_path: str | None, root: Path, zdir: Path 
         if outside_root and outside_zdir and outside_sigma:
             raise ValueError(f"ruleset escapes sandbox root {root}")
         return resolved
-    if zdir is not None and (zdir / "rules" / raw).exists():
-        return (zdir / "rules" / raw).resolve()
+    if zdir is not None:
+        rules_root = (zdir / "rules").resolve()
+        candidate = (rules_root / raw).resolve()
+        if candidate.exists() and rules_root in candidate.parents:
+            return candidate
     return _sandboxed_path(ruleset_path, root)
 
 

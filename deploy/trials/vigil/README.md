@@ -27,3 +27,7 @@ uv run python scripts/trials/vigil_head_to_head.py configure --vigil-url http://
 uv run python scripts/trials/vigil_head_to_head.py run-botsv2 --vigil-url http://127.0.0.1:6987 --out-dir results/trials/vigil_botsv2
 uv run python scripts/trials/vigil_head_to_head.py down --vigil-dir data/trials/vigil
 ```
+
+## Security note (2026-12-10)
+
+CSRF stays enabled and DEV_MODE stays off for the trial stack. If `configure` fails against a CSRF-enabled Vigil, make the harness fetch and send the token. Do not disable CSRF to get around it.

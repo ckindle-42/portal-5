@@ -21,10 +21,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DEV_MODE: "true"
+      DEV_MODE: "false"
       ENVIRONMENT: "development"
       VIGIL_COOKIE_SECURE: "false"
-      VIGIL_CSRF_ENABLED: "false"
+      VIGIL_CSRF_ENABLED: "true"
       WORKFLOW_DEFAULT_WALL_SECONDS: "${WORKFLOW_DEFAULT_WALL_SECONDS:-1800}"
       HUNT_DEFAULT_ITERATIONS: "${HUNT_DEFAULT_ITERATIONS:-12}"
       HUNT_DEFAULT_WALL_SECONDS: "${HUNT_DEFAULT_WALL_SECONDS:-1800}"

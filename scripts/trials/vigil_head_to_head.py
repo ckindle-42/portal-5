@@ -129,10 +129,10 @@ def _write_vigil_env(vigil_dir: Path, portal_env: dict[str, str]) -> None:
     splunk_url = portal_env.get("LAB_SPLUNK_URL", "https://10.0.1.30:8089")
     splunk_host = _splunk_host(splunk_url)
     updates = {
-        "DEV_MODE": "true",
+        "DEV_MODE": "false",
         "ENVIRONMENT": "development",
         "VIGIL_COOKIE_SECURE": "false",
-        "VIGIL_CSRF_ENABLED": "false",
+        "VIGIL_CSRF_ENABLED": "true",
         "BIFROST_LOCAL_SHEETS": "true",
         "VIGIL_POSTGRES_PORT": "15432",
         "VIGIL_REDIS_PORT": "16379",
