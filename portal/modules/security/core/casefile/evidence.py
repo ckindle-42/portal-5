@@ -92,7 +92,8 @@ def casefile_config() -> dict[str, Any]:
     grounding = settings.get("grounding", {})
     pivot = settings.get("pivot_guard", {})
     hunt = settings.get("hunt", {})
-    if not all(isinstance(section, dict) for section in (grounding, pivot, hunt)):
+    investigation = settings.get("investigation", {})
+    if not all(isinstance(section, dict) for section in (grounding, pivot, hunt, investigation)):
         raise ValueError(f"casefile settings are invalid in {_MODULE_CONFIG}")
     if not str(grounding.get("model", "")).strip():
         raise ValueError("casefile grounding model must be configured")
@@ -100,10 +101,13 @@ def casefile_config() -> dict[str, Any]:
     share = float(pivot.get("volume_share_threshold", -1))
     fraction = float(pivot.get("distinct_entity_fraction", -1))
     row_cap = int(hunt.get("max_aggregate_rows", 0))
+    max_auto_pivots = int(investigation.get("max_auto_pivots", 4))
     if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
         raise ValueError("casefile score and pivot thresholds are outside their valid range")
     if row_cap < 1:
         raise ValueError("casefile hunt aggregate row cap must be positive")
+    if not 0 <= max_auto_pivots <= 4:
+        raise ValueError("casefile automatic pivot count must be between zero and four")
     return settings
 
 
@@ -175,6 +179,10 @@ class EvidenceSection:
     truncated: bool = False
     context: dict[str, Any] | None = None
     query_limits: dict[str, Any] | None = None
+    result_rows: int | None = None
+    query_truncated: bool = False
+    query_error: str | None = None
+    query_rows: list[dict[str, str]] = field(default_factory=list, repr=False)
 
 
 @dataclass
@@ -191,7 +199,13 @@ class EvidencePack:
     characters: int = 0
     token_estimate: int = 0
 
-    def add(self, name: str, result: QueryResult, first_number: int = 1) -> EvidenceSection:
+    def add(
+        self,
+        name: str,
+        result: QueryResult,
+        first_number: int = 1,
+        retain_query_rows: bool = False,
+    ) -> EvidenceSection:
         status = (
             "no_coverage"
             if result.absent
@@ -210,15 +224,33 @@ class EvidencePack:
             note = f"showing {len(shown)} rows; the source returned more or marked the result cut"
             error = f"{error}; {note}" if error else note
             status = "partial"
-        section = EvidenceSection(name, status, error=error, truncated=truncated)
-        for offset, raw in enumerate(shown):
-            row = dict(zip(result.columns, raw, strict=False))
+        all_rows = [dict(zip(result.columns, raw, strict=False)) for raw in result.rows]
+        section = EvidenceSection(
+            name,
+            status,
+            error=error,
+            truncated=truncated,
+            result_rows=len(result.rows),
+            query_truncated=result.truncated,
+            query_error=result.error,
+            query_rows=all_rows if retain_query_rows else [],
+        )
+        for offset, row in enumerate(all_rows[: len(shown)]):
             row_id = f"R{first_number + offset}"
             section.rows.append(row)
             section.row_ids.append(row_id)
-            self.references[row_id] = {"section": name, "row": row}
+            self.references[row_id] = self._reference(name, row)
         self.sections.append(section)
         return section
+
+    def _reference(self, name: str, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "section": name,
+            "row": row,
+            "index": self.index,
+            "entity_type": self.entity_type,
+            "entity": self.entity,
+        }
 
     def add_rows(
         self,
@@ -231,11 +263,13 @@ class EvidencePack:
         status = "error" if error and not rows else "ok" if rows else "empty"
         section = EvidenceSection(name, status, error=error)
         section.query_limits = query_limits
+        section.result_rows = len(rows)
+        section.query_error = error
         for offset, row in enumerate(rows[:DISPLAY_LIMIT]):
             row_id = f"R{first_number + offset}"
             section.rows.append(row)
             section.row_ids.append(row_id)
-            self.references[row_id] = {"section": name, "row": row}
+            self.references[row_id] = self._reference(name, row)
         section.truncated = len(rows) > DISPLAY_LIMIT
         if section.truncated:
             section.status = "partial"
@@ -290,6 +324,9 @@ class EvidencePack:
                     "truncated": section.truncated,
                     "context": section.context,
                     "query_limits": section.query_limits,
+                    "result_rows": section.result_rows,
+                    "query_truncated": section.query_truncated,
+                    "query_error": section.query_error,
                 }
                 for section in self.sections
             ],
@@ -455,20 +492,27 @@ class EvidenceCollector:
         window: Window | None = None,
         index: str | None = None,
         row_cap: int = ROW_LIMIT,
+        row_limit: int = ROW_LIMIT,
+        retain_query_rows: bool = False,
     ) -> EvidenceSection:
         selected_window = window or Window(self.start, self.end)
         try:
-            result = self.query(query, selected_window, index)
-            section = pack.add(name, result, self._next_reference)
+            result = self.query(query, selected_window, index, row_limit)
+            section = pack.add(
+                name,
+                result,
+                self._next_reference,
+                retain_query_rows=retain_query_rows,
+            )
             self._next_reference += len(section.rows)
-            section.query_limits = self._limits(selected_window, row_cap, result.seconds)
+            section.query_limits = self._limits(selected_window, row_cap, result.seconds, row_limit)
             return section
         except BudgetReachedError as exc:
             section = EvidenceSection(
                 name,
                 "budget_stopped",
                 error=str(exc),
-                query_limits=self._limits(selected_window, row_cap, 0.0),
+                query_limits=self._limits(selected_window, row_cap, 0.0, row_limit),
             )
             pack.sections.append(section)
             return section
@@ -520,12 +564,58 @@ class EvidenceCollector:
                 self.end,
                 summaries_only=True,
             )
-            section = self._section(pack, f"CIM coverage: {model}", query)
-            if section.status in {"empty", "no_coverage"}:
+            section = self._section(pack, f"CIM coverage: {model}", query, retain_query_rows=True)
+            if section.status in {"empty", "no_coverage"} and coverage[key] == "no_coverage":
                 section.status = "no_coverage"
                 section.error = "the selected index/window has no CIM summary rows; zero rows are not evidence of absence"
+            elif (
+                section.status == "no_coverage"
+                and coverage[key] in {"ok", "partial"}
+                and section.result_rows == 0
+                and not section.query_error
+            ):
+                section.status = "empty"
+                section.error = None
+            elif section.status == "no_coverage":
+                section.error = (
+                    f"{MODEL_ROOTS[key]} returned no entity rows, but index/window coverage "
+                    "could not be confirmed"
+                )
             coverage[key] = section.status
         return coverage
+
+    def refresh_result_summaries(self, pack: EvidencePack) -> None:
+        """Keep citable row counts and coverage denominators beside query results."""
+        summary_name = "Casefile section result counts"
+        retained: list[EvidenceSection] = []
+        for section in pack.sections:
+            if section.name == summary_name:
+                for row_id in section.row_ids:
+                    pack.references.pop(row_id, None)
+            else:
+                retained.append(section)
+        pack.sections = retained
+
+        coverage_sections: list[tuple[str, EvidenceSection]] = []
+        for section in pack.sections:
+            if not section.name.startswith("CIM coverage: "):
+                continue
+            model = section.name.removeprefix("CIM coverage: ").removesuffix(" prior 7 days")
+            coverage_sections.append((model, section))
+
+        rows: list[dict[str, Any]] = []
+        for section in pack.sections:
+            summary_row = _section_result_summary(pack, section, coverage_sections)
+            if summary_row:
+                rows.append(summary_row)
+        if rows:
+            summary = pack.add_rows(
+                summary_name,
+                rows,
+                self._next_reference,
+                query_limits={"summary": True, "display_row_cap": DISPLAY_LIMIT},
+            )
+            self._next_reference += len(summary.rows)
 
     def _entity_query(self, pack: EvidencePack, key: str) -> EvidenceSection | None:
         model = MODEL_ROOTS[key]
@@ -549,7 +639,7 @@ class EvidenceCollector:
             )
         elif key == "network_traffic":
             aggs = "count as events values(All_Traffic.app) as app"
-            by = "All_Traffic.src All_Traffic.dest All_Traffic.dest_port All_Traffic.app"
+            by = "All_Traffic.dest"
         elif key == "network_resolution":
             aggs = (
                 "count as events values(DNS.answer) as answer values(DNS.reply_code) as reply_code"
@@ -569,34 +659,94 @@ class EvidenceCollector:
         )
         if key in {"processes", "network_traffic", "authentication"}:
             query += " | sort 0 events"
-        return self._section(pack, f"{model} evidence", query)
+        row_cap = (
+            int(casefile_config()["hunt"]["max_aggregate_rows"])
+            if key == "network_traffic"
+            else ROW_LIMIT
+        )
+        return self._section(
+            pack,
+            f"{model} evidence",
+            query,
+            row_cap=row_cap,
+            row_limit=row_cap,
+            retain_query_rows=key == "network_traffic",
+        )
+
+    def _prior_network_coverage(
+        self, pack: EvidencePack, model: str, prior_window: Window
+    ) -> EvidenceSection:
+        coverage_query = _tstats(
+            model,
+            "count as events",
+            "sourcetype",
+            self.index,
+            prior_window.start,
+            prior_window.end,
+            summaries_only=True,
+        )
+        prior_coverage = self._section(
+            pack,
+            "CIM coverage: Network_Traffic prior 7 days",
+            coverage_query,
+            prior_window,
+            retain_query_rows=True,
+        )
+        if prior_coverage.status in {"empty", "no_coverage"}:
+            prior_coverage.status = "no_coverage"
+            prior_coverage.error = (
+                "the prior 7-day window has no Network_Traffic CIM summary rows; "
+                "zero rows do not establish absence"
+            )
+        return prior_coverage
 
     def _network_history(self, pack: EvidencePack, coverage: dict[str, str]) -> None:
         model = MODEL_ROOTS["network_traffic"]
-        filt = _fields_for(model, pack.entity_type, pack.entity)
-        if not filt:
+        if not _fields_for(model, pack.entity_type, pack.entity):
             return
-        start = self.start - 7 * 86_400
+        prior_window = Window(self.start - 7 * 86_400, self.start)
+        prior_coverage = self._prior_network_coverage(pack, model, prior_window)
         query = _tstats(
             model,
             "count as events",
-            "All_Traffic.dest All_Traffic.dest_port",
+            "All_Traffic.dest",
             self.index,
-            start,
-            self.start,
+            prior_window.start,
+            prior_window.end,
             pack.entity_type,
             pack.entity,
         )
         query += " | sort 0 events"
+        row_cap = int(casefile_config()["hunt"]["max_aggregate_rows"])
         history = self._section(
             pack,
             "Network destinations in the prior 7 days",
             query,
-            Window(start, self.start),
+            prior_window,
+            row_cap=row_cap,
+            row_limit=row_cap,
+            retain_query_rows=True,
         )
-        if coverage.get("network_traffic") == "no_coverage":
+        coverage["network_traffic_prior"] = prior_coverage.status
+        if prior_coverage.status == "no_coverage":
             history.status = "no_coverage"
-            history.error = "Network_Traffic has no CIM summaries for this index/window; zero rows do not establish absence"
+            history.error = (
+                "Network_Traffic has no CIM summaries for the prior 7-day window; "
+                "zero rows do not establish absence"
+            )
+        elif (
+            history.status == "no_coverage"
+            and prior_coverage.status in {"ok", "partial"}
+            and history.result_rows == 0
+            and not history.query_error
+        ):
+            history.status = "empty"
+            history.error = None
+        elif history.status == "no_coverage":
+            history.error = (
+                "the prior 7-day entity query returned no rows, but Network_Traffic "
+                "coverage could not be confirmed"
+            )
         current = next(
             (
                 section
@@ -616,61 +766,28 @@ class EvidenceCollector:
         history: EvidenceSection,
         coverage: dict[str, str],
     ) -> None:
-        previous: dict[str, int] = {}
-        previous_ids: dict[str, list[str]] = {}
-        for row, row_id in zip(history.rows, history.row_ids, strict=True):
-            dest = str(row.get("All_Traffic.dest", ""))
-            if dest:
-                previous[dest] = previous.get(dest, 0) + _count(row)
-                previous_ids.setdefault(dest, []).append(row_id)
-        observed: dict[str, dict[str, Any]] = {}
-        for row, row_id in zip(current.rows, current.row_ids, strict=True):
-            dest = str(row.get("All_Traffic.dest", ""))
-            if not dest:
-                continue
-            item = observed.setdefault(
-                dest,
-                {"destination": dest, "window_events": 0, "current_rows": [], "prior_rows": []},
-            )
-            item["window_events"] += _count(row)
-            item["current_rows"].append(row_id)
-        current_complete = (
-            current.status
-            not in {
-                "error",
-                "budget_stopped",
-                "no_coverage",
-                "partial",
-            }
-            and not current.truncated
-        )
-        history_complete = current_complete and (
-            history.status not in {"error", "budget_stopped", "no_coverage", "partial"}
-            and not history.truncated
-        )
-        derived: list[dict[str, Any]] = []
-        for dest, item in observed.items():
-            item["prior_7d_events"] = previous.get(dest, 0)
-            item["prior_rows"] = previous_ids.get(dest, [])
-            item["first_seen_in_window"] = history_complete and dest not in previous
-            item["history_complete"] = history_complete
-            derived.append(item)
+        derived, history_complete = _network_first_seen_rows(current, history, coverage)
+        row_cap = int(casefile_config()["hunt"]["max_aggregate_rows"])
         section = pack.add_rows(
             "Network destination first-seen comparison",
             derived,
             self._next_reference,
             query_limits={
                 "window": {"start": self.start, "end": self.end},
-                "row_cap": DISPLAY_LIMIT,
+                "row_cap": row_cap,
                 "time_cap_seconds": None,
                 "derived": True,
             },
         )
         self._next_reference += len(section.rows)
-        if coverage.get("network_traffic") == "no_coverage" or current.status == "no_coverage":
+        if (
+            coverage.get("network_traffic") == "no_coverage"
+            or coverage.get("network_traffic_prior") == "no_coverage"
+            or current.status == "no_coverage"
+        ):
             section.status = "no_coverage"
-            section.error = "Network_Traffic has no CIM summaries for this index/window; first-seen comparison is unknown"
-        elif not history_complete or current.truncated:
+            section.error = "Network_Traffic CIM coverage is missing for one comparison window; first-seen status is unknown"
+        elif not history_complete:
             section.status = "partial"
             section.error = "one or both network result sets were incomplete; first-seen flags are not evidence of absence"
 
@@ -1004,6 +1121,7 @@ class EvidenceCollector:
                 pack.sections.append(
                     EvidenceSection("Raw-event fallback", "budget_stopped", error=str(exc))
                 )
+        self.refresh_result_summaries(pack)
         pack.prompt_text()
         return pack
 
@@ -1011,10 +1129,28 @@ class EvidenceCollector:
         tool = request["tool"]
         if tool == "pivot":
             return None
+        section: EvidenceSection | None
         if tool == "events":
-            return self.raw_events(pack, request)
-        model = MODEL_ROOTS[tool]
-        return self._entity_query(pack, tool) if model else None
+            section = self.raw_events(pack, request)
+        else:
+            model = MODEL_ROOTS[tool]
+            section = self._entity_query(pack, tool) if model else None
+            coverage = next(
+                (item for item in pack.sections if item.name == f"CIM coverage: {model}"),
+                None,
+            )
+            if (
+                section
+                and section.status == "no_coverage"
+                and section.result_rows == 0
+                and not section.query_error
+                and coverage
+                and coverage.status in {"ok", "partial"}
+            ):
+                section.status = "empty"
+                section.error = None
+        self.refresh_result_summaries(pack)
+        return section
 
     def raw_events(self, pack: EvidencePack, request: dict[str, Any]) -> EvidenceSection:
         sourcetype = str(request.get("sourcetype", ""))
@@ -1057,6 +1193,156 @@ def _count(row: dict[str, str]) -> int:
         except ValueError:
             continue
     return 0
+
+
+def _section_model(name: str) -> str | None:
+    if name.startswith("CIM coverage: "):
+        return name.removeprefix("CIM coverage: ").removesuffix(" prior 7 days")
+    if name in {
+        "Network destinations in the prior 7 days",
+        "Network destination first-seen comparison",
+    }:
+        return "Network_Traffic"
+    for model in MODEL_ROOTS.values():
+        if name.startswith(f"{model} "):
+            return model
+    return None
+
+
+def _coverage_denominators(
+    model: str,
+    window: dict[str, Any],
+    coverage_sections: list[tuple[str, EvidenceSection]],
+    both_network_windows: bool = False,
+) -> list[dict[str, Any]]:
+    matched = [
+        section
+        for coverage_model, section in coverage_sections
+        if coverage_model == model
+        and section.query_limits
+        and (both_network_windows or section.query_limits.get("window") == window)
+    ]
+    denominators = []
+    for section in matched:
+        complete = (
+            section.status not in {"error", "budget_stopped", "no_coverage"}
+            and not section.query_truncated
+            and not section.query_error
+        )
+        event_count = sum(_count(row) for row in section.query_rows)
+        denominators.append(
+            {
+                "window": section.query_limits.get("window") if section.query_limits else None,
+                "coverage_status": section.status,
+                "coverage_rows_returned": section.result_rows,
+                "denominator_scope": "model index/window CIM coverage",
+                "denominator_measure": "event count",
+                "coverage_event_denominator": event_count if complete else None,
+                "coverage_complete": complete,
+            }
+        )
+    return denominators
+
+
+def _section_result_summary(
+    pack: EvidencePack,
+    section: EvidenceSection,
+    coverage_sections: list[tuple[str, EvidenceSection]],
+) -> dict[str, Any] | None:
+    model = _section_model(section.name)
+    if not section.query_limits or not model:
+        return None
+    window = section.query_limits.get("window", {})
+    denominators = _coverage_denominators(
+        model,
+        window,
+        coverage_sections,
+        both_network_windows=section.name == "Network destination first-seen comparison",
+    )
+    scope = (
+        {"kind": "index_window_coverage"}
+        if section.name.startswith("CIM coverage: ")
+        else {"kind": "entity_query", "entity_type": pack.entity_type, "entity": pack.entity}
+    )
+    return {
+        "_casefile_summary": True,
+        "target_section": section.name,
+        "model": model,
+        "scope": scope,
+        "index": pack.index,
+        "window": window,
+        "section_status": section.status,
+        "rows_returned": section.result_rows,
+        "rows_shown": len(section.rows),
+        "row_cap": section.query_limits.get("row_cap"),
+        "client_row_cap": section.query_limits.get("client_row_cap"),
+        "display_row_cap": section.query_limits.get("display_row_cap"),
+        "query_truncated": section.query_truncated,
+        "display_or_template_truncated": section.truncated,
+        "query_error": section.query_error,
+        "coverage_denominators": denominators,
+    }
+
+
+def _network_first_seen_rows(
+    current: EvidenceSection,
+    history: EvidenceSection,
+    coverage: dict[str, str],
+) -> tuple[list[dict[str, Any]], bool]:
+    previous: dict[str, int] = {}
+    previous_ids: dict[str, list[str]] = {}
+    history_rows = history.query_rows or history.rows
+    current_rows = current.query_rows or current.rows
+    for row, row_id in zip(history_rows, history.row_ids, strict=False):
+        destination = str(row.get("All_Traffic.dest", ""))
+        if destination:
+            previous[destination] = previous.get(destination, 0) + _count(row)
+            if row_id:
+                previous_ids.setdefault(destination, []).append(row_id)
+    current_ids = {
+        str(row.get("All_Traffic.dest", "")): row_id
+        for row, row_id in zip(current.rows, current.row_ids, strict=True)
+    }
+    current_complete = (
+        current.status not in {"error", "budget_stopped", "no_coverage"}
+        and not current.query_truncated
+        and not current.query_error
+    )
+    history_complete = (
+        current_complete
+        and history.status not in {"error", "budget_stopped", "no_coverage"}
+        and not history.query_truncated
+        and not history.query_error
+        and coverage.get("network_traffic_prior") not in {"error", "budget_stopped", "no_coverage"}
+        and coverage.get("network_traffic") not in {"error", "budget_stopped", "no_coverage"}
+    )
+    observed: dict[str, dict[str, Any]] = {}
+    for row in current_rows:
+        destination = str(row.get("All_Traffic.dest", ""))
+        if not destination:
+            continue
+        item = observed.setdefault(
+            destination,
+            {"destination": destination, "window_events": 0, "current_rows": [], "prior_rows": []},
+        )
+        item["window_events"] += _count(row)
+        if destination in current_ids:
+            item["current_rows"].append(current_ids[destination])
+    derived = []
+    for destination, item in observed.items():
+        item["prior_7d_events"] = previous.get(destination, 0)
+        item["prior_rows"] = previous_ids.get(destination, [])
+        item["first_seen_in_window"] = history_complete and destination not in previous
+        item["history_complete"] = history_complete
+        derived.append(item)
+    derived.sort(
+        key=lambda row: (
+            not bool(row["first_seen_in_window"]),
+            int(row["window_events"]),
+            str(row["destination"]),
+        )
+    )
+    return derived, history_complete
 
 
 def _pair_counts(rows: list[dict[str, str]], first: str, second: str) -> dict[tuple[str, str], int]:
@@ -1111,7 +1397,7 @@ def _run_hunt_queries(
     definitions = (
         ("processes", "processes", "Processes.dest Processes.process_name"),
         ("authentication", "authentication", "Authentication.user Authentication.dest"),
-        ("network_traffic", "network_traffic", "All_Traffic.dest All_Traffic.dest_port"),
+        ("network_traffic", "network_traffic", "All_Traffic.dest"),
     )
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
@@ -1231,14 +1517,13 @@ def _network_leads(
     prior_destinations = {row.get("All_Traffic.dest", "") for row in rows["network_traffic_prior"]}
     for row in rows["network_traffic"]:
         dest = row.get("All_Traffic.dest", "")
-        port = row.get("All_Traffic.dest_port", "")
         if dest and dest not in prior_destinations and "network_traffic" not in incomplete:
             kind, value = _host_key(dest)
             lead = _lead(leads, kind, value)
             lead["hypotheses"].append(
                 {
                     "query_id": HUNT_QUERY_IDS["network_traffic"],
-                    "statement": f"destination {dest!r}:{port} is first seen in this window",
+                    "statement": f"destination {dest!r} is first seen in this window",
                     "observed": _hunt_result(
                         HUNT_QUERY_IDS["network_traffic"] + ":current", current, _count(row)
                     ),
