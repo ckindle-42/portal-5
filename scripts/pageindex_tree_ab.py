@@ -189,6 +189,8 @@ async def _incumbent_rows(
     ingest: dict[str, Any] = {}
     ingest_wall = 0.0
     os.environ.setdefault("VL_RETRIEVAL_URL", "http://localhost:8946/vl")
+    # the N-28 guard exists for callers over HTTP; here the operator names the corpus on the CLI
+    os.environ.setdefault("PORTAL5_KB_INGEST_ROOTS", str(Path(a.corpus).resolve()))
     Path(a.lance_dir).mkdir(parents=True, exist_ok=True)
     try:
         import portal.modules.research.tools.rag_multimodal as rm
@@ -206,8 +208,20 @@ async def _incumbent_rows(
             ingest = {"skipped": True}
     except Exception as exc:  # noqa: BLE001 — a broken arm is a recorded finding
         err = f"ingest: {type(exc).__name__}: {exc}"
-        rows = [dict(_base_row(q), incumbent={"error": err}) for q in qset]
-        return rows, ingest, ingest_wall, err
+        return (
+            [dict(_base_row(q), incumbent={"error": err}) for q in qset],
+            ingest,
+            ingest_wall,
+            err,
+        )
+    if ingest.get("error"):  # kb_ingest reports failure in-band, it does not raise
+        err = f"ingest: {ingest['error']}"
+        return (
+            [dict(_base_row(q), incumbent={"error": err}) for q in qset],
+            ingest,
+            ingest_wall,
+            err,
+        )
 
     for q in qset:
         targets = [q["target_file"], *q.get("also_accept", [])]
@@ -512,6 +526,7 @@ async def main(argv: list[str] | None = None) -> int:
             "id_prefix": a.id_prefix,
         },
         "incumbent_arm_a_error": arm_a_error,
+        "ingest_roots_env": os.environ.get("PORTAL5_KB_INGEST_ROOTS"),
         "pageindex_arm": arm_b,
         "blind": {"path": str(a.blind_out), "key_path": str(a.key_out), "seed": a.blind_seed},
         "rows": rows,
