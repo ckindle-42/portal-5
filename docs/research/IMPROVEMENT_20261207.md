@@ -485,3 +485,94 @@ https://www.cisoplatform.com/profiles/blogs/owasp-top-10-2026-llm-agentic-applic
 
 Cycle-1 sources that this report does not repeat are still the baseline in
 `docs/research/IMPROVEMENT_20261205.md`.
+
+---
+
+## 6. Pipeline routing follow-up — 2026-12-10 (shortlist item 5)
+
+### Code-walk disposition
+
+Keep the embedding → LLM → keyword → default route. Make no routing, threshold,
+seat, or model change from this follow-up. The request path removes appended
+Open WebUI memory context before constructing the text sent to routing, then
+runs harmful-intent and operator-selected-workspace gates before the embedding
+lane (`portal/platform/inference/router/preinject.py:384-432`). The embedding
+lane answers only above the configured score and margin and otherwise returns
+`None` (`portal/platform/inference/router/routing.py:1061-1101`; defaults are
+0.72 and 0.03 at `config/inference/routing_defaults.json:9-19`). `None` then
+falls through to the LLM and keyword layers before the default lane
+(`portal/platform/inference/router/preinject.py:432-467`).
+
+The load guard and backend fallback are separate from classifier selection.
+The LLM call is marked busy in the load guard without an admission round-trip
+(`portal/platform/inference/router/routing.py:1131-1153`). After workspace
+resolution, request context and backend candidates are prepared; the ordinary
+backend-group fallback is downstream (`portal/platform/inference/router/handlers.py:1242-1249,1294-1305`).
+The memory-refusal capacity fallback is also downstream and tries declared
+lighter variants (`portal/platform/inference/router/capacity_fallback.py:121-140`).
+No module-specific file is implicated by this pipeline/routing item.
+
+### Independent research
+
+Selective-classification work defines coverage as the share of inputs answered
+and selective accuracy over answered inputs; its evaluation uses a held-out
+sample and accuracy-coverage curves ([Joren, Marx, and Ustun, ICLR 2024](https://proceedings.iclr.cc/paper_files/paper/2024/file/1ace68819a4f75f4af31ffe9e20d0718-Paper-Conference.pdf#page=4)).
+A later evaluation-method paper warns that a single fixed rejection threshold
+does not characterize general selective performance ([Traub et al., 2024](https://arxiv.org/abs/2407.01032)).
+For this task, report the live operating point as-is; do not tune the 0.72/0.03
+thresholds to improve the result.
+
+The vLLM Semantic Router v0.5 release describes its decision model and model
+ladder, but that material does not provide evidence about Portal's workspace
+labels or this embedding lane ([vLLM Semantic Router v0.5, 2026-12-02](https://vllm.ai/blog/2026-12-02-v0.5-vllm-sr-ariadne-release)).
+It does not change this finding.
+
+### Measurement correction and evidence status
+
+The 2026-12-07 entry above names `--assert-baseline` as the live embedder
+measurement. That is the wrong instrument: `--assert-baseline` resolves
+`tests/routing/corpus.json` through pre-layer gates and keywords and compares
+the result with `tests/routing/baseline.json`
+(`scripts/routing_regression.py:418-437,440-483,499-513`). The paired live
+embedding/LLM comparison is `--agreement`
+(`scripts/routing_regression.py:333-387,488-495`).
+
+The current labeled routing-example count is 32, not the 44 stated in the
+2026-12-07 note (`docs/research/IMPROVEMENT_20261207.md:144`) and 2026-12-05
+note (`docs/research/IMPROVEMENT_20261205.md:27`). Independent checks at HEAD:
+
+```text
+$ jq -r '.examples | length' config/routing_examples.json
+32
+$ rg -c '"message":' config/routing_examples.json
+32
+$ git show HEAD:config/routing_examples.json | jq -r '.examples | length'
+32
+```
+
+The measurement harness reads these rows as labeled examples
+(`scripts/routing_regression.py:77-92`) and `--labeled-corpus` filters to rows
+with `expected_workspace` (`scripts/routing_regression.py:515-520`). The exact
+orchestrator command is:
+
+```bash
+cd /Users/chris/projects/portal-5-gen-research-shortlist-portal-5-97e562b1
+uv run python scripts/routing_regression.py --agreement --labeled-corpus
+```
+
+The LLM side sees up to the first nine eligible examples from that same
+`routing_examples.json` in each prompt (`portal/platform/inference/router/routing.py:488-610`).
+Consequently, this 32-row comparison is a useful live operating-point check,
+but its LLM comparison is not independent evidence for removing that
+classifier. Selective-classification research likewise evaluates on held-out
+data (ICLR 2024 paper cited above).
+
+Expected output is a per-prompt embedding/LLM/verdict table, followed by lane
+coverage and abstentions, agreement among decided rows, labeled accuracy for
+each lane, and latency summaries (`scripts/routing_regression.py:356-386`).
+If the lane decides zero rows, the harness explicitly reports agreement as
+unmeasurable (`scripts/routing_regression.py:382-386`). The worker did not run
+this command: the standing worker contract reserves live inference probes for
+the orchestrator. No measured before/after is claimed here, and shortlist item
+5 remains open pending that live output and a decision on its limited
+representativeness.
