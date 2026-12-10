@@ -68,7 +68,7 @@ Round 2 pinned the npx MCP sources so a cache can be attributed to the pin that 
 - **Dependency path**: `portal-5[mcp]` → `pysigma==2.4.0` → `diskcache-community>=5.8.5,<6`. Companions pinned in the same extra: `pysigma-backend-splunk==3.1.0`, `pysigma-backend-elasticsearch==2.2.1`, `pysigma-backend-sqlite==2.3.0`, `pysigma-pipeline-sysmon==3.0.0`, `pysigma-pipeline-windows==3.0.0`. Each 1.x backend required `pysigma<2`, so they moved with the core pin. `pysigma-backend-kusto==1.0.1` still requires `pysigma<2.0.0` (PyPI, 2026-12-10) and is not installed. The previous pin (`pysigma` 1.5.1, Splunk backend 2.1.0, Elasticsearch 2.1.1, SQLite 1.2.4, pipelines 2.0.0, Kusto 1.0.1) is the parent of this change in git history.
 - **KQL**: retired. `convert_sigma(target="kql")` returns that error and does not import `sigma.backends.kusto`. A separate environment held at pySigma 1.5.1 is the only way to run the old Kusto backend; it is not part of this extra.
 - **Exposure**: `convert_sigma` and `validate_sigma` still call `SigmaCollection.from_yaml` and the selected backend. They do not invoke the ATT&CK/D3FEND tag validators. Whether `diskcache-community` still defaults to pickle is not claimed here.
-- **Mitigation**: Keep the pySigma 2.4.0 pin. Do not re-add `pysigma-backend-kusto` until a release accepts `pysigma>=2.4`. The related Accelerate advisory stays cleared by the lock's upgrade to 1.16.0; that advisory marks versions only through 1.14.0 affected.
+- **Mitigation**: Keep pySigma at 2.4.0 or later. Do not re-add `pysigma-backend-kusto` until a release accepts `pysigma>=2.4`. The related Accelerate advisory stays cleared by the lock's upgrade to 1.16.0; that advisory marks versions only through 1.14.0 affected.
 
 ### Why
 
