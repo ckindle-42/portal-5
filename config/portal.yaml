@@ -447,6 +447,16 @@ mcp_fleet:
     expose_to_pipeline: true
     expose_to_ide: true
     compose_service: mcp-documents
+  # Mermaid render/validate (:8951, host, ./launch.sh install-diagram); PlantUML GPL-3.0 withheld.
+  - id: diagram
+    module: documents
+    name: portal-diagram
+    port: 8951
+    expose_to_pipeline: true
+    expose_to_ide: true
+    host_native: true
+    launchd_label: com.portal5.diagram-mcp
+    native_service: diagram-mcp
   - id: ocr
     module: ocr
     name: portal-ocr

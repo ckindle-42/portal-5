@@ -23,6 +23,7 @@ NATIVE_MODULES = {
     "mflux": "portal.modules.media.tools.mflux_mcp",
     "video_mlx": "portal.modules.media.tools.video_mlx_mcp",
     "documents": "portal.modules.documents.tools.document_mcp",
+    "diagram": "portal.modules.documents.tools.diagram_mcp",
     "execution": "portal.modules.coding.tools.code_sandbox_mcp",
     "whisper": "portal.modules.media.tools.whisper_mcp",
     "tts": "portal.modules.media.tools.tts_mcp",
@@ -187,6 +188,7 @@ NATIVE_TOOL_NAMES = {
         "read_powerpoint",
         "read_word_document",
     ],
+    "diagram": ["render_diagram", "validate_diagram"],
     "execution": [
         "execute_bash",
         "execute_nodejs",

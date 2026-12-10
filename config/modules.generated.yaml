@@ -55,6 +55,7 @@ launched_mcp_ids:
 - data
 - detection
 - detections
+- diagram
 - docker
 - documents
 - execution

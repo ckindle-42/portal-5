@@ -42,6 +42,10 @@
       "type": "http",
       "url": "http://localhost:8913/mcp"
     },
+    "portal-diagram": {
+      "type": "http",
+      "url": "http://localhost:8951/mcp"
+    },
     "portal-sandbox": {
       "type": "http",
       "url": "http://localhost:8914/mcp"
