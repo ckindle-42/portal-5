@@ -1041,7 +1041,7 @@ def compliance_oscal_export(
     include_mappings: bool = True,
     max_evidence_chars: int = 4000,
 ) -> dict[str, Any]:
-    """Export persisted assessment results and approved mappings as deterministic OSCAL 1.2.3 JSON."""
+    """Export OSCAL 1.2.3 for explicit export requests; pass an assessment_id or run_id for results and include_mappings for mapping-only output."""
     if not (assessment_id or run_id or include_mappings):
         return {"error": "nothing to export: pass assessment_id, run_id or include_mappings"}
     if assessment_id and run_id:
