@@ -190,3 +190,7 @@ docs/security/*.json
 
 # Operator-local logs and confirmation material.
 /logs/
+
+# Trial harness checkouts and outputs (T001/T036 bootstrap, run artefacts)
+data/trials/
+results/trials/
