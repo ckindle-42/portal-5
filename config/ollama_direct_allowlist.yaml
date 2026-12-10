@@ -5,6 +5,7 @@ allowlist:
   portal/modules/security/core/agentic_blue_eval.py: "The direct Ollama arm is an operator-run evaluation and also requires the shared direct-engine diagnostic gate."
   portal/modules/security/core/blue.py: "Raw Ollama dispatch is available only under BLUE_DIRECT_OLLAMA plus the shared diagnostic gate; the default blue path uses the pipeline."
   portal/modules/security/core/commands/run.py: "This is the operator-run security benchmark CLI; its direct probes are evaluation traffic, not production MCP dispatch."
+  portal/modules/security/core/casefile/reader.py: "Casefile grounding calls the configured Bespoke-MiniCheck model through Ollama to score cited claims after the Pipeline investigation read."
   portal/modules/security/core/drift_gate.py: "Raw dispatch requires DRIFT_DIRECT_OLLAMA plus the shared diagnostic gate for a controlled diagnostic comparison."
   portal/modules/security/core/exec_chain.py: "Raw Ollama chain dispatch requires CHAIN_DIRECT_OLLAMA plus the shared diagnostic gate; the default chain path uses the pipeline."
   portal/modules/security/core/intake.py: "This direct Ollama request is a per-model throughput probe in the operator-run bench."

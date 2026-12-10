@@ -1,0 +1,1431 @@
+"""Fixed, bounded Splunk evidence packs and no-alert discovery."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+
+from portal.modules.security.core.investigator import render, spl_guard
+from portal.modules.security.core.investigator.evidence_splunk import SplunkEvidence
+
+QUERY_LIMIT = 60
+WALL_LIMIT_SECONDS = 30 * 60
+QUERY_TIMEOUT_SECONDS = 30.0
+ROW_LIMIT = 100
+DISPLAY_LIMIT = 20
+PACK_CELL_LIMIT = 2_000
+_MODULE_CONFIG = Path(__file__).resolve().parents[5] / "config" / "security" / "hunt.yaml"
+MODEL_ROOTS = {
+    "processes": "Endpoint.Processes",
+    "authentication": "Authentication",
+    "network_traffic": "Network_Traffic",
+    "network_resolution": "Network_Resolution",
+    "web": "Web",
+    "ids": "Intrusion_Detection",
+}
+ENTITY_FIELDS = {
+    "Endpoint.Processes": {
+        "host": ("Processes.dest", "host"),
+        "user": ("Processes.user",),
+        "ip": ("Processes.src", "Processes.dest"),
+        "hash": ("Processes.process_hash",),
+        "process": ("Processes.process_name",),
+    },
+    "Authentication": {
+        "host": ("Authentication.dest", "Authentication.src", "host"),
+        "user": ("Authentication.user", "Authentication.src_user"),
+        "ip": ("Authentication.src", "Authentication.dest"),
+    },
+    "Network_Traffic": {
+        "host": ("All_Traffic.src", "All_Traffic.dest", "host"),
+        "user": ("All_Traffic.user",),
+        "ip": ("All_Traffic.src", "All_Traffic.dest"),
+    },
+    "Network_Resolution": {
+        "host": ("DNS.dest", "host"),
+        "user": ("DNS.user",),
+        "ip": ("DNS.src", "DNS.dest", "DNS.answer"),
+    },
+    "Web": {
+        "host": ("Web.dest", "host"),
+        "user": ("Web.user",),
+        "ip": ("Web.src", "Web.dest"),
+    },
+    "Intrusion_Detection": {
+        "host": ("IDS_Attacks.dest", "IDS_Attacks.src", "host"),
+        "ip": ("IDS_Attacks.src", "IDS_Attacks.dest"),
+    },
+}
+TOOL_NAMES = (*MODEL_ROOTS, "events", "pivot")
+ENTITY_TYPES = ("host", "user", "ip", "hash", "process")
+_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+PIVOT_BASELINES = {
+    "host": ("processes", "Processes.dest", 1),
+    "user": ("authentication", "Authentication.user", 1),
+    "ip": ("network_traffic", "All_Traffic.dest", 7),
+    "hash": ("processes", "Processes.process_hash", 7),
+    "process": ("processes", "Processes.process_name", 1),
+}
+HUNT_QUERY_IDS = {
+    "processes": "H-PROC-NEW-IN-7D",
+    "authentication": "H-AUTH-NEW-PAIR-IN-7D",
+    "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
+}
+
+
+@lru_cache(maxsize=1)
+def casefile_config() -> dict[str, Any]:
+    """Read the casefile settings from the security module configuration."""
+    document = yaml.safe_load(_MODULE_CONFIG.read_text(encoding="utf-8")) or {}
+    settings = document.get("casefile")
+    if not isinstance(settings, dict):
+        raise ValueError(f"casefile settings are missing from {_MODULE_CONFIG}")
+    grounding = settings.get("grounding", {})
+    pivot = settings.get("pivot_guard", {})
+    hunt = settings.get("hunt", {})
+    if not all(isinstance(section, dict) for section in (grounding, pivot, hunt)):
+        raise ValueError(f"casefile settings are invalid in {_MODULE_CONFIG}")
+    if not str(grounding.get("model", "")).strip():
+        raise ValueError("casefile grounding model must be configured")
+    threshold = float(grounding.get("score_threshold", -1))
+    share = float(pivot.get("volume_share_threshold", -1))
+    fraction = float(pivot.get("distinct_entity_fraction", -1))
+    row_cap = int(hunt.get("max_aggregate_rows", 0))
+    if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
+        raise ValueError("casefile score and pivot thresholds are outside their valid range")
+    if row_cap < 1:
+        raise ValueError("casefile hunt aggregate row cap must be positive")
+    return settings
+
+
+@dataclass(frozen=True)
+class Window:
+    """UTC epoch bounds passed to the existing Splunk client."""
+
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    """The query result fields the evidence pack consumes from the Splunk client."""
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    truncated: bool
+    seconds: float
+    error: str | None = None
+    absent: bool = False
+
+
+class BudgetReachedError(RuntimeError):
+    """The run reached its hard query or wall-time limit."""
+
+
+@dataclass
+class QueryBudget:
+    """Measured work for one lead, shared by its pack, pivots and follow-ups."""
+
+    began: float = field(default_factory=time.monotonic)
+    queries: int = 0
+    splunk_seconds: float = 0.0
+    model_calls: int = 0
+    model_seconds: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.began
+
+    def check(self) -> None:
+        if self.queries >= QUERY_LIMIT or self.elapsed >= WALL_LIMIT_SECONDS:
+            raise BudgetReachedError("the 60-query or 30-minute hard limit was reached")
+
+    def cost(self) -> dict[str, int | float]:
+        return {
+            "wall_seconds": round(self.elapsed, 3),
+            "splunk_queries": self.queries,
+            "splunk_seconds": round(self.splunk_seconds, 3),
+            "model_calls": self.model_calls,
+            "model_seconds": round(self.model_seconds, 3),
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+        }
+
+
+@dataclass
+class EvidenceSection:
+    """One named query result, including its stable row references."""
+
+    name: str
+    status: str
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    row_ids: list[str] = field(default_factory=list)
+    error: str | None = None
+    truncated: bool = False
+    context: dict[str, Any] | None = None
+    query_limits: dict[str, Any] | None = None
+
+
+@dataclass
+class EvidencePack:
+    """Evidence gathered for one entity inside a fixed index and time window."""
+
+    index: str
+    entity_type: str
+    entity: str
+    start: float
+    end: float
+    sections: list[EvidenceSection] = field(default_factory=list)
+    references: dict[str, dict[str, Any]] = field(default_factory=dict)
+    characters: int = 0
+    token_estimate: int = 0
+
+    def add(self, name: str, result: QueryResult, first_number: int = 1) -> EvidenceSection:
+        status = (
+            "no_coverage"
+            if result.absent
+            else "error"
+            if result.error and not result.rows
+            else "partial"
+            if result.error or result.truncated
+            else "ok"
+            if result.rows
+            else "empty"
+        )
+        shown = result.rows[:DISPLAY_LIMIT]
+        truncated = result.truncated or len(result.rows) > len(shown)
+        error = result.error
+        if truncated:
+            note = f"showing {len(shown)} rows; the source returned more or marked the result cut"
+            error = f"{error}; {note}" if error else note
+            status = "partial"
+        section = EvidenceSection(name, status, error=error, truncated=truncated)
+        for offset, raw in enumerate(shown):
+            row = dict(zip(result.columns, raw, strict=False))
+            row_id = f"R{first_number + offset}"
+            section.rows.append(row)
+            section.row_ids.append(row_id)
+            self.references[row_id] = {"section": name, "row": row}
+        self.sections.append(section)
+        return section
+
+    def add_rows(
+        self,
+        name: str,
+        rows: list[dict[str, Any]],
+        first_number: int,
+        error: str | None = None,
+        query_limits: dict[str, Any] | None = None,
+    ) -> EvidenceSection:
+        status = "error" if error and not rows else "ok" if rows else "empty"
+        section = EvidenceSection(name, status, error=error)
+        section.query_limits = query_limits
+        for offset, row in enumerate(rows[:DISPLAY_LIMIT]):
+            row_id = f"R{first_number + offset}"
+            section.rows.append(row)
+            section.row_ids.append(row_id)
+            self.references[row_id] = {"section": name, "row": row}
+        section.truncated = len(rows) > DISPLAY_LIMIT
+        if section.truncated:
+            section.status = "partial"
+            section.error = (
+                f"{error}; rows cut before display" if error else "rows cut before display"
+            )
+        self.sections.append(section)
+        return section
+
+    def add_context(self, name: str, context: dict[str, Any]) -> EvidenceSection:
+        """Add non-citable lead or detection context to the pack."""
+        section = EvidenceSection(name, "context_only", context=context)
+        self.sections.append(section)
+        return section
+
+    def prompt_text(self) -> str:
+        chunks = [f"index={self.index}; window={self.start:.3f}..{self.end:.3f} UTC"]
+        for section in self.sections:
+            header = f"## {section.name} ({section.status}; {len(section.rows)} rows)"
+            if section.query_limits:
+                limits = section.query_limits
+                window = limits.get("window", {})
+                header += (
+                    f"; window={window.get('start')}..{window.get('end')} UTC"
+                    f"; row cap={limits.get('row_cap')}"
+                    f"; time cap={limits.get('time_cap_seconds')}s"
+                )
+            chunks.append(header)
+            if section.error:
+                chunks.append(render.quote(f"Query note: {section.error}"))
+            if section.context:
+                chunks.append(render.quote(json.dumps(section.context, ensure_ascii=False)))
+            for row_id, row in zip(section.row_ids, section.rows, strict=True):
+                content = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+                chunks.append(render.quote(f"[{row_id}] {content}"))
+        text = "\n".join(chunks)
+        self.characters = len(text)
+        self.token_estimate = max(1, (self.characters + 3) // 4)
+        return text
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "entity": {"type": self.entity_type, "value": self.entity},
+            "sections": [
+                {
+                    "name": section.name,
+                    "status": section.status,
+                    "row_ids": section.row_ids,
+                    "rows": section.rows,
+                    "error": section.error,
+                    "truncated": section.truncated,
+                    "context": section.context,
+                    "query_limits": section.query_limits,
+                }
+                for section in self.sections
+            ],
+            "size": {"characters": self.characters, "tokens_estimate": self.token_estimate},
+        }
+
+
+def _quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _time(start: float, end: float) -> str:
+    return f"earliest={start:.3f} latest={end:.3f}"
+
+
+def _fields_for(model: str, entity_type: str, entity: str) -> str | None:
+    fields = ENTITY_FIELDS.get(model, {}).get(entity_type, ())
+    if not fields:
+        return None
+    return "(" + " OR ".join(f"{field}={_quote(entity)}" for field in fields) + ")"
+
+
+def _tstats(
+    model: str,
+    aggregations: str,
+    by: str | None,
+    index: str,
+    start: float,
+    end: float,
+    entity_type: str | None = None,
+    entity: str | None = None,
+    summaries_only: bool = False,
+) -> str:
+    filters = [f"index={_quote(index)}"]
+    if entity_type and entity is not None:
+        match = _fields_for(model, entity_type, entity)
+        if match:
+            filters.append(match)
+        else:
+            filters.append("sourcetype=__casefile_no_match__")
+    return (
+        f"| tstats summariesonly={'true' if summaries_only else 'false'} "
+        f"{aggregations} from datamodel={model} "
+        f"where {' AND '.join(filters)} {_time(start, end)}" + (f" by {by}" if by else "")
+    )
+
+
+def _normal_identifier(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value).casefold())
+
+
+def _escu_context(seed: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Resolve an ESCU seed to its local detection description without running its SPL."""
+    if not seed:
+        return None
+    origin = " ".join(
+        str(seed.get(key, "")) for key in ("kind", "type", "provider", "detection_source")
+    )
+    if "escu" not in origin.casefold() and "security_content" not in origin.casefold():
+        return None
+    wanted = {
+        _normal_identifier(seed.get(key, ""))
+        for key in ("detection_name", "rule_name", "name", "rule_id", "detection_id", "id")
+        if seed.get(key)
+    }
+    root_value = os.environ.get("SPLUNK_SECURITY_CONTENT_DIR", "").strip()
+    splunk_home = os.environ.get("SPLUNK_HOME", "").strip()
+    candidates = [Path(root_value)] if root_value else []
+    if splunk_home:
+        home = Path(splunk_home)
+        candidates.extend(
+            (home / "etc/apps/security_content", home / "etc/apps/DA-ESS-ContentUpdate")
+        )
+    root = next((candidate for candidate in candidates if candidate.is_dir()), None)
+    if not wanted or root is None:
+        return {
+            "source": "ESCU seed",
+            "detection": str(seed.get("detection_name", seed.get("rule_name", ""))),
+            "status": "metadata_unavailable",
+            "reason": "set SPLUNK_SECURITY_CONTENT_DIR to the local security_content YAML tree",
+        }
+    for path in root.rglob("*.y*ml"):
+        try:
+            value = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        identifiers = {path.stem}
+        identifiers.update(
+            str(value.get(key, ""))
+            for key in ("name", "id", "rule_name", "rule_id", "detection_name", "detection_id")
+        )
+        if not wanted.intersection(_normal_identifier(item) for item in identifiers if item):
+            continue
+        return {
+            "source": "ESCU seed",
+            "detection": str(value.get("name", path.stem)),
+            "status": "matched",
+            "description": str(value.get("description", ""))[:4_000],
+            "how_to_implement": str(value.get("how_to_implement", ""))[:4_000],
+            "yaml_file": str(path.relative_to(root)),
+        }
+    return {
+        "source": "ESCU seed",
+        "detection": str(seed.get("detection_name", seed.get("rule_name", ""))),
+        "status": "metadata_not_found",
+        "reason": "no local security_content YAML matched the supplied detection identifier",
+    }
+
+
+class EvidenceCollector:
+    """Run fixed data-model and raw-event templates under one shared budget."""
+
+    def __init__(self, index: str, start: float, end: float, budget: QueryBudget) -> None:
+        self.index, self.start, self.end, self.budget = index, start, end, budget
+        self._sources: dict[tuple[str, int], SplunkEvidence] = {}
+        self._catalog: dict[str, Any] | None = None
+        self._next_reference = 1
+        self._metadata_limits: dict[str, dict[str, Any]] = {}
+        self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
+        self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
+        self.pivot_guard_results: list[dict[str, Any]] = []
+
+    def _source(self, index: str | None = None, row_limit: int = ROW_LIMIT) -> SplunkEvidence:
+        key = index or self.index
+        cache_key = (key, row_limit)
+        if cache_key not in self._sources:
+            self._sources[cache_key] = SplunkEvidence(
+                indexes=(key,),
+                max_seconds=QUERY_TIMEOUT_SECONDS,
+                max_rows=row_limit,
+                max_chars=max(24_000, row_limit * 512),
+                max_cell_chars=PACK_CELL_LIMIT,
+            )
+        return self._sources[cache_key]
+
+    def query(
+        self,
+        query: str,
+        window: Window | None = None,
+        index: str | None = None,
+        row_limit: int = ROW_LIMIT,
+    ) -> QueryResult:
+        self.budget.check()
+        refusal = spl_guard.check(query)
+        if refusal:
+            return QueryResult((), (), False, 0.0, f"Not run: {refusal}.")
+        selected_window = window or Window(self.start, self.end)
+        began = time.monotonic()
+        self.budget.queries += 1
+        try:
+            result = self._source(index, row_limit).query(query, cast(Any, selected_window))
+        finally:
+            self.budget.splunk_seconds += time.monotonic() - began
+        return cast(QueryResult, result)
+
+    def _section(
+        self,
+        pack: EvidencePack,
+        name: str,
+        query: str,
+        window: Window | None = None,
+        index: str | None = None,
+        row_cap: int = ROW_LIMIT,
+    ) -> EvidenceSection:
+        selected_window = window or Window(self.start, self.end)
+        try:
+            result = self.query(query, selected_window, index)
+            section = pack.add(name, result, self._next_reference)
+            self._next_reference += len(section.rows)
+            section.query_limits = self._limits(selected_window, row_cap, result.seconds)
+            return section
+        except BudgetReachedError as exc:
+            section = EvidenceSection(
+                name,
+                "budget_stopped",
+                error=str(exc),
+                query_limits=self._limits(selected_window, row_cap, 0.0),
+            )
+            pack.sections.append(section)
+            return section
+
+    @staticmethod
+    def _limits(
+        window: Window,
+        row_cap: int,
+        elapsed: float,
+        client_row_cap: int = ROW_LIMIT,
+    ) -> dict[str, Any]:
+        return {
+            "window": {"start": window.start, "end": window.end},
+            "row_cap": row_cap,
+            "client_row_cap": client_row_cap,
+            "display_row_cap": DISPLAY_LIMIT,
+            "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
+            "elapsed_seconds": round(elapsed, 3),
+        }
+
+    def _capped_section(
+        self,
+        pack: EvidencePack,
+        name: str,
+        query: str,
+        row_cap: int = 16,
+        index: str | None = None,
+    ) -> EvidenceSection:
+        section = self._section(pack, name, query, index=index, row_cap=row_cap)
+        if len(section.rows) >= row_cap:
+            section.status = "partial"
+            section.truncated = True
+            section.error = (
+                f"{section.error}; template caps the rows at {row_cap}"
+                if section.error
+                else f"template caps the rows at {row_cap}; absence beyond the cap is unknown"
+            )
+        return section
+
+    def coverage(self, pack: EvidencePack) -> dict[str, str]:
+        coverage: dict[str, str] = {}
+        for key, model in MODEL_ROOTS.items():
+            query = _tstats(
+                model,
+                "count as events",
+                "sourcetype",
+                self.index,
+                self.start,
+                self.end,
+                summaries_only=True,
+            )
+            section = self._section(pack, f"CIM coverage: {model}", query)
+            if section.status in {"empty", "no_coverage"}:
+                section.status = "no_coverage"
+                section.error = "the selected index/window has no CIM summary rows; zero rows are not evidence of absence"
+            coverage[key] = section.status
+        return coverage
+
+    def _entity_query(self, pack: EvidencePack, key: str) -> EvidenceSection | None:
+        model = MODEL_ROOTS[key]
+        filt = _fields_for(model, pack.entity_type, pack.entity)
+        if not filt:
+            pack.sections.append(EvidenceSection(f"{model} evidence", "not_applicable"))
+            return None
+        if key == "processes":
+            aggs = (
+                "count as events values(Processes.process) as process "
+                "values(Processes.parent_process) as parent_process "
+                "values(Processes.process_hash) as process_hash"
+            )
+            by = (
+                "Processes.dest Processes.user Processes.parent_process_name Processes.process_name"
+            )
+        elif key == "authentication":
+            aggs = "count as events values(Authentication.action) as action"
+            by = (
+                "Authentication.user Authentication.src_user Authentication.src Authentication.dest"
+            )
+        elif key == "network_traffic":
+            aggs = "count as events values(All_Traffic.app) as app"
+            by = "All_Traffic.src All_Traffic.dest All_Traffic.dest_port All_Traffic.app"
+        elif key == "network_resolution":
+            aggs = (
+                "count as events values(DNS.answer) as answer values(DNS.reply_code) as reply_code"
+            )
+            by = "DNS.query DNS.dest"
+        elif key == "web":
+            aggs = "count as events values(Web.url) as url"
+            by = "Web.dest Web.user Web.http_method Web.status"
+        else:
+            aggs = (
+                "count as events values(IDS_Attacks.category) as category "
+                "values(IDS_Attacks.severity) as severity"
+            )
+            by = "IDS_Attacks.src IDS_Attacks.dest IDS_Attacks.signature"
+        query = _tstats(
+            model, aggs, by, self.index, self.start, self.end, pack.entity_type, pack.entity
+        )
+        if key in {"processes", "network_traffic", "authentication"}:
+            query += " | sort 0 events"
+        return self._section(pack, f"{model} evidence", query)
+
+    def _network_history(self, pack: EvidencePack, coverage: dict[str, str]) -> None:
+        model = MODEL_ROOTS["network_traffic"]
+        filt = _fields_for(model, pack.entity_type, pack.entity)
+        if not filt:
+            return
+        start = self.start - 7 * 86_400
+        query = _tstats(
+            model,
+            "count as events",
+            "All_Traffic.dest All_Traffic.dest_port",
+            self.index,
+            start,
+            self.start,
+            pack.entity_type,
+            pack.entity,
+        )
+        query += " | sort 0 events"
+        history = self._section(
+            pack,
+            "Network destinations in the prior 7 days",
+            query,
+            Window(start, self.start),
+        )
+        if coverage.get("network_traffic") == "no_coverage":
+            history.status = "no_coverage"
+            history.error = "Network_Traffic has no CIM summaries for this index/window; zero rows do not establish absence"
+        current = next(
+            (
+                section
+                for section in reversed(pack.sections)
+                if section.name == "Network_Traffic evidence"
+            ),
+            None,
+        )
+        if current is None:
+            return
+        self._network_comparison(pack, current, history, coverage)
+
+    def _network_comparison(
+        self,
+        pack: EvidencePack,
+        current: EvidenceSection,
+        history: EvidenceSection,
+        coverage: dict[str, str],
+    ) -> None:
+        previous: dict[str, int] = {}
+        previous_ids: dict[str, list[str]] = {}
+        for row, row_id in zip(history.rows, history.row_ids, strict=True):
+            dest = str(row.get("All_Traffic.dest", ""))
+            if dest:
+                previous[dest] = previous.get(dest, 0) + _count(row)
+                previous_ids.setdefault(dest, []).append(row_id)
+        observed: dict[str, dict[str, Any]] = {}
+        for row, row_id in zip(current.rows, current.row_ids, strict=True):
+            dest = str(row.get("All_Traffic.dest", ""))
+            if not dest:
+                continue
+            item = observed.setdefault(
+                dest,
+                {"destination": dest, "window_events": 0, "current_rows": [], "prior_rows": []},
+            )
+            item["window_events"] += _count(row)
+            item["current_rows"].append(row_id)
+        current_complete = (
+            current.status
+            not in {
+                "error",
+                "budget_stopped",
+                "no_coverage",
+                "partial",
+            }
+            and not current.truncated
+        )
+        history_complete = current_complete and (
+            history.status not in {"error", "budget_stopped", "no_coverage", "partial"}
+            and not history.truncated
+        )
+        derived: list[dict[str, Any]] = []
+        for dest, item in observed.items():
+            item["prior_7d_events"] = previous.get(dest, 0)
+            item["prior_rows"] = previous_ids.get(dest, [])
+            item["first_seen_in_window"] = history_complete and dest not in previous
+            item["history_complete"] = history_complete
+            derived.append(item)
+        section = pack.add_rows(
+            "Network destination first-seen comparison",
+            derived,
+            self._next_reference,
+            query_limits={
+                "window": {"start": self.start, "end": self.end},
+                "row_cap": DISPLAY_LIMIT,
+                "time_cap_seconds": None,
+                "derived": True,
+            },
+        )
+        self._next_reference += len(section.rows)
+        if coverage.get("network_traffic") == "no_coverage" or current.status == "no_coverage":
+            section.status = "no_coverage"
+            section.error = "Network_Traffic has no CIM summaries for this index/window; first-seen comparison is unknown"
+        elif not history_complete or current.truncated:
+            section.status = "partial"
+            section.error = "one or both network result sets were incomplete; first-seen flags are not evidence of absence"
+
+    def _seed_context(self, pack: EvidencePack, seed: dict[str, Any] | None) -> None:
+        context = _escu_context(seed)
+        if context:
+            pack.add_context("ESCU detection context (not event evidence)", context)
+
+    def guard_pivot(
+        self,
+        pack: EvidencePack,
+        entity_type: str,
+        entity: str,
+        baseline: Window | None = None,
+        lead_entity: tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Summarize pivots that dominate baseline model volume or entity count."""
+        key, field_name, days = PIVOT_BASELINES[entity_type]
+        model = MODEL_ROOTS[key]
+        window = baseline or Window(max(0.0, self.start - days * 86_400), self.start)
+        baseline_result = self._pivot_aggregate(key, model, field_name, window)
+        total = self._pivot_total(model, field_name, window)
+        decision, row = self._pivot_assessment(
+            entity_type, entity, lead_entity, baseline_result, total
+        )
+        self.pivot_guard_results.append(decision)
+        if decision["blocked_full_pack"] and row is not None:
+            section = pack.add_rows(
+                f"Pivot summary only: {decision['reason']} in {model}",
+                [row],
+                self._next_reference,
+                query_limits=decision["query_limits"] | {"summary_only": True},
+            )
+            self._next_reference += len(section.rows)
+            section.status = "summary_only"
+            section.error = (
+                f"the entity met the baseline {decision['reason']} guard; "
+                "its full pivot pack was withheld"
+            )
+        else:
+            pack.add_context("Pivot baseline guard", decision)
+        return decision
+
+    def _pivot_aggregate(
+        self, key: str, model: str, field_name: str, window: Window
+    ) -> dict[str, Any]:
+        cache_key = (model, field_name, window.start, window.end)
+        if cache_key not in self._pivot_cache:
+            row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+            query = (
+                _tstats(model, "count as events", field_name, self.index, window.start, window.end)
+                + " | sort 0 - events"
+            )
+            began = time.monotonic()
+            result = self.query(query, window, row_limit=row_limit)
+            self._pivot_cache[cache_key] = {
+                "query_id": f"PIVOT-{key.upper()}-{field_name.replace('.', '_').upper()}",
+                "rows": rows_from(result),
+                "error": result.error,
+                "truncated": result.truncated,
+                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
+                "row_limit": row_limit,
+                "window": window,
+                "field": field_name,
+                "model": model,
+            }
+        return self._pivot_cache[cache_key]
+
+    def _pivot_assessment(
+        self,
+        entity_type: str,
+        entity: str,
+        lead_entity: tuple[str, str] | None,
+        baseline: dict[str, Any],
+        total: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, str] | None]:
+        field_name, window = baseline["field"], baseline["window"]
+        row, rank = self._ranked_pivot_row(baseline["rows"], field_name, entity)
+        total_events = total["events"]
+        entity_events = _count(row) if row else 0
+        volume_share = entity_events / total_events if total_events else 0.0
+        distinct_entities = total["distinct_entities"]
+        settings = casefile_config()["pivot_guard"]
+        top_k = min(
+            int(distinct_entities * float(settings["distinct_entity_fraction"])),
+            baseline["row_limit"],
+        )
+        is_lead = lead_entity == (entity_type, entity)
+        baseline_complete = (
+            not baseline["error"]
+            and not baseline["truncated"]
+            and not total["error"]
+            and not total["truncated"]
+        )
+        high_volume = volume_share >= float(settings["volume_share_threshold"])
+        top_k_entity = rank is not None and rank <= top_k
+        common = baseline_complete and not is_lead and (high_volume or top_k_entity)
+        reason = (
+            "lead_entity"
+            if is_lead
+            else "volume_share"
+            if common and high_volume
+            else "top_k"
+            if common
+            else "none"
+            if baseline_complete
+            else "baseline_incomplete"
+        )
+        disposition = "summary_only" if common else "full_pack_permitted"
+        if not baseline_complete:
+            disposition = "unknown_full_pack_permitted"
+        decision = {
+            "entity_type": entity_type,
+            "entity": entity,
+            "model": baseline["model"],
+            "field": field_name,
+            "query_id": baseline["query_id"],
+            "baseline_window": {"start": window.start, "end": window.end},
+            "events": entity_events,
+            "baseline_model_events": total_events,
+            "volume_share": round(volume_share, 6),
+            "distinct_entities": distinct_entities,
+            "aggregate_truncated": baseline["truncated"],
+            "volume_query_truncated": total["truncated"],
+            "rank": rank,
+            "top_k_limit": top_k,
+            "lead_entity": is_lead,
+            "blocked_full_pack": common,
+            "reason": reason,
+            "disposition": disposition,
+            "error": baseline["error"] or total["error"],
+            "query_limits": self._limits(
+                window,
+                baseline["row_limit"],
+                baseline["elapsed_seconds"],
+                baseline["row_limit"],
+            ),
+            "volume_query_limits": self._limits(window, 1, total["elapsed_seconds"], 1),
+        }
+        return decision, row
+
+    @staticmethod
+    def _ranked_pivot_row(
+        rows: list[dict[str, str]], field_name: str, entity: str
+    ) -> tuple[dict[str, str] | None, int | None]:
+        for position, row in enumerate(rows, 1):
+            if str(row.get(field_name, "")).casefold() == entity.casefold():
+                return row, position
+        return None, None
+
+    def _pivot_total(self, model: str, field_name: str, window: Window) -> dict[str, Any]:
+        cache_key = (model, field_name, window.start, window.end)
+        if cache_key not in self._pivot_totals:
+            query = _tstats(
+                model,
+                f"count as events dc({field_name}) as distinct_entities",
+                None,
+                self.index,
+                window.start,
+                window.end,
+            )
+            began = time.monotonic()
+            result = self.query(query, window, row_limit=1)
+            row = rows_from(result)[0] if result.rows else {}
+            self._pivot_totals[cache_key] = {
+                "events": _count(row),
+                "distinct_entities": _count({"events": row.get("distinct_entities", "0") or "0"}),
+                "error": result.error,
+                "truncated": result.truncated,
+                "elapsed_seconds": result.seconds or round(time.monotonic() - began, 3),
+            }
+        return self._pivot_totals[cache_key]
+
+    def _metadata_rows(self, kind: str) -> tuple[list[dict[str, str]], str | None]:
+        query = (
+            f"| metadata type={kind} index={_quote(self.index)} {_time(self.start, self.end)} "
+            "| sort - totalCount | head 20"
+        )
+        window = Window(self.start, self.end)
+        result = self.query(query, window)
+        self._metadata_limits[kind] = self._limits(window, 20, result.seconds)
+        rows = [dict(zip(result.columns, row, strict=False)) for row in result.rows]
+        return rows, result.error
+
+    def raw_catalog(self) -> dict[str, Any]:
+        if self._catalog is not None:
+            return self._catalog
+        try:
+            sourcetypes, sourcetype_error = self._metadata_rows("sourcetypes")
+            sources, source_error = self._metadata_rows("sources")
+        except BudgetReachedError:
+            sourcetypes, sources = [], []
+            sourcetype_error = source_error = "query budget reached before metadata discovery"
+        self._catalog = {
+            "sourcetypes": sourcetypes,
+            "sources": sources,
+            "sourcetype_error": sourcetype_error,
+            "source_error": source_error,
+            "fields": {},
+            "metadata_limits": self._metadata_limits,
+        }
+        return self._catalog
+
+    def _add_catalog(self, pack: EvidencePack, catalog: dict[str, Any]) -> None:
+        for key, title, error_key in (
+            ("sourcetypes", "Source metadata: sourcetypes", "sourcetype_error"),
+            ("sources", "Source metadata: sources", "source_error"),
+        ):
+            rows = catalog[key]
+            section = pack.add_rows(
+                title,
+                rows,
+                self._next_reference,
+                catalog[error_key],
+                self._metadata_limits.get("sourcetypes" if key == "sourcetypes" else "sources"),
+            )
+            self._next_reference += len(section.rows)
+
+    def _fieldsummary(self, sourcetype: str = "", source: str = "") -> set[str]:
+        clauses = [f"index={_quote(self.index)}"]
+        if sourcetype:
+            clauses.append(f"sourcetype={_quote(sourcetype)}")
+        if source:
+            clauses.append(f"source={_quote(source)}")
+        query = " ".join(clauses + [_time(self.start, self.end)]) + " | fieldsummary maxvals=5"
+        window = Window(self.start, self.end)
+        result = self.query(query, window)
+        self._metadata_limits["fieldsummary"] = self._limits(window, ROW_LIMIT, result.seconds)
+        fields = {row[0] for row in result.rows if row and _FIELD_NAME.fullmatch(row[0])}
+        self.raw_catalog()["fields"][(sourcetype, source)] = fields
+        return fields
+
+    def _raw_query(
+        self,
+        entity: str,
+        sourcetype: str = "",
+        source: str = "",
+        terms: tuple[str, ...] = (),
+        fields: tuple[str, ...] = (),
+        start: float | None = None,
+        end: float | None = None,
+    ) -> str:
+        selected_start = self.start if start is None else start
+        selected_end = self.end if end is None else end
+        pieces = [f"index={_quote(self.index)}", _time(selected_start, selected_end)]
+        if sourcetype:
+            pieces.append(f"sourcetype={_quote(sourcetype)}")
+        if source:
+            pieces.append(f"source={_quote(source)}")
+        catalog = self.raw_catalog()
+        discovered = fields or tuple(catalog["fields"].get((sourcetype, source), ()))
+        usable = tuple(name for name in discovered if _FIELD_NAME.fullmatch(name))[:24]
+        pieces.append(_quote(entity))
+        pieces.extend(_quote(term[:160]) for term in terms[:3])
+        columns = " ".join(usable[:16])
+        table = f" | table {columns}" if columns else " | table _time index source sourcetype host"
+        return " ".join(pieces) + table + " | head 16"
+
+    def _fallback_query(self, pack: EvidencePack, fields: set[str], catalog: dict[str, Any]) -> str:
+        candidates = [
+            f"sourcetype={_quote(str(row['sourcetype']))}"
+            for row in catalog["sourcetypes"][:3]
+            if row.get("sourcetype")
+        ]
+        candidates.extend(
+            f"source={_quote(str(row['source']))}"
+            for row in catalog["sources"][:2]
+            if row.get("source")
+        )
+        source_filter = "(" + " OR ".join(candidates) + ")" if candidates else ""
+        usable = tuple(name for name in sorted(fields) if _FIELD_NAME.fullmatch(name))[:24]
+        entity_filter = _quote(pack.entity)
+        scope = " ".join(part for part in (source_filter, entity_filter) if part)
+        columns = " ".join(usable[:16])
+        table = f" | table {columns}" if columns else " | table _time index source sourcetype host"
+        return f"index={_quote(self.index)} {_time(self.start, self.end)} {scope}{table} | head 16"
+
+    def raw_fallback(self, pack: EvidencePack, empty_models: list[str]) -> None:
+        catalog = self.raw_catalog()
+        selected_types = [str(row.get("sourcetype", "")) for row in catalog["sourcetypes"][:3]]
+        selected_sources = [str(row.get("source", "")) for row in catalog["sources"][:2]]
+        candidates = [("sourcetype", name) for name in selected_types if name]
+        if not candidates:
+            candidates = [("source", name) for name in selected_sources if name]
+        if not candidates:
+            pack.sections.append(
+                EvidenceSection(
+                    "Raw-event fallback for empty models: " + ", ".join(empty_models),
+                    "empty",
+                    error="metadata returned no sourcetypes or sources for the selected index",
+                )
+            )
+            return
+        fields = self._fieldsummary()
+        query = self._fallback_query(pack, fields, catalog)
+        self._capped_section(
+            pack,
+            "Raw-event fallback for empty models: " + ", ".join(empty_models),
+            query,
+        )
+
+    def build_pack(
+        self, entity_type: str, entity: str, seed: dict[str, Any] | None = None
+    ) -> EvidencePack:
+        pack = EvidencePack(self.index, entity_type, entity, self.start, self.end)
+        coverage = self.coverage(pack)
+        content: dict[str, EvidenceSection | None] = {}
+        for key in MODEL_ROOTS:
+            section = self._entity_query(pack, key)
+            if section and section.status == "empty" and coverage[key] == "no_coverage":
+                section.status = "no_coverage"
+                section.error = f"{MODEL_ROOTS[key]} has no summaries for this index/window; zero rows are not evidence of absence"
+            content[key] = section
+        self._network_history(pack, coverage)
+        self._seed_context(pack, seed)
+        self._add_catalog(pack, self.raw_catalog())
+        failed_content = {
+            key
+            for key, section in content.items()
+            if section is not None and section.status in {"empty", "error", "no_coverage"}
+        }
+        empty = [
+            MODEL_ROOTS[key]
+            for key, status in coverage.items()
+            if status in {"no_coverage", "error", "budget_stopped"} or key in failed_content
+        ]
+        if empty:
+            try:
+                self.raw_fallback(pack, empty)
+            except BudgetReachedError as exc:
+                pack.sections.append(
+                    EvidenceSection("Raw-event fallback", "budget_stopped", error=str(exc))
+                )
+        pack.prompt_text()
+        return pack
+
+    def followup(self, pack: EvidencePack, request: dict[str, Any]) -> EvidenceSection | None:
+        tool = request["tool"]
+        if tool == "pivot":
+            return None
+        if tool == "events":
+            return self.raw_events(pack, request)
+        model = MODEL_ROOTS[tool]
+        return self._entity_query(pack, tool) if model else None
+
+    def raw_events(self, pack: EvidencePack, request: dict[str, Any]) -> EvidenceSection:
+        sourcetype = str(request.get("sourcetype", ""))
+        source = str(request.get("source", ""))
+        catalog = self.raw_catalog()
+        known_types = {str(row.get("sourcetype", "")) for row in catalog["sourcetypes"]}
+        known_sources = {str(row.get("source", "")) for row in catalog["sources"]}
+        if (sourcetype and sourcetype not in known_types) or (
+            source and source not in known_sources
+        ):
+            raise ValueError("events requires a sourcetype or source returned by index metadata")
+        if not sourcetype and not source:
+            raise ValueError("events requires a metadata-discovered sourcetype or source")
+        field_key = (sourcetype, source)
+        fields = catalog["fields"].get(field_key)
+        if fields is None:
+            fields = self._fieldsummary(sourcetype, source)
+        requested_fields = tuple(request.get("fields") or ())
+        if any(name not in fields for name in requested_fields):
+            raise ValueError("events fields must come from fieldsummary for the selected source")
+        terms = tuple(str(term) for term in request.get("terms", ()))
+        query = self._raw_query(
+            str(request["entity"]),
+            sourcetype,
+            source,
+            terms,
+            requested_fields or tuple(sorted(fields)),
+        )
+        return self._capped_section(
+            pack,
+            f"Raw events: sourcetype={sourcetype or '(any)'} source={source or '(any)'}",
+            query,
+        )
+
+
+def _count(row: dict[str, str]) -> int:
+    for key in ("events", "count"):
+        try:
+            return int(float(row.get(key, "0")))
+        except ValueError:
+            continue
+    return 0
+
+
+def _pair_counts(rows: list[dict[str, str]], first: str, second: str) -> dict[tuple[str, str], int]:
+    return {(row.get(first, ""), row.get(second, "")): _count(row) for row in rows}
+
+
+def _host_key(value: str) -> tuple[str, str]:
+    try:
+        return "ip", str(ipaddress.ip_address(value))
+    except ValueError:
+        return "host", value
+
+
+def rows_from(result: QueryResult) -> list[dict[str, str]]:
+    return [dict(zip(result.columns, row, strict=False)) for row in result.rows]
+
+
+def pivot_guard(
+    index: str,
+    entity_type: str,
+    entity: str,
+    baseline_start: float,
+    baseline_end: float,
+    lead_entity_type: str | None = None,
+    lead_entity: str | None = None,
+) -> dict[str, Any]:
+    """Compute one relative-size guard without invoking the model reader."""
+    budget = QueryBudget()
+    collector = EvidenceCollector(index, baseline_end, baseline_end + 1, budget)
+    lead = (lead_entity_type, lead_entity) if lead_entity_type and lead_entity else None
+    pack_type, pack_entity = lead or (entity_type, entity)
+    pack = EvidencePack(index, pack_type, pack_entity, baseline_start, baseline_end)
+    decision = collector.guard_pivot(
+        pack, entity_type, entity, Window(baseline_start, baseline_end), lead
+    )
+    return {
+        "status": "complete" if decision["error"] is None else "blocked",
+        "index": index,
+        "guard": decision,
+        "summary_row": pack.sections[0].rows[0]
+        if pack.sections and pack.sections[0].rows
+        else None,
+        "cost": budget.cost(),
+    }
+
+
+def _run_hunt_queries(
+    collector: EvidenceCollector, index: str, start: float, end: float
+) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window]:
+    prior = Window(start - 7 * 86_400, start)
+    current = Window(start, end)
+    definitions = (
+        ("processes", "processes", "Processes.dest Processes.process_name"),
+        ("authentication", "authentication", "Authentication.user Authentication.dest"),
+        ("network_traffic", "network_traffic", "All_Traffic.dest All_Traffic.dest_port"),
+    )
+    output: dict[str, list[dict[str, str]]] = {}
+    incomplete: list[str] = []
+    no_coverage: list[str] = []
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    for key, tool, by in definitions:
+        model = MODEL_ROOTS[tool]
+        coverage_now = _tstats(
+            model, "count as events", "sourcetype", index, start, end, summaries_only=True
+        )
+        coverage_prior = _tstats(
+            model,
+            "count as events",
+            "sourcetype",
+            index,
+            prior.start,
+            prior.end,
+            summaries_only=True,
+        )
+        coverage_now_result = collector.query(coverage_now, current)
+        coverage_prior_result = collector.query(coverage_prior, prior)
+        query_now = _tstats(model, "count as events", by, index, start, end) + " | sort 0 events"
+        query_prior = (
+            _tstats(model, "count as events", by, index, prior.start, prior.end)
+            + " | sort 0 events"
+        )
+        now_result = collector.query(query_now, current, row_limit=row_limit)
+        prior_result = collector.query(query_prior, prior, row_limit=row_limit)
+        current_no_coverage = (
+            not coverage_now_result.rows and not coverage_now_result.error and not now_result.rows
+        )
+        prior_no_coverage = (
+            not coverage_prior_result.rows
+            and not coverage_prior_result.error
+            and not prior_result.rows
+        )
+        current_coverage_unknown = bool(coverage_now_result.error and not now_result.rows)
+        prior_coverage_unknown = bool(coverage_prior_result.error and not prior_result.rows)
+        if current_no_coverage:
+            no_coverage.append(f"{key}:current_window")
+        if prior_no_coverage:
+            no_coverage.append(f"{key}:prior_7d")
+        if (
+            current_no_coverage
+            or prior_no_coverage
+            or current_coverage_unknown
+            or prior_coverage_unknown
+        ):
+            incomplete.append(key)
+        if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
+            incomplete.append(key)
+        output[key] = rows_from(now_result)
+        output[f"{key}_prior"] = rows_from(prior_result)
+    return output, incomplete, no_coverage, current, prior
+
+
+def _incomplete(result: QueryResult) -> bool:
+    return result.truncated or bool(result.error and not result.absent)
+
+
+def _lead(leads: dict[tuple[str, str], dict[str, Any]], kind: str, value: str) -> dict[str, Any]:
+    return leads.setdefault(
+        (kind, value),
+        {"entity_type": kind, "entity": value, "hypotheses": [], "rank_signals": [0, 0, 0]},
+    )
+
+
+def _process_leads(
+    rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    prior = _pair_counts(rows["processes_prior"], "Processes.dest", "Processes.process_name")
+    current_hosts = {row.get("Processes.dest", "") for row in rows["processes"]}
+    prior_hosts = {row.get("Processes.dest", "") for row in rows["processes_prior"]}
+    for row in rows["processes"]:
+        host, process = row.get("Processes.dest", ""), row.get("Processes.process_name", "")
+        if (
+            host
+            and process
+            and prior.get((host, process), 0) == 0
+            and "processes" not in incomplete
+        ):
+            kind, value = _host_key(host)
+            lead = _lead(leads, kind, value)
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["processes"],
+                    "statement": f"{process!r} is new on {host!r} versus the prior 7 days",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["processes"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["processes"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
+            )
+            lead["rank_signals"][0] += 1
+            lead["rank_signals"][2] += _count(row)
+
+
+def _network_leads(
+    rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    prior_destinations = {row.get("All_Traffic.dest", "") for row in rows["network_traffic_prior"]}
+    for row in rows["network_traffic"]:
+        dest = row.get("All_Traffic.dest", "")
+        port = row.get("All_Traffic.dest_port", "")
+        if dest and dest not in prior_destinations and "network_traffic" not in incomplete:
+            kind, value = _host_key(dest)
+            lead = _lead(leads, kind, value)
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["network_traffic"],
+                    "statement": f"destination {dest!r}:{port} is first seen in this window",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["network_traffic"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["network_traffic"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "days",
+                        "window": _window_days(current),
+                        "baseline": _window_days(prior_window),
+                    },
+                    "baseline_destinations": len(prior_destinations - {""}),
+                    "status": "unconfirmed_trigger",
+                }
+            )
+            lead["rank_signals"][1] += 1
+            lead["rank_signals"][2] += _count(row)
+
+
+def _account_leads(
+    rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    prior = _pair_counts(rows["authentication_prior"], "Authentication.user", "Authentication.dest")
+    current_hosts = {row.get("Authentication.dest", "") for row in rows["authentication"]}
+    prior_hosts = {row.get("Authentication.dest", "") for row in rows["authentication_prior"]}
+    for row in rows["authentication"]:
+        user, dest = row.get("Authentication.user", ""), row.get("Authentication.dest", "")
+        if user and prior.get((user, dest), 0) == 0 and "authentication" not in incomplete:
+            lead = _lead(leads, "user", user)
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["authentication"],
+                    "statement": f"account {user!r} is new on {dest or 'an unknown destination'!r}",
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["authentication"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["authentication"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
+            )
+            lead["rank_signals"][0] += 1
+            lead["rank_signals"][2] += _count(row)
+
+
+def _window_days(window: Window) -> int:
+    return max(1, int((window.end - window.start + 86_399) // 86_400))
+
+
+def _hunt_result(query_id: str, window: Window, events: int) -> dict[str, Any]:
+    return {
+        "query_id": query_id,
+        "window": [window.start, window.end],
+        "events": events,
+        "query_limits": {
+            "rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            "seconds": QUERY_TIMEOUT_SECONDS,
+        },
+    }
+
+
+def _host_fallback(
+    collector: EvidenceCollector,
+    index: str,
+    start: float,
+    end: float,
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    base = f"| tstats summariesonly=false count as events where index={_quote(index)} "
+    now = collector.query(
+        base + f"{_time(start, end)} by host | sort 0 events", current, row_limit=row_limit
+    )
+    then = collector.query(
+        base + f"{_time(prior.start, prior.end)} by host | sort 0 events",
+        prior,
+        row_limit=row_limit,
+    )
+    if _incomplete(now) or _incomplete(then):
+        incomplete.append("index_host_fallback")
+    previous = {row.get("host", "") for row in rows_from(then)}
+    if "index_host_fallback" in incomplete:
+        return
+    now_rows = rows_from(now)
+    current_hosts = {row.get("host", "") for row in now_rows}
+    prior_hosts = previous
+    for row in now_rows:
+        host = row.get("host", "")
+        if host and host not in previous:
+            kind, value = _host_key(host)
+            lead = _lead(leads, kind, value)
+            lead["hypotheses"].append(
+                {
+                    "query_id": "H-INDEX-NEW-HOST-IN-7D",
+                    "statement": f"indexed host {host!r} is new versus the prior 7 days",
+                    "observed": _hunt_result(
+                        "H-INDEX-NEW-HOST-IN-7D:current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result("H-INDEX-NEW-HOST-IN-7D:prior", prior, 0),
+                    "denominator": {
+                        "unit": "hosts",
+                        "window": len(current_hosts - {""}),
+                        "baseline": len(prior_hosts - {""}),
+                    },
+                    "status": "unconfirmed_trigger",
+                }
+            )
+            lead["rank_signals"][0] += 1
+            lead["rank_signals"][2] += _count(row)
+
+
+def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    ranked = sorted(
+        leads.values(),
+        key=lambda lead: (
+            -lead["rank_signals"][0],
+            -lead["rank_signals"][1],
+            lead["rank_signals"][2],
+            lead["entity"],
+        ),
+    )
+    for rank, lead in enumerate(ranked, 1):
+        lead["rank"] = rank
+    return ranked
+
+
+def hunt(index: str, start: float, end: float) -> dict[str, Any]:
+    """Rank entity leads from fixed current-versus-prior baseline aggregates."""
+    budget = QueryBudget()
+    collector = EvidenceCollector(index, start, end, budget)
+    rows, incomplete, no_coverage, current, prior = _run_hunt_queries(collector, index, start, end)
+    leads: dict[tuple[str, str], dict[str, Any]] = {}
+    if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
+        _host_fallback(collector, index, start, end, current, prior, incomplete, leads)
+    _process_leads(rows, current, prior, incomplete, leads)
+    _network_leads(rows, current, prior, incomplete, leads)
+    _account_leads(rows, current, prior, incomplete, leads)
+    ranked = _rank(leads)
+    components = ("processes", "authentication", "network_traffic")
+    hypotheses = [
+        {
+            "entity_type": lead["entity_type"],
+            "entity": lead["entity"],
+            "rank": lead["rank"],
+            "status": "unconfirmed_trigger",
+            "hypotheses": lead["hypotheses"],
+        }
+        for lead in ranked[:50]
+    ]
+    return {
+        "status": "complete",
+        "index": index,
+        "window": {"start": start, "end": end},
+        "hypotheses": hypotheses,
+        "hypothesis_cap": 50,
+        "incomplete_components": incomplete,
+        "no_coverage_components": no_coverage,
+        "query_limits": {
+            "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
+        },
+        "automatic_investigation": {
+            "performed": False,
+            "reason": "baseline-only hypotheses have no co-occurring ESCU/risk row",
+        },
+        "baseline_rows": {
+            key: {
+                "window": len(rows[key]),
+                "prior_7d": len(rows[f"{key}_prior"]),
+                "row_cap": int(casefile_config()["hunt"]["max_aggregate_rows"]),
+            }
+            for key in components
+        },
+        "cost": budget.cost(),
+        "within_soft_targets": budget.queries <= 20 and budget.elapsed <= 600,
+        "unproven": "ranked output needs live analyst review; it is not a verdict",
+    }

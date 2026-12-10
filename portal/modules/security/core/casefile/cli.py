@@ -1,0 +1,123 @@
+"""Command-line entry point for evidence-pack investigations and baseline hunts."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from .engine import investigate
+from .evidence import ENTITY_TYPES, hunt, pivot_guard
+
+_INDEX = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def _instant(value: str) -> float:
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        moment = datetime.combine(date.fromisoformat(value), datetime.min.time())
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).timestamp()
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="casefile")
+    actions = parser.add_subparsers(dest="action", required=True)
+    inspect = actions.add_parser(
+        "investigate", help="assemble evidence and request a cited verdict"
+    )
+    inspect.add_argument("--index", required=True)
+    inspect.add_argument("--entity", required=True)
+    inspect.add_argument("--entity-type", choices=ENTITY_TYPES, default="host")
+    inspect.add_argument("--start", required=True, help="UTC date, ISO timestamp or epoch seconds")
+    inspect.add_argument(
+        "--end", required=True, help="exclusive UTC date, ISO timestamp or epoch seconds"
+    )
+    inspect.add_argument(
+        "--seed",
+        type=Path,
+        help="optional JSON lead context; ESCU seed uses type=escu and a detection_name",
+    )
+    baseline = actions.add_parser("hunt", help="rank leads without requiring an alert")
+    baseline.add_argument("--index", required=True)
+    baseline.add_argument("--start", required=True, help="UTC date, ISO timestamp or epoch seconds")
+    baseline.add_argument(
+        "--end", required=True, help="exclusive UTC date, ISO timestamp or epoch seconds"
+    )
+    guard = actions.add_parser(
+        "pivot-guard", help="check whether an entity should receive a summary-only pivot"
+    )
+    guard.add_argument("--index", required=True)
+    guard.add_argument("--entity", required=True)
+    guard.add_argument("--entity-type", choices=ENTITY_TYPES, required=True)
+    guard.add_argument("--start", required=True, help="baseline UTC start, inclusive")
+    guard.add_argument("--end", required=True, help="baseline UTC end, exclusive")
+    guard.add_argument("--lead-entity-type", choices=ENTITY_TYPES)
+    guard.add_argument("--lead-entity")
+    return parser
+
+
+def _seed(path: Path | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("--seed must name a JSON object")
+    return value
+
+
+def _run(args: argparse.Namespace) -> dict[str, Any]:
+    if not _INDEX.fullmatch(args.index):
+        raise ValueError("--index must be one Splunk index name")
+    start, end = _instant(args.start), _instant(args.end)
+    if end <= start:
+        raise ValueError("--end must be after --start")
+    if args.action == "hunt":
+        return hunt(args.index, start, end)
+    if args.action == "pivot-guard":
+        if not args.entity or len(args.entity) > 160:
+            raise ValueError("--entity must contain 1 to 160 characters")
+        if bool(args.lead_entity_type) != bool(args.lead_entity):
+            raise ValueError("--lead-entity-type and --lead-entity must be supplied together")
+        return pivot_guard(
+            args.index,
+            args.entity_type,
+            args.entity,
+            start,
+            end,
+            args.lead_entity_type,
+            args.lead_entity,
+        )
+    if not args.entity or len(args.entity) > 160:
+        raise ValueError("--entity must contain 1 to 160 characters")
+    return investigate(
+        args.index,
+        args.entity_type,
+        args.entity,
+        start,
+        end,
+        _seed(args.seed),
+    )
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    try:
+        result = _run(args)
+    except (OSError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
+        result = {"status": "blocked", "error": f"{type(exc).__name__}: {exc}"}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("status") in {"complete", "needs_analyst"} else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
