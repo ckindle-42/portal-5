@@ -254,3 +254,16 @@ Run by hand for the compliance program phases named in each; one line from each 
 | `scripts/hunt_bed/prove_universal_blind.py` | Run and score the held-out Universal Hunt proof corpora. |
 | `scripts/compliance/truth/evidence_delivery.py` | DATA_TRUTH D1a/DD1: did the fact-bearing evidence reach the reader (offline recall, in-run delivery). |
 | `scripts/compliance/truth/revoke_ineligible_edges.py` | DATA_TRUTH DD2: revoke live edges whose endpoints are never eligible (dry run by default). |
+
+## Trial challenge harnesses (`scripts/trials/`)
+
+```bash
+uv run python scripts/trials/vigil_head_to_head.py bootstrap --vigil-dir data/trials/vigil
+                                    # T001: clone/start Vigil-SOC side-by-side on arm64 with offset ports
+uv run python scripts/trials/vigil_head_to_head.py configure --vigil-url http://127.0.0.1:6987
+                                    # T001: wire Portal lab Splunk + Pipeline (:9099/v1) into Vigil
+uv run python scripts/trials/vigil_head_to_head.py run-botsv2 --vigil-url http://127.0.0.1:6987 --out-dir results/trials/vigil_botsv2
+                                    # T001: run botsv2 btun/klagerf/hunt24/hunt21 leads and compare against casefile
+uv run python scripts/trials/vigil_head_to_head.py down --vigil-dir data/trials/vigil
+                                    # T001: stop vigil-trial containers without touching Portal 5
+```

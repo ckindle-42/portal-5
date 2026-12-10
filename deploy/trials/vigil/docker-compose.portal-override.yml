@@ -1,0 +1,44 @@
+# Side-by-side Compose override for Vigil-SOC beside Portal 5 (offset ports and Splunk egress).
+
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:${VIGIL_POSTGRES_PORT:-15432}:5432"
+
+  redis:
+    ports: !override
+      - "127.0.0.1:${VIGIL_REDIS_PORT:-16379}:6379"
+
+  bifrost:
+    ports: !override
+      - "127.0.0.1:${VIGIL_BIFROST_PORT:-18080}:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  backend:
+    ports: !override
+      - "127.0.0.1:${VIGIL_API_PORT:-6987}:6987"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DEV_MODE: "true"
+      ENVIRONMENT: "development"
+      VIGIL_COOKIE_SECURE: "false"
+      VIGIL_CSRF_ENABLED: "false"
+      WORKFLOW_DEFAULT_WALL_SECONDS: "${WORKFLOW_DEFAULT_WALL_SECONDS:-1800}"
+      HUNT_DEFAULT_ITERATIONS: "${HUNT_DEFAULT_ITERATIONS:-12}"
+      HUNT_DEFAULT_WALL_SECONDS: "${HUNT_DEFAULT_WALL_SECONDS:-1800}"
+
+  agent-worker:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  agent-serve:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  mcp-runner:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      MCP_RUNNER_EGRESS_ALLOW: "${MCP_RUNNER_EGRESS_ALLOW:-elasticsearch,10.0.1.30}"
