@@ -15,7 +15,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
@@ -1372,29 +1372,26 @@ _MITRE_ATTACK_CATALOG_PATH = Path(__file__).parent / "siem" / "mitre_attack_tech
 
 
 def _load_mitre_attack_catalog() -> dict[str, str]:
-    """Load the full, independent MITRE ATT&CK Enterprise technique catalog
-    (697 techniques, vendored 2026-07-22 from mitre/cti's enterprise-attack.json
-    STIX bundle — name + first-paragraph description, citation/markdown-link
-    noise stripped).
-
-    Why this exists as a SEPARATE loader from `_load_technique_descriptions`
-    (found live 2026-07-22, GATE-D ablation Part II-A): this project's 30
-    seeded technique descriptions are generated FROM its own
-    `siem/spl_detections.yaml` + `exec_chain.py#SCENARIOS`. That set covers
-    27 of the ablation corpus's 29 ground-truth techniques almost exactly,
-    which makes the U1 similarity engine's NOVELTY/SIMILAR grounding close to
-    circular for this corpus: it isn't testing whether a model can recognize a
-    genuinely unfamiliar pattern against general ATT&CK knowledge, it's testing
-    whether the model's language overlaps with a description WE wrote from the
-    answer key. A real "can it find the unknowns" test needs a similarity
-    reference that's independent of the specific scenarios being graded —
-    this catalog (covers all of MITRE Enterprise ATT&CK, not just this
-    project's 30 curated/detected techniques) is that reference.
-    """
+    """Load the full, independent MITRE ATT&CK Enterprise technique catalog."""
     try:
-        return cast(dict[str, str], json.loads(_MITRE_ATTACK_CATALOG_PATH.read_text()))
+        raw = json.loads(_MITRE_ATTACK_CATALOG_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for tid, val in raw.items():
+        if tid.startswith("_"):
+            continue
+        if isinstance(val, str):
+            out[tid] = val
+        elif isinstance(val, list) and len(val) >= 4:
+            out[tid] = f"{val[0]} — {val[3]}" if val[3] else str(val[0])
+        elif isinstance(val, dict):
+            name = str(val.get("name", tid))
+            desc = str(val.get("description", ""))
+            out[tid] = f"{name} — {desc}" if desc else name
+    return out
 
 
 def _load_similarity_reference_descriptions() -> dict[str, str]:

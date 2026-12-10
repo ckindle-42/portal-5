@@ -66,7 +66,7 @@ mcp = [
     "httpx>=0.26.0",
     # ICS/OT passive protocol dissection (icsot module) — pure-Python; ships
     # scapy.contrib.modbus. Lazy-imported on first tool call.
-    "scapy>=2.5.0",
+    "scapy>=2.8.0",
     # Detection-as-code (detection module) — Sigma conversion + YARA. All
     # lazy-imported on first tool call.
     # KQL retired: kusto 1.0.1 and the 1.x backends require pysigma<2 (old pin is in git).

@@ -55,7 +55,144 @@ mcp = _TypedMCPServer(
 _TECHNIQUE_DB: dict[str, dict[str, Any]] = {}
 _DATA_SOURCES: dict[str, list[str]] = {}
 _MITIGATIONS: dict[str, list[dict[str, Any]]] = {}
+_CATALOG_META: dict[str, dict[str, str]] = {}
+_TACTICS: dict[str, dict[str, Any]] = {}
 _LOADED = False
+
+
+def _record_meta(matrix: str, meta: dict[str, Any]) -> None:
+    _CATALOG_META[matrix] = {
+        "version": str(meta.get("version") or ""),
+        "last_modified": str(meta.get("last_modified") or ""),
+    }
+    for tid, info in meta.get("tactics", {}).items():
+        if isinstance(info, list) and len(info) >= 2:
+            name, shortname = str(info[0]), str(info[1])
+        elif isinstance(info, dict):
+            name, shortname = str(info.get("name", tid)), str(info.get("shortname", ""))
+        else:
+            continue
+        _TACTICS[tid.upper()] = {
+            "tactic_id": tid.upper(),
+            "name": name,
+            "shortname": shortname,
+            "matrix": matrix,
+        }
+
+
+def _merge_technique(tid: str, entry: dict[str, Any]) -> None:
+    existing = _TECHNIQUE_DB.get(tid)
+    if existing:
+        entry.setdefault("has_detection", existing.get("has_detection", False))
+        entry.setdefault("spl", existing.get("spl", ""))
+        if existing.get("expected_signal"):
+            entry.setdefault("expected_signal", existing["expected_signal"])
+        existing.update(entry)
+    else:
+        entry.setdefault("has_detection", False)
+        entry.setdefault("spl", "")
+        _TECHNIQUE_DB[tid] = entry
+
+
+def _load_enterprise_catalog(siem_dir: Path) -> None:
+    try:
+        raw = json.loads((siem_dir / "mitre_attack_techniques.json").read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to load ATT&CK Enterprise catalog: %s", e)
+        return
+    meta = raw.get("_meta", {})
+    if isinstance(meta, dict):
+        _record_meta("enterprise", meta)
+    tactic_names: list[str] = list(meta.get("tactic_names", [])) if isinstance(meta, dict) else []
+    plat_names: list[str] = list(meta.get("platforms", [])) if isinstance(meta, dict) else []
+    for tid, val in raw.items():
+        if tid.startswith("_"):
+            continue
+        if isinstance(val, list) and len(val) >= 4:
+            tactics = [tactic_names[i] for i in val[1] if 0 <= i < len(tactic_names)]
+            plats = [plat_names[i] for i in val[2] if 0 <= i < len(plat_names)]
+            _merge_technique(
+                tid,
+                {
+                    "technique_id": tid,
+                    "name": str(val[0]),
+                    "tactic": tactics[0] if tactics else "unknown",
+                    "tactics": tactics,
+                    "platforms": plats,
+                    "description": str(val[3]),
+                    "matrix": "enterprise",
+                },
+            )
+        elif isinstance(val, str):
+            name, _, desc = val.partition(" — ")
+            _merge_technique(
+                tid,
+                {
+                    "technique_id": tid,
+                    "name": name or tid,
+                    "description": desc or val,
+                    "matrix": "enterprise",
+                },
+            )
+
+
+def _load_ics_catalog(siem_dir: Path) -> None:
+    try:
+        ics_data = json.loads((siem_dir / "mitre_ics_techniques.json").read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to load ATT&CK-for-ICS catalog: %s", e)
+        return
+    meta = ics_data.get("_meta", {})
+    if isinstance(meta, dict):
+        _record_meta("ics", meta)
+    for tid, val in ics_data.items():
+        if tid.startswith("_") or not isinstance(val, dict):
+            continue
+        tactics = list(val.get("tactics", []))
+        tactic = val.get("tactic") or (tactics[0] if tactics else "unknown")
+        _merge_technique(
+            tid,
+            {
+                "technique_id": tid,
+                "name": val.get("name", tid),
+                "tactic": tactic,
+                "tactics": tactics or ([tactic] if tactic != "unknown" else []),
+                "platforms": val.get("platforms", []),
+                "data_sources": val.get("data_sources", []),
+                "detection": val.get("detection", ""),
+                "description": val.get("description", ""),
+                "matrix": "ics",
+            },
+        )
+
+
+def _load_d3fend_catalog(siem_dir: Path) -> None:
+    path = siem_dir / "mitre_d3fend_techniques.json"
+    if not path.is_file():
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to load D3FEND catalog: %s", e)
+        return
+    meta = raw.get("_meta", {})
+    if isinstance(meta, dict):
+        _record_meta("d3fend", meta)
+    for did, label in raw.items():
+        if did.startswith("_") or not isinstance(label, str):
+            continue
+        _merge_technique(
+            did,
+            {
+                "technique_id": did,
+                "name": label,
+                "tactic": "d3fend",
+                "tactics": ["d3fend"],
+                "platforms": [],
+                "description": label,
+                "matrix": "d3fend",
+            },
+        )
 
 
 def _ensure_loaded() -> None:
@@ -249,36 +386,11 @@ def _ensure_loaded() -> None:
     for entry in _TECHNIQUE_DB.values():
         entry.setdefault("matrix", "enterprise")
 
-    # ── ATT&CK for ICS ──────────────────────────────────────────────────────
-    # Compact catalog derived from MITRE's official ics-attack STIX bundle
-    # (mitre-attack/attack-stix-data), regenerated by
-    # scripts/refresh_mitre_ics_catalog.py. Loaded eagerly: 97 techniques /
-    # ~65KB — no measurable working-set cost, so no lazy-on-first-T0xxx path.
-    try:
-        ics_path = (
-            Path(__file__).resolve().parent.parent / "core" / "siem" / "mitre_ics_techniques.json"
-        )
-        ics_data = json.loads(ics_path.read_text(encoding="utf-8"))
-        for tid, meta in ics_data.items():
-            merged = {
-                "technique_id": tid,
-                "name": meta.get("name", tid),
-                "tactic": meta.get("tactic", "unknown"),
-                "tactics": meta.get("tactics", []),
-                "platforms": meta.get("platforms", []),
-                "data_sources": meta.get("data_sources", []),
-                "detection": meta.get("detection", ""),
-                "description": meta.get("description", ""),
-                "has_detection": _TECHNIQUE_DB.get(tid, {}).get("has_detection", False),
-                "spl": _TECHNIQUE_DB.get(tid, {}).get("spl", ""),
-                "matrix": "ics",
-            }
-            if tid in _TECHNIQUE_DB:
-                _TECHNIQUE_DB[tid].update(merged)
-            else:
-                _TECHNIQUE_DB[tid] = merged
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Failed to load ATT&CK-for-ICS catalog: %s", e)
+    # Load refreshed ATT&CK Enterprise, ATT&CK for ICS, and D3FEND snapshots.
+    siem_dir = Path(__file__).resolve().parent.parent / "core" / "siem"
+    _load_enterprise_catalog(siem_dir)
+    _load_ics_catalog(siem_dir)
+    _load_d3fend_catalog(siem_dir)
 
     _LOADED = True
 
@@ -313,16 +425,35 @@ def mitre_technique_lookup(technique_id: str) -> dict[str, Any]:
     tid = technique_id.strip().upper()
     entry = _TECHNIQUE_DB.get(tid)
     if not entry:
+        tactic_entry = _TACTICS.get(tid)
+        if tactic_entry:
+            matrix = tactic_entry["matrix"]
+            meta = _CATALOG_META.get(matrix, {})
+            return {
+                "technique_id": tactic_entry["tactic_id"],
+                "type": "tactic",
+                "name": tactic_entry["name"],
+                "shortname": tactic_entry["shortname"],
+                "tactic": tactic_entry["shortname"],
+                "matrix": matrix,
+                "catalog_version": meta.get("version", ""),
+                "catalog_last_modified": meta.get("last_modified", ""),
+            }
         return {"error": f"Technique {tid} not found", "technique_id": tid}
+    matrix = entry.get("matrix", "enterprise")
+    meta = _CATALOG_META.get(matrix, {})
     return {
         "technique_id": tid,
         "name": entry.get("name", entry.get("description", tid)),
         "tactic": entry.get("tactic", "unknown"),
-        "matrix": entry.get("matrix", "enterprise"),
+        "tactics": entry.get("tactics", [entry.get("tactic", "unknown")]),
+        "matrix": matrix,
         "platforms": entry.get("platforms", []),
         "has_detection": entry.get("has_detection", False),
         "spl": entry.get("spl", ""),
         "description": entry.get("description", ""),
+        "catalog_version": meta.get("version", ""),
+        "catalog_last_modified": meta.get("last_modified", ""),
     }
 
 
@@ -433,9 +564,14 @@ def mitre_techniques_list(tactic: str = "") -> dict[str, Any]:
         dict with list of techniques.
     """
     _ensure_loaded()
+    tactic_key = tactic.strip()
+    if tactic_key and tactic_key.upper() in _TACTICS:
+        tactic_key = _TACTICS[tactic_key.upper()]["shortname"]
     techniques: list[dict[str, Any]] = []
     for tid, entry in sorted(_TECHNIQUE_DB.items()):
-        if tactic and tactic not in ({entry.get("tactic", "")} | set(entry.get("tactics", []))):
+        if tactic_key and tactic_key not in (
+            {entry.get("tactic", "")} | set(entry.get("tactics", []))
+        ):
             continue
         techniques.append(
             {
@@ -449,7 +585,8 @@ def mitre_techniques_list(tactic: str = "") -> dict[str, Any]:
 
     return {
         "count": len(techniques),
-        "tactic_filter": tactic or "all",
+        "tactic_filter": tactic_key or "all",
+        "catalog_versions": dict(_CATALOG_META),
         "techniques": techniques,
     }
 
