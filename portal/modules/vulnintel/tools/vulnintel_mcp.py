@@ -25,6 +25,7 @@ from mcp.server import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from portal.platform import untrusted
 from portal.platform.mcp_host.eval_scope import bind_native_context
 
 if TYPE_CHECKING:
@@ -173,7 +174,7 @@ def lookup_cve(cve_id: str) -> dict[str, Any]:
             "references": [r_["url"] for r_ in cve.get("references", [])][:20],
         }
         _audit("lookup_cve", {"cve_id": cid}, time.time() - t0, "ok")
-        return out
+        return untrusted.guard_payload("lookup_cve", out, "NVD")
     except Exception as e:  # noqa: BLE001
         _audit("lookup_cve", {"cve_id": cve_id}, time.time() - t0, f"error:{type(e).__name__}")
         return {"cve_id": cve_id, "error": str(e)}
@@ -244,7 +245,11 @@ def scan_dependencies(ecosystem: str, packages: dict[str, Any]) -> dict[str, Any
             time.time() - t0,
             "ok",
         )
-        return {"ecosystem": ecosystem, "vulnerable_count": len(findings), "findings": findings}
+        return untrusted.guard_payload(
+            "scan_dependencies",
+            {"ecosystem": ecosystem, "vulnerable_count": len(findings), "findings": findings},
+            "OSV.dev",
+        )
     except Exception as e:  # noqa: BLE001
         _audit(
             "scan_dependencies",
@@ -293,7 +298,11 @@ def ics_advisories(vendor: str = "", days: int = 30) -> dict[str, Any]:
                 }
             )
         _audit("ics_advisories", {"vendor": vendor, "days": days}, time.time() - t0, "ok")
-        return {"vendor": vendor or "all", "count": len(out), "advisories": out[:50]}
+        return untrusted.guard_payload(
+            "ics_advisories",
+            {"vendor": vendor or "all", "count": len(out), "advisories": out[:50]},
+            "CISA ICS",
+        )
     except Exception as e:  # noqa: BLE001
         _audit("ics_advisories", {"vendor": vendor}, time.time() - t0, f"error:{type(e).__name__}")
         return {"error": str(e)}
@@ -324,7 +333,7 @@ def lookup_ioc(indicator: str) -> dict[str, Any]:
             if gn.status_code == 200:
                 result["sources"]["greynoise"] = gn.json()
         _audit("lookup_ioc", {"indicator": indicator}, time.time() - t0, "ok")
-        return result
+        return untrusted.guard_payload("lookup_ioc", result, "ThreatFox/GreyNoise")
     except Exception as e:  # noqa: BLE001
         _audit(
             "lookup_ioc", {"indicator": indicator}, time.time() - t0, f"error:{type(e).__name__}"
@@ -399,7 +408,7 @@ def triage_cve(cve_id: str, depth: str = "standard") -> dict[str, Any]:
                 "window; document applicability and the apply-or-mitigate decision."
             )
         _audit("triage_cve", {"cve_id": cid, "depth": depth}, time.time() - t0, "ok")
-        return out
+        return untrusted.guard_payload("triage_cve", out, "NVD")
     except Exception as e:  # noqa: BLE001
         _audit("triage_cve", {"cve_id": cve_id}, time.time() - t0, f"error:{type(e).__name__}")
         return {"cve_id": cve_id, "error": str(e)}
