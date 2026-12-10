@@ -104,6 +104,13 @@ serves the old register text.
 
 ## OPEN / RISK
 
+- **Complexity `--gate` budget:** `uv run python3 scripts/complexity_report.py --gate`
+  now fails on `committed_blob_bytes` 2,462,330 > ceiling 1,873,616. The 609,969-byte
+  corpus is the whole increase (the tree was 1,852,361, a 21 KB margin). This is the
+  operator's budget decision (`config/complexity_budget.yaml` was not edited): either
+  raise the ceiling to census + 5% (~2,585,447) with a reason, or accept. `--test-budget`
+  passes and no other gated total moved. The full complexity gate is not in CLAUDE.md's
+  push/CI blocking set (only `--test-budget` is).
 - Source quirk kept verbatim: `CIP-010-4 R3` says “CIP-010-3 Table R3” in the PDF itself.
 - `CIP-002-5.1a Attachment 1 Part 2.5` carries the criterion's table rows (the table is
   part of the requirement text on the page).

@@ -49,7 +49,6 @@ _SECTION_RES = (
     re.compile(r"(?m)^(\d)\.\s+(?:High|Medium|Low) Impact Rating \([HML]\)\s*$"),
 )
 _TABLE_HEADER = ("Part", "Applicable Systems", "Measures")
-_FIELDS = ("verbatim_text", "applicable_systems", "measure_text")
 
 
 _WRAP_HYPHEN_RE = re.compile(r"(?<=[\w)])[-] (?=[a-z0-9])")
