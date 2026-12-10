@@ -252,6 +252,7 @@ corpora = [
 portal-pipeline = "portal.platform.inference.__main__:main"
 portal = "portal.platform.inference.cli:app"
 casefile = "portal.modules.security.core.casefile.cli:main"
+compliance-gap = "portal.modules.compliance.core.gap_analysis.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["portal_channels", "portal_mcp", "portal", "portal_wiki"]

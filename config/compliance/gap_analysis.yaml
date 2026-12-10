@@ -1,0 +1,12 @@
+# Policy-vs-requirement gap analysis (the compliance-gap CLI).
+verifier:
+  # MiniCheck through the Ollama passthrough; an unsupported quote never reads COVERED.
+  model: bespoke-minicheck
+  score_threshold: 0.5
+
+candidates:
+  top_k: 8
+  max_chars: 3000
+
+context:
+  max_tokens: 16000
