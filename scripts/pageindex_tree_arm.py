@@ -124,16 +124,18 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     api_key = os.environ.get("PAGEINDEX_AB_LLM_API_KEY") or "local"
     backend = {"api_base": job["llm"]["base_url"], "api_key": api_key}
+    # LiteLLM needs a provider prefix; a local OpenAI-compatible server is "openai/<id>".
+    model = job["llm"]["model"]
+    if job["llm"]["base_url"] and not model.startswith("openai/"):
+        model = f"openai/{model}"
     index_conf: dict[str, Any] = {
-        "model": job["llm"]["model"],
+        "model": model,
         "storage_path": job["storage"],
         "backend": backend,
     }
     if job.get("optimize"):
         index_conf["optimize"] = job["optimize"]
-    client = PageIndexClient(
-        index=index_conf, chat={"model": job["llm"]["model"], "backend": backend}
-    )
+    client = PageIndexClient(index=index_conf, chat={"model": model, "backend": backend})
 
     doc_ids, index_rows = _index_corpus(
         client, [Path(p) for p in job["pdfs"]], job.get("reuse", True)
