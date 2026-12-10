@@ -42,8 +42,36 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _index_corpus(client: Any, pdfs: list[Path], reuse: bool) -> tuple[list[str], list[dict]]:
-    """Index every corpus PDF, reusing a stored doc whose sha256 still matches."""
+def _index_key(model: str, optimize: str) -> dict[str, Any]:
+    """What regenerates a tree: the summary model, the optimize mode, the SDK build."""
+    try:
+        from importlib.metadata import version
+
+        sdk = version("pageindex")
+    except Exception:  # noqa: BLE001 — an unreadable version must not stop a run
+        sdk = "unknown"
+    return {"model": model, "optimize": optimize or "sdk-default", "pageindex": sdk}
+
+
+def _not_reused(
+    reuse: bool, hit: dict | None, meta: dict, sha: str, index_key: dict[str, Any]
+) -> str:
+    """Why an existing store entry was not reused — the receipt must say which."""
+    if not reuse:
+        return "reuse disabled"
+    if hit is None:
+        return "no stored doc"
+    if meta.get("sha256") != sha:
+        return "sha changed"
+    if meta.get("index") != index_key:
+        return "index config changed"
+    return "unknown"
+
+
+def _index_corpus(
+    client: Any, pdfs: list[Path], reuse: bool, index_key: dict[str, Any]
+) -> tuple[list[str], list[dict]]:
+    """Index every corpus PDF, reusing a stored doc whose sha256 and index config match."""
     stored = client.list_documents(limit=10000).get("documents", [])
     existing = {d.get("name"): d for d in stored}
     doc_ids: list[str] = []
@@ -52,14 +80,16 @@ def _index_corpus(client: Any, pdfs: list[Path], reuse: bool) -> tuple[list[str]
         t0 = time.monotonic()
         sha = _sha256(pdf)
         hit = existing.get(pdf.name)
+        meta = (hit or {}).get("metadata") or {}
+        same = hit is not None and meta.get("sha256") == sha and meta.get("index") == index_key
         try:
-            if reuse and hit and (hit.get("metadata") or {}).get("sha256") == sha:
+            if reuse and same and hit is not None:
                 doc_ids.append(hit["id"])
                 rows.append({"file": pdf.name, "action": "reused", "doc_id": hit["id"]})
             else:
                 if hit:  # stale store entry: replace, never index the same name twice
                     client.delete_document(hit["id"])
-                res = client.submit_document(str(pdf), metadata={"sha256": sha})
+                res = client.submit_document(str(pdf), metadata={"sha256": sha, "index": index_key})
                 doc_id = res.get("doc_id") or res.get("id")
                 doc_ids.append(doc_id)
                 rows.append(
@@ -67,6 +97,7 @@ def _index_corpus(client: Any, pdfs: list[Path], reuse: bool) -> tuple[list[str]
                         "file": pdf.name,
                         "action": "indexed",
                         "doc_id": doc_id,
+                        "why": _not_reused(reuse, hit, meta, sha, index_key),
                         "usage": res.get("usage"),
                     }
                 )
@@ -138,7 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     client = PageIndexClient(index=index_conf, chat={"model": model, "backend": backend})
 
     doc_ids, index_rows = _index_corpus(
-        client, [Path(p) for p in job["pdfs"]], job.get("reuse", True)
+        client,
+        [Path(p) for p in job["pdfs"]],
+        job.get("reuse", True),
+        job.get("index_key") or {},
     )
     rows = _chat_rows(client, doc_ids, job["questions"], job.get("max_turns"))
 
@@ -154,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
             "api_key": "supplied" if os.environ.get("PAGEINDEX_AB_LLM_API_KEY") else "default",
             "optimize": job.get("optimize") or "sdk-default",
             "max_turns": job.get("max_turns"),
+            "reuse": job.get("reuse", True),
+            "storage": job["storage"],
+            "index_key": job.get("index_key") or {},
         },
         "indexing": index_rows,
         "doc_ids": doc_ids,

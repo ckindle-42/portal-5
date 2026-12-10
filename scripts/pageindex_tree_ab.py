@@ -200,7 +200,11 @@ async def _incumbent_rows(
         rre._store._db = None
         rm._PAGES_DIR = Path(a.lance_dir) / "rag_pages"
         kb_path = Path(a.lance_dir) / "rag" / f"kb_{a.kb_id}.lance"
-        if not (a.reuse and kb_path.exists()):
+        # A stamp is written only when an ingest finished; a KB left behind by a failed
+        # ingest (the 2026-12-10 media-root 503 wrote text chunks and no visual rows) is
+        # not a reusable index, and reusing it would silently empty the incumbent arm.
+        complete = kb_path.exists() and rre._store.read_stamp(a.kb_id) is not None
+        if not (a.reuse and complete):
             t0 = time.monotonic()
             ingest = await rre._ingest(rm, a.kb_id, Path(a.corpus))
             ingest_wall = round(time.monotonic() - t0, 1)
@@ -269,6 +273,12 @@ def _pageindex_arm(a: argparse.Namespace, qset: list[dict], pdfs: list[Path]) ->
         "optimize": a.pageindex_optimize,
         "max_turns": a.pageindex_max_turns,
         "reuse": a.reuse,
+        # Keyed into the stored doc's metadata: a reused tree must be one this config built.
+        "index_key": {
+            "model": a.llm_model,
+            "optimize": a.pageindex_optimize or "sdk-default",
+            "pageindex": venv.get("installed_version") or "unknown",
+        },
     }
     job_path.write_text(json.dumps(job, indent=2), encoding="utf-8")
     proc = subprocess.run(  # noqa: S603
@@ -454,7 +464,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--lance-dir", default=None, help="LanceDB dir (default: work-dir/lance)")
     ap.add_argument("--kb-id", default="pageindexAb")
     ap.add_argument(
-        "--reuse", action="store_true", help="reuse the LanceDB kb and the PageIndex store"
+        "--reuse",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="reuse the LanceDB kb and the PageIndex store, keyed by document sha "
+        "(--no-reuse forces a fresh index in both arms)",
     )
     ap.add_argument("--work-dir", type=Path, default=Path("coding_task/scratch/pageindex_ab"))
     ap.add_argument(
@@ -470,13 +484,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--pageindex-optimize", default="", choices=["", "full", "merge", "off"])
     ap.add_argument("--pageindex-max-turns", type=int, default=None)
     a = ap.parse_args(argv)
+    # Every path a later run must find again is absolute: a relative store resolves against
+    # the process cwd, so a run from another directory silently starts from an empty one.
+    a.work_dir = a.work_dir.resolve()
     a.work_dir.mkdir(parents=True, exist_ok=True)
-    a.out = a.out or a.work_dir / "receipt.json"
-    a.blind_out = a.blind_out or a.work_dir / "blind.json"
-    a.key_out = a.key_out or a.work_dir / "blind_key.json"
-    a.pageindex_venv = a.pageindex_venv or a.work_dir / "venv-pageindex"
-    a.pageindex_storage = a.pageindex_storage or a.work_dir / "store"
-    a.lance_dir = str(a.lance_dir or a.work_dir / "lance")
+    a.out = (a.out or a.work_dir / "receipt.json").resolve()
+    a.blind_out = (a.blind_out or a.work_dir / "blind.json").resolve()
+    a.key_out = (a.key_out or a.work_dir / "blind_key.json").resolve()
+    a.pageindex_venv = (a.pageindex_venv or a.work_dir / "venv-pageindex").resolve()
+    a.pageindex_storage = (a.pageindex_storage or a.work_dir / "store").resolve()
+    a.lance_dir = str(Path(a.lance_dir).resolve() if a.lance_dir else a.work_dir / "lance")
     os.environ["PAGEINDEX_AB_LLM_API_KEY"] = a.llm_api_key
     return a
 
@@ -519,6 +536,12 @@ async def main(argv: list[str] | None = None) -> int:
             "api_key": "supplied" if a.llm_api_key != "local" else "default",
         },
         "corpus": {"dir": str(a.corpus), "pdfs": len(pdfs)},
+        "paths": {
+            "work_dir": str(a.work_dir),
+            "lance_dir": a.lance_dir,
+            "pageindex_storage": str(a.pageindex_storage),
+            "reuse": a.reuse,
+        },
         "queries": {
             "file": str(a.queries),
             "n": len(qset),
