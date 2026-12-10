@@ -11,6 +11,7 @@ from typing import Any
 
 from .engine import investigate
 from .evidence import ENTITY_TYPES, hunt, pivot_guard
+from .scope import scope_case
 
 _INDEX = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -53,6 +54,17 @@ def _parser() -> argparse.ArgumentParser:
     baseline.add_argument(
         "--end", required=True, help="exclusive UTC date, ISO timestamp or epoch seconds"
     )
+    scope = actions.add_parser("scope", help="sweep grounded indicators across an estate")
+    scope.add_argument("--case", type=Path, help="malicious investigate JSON receipt")
+    scope.add_argument("--index", help="one Splunk index; required for on-demand indicators")
+    scope.add_argument("--start", help="UTC date, ISO timestamp or epoch seconds")
+    scope.add_argument("--end", help="exclusive UTC date, ISO timestamp or epoch seconds")
+    scope.add_argument(
+        "--indicator",
+        action="append",
+        default=[],
+        help="on-demand structural indicator as type:value; may repeat",
+    )
     guard = actions.add_parser(
         "pivot-guard", help="check whether an entity should receive a summary-only pivot"
     )
@@ -75,7 +87,35 @@ def _seed(path: Path | None) -> dict[str, Any] | None:
     return value
 
 
+def _run_scope(args: argparse.Namespace) -> dict[str, Any]:
+    indicators = []
+    for value in args.indicator:
+        kind, separator, indicator = value.partition(":")
+        if not separator or not kind or not indicator:
+            raise ValueError("--indicator must be type:value")
+        indicators.append((kind, indicator))
+    if args.case:
+        if args.index or args.start or args.end:
+            raise ValueError("--case supplies the index and time window")
+        report = json.loads(args.case.read_text(encoding="utf-8"))
+        if not isinstance(report, dict):
+            raise ValueError("--case must name an investigation JSON object")
+        return scope_case(case_report=report, on_demand=indicators)
+    if not args.index or not args.start or not args.end:
+        raise ValueError("scope without --case requires --index, --start and --end")
+    if not _INDEX.fullmatch(args.index):
+        raise ValueError("--index must be one Splunk index name")
+    return scope_case(
+        index=args.index,
+        start=_instant(args.start),
+        end=_instant(args.end),
+        on_demand=indicators,
+    )
+
+
 def _run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.action == "scope":
+        return _run_scope(args)
     if not _INDEX.fullmatch(args.index):
         raise ValueError("--index must be one Splunk index name")
     start, end = _instant(args.start), _instant(args.end)
