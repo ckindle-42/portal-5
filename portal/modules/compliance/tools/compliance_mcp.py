@@ -194,19 +194,25 @@ def _register_part(
         ),
         "",
     )
+    from portal.modules.compliance.core.curated_corpus import requirement_text
+
+    curated = requirement_text(node.id)
+    text = curated["verbatim_text"] or node.verbatim_text
+    lead_in = curated["lead_in"] or parent
     atoms = decompose(
         node.id,
-        node.verbatim_text,
-        lead_in=parent if node.granularity == "part" else "",
+        text,
+        lead_in=lead_in if node.granularity == "part" else "",
         anchor_ids=anchors,
     )
     return {
         "id": node.id,
         "standard": node.standard,
-        "verbatim_text": node.verbatim_text,
+        "verbatim_text": text,
+        "text_source": curated["source"],
         "atoms": [atom.to_record() for atom in atoms],
-        "expression": expression_for(atoms, node.verbatim_text),
-        "conditions": node.applicable_systems,
+        "expression": expression_for(atoms, text),
+        "conditions": curated["applicable_systems"] or node.applicable_systems,
         "effectivity": {
             "valid_from": node.valid_from,
             "valid_to": node.valid_to,
