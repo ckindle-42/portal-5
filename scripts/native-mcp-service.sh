@@ -10,7 +10,7 @@ PY="$PORTAL_ROOT/.venv/bin/python3"
 case "$SERVICE" in
     mlx-transcribe|mlx-speech|vl-retrieval|eg2-embedding|pipeline-mcp|mitre-mcp|\
 detections-mcp|vulnintel-mcp|icsot-mcp|compliance-mcp|compliance-mcp-eval|\
-detection-mcp|data-mcp|netforensics-mcp|review-mcp|wiki-mcp|git-mcp|unifi-mcp) ;;
+detection-mcp|data-mcp|netforensics-mcp|review-mcp|wiki-mcp|git-mcp|unifi-mcp|diagram-mcp) ;;
     *)
         echo "Unknown native MCP service: ${SERVICE:-<empty>}" >&2
         exit 2
@@ -238,6 +238,13 @@ case "$SERVICE" in
         # are confirm-gated by the Jarvis personal policy; the server refuses
         # the live Portal checkout it is deployed from.
         exec "$PY" -m portal.modules.orchestration.mcp.git_mcp
+        ;;
+    diagram-mcp)
+        _host_dotenv DIAGRAM_MCP_PORT MCP_PORT AI_OUTPUT_DIR MERMAID_CLI DIAGRAM_HOME \
+            DIAGRAM_RENDER_TIMEOUT_S DIAGRAM_MAX_SOURCE_CHARS PUPPETEER_EXECUTABLE_PATH
+        # Mermaid render (:8951): one-shot mmdc; launchd PATH is bare and it shells out to node.
+        export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+        exec "$PY" -m portal.modules.documents.tools.diagram_mcp
         ;;
     unifi-mcp)
         _host_dotenv STDIO_BRIDGE_CALL_TIMEOUT_S STDIO_BRIDGE_INIT_TIMEOUT_S STDIO_MCP_BRIDGE_ID

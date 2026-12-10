@@ -972,6 +972,49 @@ _launch_uninstall_arm_queue() {
     echo "[portal-5]    restart it with ./launch.sh install-arm-queue"
 }
 
+# Mermaid renderer for the diagram MCP (:8951): pinned mermaid-cli, host Chrome, no Chromium.
+_launch_install_diagram() {
+    echo "=== Installing Mermaid renderer for the diagram MCP (:8951) ==="
+    local arch
+    arch=$(uname -m)
+    local cli="@mermaid-js/mermaid-cli@12.2.0"
+    local home="${DIAGRAM_HOME:-$HOME/.portal5/diagram}"
+    local dry=0
+    [ "${1:-}" = "--dry-run" ] && dry=1
+    if [ "$arch" != "arm64" ]; then
+        echo "  ❌ The diagram MCP requires Apple Silicon (arm64). Detected: $arch."
+        exit 1
+    fi
+    command -v node >/dev/null || { echo "  ❌ node not found (install Node.js 20+, e.g. brew install node)"; exit 1; }
+    command -v npm >/dev/null || { echo "  ❌ npm not found (ships with Node.js)"; exit 1; }
+    local chrome="${PUPPETEER_EXECUTABLE_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+    if [ ! -x "$chrome" ]; then
+        echo "  ❌ No browser for the renderer: expected $chrome"
+        echo "     install Google Chrome, or set PUPPETEER_EXECUTABLE_PATH to a Chromium binary"
+        exit 1
+    fi
+    echo "  Renderer: ${cli}"
+    echo "  Prefix:   ${home}"
+    echo "  Browser:  ${chrome}"
+    if [ "$dry" -eq 1 ]; then
+        echo "  dry-run: no npm install"
+        return 0
+    fi
+    mkdir -p "$home"
+    # PUPPETEER_SKIP_DOWNLOAD: use the host Chrome, not a bundled Chromium.
+    if ! PUPPETEER_SKIP_DOWNLOAD=1 npm install --prefix "$home" --no-audit --no-fund "$cli"; then
+        echo "  ❌ npm install failed" >&2
+        exit 1
+    fi
+    if [ ! -x "$home/node_modules/.bin/mmdc" ]; then
+        echo "  ❌ renderer binary missing: $home/node_modules/.bin/mmdc" >&2
+        exit 1
+    fi
+    echo "  ✅ Mermaid renderer installed: $home/node_modules/.bin/mmdc"
+    echo "     start/refresh the service: ./launch.sh up   (diagram MCP on :8951)"
+    echo "     check it: curl -s localhost:8951/ready"
+}
+
 # Compose services that build a Portal image, derived from docker-compose.yml so a new service
 # is rebuilt without anyone editing a list (10-30: a hand-kept list left the Telegram bot on an
 # old build). Run from $COMPOSE_DIR with the env loaded. Always excluded: open-webui (updated

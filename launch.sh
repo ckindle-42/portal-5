@@ -498,6 +498,11 @@ case "${1:-up}" in
     _launch_install_music "$@"
     ;;
 
+  install-diagram)
+    shift
+    _launch_install_diagram "$@"
+    ;;
+
   install-mflux)
     shift
     _launch_install_mflux "$@"
@@ -624,13 +629,14 @@ case "${1:-up}" in
         echo "[portal-5] Unknown command: '$1' (command list below; run './launch.sh help' any time)" >&2
         _portal_unknown_cmd=1
     fi
-    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|route-sweep|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-clean|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
+    echo "Usage: ./launch.sh [help|up|down|rebuild|rebuild-mcp|restart-mcp|clean|clean-all|prune|seed|reseed|logs|status|sync-config|update|pull-models|refresh-models|import-gguf|test|route-sweep|promptfoo|add-user|list-users|backup|restore|up-telegram|up-slack|up-channels|install-ollama|install-omlx|install-music|install-diagram|install-mflux|start-mflux|stop-mflux|pull-mflux-models|install-video-mlx|start-video-mlx|stop-video-mlx|pull-video-mlx-models|pull-asr-models|start-speech|stop-speech|start-transcribe|stop-transcribe|install-powermetrics|uninstall-powermetrics|rebuild|workspace-init|workspace-status|workspace-clean|workspace-show|apply-mtp-drafts|build-lab-attack|build-binresearch]"
     echo ""
     echo "  help                  Show this command list (touches nothing; safe from a worktree)"
     echo "  up                    Start all services (first run auto-generates secrets)"
     echo "  install-ollama        Install Ollama natively via brew (Apple Silicon recommended)"
     echo "  install-omlx          Re-render + reload the oMLX LaunchAgent (fixed venv, :8085)"
     echo "  install-music         Install music MCP (ACE-Step 1.5 XL-Turbo + MiniMax fallback, port 8912)"
+    echo "  install-diagram       Install the Mermaid renderer for the diagram MCP (port 8951, host-native)"
     echo "  install-mflux         Install MFLUX MCP — MLX-native image generation (Apple Silicon), port 8933"
     echo "  start-mflux           Start (or install) the MFLUX MCP launchd service"
     echo "  stop-mflux            Stop the MFLUX MCP launchd service"
