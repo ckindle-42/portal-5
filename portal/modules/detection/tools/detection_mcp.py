@@ -27,9 +27,10 @@ logger = logging.getLogger(__name__)
 _port = int(os.environ.get("DETECTION_MCP_PORT") or os.environ.get("MCP_PORT", "8938"))
 mcp = MCPServer(
     "detection",
-    instructions="Detection-as-code — pySigma conversion (Sigma -> SPL/Lucene/KQL) with "
+    instructions="Detection-as-code — pySigma conversion (Sigma -> SPL/Lucene) with "
     "validation, YARA compile/scan under a sandboxed root, and read-only lab-scoped live "
-    "SIEM search (query_splunk / query_windows_events) promoted from the blue-eval harness.",
+    "SIEM search (query_splunk / query_windows_events) promoted from the blue-eval harness. "
+    "The KQL target is retired.",
 )
 
 # MCPServer.custom_route() has no return annotation upstream (mcp SDK), so mypy
@@ -49,7 +50,13 @@ _YARA_ROOT = Path(
 _BACKENDS = {
     "splunk": ("sigma.backends.splunk", "SplunkBackend"),
     "elasticsearch": ("sigma.backends.elasticsearch", "LuceneBackend"),
-    "kql": ("sigma.backends.kusto", "KustoBackend"),
+}
+# pysigma-backend-kusto 1.0.1 requires pysigma<2; this extra pins pySigma 2.4.0.
+_RETIRED_TARGETS = {
+    "kql": (
+        "kql retired: pysigma-backend-kusto 1.0.1 requires pysigma<2.0.0; "
+        "restore that pin from git history only in an environment held at pySigma 1.5.1"
+    ),
 }
 
 
@@ -57,8 +64,10 @@ _BACKENDS = {
 def convert_sigma(sigma_yaml: str, target: str = "splunk") -> dict[str, Any]:
     """Convert a Sigma rule (YAML string) to a target backend query and validate it.
 
-    target: 'splunk' (SPL) | 'elasticsearch' (Lucene) | 'kql' (Kusto/KQL).
+    target: 'splunk' (SPL) | 'elasticsearch' (Lucene). 'kql' is retired.
     """
+    if target in _RETIRED_TARGETS:
+        return {"target": target, "valid": False, "error": _RETIRED_TARGETS[target]}
     try:
         from sigma.collection import SigmaCollection
 
