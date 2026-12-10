@@ -90,12 +90,12 @@ an allowed media root …"`, `incumbent.answered 0`, `errors 15`, `incumbent_ing
 `job.json` files carry `"reuse": false` — the arm never consulted its store, so the 13
 PDFs were re-indexed (~2,000 s each run). Two defects make that silent:
 
-- `--reuse` is opt-in (`pageindex_tree_ab.py:460`), and the flag also gates arm A's
-  LanceDB reuse; `_index_corpus(..., job.get("reuse", True))` therefore receives `False`
-  whenever the operator does not pass the flag by hand.
-- `--work-dir`, `--lance-dir` and `--pageindex-storage` are kept as *relative* paths
-  (`:478`), so the store a run reuses is resolved against the process cwd; a run from a
-  different directory silently starts from an empty store.
+- `--reuse` is opt-in (`pageindex_tree_ab.py:467` before this lane's fix), and the flag also
+  gates arm A's LanceDB reuse; `_index_corpus(..., job.get("reuse", True))` therefore
+  receives `False` whenever the operator does not pass the flag by hand.
+- `--work-dir`, `--lance-dir` and `--pageindex-storage` were kept as *relative* paths
+  (`pageindex_tree_ab.py:483-496`), so the store a run reuses is resolved against the
+  process cwd; a run from a different directory silently starts from an empty store.
 
 ## Consequence for the citation-rate drift (0.667 → 0.4)
 
