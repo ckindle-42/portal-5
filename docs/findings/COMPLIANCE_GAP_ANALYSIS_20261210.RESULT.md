@@ -42,10 +42,9 @@ Live model runs and two-family blind grading are the orchestrator's.
 Against a copy of the provided store (`coding_task/scratch/store_gap_probe.db`):
 
 - `requirement_scope.resolve` leaves: CIP-007-6 R2 → Parts 2.1–2.4; CIP-004-7 R4 →
-  4.1–4.3; CIP-010-4 R1 → 1.1–1.6.
-- Every resolved Part's `requirement_text(...).source` is `curated`, and the five
-  elements are populated (e.g. `CIP-007-6 R2 Part 2.2` timeframe “At least once every 35
-  calendar days”).
+  4.1–4.3; CIP-010-4 R1 → 1.1–1.6 (13 leaves in all, 13/13 `source == "curated"`), and
+  the five elements are populated (e.g. `CIP-007-6 R2 Part 2.2` timeframe “At least once
+  every 35 calendar days”).
 - `uv run compliance-gap --help` prints the brief's flags.
 - `uv run compliance-gap --requirement "CIP-007-6 R99" --store <copy> --out /tmp/gap.json`
   makes no model call, writes a `failed` report naming the missing register node, and
