@@ -24,7 +24,7 @@ not a constraint.
 3. Only the middle two need a model, and only on a small, code-selected set of rows.
 4. The model never writes SPL. A schema dictionary built from the estate answers questions the
    estate cannot answer, at zero query cost.
-5. Roughly twenty **typed reach operators** replace free-form search, because every fact the
+5. Fifteen **typed reach operators** replace free-form search, because every fact the
    reference recovered is one of them once a pivot is known.
 6. Discovery is aggregate-first but **entity-weighted and self-normalised**: a host is unusual
    against its own prior window and against its in-window peers, so no benign corpus is needed.
@@ -137,7 +137,7 @@ estate (Splunk / DuckDB / EVTX)
   ├─ L2  hypothesis ledger        ACH matrix. Model proposes ≤3 hypotheses; code admits only
   │        those with a refuting observation and a plan over the operator library
   │
-  ├─ L3  reach operators          ~20 typed reads. Deterministic. Each emits rows or a typed absence
+  ├─ L3  reach operators          15 typed reads. Deterministic. Each emits rows or a typed absence
   │
   ├─ L4  discriminator            model reads only the rows whose values differ between hypotheses
   │
@@ -284,11 +284,11 @@ remainder is named.
 
 | Current element | Disposition | Why |
 |---|---|---|
-| Model-authored SPL as the primary path (`loop.py` tool loop; `jobs.py:308` Pipeline call) | **Discard from the default path**, keep behind `--explore` | 127 empty searches / 3,043 model s; 313 off-pivot questions. It remains the only route to a *new class* of evidence no operator covers, so it is kept as a declared exploration arm |
+| Model-authored SPL as the primary path (`loop.py` tool loop; `jobs.py:375` Pipeline call) | **Discard from the default path**, keep behind `--explore` | 127 empty searches / 3,043 model s; 313 off-pivot questions. It remains the only route to a *new class* of evidence no operator covers, so it is kept as a declared exploration arm |
 | `challenge.py` fresh-session re-investigation (`decide` `:599`, `_hostile_majority` `:329`) | **Replace** with a matrix re-read + citation check | 248 queries / 15,155 model s re-derived pivots already in slots 0–8. Keep `_counted`'s idea (`:438`) as the citation filter, and its grounded-vs-tally distinction (`:519-523`) |
 | 60 queries / 1,800 s as the *stopping rule* | **Keep as ceiling**, replace as stopping rule | Budget exhaustion is not a conclusion; the new stop is "no open clause can change" + coverage target |
 | `raw_catalog()` top-20 by volume (`evidence.py:1014-1018`) | **Replace** with the dictionary + per-operator requirements | `stream:ftp` never appeared; the loudest names were WinRegistry, Perfmon, mysql |
-| Follow-session-per-finding (`team.py:1049-1068`, `_follow` `:1105`) | **Replace** with per-entity operator packs | It did buy F4/F5 (slots 5–6) — the same facts arrive deterministically from O10 |
+| Follow-session-per-finding (`team.py:1049-1104`, `_follow` `:1105`) | **Replace** with per-entity operator packs | It did buy F4/F5 (slots 5–6) — the same facts arrive deterministically from O10 |
 | Flat per-source sampling in `hunt/notables` (0.117% read) | **Demote** to one candidate generator | 3 of 15 labelled steps at top-50 on botsv2 **[OURS]** |
 | CIM-only `tstats` joins as the network path (`ENTITY_FIELDS`, `evidence.py:49-52`) | **Keep for entity relations, not for sensor facts** | The casefile's Network_Traffic returned ntoskrnl destinations, not `stream:*` |
 | 100 row / 20 display / 2,000-char caps as content policy | **Keep as caps, change the semantics** | Truncation becomes `PARTIAL` evidence, and process operators carry their own row budget |
@@ -428,7 +428,7 @@ validation in §5 is what would settle it.
 | 16 | One cheap Sigma bit (Zircolite), never a verdict | **ESTABLISHED (ours)** live | 36 rules over a full botsv2 day in 55.5 s; incumbent `risk_hunt` failed on the same day (`TRIAL_T036_ZIRCOLITE_20261210.md`) |
 | 17 | Append-only disposition memory with scoped benign and non-suppressing UNSURE | **PUBLISHED** pattern, unproven here | Vigil / ATHF / HEARTH; the diagnosis is explicit that a ledger would **not** have created the missing `stream:ftp` rows, so this is a cost/precision multiplier, not a depth mechanism |
 | 18 | Beacon operator (interval + jitter) for F12 | **PUBLISHED** method, **HYPOTHESIS** on this corpus | RITA v5 interval/jitter scoring; the reference's own F12 chain is `min/max _time` by src_ip for one destination |
-| 19 | Two seats, 4–7 calls per lead | **HYPOTHESIS** | seat config is real (`config/portal.yaml` `security-investigator` :2987, `hunt-reasoning` :3004, 8k, temp 0); the call count is an estimate |
+| 19 | Two seats, 4–7 calls per lead | **HYPOTHESIS** | seat config is real (`config/portal.yaml` `security-investigator` :2997 at 262k; `hunt-reasoning` :3014, model hint :3028, 8192 ctx, temperature 0.0 :3030); the call count is an estimate |
 | 20 | The estate verdict is a function of the coverage ledger | **HYPOTHESIS** | no prior implementation found; the principle is the field's coverage-ledger pattern |
 | 21 | Localisation can rank a compromised host top-10 on an unseen estate | **PARTLY ESTABLISHED (ours)** | `casefile hunt` on the botsv2 day scored 6 of 12 case-1 anchors from 12 queries and 9.1 s with **no model calls** (`T001` restating `results/security_casefile/hunt24.json`) — the ranking itself is unmeasured |
 
@@ -579,7 +579,7 @@ and pivots, establishes scope, concludes in three verdicts, and does it inside p
 | **Accuracy** | **Grounded by construction; precision-limited** | Every clause resolves to row ids, and a dropped claim cannot survive (R1). Recall is bounded by the operator library. Precision is bounded by localisation, and the published prior (36–86% benign false positives for LLM classifiers) says localisation precision, not narration, is where this will fail if it fails. |
 | **Operating efficiency** | **High** | Model seconds are the dominant cost in the reference (24× search seconds) and this design cuts them by an order of magnitude by removing SPL authoring. Search time is inherently small (2.09 s mean). The real cost is coverage, and coverage is a declared choice. |
 | **Maintainability** | **Better than the incumbent** | Five small engines, one declarative operator table, one hypothesis schema, one page of prompt. To compare: today's `investigator/` is ≈14.7k lines (incl. `risk_hunt.py` 2.5k) and `casefile/` ≈3.9k, with three parallel hunting lineages and four record schemas. Adding a fact type becomes one table row instead of a prompt change that must be proved live. |
-| **Suitability for local models** | **High — this is the design's main local-model argument** | Decision calls are short, schema-constrained JSON on the 8k `hunt-reasoning` seat (`config/portal.yaml:3004`); the one long call (narrative) runs on `security-investigator` at 262k (`:2987`). No model ever reads a volume slice — the exact split SOCBench's measurement supports. Nothing needs a second resident model; the optional TSFM is <500 MB. |
+| **Suitability for local models** | **High — this is the design's main local-model argument** | Decision calls are short, schema-constrained JSON on the 8k `hunt-reasoning` seat (`config/portal.yaml:3014`, hint at `:3028`, 8192 ctx at `:3029`, temperature 0.0 at `:3030`); the one long call (narrative) runs on `security-investigator` at 262k (`:2997`, `:3007`). No model ever reads a volume slice — the exact split SOCBench's measurement supports. Nothing needs a second resident model; the optional TSFM is <500 MB. |
 | **Integration effort** *(reported, not weighted)* | **Medium** | Reuse: `evidence.py` pack/budget/quoting/untrusted shell, `reader.py` grounding, `engine.py` gates, `scope.py` joins, `SplunkEvidence`, `spl_estate`, `review_mcp`. New: dictionary, operator library, hypothesis/ACH ledger, coverage, verdict engine. Removed from the default path: `challenge.py` as a re-investigation, the model SPL loop. By surface count this is 1–2 weeks of code, not a rewrite; the risk is in the operator library's completeness, not in the plumbing. |
 
 ---
@@ -661,4 +661,4 @@ Repository evidence:
 - `docs/BULLY_REVIEW_STATE.md:78-82` — no benign comparator
 - `portal/modules/security/core/casefile/{engine,evidence,reader,scope}.py`
 - `portal/modules/security/core/investigator/{team,loop,challenge,jobs}.py`
-- `config/portal.yaml` `security-investigator` / `hunt-reasoning` seats
+- `config/portal.yaml:2997` (`security-investigator`), `:3014` (`hunt-reasoning`), `:3028-3030` (hint, 8k ctx, temperature 0.0)
