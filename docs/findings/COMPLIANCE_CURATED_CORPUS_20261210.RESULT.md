@@ -82,6 +82,11 @@ Curation reconciliation, by source:
 - The live compliance MCP service has not been restarted or called; `text_source:
   "curated"` is proven only through the in-process call above, not over :8937.
 - No live gap-analysis run against the curated corpus (brief 2 is the orchestrator's).
+- Curation method boundary: each row was machine-read from its page and machine-checked
+  against the two page-text readers and the cell readings; I inspected every register
+  disagreement (49), every page-break join (17) and the spot-check sample, but did not
+  manually re-type all 293 rows. The operator's spot-check is the independent check on
+  the 206 rows where the register already agrees.
 
 ## ORCHESTRATOR RUNS
 
