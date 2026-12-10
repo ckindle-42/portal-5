@@ -311,7 +311,7 @@ def _attachment_region(doc: _Document) -> tuple[int, int]:
     return start.start(), min(later) if later else len(doc.text)
 
 
-def _sections(region: str) -> list[tuple[int, str, int, int, str]]:
+def _sections(region: str) -> list[tuple[int, str, int, str]]:
     """(header start, number, header end, style) of every attachment section, in page order."""
     found = []
     for index, rx in enumerate(_SECTION_RES):
@@ -437,12 +437,11 @@ def requirement_text(node_id: str) -> dict[str, str]:
     """Curated text for one requirement id, else the register's, labelled by ``source``."""
     curated = _corpus().get(node_id)
     if curated is not None:
-        pick = lambda key: str(curated.get(key) or "")  # noqa: E731 - one-line field read
         return {
-            "verbatim_text": pick("verbatim_text"),
-            "measure_text": pick("measure_text"),
-            "applicable_systems": pick("applicable_systems"),
-            "lead_in": pick("lead_in_text"),
+            "verbatim_text": str(curated.get("verbatim_text") or ""),
+            "measure_text": str(curated.get("measure_text") or ""),
+            "applicable_systems": str(curated.get("applicable_systems") or ""),
+            "lead_in": str(curated.get("lead_in_text") or ""),
             "source": "curated",
         }
     node = cip_register.node_index().get(node_id)
