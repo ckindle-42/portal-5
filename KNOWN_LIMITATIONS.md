@@ -810,14 +810,14 @@ OSCAL defines Assessment Results in the context of an Assessment Plan, and the A
 ### QAT pipeline trace lookup returned no serving receipt
 
 - **ID**: P5-QAT-TRACE-001
-- **Status**: OPEN — the 2026-12-10 `lc-oscal-export` receipt had tool telemetry but no pipeline trace/model or backend.
-- **Description**: The receipt recorded one completed `compliance_ask` call and `served_model` as the workspace slug `auto-compliance`, but `backend` was empty and QAT reported `missing pipeline trace or served_model; cannot verify serving model`. `live/qat/owui_client.py:804-846` can recover tool calls from the Open WebUI message independently of the trace lookup at `live/qat/owui_client.py:896-943`; `live/qat/runner.py:305-320` then fails the row when the trace does not name a serving model. The tool-choice miss and missing trace are separate observations; the receipt does not include enough lookup detail to distinguish an absent trace from a failed trace match.
-- **Impact**: QAT can confirm a tool call while remaining unable to verify which backend/model served the turn.
-- **Mitigation**: On the next live run, retain the `/v1/trace` lookup result and matched correlation ID alongside the row so trace absence can be distinguished from a matcher miss.
+- **Status**: OPEN for code-owned compliance turns. The 2026-12-10 `lc-oscal-export` empty `backend` and the `compliance_ask` observation were one path.
+- **Description**: `_maybe_dispatch_compliance_judgment` takes every `auto-compliance` request whose `tool_choice` is missing or `auto` and that has no `portal_bite_tools`. The OSCAL prompt names no CIP Part, so it does not classify; `_dispatch_code_owned_compliance_conversation` dispatches `compliance_ask` and returns before `_select_streaming_backend` and `trace_note(backend=..., model=...)`. The trace can hold `tool.completed` for `compliance_ask` with an empty model. `_unverified_model_failure` in `live/qat/runner.py` treats that empty model the same as a missing trace (`missing pipeline trace or served_model`). The tool loop never runs, so `compliance_oscal_export` is not offered. A user turn that names a roster tool now skips this dispatch and uses the normal tool loop, which records backend and model. Code-owned judgment and conversation turns that do not name a roster tool still omit the serving model, and the QAT string still does not say whether `/v1/trace` missed the row or returned a row with an empty model.
+- **Impact**: QAT can show a completed `compliance_ask` span while `backend` is empty whenever the code-owned path handles the turn.
+- **Mitigation**: Explicit roster-tool requests take the normal tool loop. For a remaining code-owned turn, read `/v1/trace/<correlation_id>` and check whether `model` is empty rather than treating the QAT string as proof the lookup missed.
 
 ## Why
 
-QAT's tool telemetry can come from the committed Open WebUI assistant message even when its separate Pipeline trace query returns no record. The live QAT rerun must inspect that trace query independently of the expected-tool assertion.
+The code-owned compliance answer is produced without selecting a backend, so the trace has a tool span and no serving model. QAT's check collapses those two shapes into one sentence. An explicitly named roster tool no longer takes that path; other code-owned turns still do.
 
 ### Image / Video Generation Run Outside Docker (MLX, host layer)
 
