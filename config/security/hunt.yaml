@@ -15,8 +15,12 @@ casefile:
   hunt:
     max_aggregate_rows: 10000
   investigation:
-    phase2_max_queries: 30
-    phase2_max_seconds: 600
-    common_entity_prevalence: 0.5
+    scope_max_queries: 60
+    scope_max_seconds: 540
+    scope_prior_days: 7
+    scope_max_indicators: 20
+    scope_max_host_rows: 20
+    scope_raw_rows_per_indicator: 6
+    scope_relation_rows: 20
     benign_min_grounded_fraction: 0.75
     scope_ipv4_default_prefix: 24
