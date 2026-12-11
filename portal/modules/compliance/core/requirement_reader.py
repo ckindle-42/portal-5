@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from portal.modules.compliance.core import curated_corpus
@@ -89,7 +90,7 @@ def _reply_state(content: str, receipt: dict[str, Any]) -> str:
     return "passages"
 
 
-def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
+def _call_attempt(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
     started = time.perf_counter()
     try:
         result = chat(
@@ -106,6 +107,7 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
         return "", {
             "stage": stage,
             "workspace": _WORKSPACE,
+            "budget": budget,
             "error": str(exc),
             "finish_reason": None,
             "stop_reason": "transport_error",
@@ -129,6 +131,7 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
     receipt = {
         "stage": stage,
         "workspace": _WORKSPACE,
+        "budget": budget,
         "finish_reason": finish_reason or None,
         "stop_reason": stop_reason or None,
         "length_stop": finish_reason.casefold() == "length" or "length" in stop_reason.casefold(),
@@ -144,6 +147,21 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
     return content, receipt
 
 
+def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
+    content, receipt = _call_attempt(system, user, budget, stage)
+    receipt["attempt"] = 1
+    attempts = [receipt.copy()]
+    if not receipt.get("error") and (receipt["length_stop"] or receipt["empty_reply"]):
+        retry_budget = budget * 5 // 2
+        content, retry_receipt = _call_attempt(system, user, retry_budget, stage)
+        retry_receipt["attempt"] = 2
+        attempts.append(retry_receipt.copy())
+        retry_receipt["attempts"] = attempts
+        return content, retry_receipt
+    receipt["attempts"] = attempts
+    return content, receipt
+
+
 def _standard_text(node: dict[str, Any]) -> str:
     pieces = [node.get("lead_in_text"), node.get("verbatim_text")]
     systems = node.get("applicable_systems")
@@ -152,7 +170,32 @@ def _standard_text(node: dict[str, Any]) -> str:
     return "\n".join(str(piece) for piece in pieces if piece)
 
 
-def read_curated_requirement(repo: Any, question: str, ref: str) -> dict[str, Any] | None:
+def _report_document_progress(
+    report_progress: Callable[[float, float, str], None],
+    index: int,
+    document: dict[str, Any],
+    selected: list[dict[str, Any]],
+) -> None:
+    selected_count = len(selected)
+    report_progress(
+        index, selected_count + 1, f"read {index} of {selected_count}: {document['title']}"
+    )
+
+
+def _report_answer_progress(
+    report_progress: Callable[[float, float, str], None], selected_count: int
+) -> None:
+    total = selected_count + 1
+    report_progress(total, total, f"all {selected_count} selected documents read; preparing answer")
+
+
+def read_curated_requirement(
+    repo: Any,
+    question: str,
+    ref: str,
+    *,
+    report_progress: Callable[[float, float, str], None],
+) -> dict[str, Any] | None:
     """Read a curated requirement with the measured selection and prompt sequence."""
     node = curated_corpus._corpus().get(ref.strip())
     if (
@@ -170,12 +213,13 @@ def read_curated_requirement(repo: Any, question: str, ref: str) -> dict[str, An
     documents_with_passages: list[dict[str, Any]] = []
     call_receipts: list[dict[str, Any]] = []
     incomplete: list[dict[str, str]] = []
-    for document in selected:
+    for index, document in enumerate(selected, start=1):
         logical_id = document["logical_id"]
         if not document["full_text_available"]:
             incomplete.append(
                 {"stage": "extract", "logical_id": logical_id, "reason": "missing_document_text"}
             )
+            _report_document_progress(report_progress, index, document, selected)
             continue
         user = (
             f"STANDARD ({ref}):\n{standard}\n\nQUESTION: {question}\n\n"
@@ -201,11 +245,13 @@ def read_curated_requirement(repo: Any, question: str, ref: str) -> dict[str, An
             )
         if state in {"transport_error", "empty_reply", "length_stop"}:
             incomplete.append({"stage": "extract", "logical_id": logical_id, "reason": state})
+        _report_document_progress(report_progress, index, document, selected)
     answer_user = (
         f"QUESTION: {question}\n\nSTANDARD ({ref}):\n{standard}\n\n"
         "OPERATOR PASSAGES (extracted verbatim, by document):\n"
         + ("\n\n".join(passages) or "(no passages found in the selected documents)")
     )
+    _report_answer_progress(report_progress, len(selected))
     answer, receipt = _call(_ANSWER_SYSTEM, answer_user, 4096, "answer")
     answer_state = _reply_state(answer, receipt)
     receipt["reply_state"] = answer_state
