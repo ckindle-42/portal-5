@@ -90,7 +90,7 @@ def _reply_state(content: str, receipt: dict[str, Any]) -> str:
     return "passages"
 
 
-def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
+def _call_attempt(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
     started = time.perf_counter()
     try:
         result = chat(
@@ -107,6 +107,7 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
         return "", {
             "stage": stage,
             "workspace": _WORKSPACE,
+            "budget": budget,
             "error": str(exc),
             "finish_reason": None,
             "stop_reason": "transport_error",
@@ -130,6 +131,7 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
     receipt = {
         "stage": stage,
         "workspace": _WORKSPACE,
+        "budget": budget,
         "finish_reason": finish_reason or None,
         "stop_reason": stop_reason or None,
         "length_stop": finish_reason.casefold() == "length" or "length" in stop_reason.casefold(),
@@ -142,6 +144,21 @@ def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[st
         "wall_seconds": round(float(result.get("elapsed") or 0), 3),
         "prompt_chars": len(user),
     }
+    return content, receipt
+
+
+def _call(system: str, user: str, budget: int, stage: str) -> tuple[str, dict[str, Any]]:
+    content, receipt = _call_attempt(system, user, budget, stage)
+    receipt["attempt"] = 1
+    attempts = [receipt.copy()]
+    if not receipt.get("error") and (receipt["length_stop"] or receipt["empty_reply"]):
+        retry_budget = budget * 5 // 2
+        content, retry_receipt = _call_attempt(system, user, retry_budget, stage)
+        retry_receipt["attempt"] = 2
+        attempts.append(retry_receipt.copy())
+        retry_receipt["attempts"] = attempts
+        return content, retry_receipt
+    receipt["attempts"] = attempts
     return content, receipt
 
 
