@@ -26,7 +26,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, cast
 
+import anyio
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from pydantic import BeforeValidator
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -2852,6 +2854,8 @@ def compliance_ask(
     store: bool = True,
     structured_judgment: bool = False,
     evidence_blend: bool = False,
+    *,
+    ctx: Context[Any, Any],
 ) -> dict[str, Any]:
     """Ask about one NERC CIP address, e.g. CIP-007-6 R2 Part 2.2; put the question in question and omit model to use the workspace seat.
 
@@ -2893,7 +2897,15 @@ def compliance_ask(
     try:
         from portal.modules.compliance.core import requirement_reader
 
-        measured = requirement_reader.read_curated_requirement(repo, question, ref)
+        def report_progress(progress: float, total: float, message: str) -> None:
+            anyio.from_thread.run(ctx.report_progress, progress, total, message)
+
+        measured = requirement_reader.read_curated_requirement(
+            repo,
+            question,
+            ref,
+            report_progress=report_progress,
+        )
         if measured is not None:
             return measured
         if structured_judgment:
