@@ -2891,6 +2891,11 @@ def compliance_ask(
 
     repo = _repo()
     try:
+        from portal.modules.compliance.core import requirement_reader
+
+        measured = requirement_reader.read_curated_requirement(repo, question, ref)
+        if measured is not None:
+            return measured
         if structured_judgment:
             named_part_result = _ask_named_part(
                 repo,
