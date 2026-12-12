@@ -174,6 +174,34 @@ def estimate_tokens(body: dict[str, Any], engine: str) -> int:
     return int(chars / ratio) + len(messages) * _PER_MESSAGE_TOKENS
 
 
+def check_prompt_fit(
+    body: dict[str, Any],
+    *,
+    workspace_id: str,
+    model: str,
+    engine: str,
+) -> dict[str, Any]:
+    """Return token accounting and fit decision matching ``fit_prompt`` without mutating ``body``."""
+    limit = context_window(workspace_id, model, engine)
+    estimated = estimate_tokens(body, engine)
+    if limit is None:
+        return {
+            "engine": engine,
+            "limit": None,
+            "budget": None,
+            "estimated_tokens": estimated,
+            "fits": True,
+        }
+    budget = _prompt_budget(body, limit)
+    return {
+        "engine": engine,
+        "limit": limit,
+        "budget": budget,
+        "estimated_tokens": estimated,
+        "fits": estimated <= budget,
+    }
+
+
 def _size_split(body: dict[str, Any], engine: str) -> tuple[tuple[str, int], ...]:
     """Estimated tokens per part of the request, largest first — what made it too big."""
     messages = [message for message in (body.get("messages") or []) if isinstance(message, dict)]

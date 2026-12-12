@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from portal.modules.compliance.core import curated_corpus
 from portal.modules.compliance.core.reading_transport import chat
-from portal.modules.compliance.core.sweep import window_fit
+from portal.platform.inference.model_addressing import workspace_engine, workspace_model_hint
+from portal.platform.inference.router.context_budget import check_prompt_fit, estimate_tokens
 
 _WORKSPACE = "compliance-mapping"
 _ANSWER_BUDGET = 4096
@@ -28,17 +31,53 @@ _ANSWER_SYSTEM = (
 )
 
 
-def _selected_ids(repo: Any, ref: str) -> list[tuple[str, str | None]]:
+def _name_tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z]{5,}", text.lower()))
+
+
+def _question_matched_ids(repo: Any, current: dict[str, str], question: str) -> set[str]:
+    if not question.strip():
+        return set()
+    q_tokens = _name_tokens(question)
+    if not q_tokens:
+        return set()
+    doc_tokens: dict[str, set[str]] = {}
+    for logical_id, title in repo._conn.execute("SELECT logical_id, title FROM source_documents"):
+        lid = str(logical_id)
+        if lid not in current:
+            continue
+        title_str = str(title or "")
+        name = title_str if (title_str and len(title_str) < 120) else Path(lid).stem
+        doc_tokens[lid] = _name_tokens(name)
+    df = Counter(word for tokens in doc_tokens.values() for word in tokens)
+    matched: set[str] = set()
+    for lid, tokens in doc_tokens.items():
+        overlap = q_tokens & tokens
+        if not overlap:
+            continue
+        if sum(1.0 / df[word] for word in overlap) >= 1.2 or any(
+            df[word] == 1 and len(word) >= 12 for word in overlap
+        ):
+            matched.add(lid)
+    return matched
+
+
+def _selected_ids(
+    repo: Any, ref: str, *, standard_text: str = "", question: str = ""
+) -> list[tuple[str, str | None]]:
     family_match = re.match(r"(CIP-\d{3})", ref.strip())
     if family_match is None:
         return []
-    family = family_match.group(1)
+    families = {family_match.group(1)} | set(
+        re.findall(r"\bCIP-\d{3}\b", f"{standard_text}\n{question}")
+    )
     current = {
         str(logical_id): str(revision_id)
         for logical_id, revision_id in repo._conn.execute(
             "SELECT logical_id, revision_id FROM document_revisions WHERE recorded_to IS NULL"
         )
     }
+    matched_titles = _question_matched_ids(repo, current, question)
     scopes = [
         (str(logical_id), json.loads(standards_json))
         for logical_id, standards_json in repo._conn.execute(
@@ -48,15 +87,20 @@ def _selected_ids(repo: Any, ref: str) -> list[tuple[str, str | None]]:
     return [
         (logical_id, current.get(logical_id))
         for logical_id, standards in scopes
-        if any(scope.get("standard") == family for scope in standards)
+        if any(scope.get("standard") in families for scope in standards)
         or "Cyber Security Policy" in logical_id
+        or logical_id in matched_titles
     ]
 
 
-def select_documents(repo: Any, ref: str) -> list[dict[str, Any]]:
+def select_documents(
+    repo: Any, ref: str, *, standard_text: str = "", question: str = ""
+) -> list[dict[str, Any]]:
     """Return the measured selector's current documents and their full text."""
     selected: list[dict[str, Any]] = []
-    for logical_id, revision_id in _selected_ids(repo, ref):
+    for logical_id, revision_id in _selected_ids(
+        repo, ref, standard_text=standard_text, question=question
+    ):
         title_row = repo._conn.execute(
             "SELECT title FROM source_documents WHERE logical_id = ?", (logical_id,)
         ).fetchone()
@@ -194,27 +238,18 @@ def _report_answer_progress(
     report_progress(total, total, f"all {selected_count} selected documents read; preparing answer")
 
 
-_PORTAL_YAML = Path(__file__).resolve().parents[4] / "config" / "portal.yaml"
-#: Plain pricing for the fit gate; the root-cause fit on this seat measured 4.085, so 4.0 errs high.
-_DIRECT_BYTES_PER_TOKEN = 4.0
+def _answer_engine() -> str:
+    """Engine that will serve ``_WORKSPACE`` and enforce its context budget."""
+    if os.environ.get("COMPLIANCE_TRANSPORT") == "ollama-native":
+        return "ollama"
+    return workspace_engine(_WORKSPACE)
 
 
-def _estimated_tokens(prompt: str) -> int:
-    return int(len(prompt.encode("utf-8")) / _DIRECT_BYTES_PER_TOKEN) + 1
-
-
-def _answer_context_limit() -> int:
-    """The answer seat's declared window — compliance-mapping's context_limit."""
-    from portal.modules.compliance.core.runtime_config import reading_context_limits
-
-    try:
-        import yaml
-
-        portal = yaml.safe_load(_PORTAL_YAML.read_text()) or {}
-        workspace = (portal.get("workspaces") or {}).get(_WORKSPACE) or {}
-        return int(workspace.get("context_limit") or reading_context_limits()["context_limit"])
-    except Exception:  # noqa: BLE001 - the declared reading limits stand when config cannot be read
-        return reading_context_limits()["context_limit"]
+def _estimated_tokens(system: str, user: str, engine: str) -> int:
+    return estimate_tokens(
+        {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},
+        engine,
+    )
 
 
 def _direct_user(ref: str, question: str, standard: str, selected: list[dict[str, Any]]) -> str:
@@ -302,6 +337,7 @@ def _read_extract(
     documents_with_passages: list[dict[str, Any]] = []
     call_receipts: list[dict[str, Any]] = []
     incomplete: list[dict[str, str]] = []
+    engine = _answer_engine()
     for index, document in enumerate(selected, start=1):
         logical_id = document["logical_id"]
         if not document["full_text_available"]:
@@ -317,7 +353,7 @@ def _read_extract(
         content, receipt = _call(_EXTRACT_SYSTEM, user, 2048, "extract")
         receipt["logical_id"] = logical_id
         receipt["read_mode"] = "extract"
-        receipt["estimated_prompt_tokens"] = _estimated_tokens(user)
+        receipt["estimated_prompt_tokens"] = _estimated_tokens(_EXTRACT_SYSTEM, user, engine)
         receipt["documents"] = [logical_id]
         if direct_refused:
             receipt["direct_refused"] = direct_refused
@@ -351,7 +387,7 @@ def _read_extract(
     answer_state = _reply_state(answer, receipt)
     receipt["reply_state"] = answer_state
     receipt["read_mode"] = "extract"
-    receipt["estimated_prompt_tokens"] = _estimated_tokens(answer_user)
+    receipt["estimated_prompt_tokens"] = _estimated_tokens(_ANSWER_SYSTEM, answer_user, engine)
     receipt["documents"] = [doc["logical_id"] for doc in documents_with_passages]
     if direct_refused:
         receipt["direct_refused"] = direct_refused
@@ -387,16 +423,24 @@ def read_curated_requirement(
     ):
         return None
     standard = _standard_text(node)
-    selected = select_documents(repo, ref)
+    selected = select_documents(repo, ref, standard_text=standard, question=question)
     public_docs = [
         {key: value for key, value in doc.items() if key != "full_text"} for doc in selected
     ]
     direct_user = _direct_user(ref, question, standard, selected)
-    fit = window_fit(
-        len(direct_user.encode("utf-8")),
-        _answer_context_limit(),
-        _ANSWER_BUDGET,
-        bytes_per_token=_DIRECT_BYTES_PER_TOKEN,
+    engine = _answer_engine()
+    model = workspace_model_hint(_WORKSPACE) or _WORKSPACE
+    fit = check_prompt_fit(
+        {
+            "messages": [
+                {"role": "system", "content": _ANSWER_SYSTEM},
+                {"role": "user", "content": direct_user},
+            ],
+            "max_tokens": _ANSWER_BUDGET,
+        },
+        workspace_id=_WORKSPACE,
+        model=model,
+        engine=engine,
     )
     if fit["fits"]:
         return _read_direct(
