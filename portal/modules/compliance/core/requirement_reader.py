@@ -6,12 +6,15 @@ import json
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from portal.modules.compliance.core import curated_corpus
 from portal.modules.compliance.core.reading_transport import chat
+from portal.modules.compliance.core.sweep import window_fit
 
 _WORKSPACE = "compliance-mapping"
+_ANSWER_BUDGET = 4096
 _EXTRACT_SYSTEM = (
     "You read ONE organizational document for a compliance question. Copy, verbatim, every passage of THIS document "
     "that bears on the standard requirement given (duties, scope, roles, cadence, records). Prefix each with its section number. "
@@ -189,26 +192,87 @@ def _report_answer_progress(
     report_progress(total, total, f"all {selected_count} selected documents read; preparing answer")
 
 
-def read_curated_requirement(
-    repo: Any,
-    question: str,
-    ref: str,
-    *,
-    report_progress: Callable[[float, float, str], None],
-) -> dict[str, Any] | None:
-    """Read a curated requirement with the measured selection and prompt sequence."""
-    node = curated_corpus._corpus().get(ref.strip())
-    if (
-        node is None
-        or node.get("granularity") not in {"requirement", "part"}
-        or not str(node.get("standard") or "").startswith("CIP-")
-    ):
-        return None
-    standard = _standard_text(node)
-    selected = select_documents(repo, ref)
-    public_docs = [
-        {key: value for key, value in doc.items() if key != "full_text"} for doc in selected
+_PORTAL_YAML = Path(__file__).resolve().parents[4] / "config" / "portal.yaml"
+#: Plain pricing for the fit gate; the root-cause fit on this seat measured 4.085, so 4.0 errs high.
+_DIRECT_BYTES_PER_TOKEN = 4.0
+
+
+def _estimated_tokens(prompt: str) -> int:
+    return int(len(prompt.encode("utf-8")) / _DIRECT_BYTES_PER_TOKEN) + 1
+
+
+def _answer_context_limit() -> int:
+    """The answer seat's declared window — compliance-mapping's context_limit."""
+    from portal.modules.compliance.core.runtime_config import reading_context_limits
+
+    try:
+        import yaml
+
+        portal = yaml.safe_load(_PORTAL_YAML.read_text()) or {}
+        workspace = (portal.get("workspaces") or {}).get(_WORKSPACE) or {}
+        return int(workspace.get("context_limit") or reading_context_limits()["context_limit"])
+    except Exception:  # noqa: BLE001 - the declared reading limits stand when config cannot be read
+        return reading_context_limits()["context_limit"]
+
+
+def _direct_user(ref: str, question: str, standard: str, selected: list[dict[str, Any]]) -> str:
+    parts = [
+        f"QUESTION: {question}\n\nSTANDARD ({ref}):\n{standard}\n\n"
+        "OPERATOR DOCUMENTS (full text, by document):"
     ]
+    parts.extend(
+        f"=== DOCUMENT: {document['logical_id']} ===\n{document['full_text'][:300000]}"
+        for document in selected
+        if document["full_text_available"]
+    )
+    return "\n\n".join(parts)
+
+
+def _read_direct(
+    ref: str,
+    question: str,
+    selected: list[dict[str, Any]],
+    public_docs: list[dict[str, Any]],
+    direct_user: str,
+    fit: dict[str, Any],
+    report_progress: Callable[[float, float, str], None],
+) -> dict[str, Any]:
+    included = [document["logical_id"] for document in selected if document["full_text_available"]]
+    incomplete = [
+        {"stage": "direct", "logical_id": document["logical_id"], "reason": "missing_document_text"}
+        for document in selected
+        if not document["full_text_available"]
+    ]
+    _report_answer_progress(report_progress, len(selected))
+    answer, receipt = _call(_ANSWER_SYSTEM, direct_user, _ANSWER_BUDGET, "answer")
+    answer_state = _reply_state(answer, receipt)
+    receipt["reply_state"] = answer_state
+    receipt["read_mode"] = "direct"
+    receipt["estimated_prompt_tokens"] = fit["estimated_tokens"]
+    receipt["documents"] = included
+    if answer_state in {"transport_error", "empty_reply", "length_stop"}:
+        incomplete.append({"stage": "answer", "reason": answer_state})
+    return {
+        "ref": ref,
+        "question": question,
+        "answer": answer,
+        "read_mode": "direct",
+        "complete": not incomplete,
+        "selected_documents": public_docs,
+        "documents_with_passages": [],
+        "call_receipts": [receipt],
+        "incomplete": incomplete,
+    }
+
+
+def _read_extract(
+    ref: str,
+    question: str,
+    standard: str,
+    selected: list[dict[str, Any]],
+    public_docs: list[dict[str, Any]],
+    report_progress: Callable[[float, float, str], None],
+) -> dict[str, Any]:
     passages: list[str] = []
     documents_with_passages: list[dict[str, Any]] = []
     call_receipts: list[dict[str, Any]] = []
@@ -227,6 +291,9 @@ def read_curated_requirement(
         )
         content, receipt = _call(_EXTRACT_SYSTEM, user, 2048, "extract")
         receipt["logical_id"] = logical_id
+        receipt["read_mode"] = "extract"
+        receipt["estimated_prompt_tokens"] = _estimated_tokens(user)
+        receipt["documents"] = [logical_id]
         state = _reply_state(content, receipt)
         receipt["reply_state"] = state
         call_receipts.append(receipt)
@@ -253,9 +320,12 @@ def read_curated_requirement(
         + ("\n\n".join(passages) or "(no passages found in the selected documents)")
     )
     _report_answer_progress(report_progress, len(selected))
-    answer, receipt = _call(_ANSWER_SYSTEM, answer_user, 4096, "answer")
+    answer, receipt = _call(_ANSWER_SYSTEM, answer_user, _ANSWER_BUDGET, "answer")
     answer_state = _reply_state(answer, receipt)
     receipt["reply_state"] = answer_state
+    receipt["read_mode"] = "extract"
+    receipt["estimated_prompt_tokens"] = _estimated_tokens(answer_user)
+    receipt["documents"] = [doc["logical_id"] for doc in documents_with_passages]
     call_receipts.append(receipt)
     if answer_state in {"transport_error", "empty_reply", "length_stop"}:
         incomplete.append({"stage": "answer", "reason": answer_state})
@@ -263,9 +333,42 @@ def read_curated_requirement(
         "ref": ref,
         "question": question,
         "answer": answer,
+        "read_mode": "extract",
         "complete": not incomplete,
         "selected_documents": public_docs,
         "documents_with_passages": documents_with_passages,
         "call_receipts": call_receipts,
         "incomplete": incomplete,
     }
+
+
+def read_curated_requirement(
+    repo: Any,
+    question: str,
+    ref: str,
+    *,
+    report_progress: Callable[[float, float, str], None],
+) -> dict[str, Any] | None:
+    """Read a curated requirement with the measured selection and prompt sequence."""
+    node = curated_corpus._corpus().get(ref.strip())
+    if (
+        node is None
+        or node.get("granularity") not in {"requirement", "part"}
+        or not str(node.get("standard") or "").startswith("CIP-")
+    ):
+        return None
+    standard = _standard_text(node)
+    selected = select_documents(repo, ref)
+    public_docs = [
+        {key: value for key, value in doc.items() if key != "full_text"} for doc in selected
+    ]
+    direct_user = _direct_user(ref, question, standard, selected)
+    fit = window_fit(
+        len(direct_user.encode("utf-8")),
+        _answer_context_limit(),
+        _ANSWER_BUDGET,
+        bytes_per_token=_DIRECT_BYTES_PER_TOKEN,
+    )
+    if fit["fits"]:
+        return _read_direct(ref, question, selected, public_docs, direct_user, fit, report_progress)
+    return _read_extract(ref, question, standard, selected, public_docs, report_progress)
