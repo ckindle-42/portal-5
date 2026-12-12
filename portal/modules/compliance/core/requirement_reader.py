@@ -14,18 +14,13 @@ from portal.modules.compliance.core.reading_transport import chat
 _WORKSPACE = "compliance-mapping"
 _EXTRACT_SYSTEM = (
     "You read ONE organizational document for a compliance question. Copy, verbatim, every passage of THIS document "
-    "that bears on the standard requirement given (duties, scope, roles, cadence, records), including this document's "
-    "own title line and any stated purpose or requirement mapping when present. Prefix each with its section number. "
+    "that bears on the standard requirement given (duties, scope, roles, cadence, records). Prefix each with its section number. "
     "If nothing in this document bears on it, reply exactly NONE. Do not judge compliance."
 )
 _ANSWER_SYSTEM = (
     "You are a NERC CIP compliance analyst. Answer only from the STANDARD and OPERATOR DOCUMENTS given. "
     "Quote the exact standard text and the exact operator text you rely on, naming the document and section. "
-    "Before concluding COVERED, show each material condition of the requirement against operative text — who, what, "
-    "when or trigger, scope — and name every equivalence you assume between documents; a condition without operative "
-    "text supporting it means PARTIAL or GAP, and you say which condition. "
-    "Name a document as implementing a requirement only with a quote from that document; a title is not evidence. "
-    "End with one line 'CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|N/A-explanatory>'. "
+    "End with one line 'CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|N/A-explanatory>' and say what is missing if not COVERED. "
     "Measures are examples of evidence, not requirements. If the documents do not settle it, say so."
 )
 
@@ -194,22 +189,6 @@ def _report_answer_progress(
     report_progress(total, total, f"all {selected_count} selected documents read; preparing answer")
 
 
-def _answer_input(
-    question: str, ref: str, standard: str, selected: list[dict[str, Any]], passages: list[str]
-) -> str:
-    metadata = "\n".join(
-        f"- {doc['logical_id']}: title {doc['title']!r}, revision {doc['revision_id'] or 'unknown'}"
-        for doc in selected
-    )
-    return (
-        f"QUESTION: {question}\n\nSTANDARD ({ref}):\n{standard}\n\n"
-        "SELECTED DOCUMENT METADATA (current titles and revisions; identity candidates, not evidence):\n"
-        f"{metadata}\n\n"
-        "OPERATOR PASSAGES (extracted verbatim, by document):\n"
-        + ("\n\n".join(passages) or "(no passages found in the selected documents)")
-    )
-
-
 def read_curated_requirement(
     repo: Any,
     question: str,
@@ -268,7 +247,11 @@ def read_curated_requirement(
         if state in {"transport_error", "empty_reply", "length_stop"}:
             incomplete.append({"stage": "extract", "logical_id": logical_id, "reason": state})
         _report_document_progress(report_progress, index, document, selected)
-    answer_user = _answer_input(question, ref, standard, selected, passages)
+    answer_user = (
+        f"QUESTION: {question}\n\nSTANDARD ({ref}):\n{standard}\n\n"
+        "OPERATOR PASSAGES (extracted verbatim, by document):\n"
+        + ("\n\n".join(passages) or "(no passages found in the selected documents)")
+    )
     _report_answer_progress(report_progress, len(selected))
     answer, receipt = _call(_ANSWER_SYSTEM, answer_user, 4096, "answer")
     answer_state = _reply_state(answer, receipt)
