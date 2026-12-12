@@ -116,7 +116,15 @@ def _bounded(relation: duckdb.DuckDBPyRelation, started: float) -> QueryResult:
         rows.append(tuple(cells))
         size += row_size
     absent = not rows and not truncated
-    return QueryResult(columns, tuple(rows), truncated, time.monotonic() - started, None, absent)
+    if truncated:
+        state = "TRUNCATED"
+    elif absent:
+        state = "NO_ROWS"
+    else:
+        state = "ROWS"
+    return QueryResult(
+        columns, tuple(rows), truncated, time.monotonic() - started, None, absent, state
+    )
 
 
 class DuckDBEvidence(ExitStack):
@@ -260,7 +268,9 @@ class DuckDBEvidence(ExitStack):
             )
             return _bounded(self.db.sql(sql), started)
         except (duckdb.Error, ValueError) as exc:
-            return QueryResult((), (), False, time.monotonic() - started, str(exc)[:500])
+            return QueryResult(
+                (), (), False, time.monotonic() - started, str(exc)[:500], False, "ERROR"
+            )
         finally:
             timer.cancel()
             timer.join()
@@ -305,7 +315,9 @@ class DuckDBEvidence(ExitStack):
                 raise ValueError("expected one read-only SELECT inside the investigation window")
             return _bounded(self.db.sql(text), started)
         except (duckdb.Error, ValueError) as exc:
-            return QueryResult((), (), False, time.monotonic() - started, str(exc)[:500])
+            return QueryResult(
+                (), (), False, time.monotonic() - started, str(exc)[:500], False, "ERROR"
+            )
         finally:
             timer.cancel()
             timer.join()

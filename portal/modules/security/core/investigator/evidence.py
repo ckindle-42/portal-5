@@ -20,7 +20,7 @@ class SourceDownError(Exception):
 
 @dataclass(frozen=True)
 class QueryResult:
-    """One answer. ``error`` is text the model can act on; a partial answer says so in ``truncated``."""
+    """One answer. ``state`` names it; ``absent`` is true only for a verified NO_ROWS."""
 
     columns: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
@@ -28,6 +28,9 @@ class QueryResult:
     seconds: float
     error: str | None = None
     absent: bool = False
+    state: str = ""
+    control_count: int | None = None
+    control_spl: str | None = None
 
 
 class EvidenceSource(Protocol):
