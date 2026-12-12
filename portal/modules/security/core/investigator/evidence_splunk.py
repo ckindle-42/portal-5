@@ -9,7 +9,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -75,6 +75,7 @@ _GUIDE = r"""SPL on this source. The census lists the indexes, sourcetypes, host
 - The time range is set for you: the window plus the history before it, and every search is held inside it. An inline `earliest=`/`latest=` is accepted (one range per search; relative, `now`, epoch, or a written date, with no zone read as UTC) and held inside that range; within it, narrower is `| where _time>=...`. The answer says when a request was narrowed.
 - A search without a leading command reads raw events and extracts their fields; results come newest first and `_raw` is the whole event. Learn a source's field names by reading a few events: `index=X sourcetype=Y | head 5`. The columns are the field names.
 - `| tstats` is far faster than `| stats` because it reads the index only, so it sees only index-time fields (index, host, source, sourcetype, _time unless the estate indexed more). A field it cannot see gives 0 rows and no error. Use tstats to find where and when, then a search to read.
+- Every answer names one state: ROWS, NO_ROWS, FIELD_NOT_EXTRACTED, NO_SOURCETYPE, TRUNCATED, PARSE_FAILED, REFUSED or ERROR. Only NO_ROWS means the events are absent. FIELD_NOT_EXTRACTED carries the raw-term control count; a filter result of 0 is not absence.
 - A sourcetype can answer to one name on `tstats` and another on `search`; the census lists both where they differ. Names starting with an underscore are the search server's own.
 - The census names every sourcetype and host with events in the window, with the quietest names first.
 - Every search is confined to the indexes this source may read, at every depth: a subsearch or a `tstats` counts, not just the search's first words. The source adds its own index clause and puts your filter beside it, so both must match: `index=*`, a wildcard, `index!=`, `NOT` and `OR` are all safe, and a search that names an index this source does not have returns nothing from it and the answer says which indexes it read.
@@ -117,6 +118,33 @@ class _Answer:
     problem: str | None = None
     cut: bool = False
     warnings: tuple[str, ...] = ()
+
+
+def _count_value(rows: list[Mapping[str, Any]]) -> int | None:
+    """The number from a one-row `stats count` or `tstats count`."""
+    if len(rows) != 1:
+        return None
+    row = {str(key).lower(): value for key, value in rows[0].items()}
+    for key in ("count", "count(*)"):
+        if key in row and (value := _whole(row[key])) is not None:
+            return value
+    if len(row) == 1 and (value := _whole(next(iter(row.values())))) is not None:
+        return value
+    return None
+
+
+def _whole(value: Any) -> int | None:
+    if isinstance(value, bool | list):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    try:
+        number = float(str(value).strip().replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+    if number < 0 or not number.is_integer():
+        return None
+    return int(number)
 
 
 def _epoch(value: float) -> str:
@@ -240,9 +268,14 @@ def _total(content: Mapping[str, Any], shown: int) -> str:
 
 
 def _result(
-    columns: tuple[str, ...], rows: tuple[tuple[str, ...], ...], began: float, error: str | None
+    columns: tuple[str, ...],
+    rows: tuple[tuple[str, ...], ...],
+    began: float,
+    error: str | None,
+    state: str,
+    truncated: bool = False,
 ) -> QueryResult:
-    return QueryResult(columns, rows, False, round(time.monotonic() - began, 3), error)
+    return _stated(columns, rows, truncated, round(time.monotonic() - began, 3), error, state)
 
 
 def _with_note(result: QueryResult, note: str | None) -> QueryResult:
@@ -250,8 +283,304 @@ def _with_note(result: QueryResult, note: str | None) -> QueryResult:
     if not note:
         return result
     text = f"{note} {result.error}" if result.error else note
+    return replace(result, error=text)
+
+
+def _stated(
+    columns: tuple[str, ...],
+    rows: tuple[tuple[str, ...], ...],
+    truncated: bool,
+    seconds: float,
+    error: str | None,
+    state: str,
+    control_count: int | None = None,
+    control_spl: str | None = None,
+) -> QueryResult:
+    """One result whose text names its state. Only NO_ROWS is absence."""
+    text = error
+    if state != "ROWS":
+        if state != "NO_ROWS":
+            text = _strip_empty(text)
+        line = _state_line(state, control_count, control_spl)
+        text = f"{line} {text}".strip() if text else line
     return QueryResult(
-        result.columns, result.rows, result.truncated, result.seconds, text, result.absent
+        columns,
+        rows,
+        truncated or state == "TRUNCATED",
+        seconds,
+        text,
+        state == "NO_ROWS",
+        state,
+        control_count,
+        control_spl,
+    )
+
+
+def _state_line(state: str, control_count: int | None, control_spl: str | None) -> str:
+    parts = [f"state={state}"]
+    if control_count is not None:
+        parts.append(f"control={control_count}")
+    if control_spl:
+        parts.append("control_spl=" + " ".join(control_spl.split()))
+    return " ".join(parts) + "."
+
+
+def _strip_empty(error: str | None) -> str | None:
+    """Drop the empty-answer sentence so an unverified 0 is not read as absence."""
+    if not error or "No rows matched." not in error:
+        return error
+    head, _, _tail = error.partition("No rows matched.")
+    head = head.strip()
+    return head or None
+
+
+def _failure_kind(problem: str, cut: bool) -> str | None:
+    if "could not be read" in problem:
+        return "PARSE_FAILED"
+    if cut:
+        return "TRUNCATED"
+    if problem:
+        return "ERROR"
+    return None
+
+
+def _numeric_zero(cell: str) -> bool:
+    try:
+        return float(cell.strip().replace(",", "")) == 0.0
+    except ValueError:
+        return False
+
+
+def _count_zero(text: str, columns: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> bool:
+    """True when the answer is empty or a single count of 0, which is not yet absence."""
+    if not rows:
+        return True
+    if len(rows) != 1 or not _all_numeric_zero(rows[0]):
+        return False
+    names = {column.strip().lower() for column in columns}
+    if names and names <= {"count", "count(*)"}:
+        return True
+    return len(columns) == 1 and _count_command(text)
+
+
+def _all_numeric_zero(row: tuple[str, ...]) -> bool:
+    filled = [cell.strip() for cell in row if cell.strip()]
+    return bool(filled) and all(_numeric_zero(cell) for cell in filled)
+
+
+def _count_command(text: str) -> bool:
+    command = _last_command(text)
+    if command is None or command[0] not in _AGGREGATE:
+        return False
+    return _COUNT_WORD.search(command[1]) is not None
+
+
+def _last_command(text: str) -> tuple[str, str] | None:
+    try:
+        masked = spl_guard.visible(text)
+        pipelines = spl_guard.structure(masked)
+    except spl_guard._UnbalancedError:
+        return None
+    top = [item for item in pipelines if item.depth == 0 and item.commands and not item.literal]
+    if not top:
+        return None
+    command = top[-1].commands[-1]
+    return command.name, masked[command.body : command.end]
+
+
+_AGGREGATE = frozenset(
+    {
+        "stats",
+        "tstats",
+        "sistats",
+        "eventstats",
+        "streamstats",
+        "timechart",
+        "chart",
+        "mstats",
+    }
+)
+_COUNT_WORD = re.compile(r"(?<![\w.])count(?![\w.])", re.IGNORECASE)
+_FIELD_EQ = re.compile(r"(?<![\w.])([A-Za-z_][\w.]*)\s*=")
+_NOT_FIELD = frozenset({"index", "sourcetype", "earliest", "latest", "_time"})
+_UNREAD = "The filter form could not be read; absence is not established."
+_COUNT_FAILED = "The sourcetype count did not finish; absence is not established."
+_INEXACT = "A field filter returned nothing and its value is not an exact term; absence is not established."
+_CONTROL_FAILED = "The raw-term control did not finish; absence is not established."
+_WILDCARD = "A wildcard filter was not checked; absence is not established."
+
+
+@dataclass(frozen=True)
+class _Term:
+    value: str
+    start: int
+    end: int
+    wild: bool
+
+
+def _filter_spans(text: str) -> list[tuple[int, int]] | None:
+    """Search, where and tstats bodies. None when the quotes cannot be read."""
+    try:
+        pipelines = spl_guard.structure(spl_guard.visible(text))
+    except spl_guard._UnbalancedError:
+        return None
+    return [
+        (command.body, command.end)
+        for pipeline in pipelines
+        if not pipeline.literal
+        for command in pipeline.commands
+        if command.name in {"search", "where", "tstats", "mstats"}
+    ]
+
+
+def _value_at(text: str, at: int) -> tuple[str, int] | None:
+    while at < len(text) and text[at] in " \t\r\n":
+        at += 1
+    if at >= len(text):
+        return None
+    if text[at] in "\"'":
+        return _quoted(text, at)
+    match = re.match(r"[^\s|()\[\]]+", text[at:])
+    if not match:
+        return None
+    return match.group(0), at + match.end()
+
+
+def _quoted(text: str, at: int) -> tuple[str, int] | None:
+    quote = text[at]
+    chars: list[str] = []
+    at += 1
+    while at < len(text):
+        if text[at] == "\\" and at + 1 < len(text):
+            chars.append(text[at + 1])
+            at += 2
+            continue
+        if text[at] == quote:
+            return "".join(chars), at + 1
+        chars.append(text[at])
+        at += 1
+    return None
+
+
+def _named_values(text: str, spans: list[tuple[int, int]], field: str) -> list[str]:
+    try:
+        masked = spl_guard.visible(text)
+    except spl_guard._UnbalancedError:
+        return []
+    pattern = re.compile(rf"(?<![\w.]){re.escape(field)}\s*=", re.IGNORECASE)
+    names: list[str] = []
+    for start, end in spans:
+        for match in pattern.finditer(masked, start, end):
+            if spl_guard.negated(masked, match.start()):
+                continue
+            read = _value_at(text, match.end())
+            if read is None:
+                continue
+            value, _stop = read
+            if value and "*" not in value and value not in names:
+                names.append(value)
+    return names
+
+
+def _field_terms(text: str, spans: list[tuple[int, int]]) -> list[_Term]:
+    try:
+        masked = spl_guard.visible(text)
+    except spl_guard._UnbalancedError:
+        return []
+    found: list[_Term] = []
+    for start, end in spans:
+        found.extend(_terms_in(text, masked, start, end))
+    return found
+
+
+def _terms_in(text: str, masked: str, start: int, end: int) -> list[_Term]:
+    found: list[_Term] = []
+    for match in _FIELD_EQ.finditer(masked, start, end):
+        if match.group(1).lower() in _NOT_FIELD or spl_guard.negated(masked, match.start()):
+            continue
+        read = _value_at(text, match.end())
+        if read is None or not read[0]:
+            continue
+        value, stop = read
+        found.append(_Term(value, match.start(), stop, "*" in value))
+    return found
+
+
+def _sourcetype_count_spl(names: list[str], tstats: bool) -> str:
+    parts = [f"sourcetype={_quote_index(name)}" for name in names]
+    body = parts[0] if len(parts) == 1 else "(" + " OR ".join(parts) + ")"
+    if tstats:
+        return f"| tstats count where {body}"
+    return f"{body} | stats count"
+
+
+def _control_spl(text: str, spans: list[tuple[int, int]], exact: list[_Term]) -> str:
+    quoted = " ".join(_quote_index(term.value) for term in exact)
+    base = _search_base(text)
+    if base is None:
+        meta = " ".join(
+            [f"index={_quote_index(name)}" for name in _named_values(text, spans, "index")]
+            + [
+                f"sourcetype={_quote_index(name)}"
+                for name in _named_values(text, spans, "sourcetype")
+            ]
+        )
+        return " ".join(part for part in (meta, quoted, "| stats count") if part)
+    start, end = base
+    body = _excise(
+        text[start:end],
+        [
+            (term.start - start, term.end - start)
+            for term in exact
+            if start <= term.start <= term.end <= end
+        ],
+    )
+    return " ".join(part for part in (body, quoted, "| stats count") if part)
+
+
+def _search_base(text: str) -> tuple[int, int] | None:
+    try:
+        pipelines = spl_guard.structure(spl_guard.visible(text))
+    except spl_guard._UnbalancedError:
+        return None
+    for pipeline in pipelines:
+        if pipeline.depth != 0 or pipeline.literal or not pipeline.commands:
+            continue
+        command = pipeline.commands[0]
+        if command.name in {"search", "metasearch"}:
+            return command.body, command.end
+        return None
+    return None
+
+
+def _excise(text: str, spans: list[tuple[int, int]]) -> str:
+    kept = text
+    for start, end in sorted(spans, reverse=True):
+        if 0 <= start <= end <= len(kept):
+            kept = f"{kept[:start]} {kept[end:]}"
+    return " ".join(kept.split())
+
+
+def _from_zero(
+    result: QueryResult,
+    began: float,
+    state: str,
+    *,
+    control_count: int | None = None,
+    control_spl: str | None = None,
+    note: str | None = None,
+) -> QueryResult:
+    error = f"{note} {result.error}" if note and result.error else note or result.error
+    seconds = round(result.seconds + (time.monotonic() - began), 3)
+    return _stated(
+        result.columns,
+        result.rows,
+        result.truncated,
+        seconds,
+        error,
+        state,
+        control_count,
+        control_spl,
     )
 
 
@@ -592,14 +921,14 @@ class SplunkEvidence(EvidenceSource):
         began = time.monotonic()
         refused = check(text)
         if refused:
-            return _result((), (), began, f"Not run: {refused}.")
+            return _result((), (), began, f"Not run: {refused}.", "REFUSED")
         search, asked = spl_time.split(text, window.end)
         if asked.problem:
-            return _result((), (), began, f"Not run: {asked.problem}.")
+            return _result((), (), began, f"Not run: {asked.problem}.", "REFUSED")
         try:
             scoped = self._scope(search, window)
         except _OutOfScopeError as exc:
-            return _result((), (), began, f"Not run: {exc}.")
+            return _result((), (), began, f"Not run: {exc}.", "REFUSED")
         floor, ceiling = window.start - _history(window), window.end
         start, end = asked.clamped(floor, ceiling)
         if start >= end:  # nothing the search asked for is here: answer over what is
@@ -608,15 +937,24 @@ class SplunkEvidence(EvidenceSource):
             answer = self._run(_search_text(scoped), start, end, self.max_rows + 1, None)
         except _TimeoutError as exc:  # the search's own limit, not an outage
             return _result(
-                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+                (),
+                (),
+                began,
+                f"The search did not run: {exc}. Try again, or narrow the search.",
+                "TRUNCATED",
+                True,
             )
         except SourceDownError:
             raise
         except Exception as exc:  # the source answers; it never raises for a query
             return _result(
-                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+                (),
+                (),
+                began,
+                f"The search did not run: {exc}. Try again, or narrow the search.",
+                "ERROR",
             )
-        shaped = self._shape(search, answer, began)
+        shaped = self._typed(search, answer, self._shape(search, answer, began), start, end, window)
         notes = [
             note
             for note in (
@@ -638,14 +976,14 @@ class SplunkEvidence(EvidenceSource):
         began = time.monotonic()
         refused = check(text)
         if refused:
-            return _result((), (), began, f"Not run: {refused}.")
+            return _result((), (), began, f"Not run: {refused}.", "REFUSED")
         search, asked = spl_time.split(text, window.end)
         if asked.problem:
-            return _result((), (), began, f"Not run: {asked.problem}.")
+            return _result((), (), began, f"Not run: {asked.problem}.", "REFUSED")
         try:
             scoped = self._scope(search, window)
         except _OutOfScopeError as exc:
-            return _result((), (), began, f"Not run: {exc}.")
+            return _result((), (), began, f"Not run: {exc}.", "REFUSED")
         floor, ceiling = window.start - _history(window), window.end
         start, end = asked.clamped(floor, ceiling)
         if start >= end:
@@ -665,13 +1003,22 @@ class SplunkEvidence(EvidenceSource):
             raise exc.error from None
         except _TimeoutError as exc:
             return _result(
-                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+                (),
+                (),
+                began,
+                f"The search did not run: {exc}. Try again, or narrow the search.",
+                "TRUNCATED",
+                True,
             )
         except SourceDownError:
             raise
         except Exception as exc:
             return _result(
-                (), (), began, f"The search did not run: {exc}. Try again, or narrow the search."
+                (),
+                (),
+                began,
+                f"The search did not run: {exc}. Try again, or narrow the search.",
+                "ERROR",
             )
         notes = [
             note
@@ -681,9 +1028,7 @@ class SplunkEvidence(EvidenceSource):
             )
             if note
         ]
-        note = " ".join(notes) or None
-        problem = f"{note} {answer.problem}" if note and answer.problem else note or answer.problem
-        return QueryResult((), (), answer.cut, round(time.monotonic() - began, 3), problem)
+        return self._pages_result(search, answer, notes, began, start, end, window)
 
     def census(self, window: Window) -> str:
         _check_window(window)
@@ -731,7 +1076,9 @@ class SplunkEvidence(EvidenceSource):
         began = time.monotonic()
         exact = str(value or "").strip().strip('"')
         if len(exact) < 3:
-            return _result((), (), began, "Not run: give a value of at least three characters.")
+            return _result(
+                (), (), began, "Not run: give a value of at least three characters.", "REFUSED"
+            )
         escaped = exact.replace("\\", "\\\\").replace('"', '\\"')
         search = (
             f'{self._where(window)} "{escaped}" '
@@ -745,29 +1092,35 @@ class SplunkEvidence(EvidenceSource):
         )
         refused = check(search)
         if refused:
-            return _result((), (), began, f"Not run: {refused}.")
+            return _result((), (), began, f"Not run: {refused}.", "REFUSED")
+        start = max(0.0, window.start - MAX_HISTORY_SECONDS)
         try:
             answer = self._run(
                 _search_text(search),
-                max(0.0, window.start - MAX_HISTORY_SECONDS),
+                start,
                 window.end,
                 self.max_rows + 1,
                 None,
             )
         except _TimeoutError as exc:  # the search's own limit, not an outage
-            return _result((), (), began, f"The trace did not run: {exc}. Try again.")
+            return _result(
+                (), (), began, f"The trace did not run: {exc}. Try again.", "TRUNCATED", True
+            )
         except SourceDownError:
             raise
         except Exception as exc:  # the source answers; it never raises for a trace
-            return _result((), (), began, f"The trace did not run: {exc}. Try again.")
-        result = self._shape(search, answer, began)
-        if not result.rows and not answer.problem:
-            return QueryResult(
+            return _result((), (), began, f"The trace did not run: {exc}. Try again.", "ERROR")
+        result = self._typed(
+            search, answer, self._shape(search, answer, began), start, window.end, window
+        )
+        if result.state == "NO_ROWS":
+            return _stated(
                 result.columns,
                 (),
-                result.truncated,
+                False,
                 result.seconds,
                 f'"{exact}" appears in no event in the trace lookback or the window.',
+                "NO_ROWS",
             )
         return result
 
@@ -1290,6 +1643,138 @@ class SplunkEvidence(EvidenceSource):
             kept.append({key: cell for key, (cell, _cut) in cells.items()})
             used += size
         return kept, min(len(rows), self.max_rows) - len(kept), trimmed, len(rows) > self.max_rows
+
+    def _pages_result(
+        self,
+        text: str,
+        answer: _Answer,
+        notes: list[str],
+        began: float,
+        start: float,
+        end: float,
+        window: Window,
+    ) -> QueryResult:
+        """The streamed answer's state. Its rows were consumed, so only a reported count of 0 is a zero."""
+        seconds = round(time.monotonic() - began, 3)
+        note = " ".join(notes) or None
+        kind = _failure_kind(answer.problem or "", bool(answer.cut))
+        if kind is None and count(answer.content.get("resultCount")) == 0:
+            synthetic = QueryResult((), (), False, seconds, None)
+            return _with_note(self._type_zero(text, synthetic, start, end, window), note)
+        state = kind or "ROWS"
+        return _with_note(
+            _stated((), (), bool(answer.cut), seconds, answer.problem, state),
+            note,
+        )
+
+    def _typed(
+        self,
+        text: str,
+        answer: _Answer,
+        result: QueryResult,
+        start: float,
+        end: float,
+        window: Window,
+    ) -> QueryResult:
+        kind = _failure_kind(answer.problem or "", bool(answer.cut or result.truncated))
+        if kind:
+            return _stated(
+                result.columns,
+                result.rows,
+                result.truncated or kind == "TRUNCATED",
+                result.seconds,
+                result.error,
+                kind,
+            )
+        if not _count_zero(text, result.columns, result.rows):
+            return _stated(result.columns, result.rows, False, result.seconds, result.error, "ROWS")
+        return self._type_zero(text, result, start, end, window)
+
+    def _type_zero(
+        self, text: str, result: QueryResult, start: float, end: float, window: Window
+    ) -> QueryResult:
+        began = time.monotonic()
+        spans = _filter_spans(text)
+        if spans is None:
+            return _from_zero(result, began, "ERROR", note=_UNREAD)
+        typed = self._sourcetype_state(text, spans, result, began, start, end, window)
+        if typed is not None:
+            return typed
+        return self._field_state(text, spans, result, began, start, end, window)
+
+    def _sourcetype_state(
+        self,
+        text: str,
+        spans: list[tuple[int, int]],
+        result: QueryResult,
+        began: float,
+        start: float,
+        end: float,
+        window: Window,
+    ) -> QueryResult | None:
+        names = _named_values(text, spans, "sourcetype")
+        if not names:
+            return None
+        total, ran = self._bounded_count(_sourcetype_count_spl(names, True), start, end, window)
+        if total is None:
+            return _from_zero(result, began, "ERROR", control_spl=ran, note=_COUNT_FAILED)
+        if total > 0:
+            return None
+        total, ran = self._bounded_count(_sourcetype_count_spl(names, False), start, end, window)
+        if total is None:
+            return _from_zero(result, began, "ERROR", control_spl=ran, note=_COUNT_FAILED)
+        if total == 0:
+            return _from_zero(result, began, "NO_SOURCETYPE", control_count=0, control_spl=ran)
+        return None
+
+    def _field_state(
+        self,
+        text: str,
+        spans: list[tuple[int, int]],
+        result: QueryResult,
+        began: float,
+        start: float,
+        end: float,
+        window: Window,
+    ) -> QueryResult:
+        terms = _field_terms(text, spans)
+        exact = [term for term in terms if not term.wild]
+        if not exact:
+            note = _INEXACT if terms else None
+            return _from_zero(result, began, "ERROR" if terms else "NO_ROWS", note=note)
+        total, ran = self._bounded_count(_control_spl(text, spans, exact), start, end, window)
+        if total is None:
+            return _from_zero(result, began, "ERROR", control_spl=ran, note=_CONTROL_FAILED)
+        if total > 0:
+            return _from_zero(
+                result, began, "FIELD_NOT_EXTRACTED", control_count=total, control_spl=ran
+            )
+        if any(term.wild for term in terms):
+            return _from_zero(
+                result, began, "ERROR", control_count=total, control_spl=ran, note=_WILDCARD
+            )
+        return _from_zero(result, began, "NO_ROWS", control_count=total, control_spl=ran)
+
+    def _bounded_count(
+        self, text: str, start: float, end: float, window: Window
+    ) -> tuple[int | None, str]:
+        """One count in the same bounds as the query. None when it did not finish."""
+        refused = check(text)
+        if refused:
+            return None, text
+        try:
+            scoped = self._scope(text, window)
+        except _OutOfScopeError:
+            return None, text
+        try:
+            answer = self._run(_search_text(scoped), start, end, 5, None)
+        except _TimeoutError:
+            return None, scoped
+        except SourceDownError:
+            raise
+        if answer.problem or answer.cut or (value := _count_value(answer.rows)) is None:
+            return None, scoped
+        return value, scoped
 
     def _shape(self, text: str, answer: _Answer, began: float) -> QueryResult:
         kept, unread, trimmed, more = self._fit(answer.rows)

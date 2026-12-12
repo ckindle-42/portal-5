@@ -143,14 +143,22 @@ def render(entry: Record, start: int | None) -> str:
     answer = entry["answer"]
     rows = answer["rows"]
     problem = answer.get("error")
+    state = str(answer.get("state") or "")
     if problem and not rows:
-        return f"[R{number}] query failed: {' '.join(str(problem).split())}"
+        text = " ".join(str(problem).split())
+        label = text if state else f"query failed: {text}"
+        return f"[R{number}] {label}"
     shown = int(entry.get("shown", 0))
     begin = shown if start is None else max(0, min(start - 1, len(rows)))
     end, lines = _page(rows, begin)
     if begin <= shown:
         entry["shown"] = max(shown, end)
-    facts = [f"{len(rows)} rows returned"]
+    facts: list[str] = []
+    if state:
+        facts.append(f"state={state}")
+    if answer.get("control_count") is not None:
+        facts.append(f"control={answer['control_count']}")
+    facts.append(f"{len(rows)} rows returned")
     if entry.get("total") is not None:
         facts.append(f"{entry['total']} rows match without your LIMIT")
     facts.append(f"{answer['seconds']:.1f}s")
