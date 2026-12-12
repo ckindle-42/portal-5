@@ -855,9 +855,11 @@ class SplunkEvidence(EvidenceSource):
             first = pipeline.commands[0]
             if (
                 first.piped
-                and first.name not in spl_guard.GENERATING
+                and (
+                    first.name not in spl_guard.GENERATING or first.name in ("search", "metasearch")
+                )
                 and not masked[pipeline.start : first.pipe_at].strip()
-            ):  # a time-only base search, blanked by `spl_time.split`, still needs a scope
+            ):  # a base search blanked by quoting or by `spl_time.split` still needs its scope up front
                 edits.append((pipeline.start, pipeline.start, f"{clause} "))
                 continue
             problem = self._confine(
