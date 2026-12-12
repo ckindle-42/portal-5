@@ -32,6 +32,7 @@ __all__ = [
     "alias_targets_for_model",
     "is_addressable",
     "workspace_context_limit",
+    "workspace_engine",
     "workspace_id_for_model",
     "workspace_model_hint",
     "workspace_routing_groups",
@@ -47,6 +48,7 @@ _BY_HINT: dict[str, str] = {}
 _BY_WORKSPACE: dict[str, dict[str, Any]] = {}
 _BY_ALIAS: dict[str, set[str]] = {}
 _BY_GROUPS: dict[str, tuple[str, ...]] = {}
+_GROUP_BACKENDS: dict[str, list[tuple[int, str, set[str]]]] = {}
 
 
 def _index_aliases(aliases: dict[str, Any]) -> None:
@@ -122,8 +124,23 @@ def _load_backends() -> None:
     except Exception:  # noqa: BLE001 - an unreadable alias map guards nothing
         be = {}
     for backend in be.get("backends") or []:
-        for hint, target in ((backend or {}).get("aliases") or {}).items():
+        if not isinstance(backend, dict):
+            continue
+        aliases = backend.get("aliases") or {}
+        for hint, target in aliases.items():
             _BY_ALIAS.setdefault(str(hint), set()).add(str(target))
+        group = str(backend.get("group") or "")
+        if group:
+            priority = int(backend.get("priority") or 0)
+            btype = str(backend.get("type") or "ollama")
+            hints = {str(h) for h in aliases} | {
+                str(m["id"])
+                for m in (backend.get("models") or [])
+                if isinstance(m, dict) and m.get("id")
+            }
+            _GROUP_BACKENDS.setdefault(group, []).append((priority, btype, hints))
+    for entries in _GROUP_BACKENDS.values():
+        entries.sort(key=lambda item: -item[0])
     for ws_id, groups in (be.get("workspace_routing") or {}).items():
         _BY_GROUPS[str(ws_id)] = tuple(str(group) for group in groups or ())
 
@@ -157,6 +174,23 @@ def workspace_routing_groups(workspace_id: str) -> tuple[str, ...]:
     """The backend groups ``workspace_id`` routes to (``config/backends.yaml``)."""
     _load()
     return _BY_GROUPS.get(workspace_id, ())
+
+
+def workspace_engine(workspace_id: str) -> str:
+    """Primary backend engine type (``omlx`` or ``ollama``) for ``workspace_id``."""
+    _load()
+    hint = workspace_model_hint(workspace_id)
+    groups = _BY_GROUPS.get(workspace_id, ())
+    if hint:
+        for group in groups:
+            for _prio, btype, hints in _GROUP_BACKENDS.get(group, ()):
+                if hint in hints:
+                    return btype
+    for group in groups:
+        entries = _GROUP_BACKENDS.get(group, ())
+        if entries:
+            return entries[0][1]
+    return "ollama"
 
 
 def workspace_context_limit(workspace_id: str) -> int:
