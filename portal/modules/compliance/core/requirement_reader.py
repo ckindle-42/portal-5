@@ -240,6 +240,7 @@ def read_curated_requirement(
                     "title": document["title"],
                     "revision_id": document["revision_id"],
                     "passage_characters": len(content.strip()),
+                    "extract_text": content.strip(),
                     "incomplete": state == "length_stop",
                 }
             )
