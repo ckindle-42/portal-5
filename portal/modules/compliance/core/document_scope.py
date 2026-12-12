@@ -44,7 +44,7 @@ __all__ = [
 READING_CHAR_BUDGET = 9000
 
 #: Section headings worth including from beyond the opening window.
-_SCOPE_HEADING = re.compile(r"\b(scope|purpose|applicab|applies to|references?)\b", re.I)
+_SCOPE_HEADING = re.compile(r"\b(scope|purpose|applicab|applies to|references?|appendix)\b", re.I)
 
 _FAMILY = re.compile(r"\bCIP[- ]?(\d{2,3})\b", re.I)
 
@@ -67,8 +67,9 @@ def reading_material_for(
 
     The revision read is the one carrying the most sections (deterministic
     when several revisions exist). The opening window is the head of the
-    document; any section whose heading names scope/purpose/applicability is
-    appended beyond it, so a scope block buried past the budget still rides.
+    document; any section whose heading names scope/purpose/applicability or
+    an appendix is appended beyond it, so a scope block buried past the budget
+    still rides.
     """
     rows = repo._conn.execute(
         """SELECT r.revision_id, r.alias_path, COUNT(s.section_id) AS n

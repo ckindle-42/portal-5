@@ -187,8 +187,8 @@ def main() -> int:
         "read_budget_chars": document_scope.READING_CHAR_BUDGET,
         "method": (
             "One seat read per document against its own opening and scope "
-            "material (head + scope/purpose/applicability headings beyond the "
-            "head). Every standard claim carries its quoted evidence and was "
+            "material (head + scope/purpose/applicability/appendix headings "
+            "beyond the head). Every standard claim carries its quoted evidence and was "
             "validated by folded containment in the document text before "
             "storage; claims with invalid quotes are recorded and excluded "
             "from the scope build_links uses. families_served is "
