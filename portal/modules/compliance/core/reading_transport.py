@@ -97,6 +97,8 @@ _ENDPOINT = f"{_native_ollama_base()}/api/chat"
 
 _THINK_CAPABLE: dict[str, bool] = {}
 _INLINE_THINK = re.compile(r"<think>.*?</think>\s*", re.S | re.I)
+# Matches the router's [Pipeline|Backend] in-band stream-error notices.
+_STREAM_ERROR_NOTICE = "stream error — the reply ended early"
 
 
 class ChatResult(dict[str, Any]):
@@ -418,6 +420,9 @@ def _finalize_answer(
     if content.strip() == NO_ANSWER_MESSAGE:
         content = ""
         stop_reason = "no_answer_from_pipeline"
+    elif _STREAM_ERROR_NOTICE in content:
+        content = ""
+        stop_reason = "stream_error_notice"
     elif finish_reason == "length":
         content = ""
         stop_reason = "budget_exhausted"
