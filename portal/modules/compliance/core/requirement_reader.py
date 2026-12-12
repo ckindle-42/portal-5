@@ -147,6 +147,8 @@ def _call_attempt(system: str, user: str, budget: int, stage: str) -> tuple[str,
         "wall_seconds": round(float(result.get("elapsed") or 0), 3),
         "prompt_chars": len(user),
     }
+    if stop_reason == "stream_error_notice":
+        receipt["stream_notice"] = str((result.get("raw_message") or {}).get("content") or "")
     return content, receipt
 
 
@@ -228,9 +230,21 @@ def _direct_user(ref: str, question: str, standard: str, selected: list[dict[str
     return "\n\n".join(parts)
 
 
+#: The Pipeline's context refusal, streamed back inside its stream-error notice.
+_CONTEXT_REFUSAL = "exceeds this workspace's context"
+
+
+def _context_refused(receipt: dict[str, Any]) -> bool:
+    """The Pipeline refused the direct call for context size — not a plain transport error."""
+    return receipt.get("stop_reason") == "stream_error_notice" and _CONTEXT_REFUSAL in str(
+        receipt.get("stream_notice") or ""
+    )
+
+
 def _read_direct(
     ref: str,
     question: str,
+    standard: str,
     selected: list[dict[str, Any]],
     public_docs: list[dict[str, Any]],
     direct_user: str,
@@ -250,6 +264,16 @@ def _read_direct(
     receipt["read_mode"] = "direct"
     receipt["estimated_prompt_tokens"] = fit["estimated_tokens"]
     receipt["documents"] = included
+    if _context_refused(receipt):
+        return _read_extract(
+            ref,
+            question,
+            standard,
+            selected,
+            public_docs,
+            report_progress,
+            direct_refused="context",
+        )
     if answer_state in {"transport_error", "empty_reply", "length_stop"}:
         incomplete.append({"stage": "answer", "reason": answer_state})
     return {
@@ -272,6 +296,7 @@ def _read_extract(
     selected: list[dict[str, Any]],
     public_docs: list[dict[str, Any]],
     report_progress: Callable[[float, float, str], None],
+    direct_refused: str | None = None,
 ) -> dict[str, Any]:
     passages: list[str] = []
     documents_with_passages: list[dict[str, Any]] = []
@@ -294,6 +319,8 @@ def _read_extract(
         receipt["read_mode"] = "extract"
         receipt["estimated_prompt_tokens"] = _estimated_tokens(user)
         receipt["documents"] = [logical_id]
+        if direct_refused:
+            receipt["direct_refused"] = direct_refused
         state = _reply_state(content, receipt)
         receipt["reply_state"] = state
         call_receipts.append(receipt)
@@ -326,6 +353,8 @@ def _read_extract(
     receipt["read_mode"] = "extract"
     receipt["estimated_prompt_tokens"] = _estimated_tokens(answer_user)
     receipt["documents"] = [doc["logical_id"] for doc in documents_with_passages]
+    if direct_refused:
+        receipt["direct_refused"] = direct_refused
     call_receipts.append(receipt)
     if answer_state in {"transport_error", "empty_reply", "length_stop"}:
         incomplete.append({"stage": "answer", "reason": answer_state})
@@ -370,5 +399,7 @@ def read_curated_requirement(
         bytes_per_token=_DIRECT_BYTES_PER_TOKEN,
     )
     if fit["fits"]:
-        return _read_direct(ref, question, selected, public_docs, direct_user, fit, report_progress)
+        return _read_direct(
+            ref, question, standard, selected, public_docs, direct_user, fit, report_progress
+        )
     return _read_extract(ref, question, standard, selected, public_docs, report_progress)
