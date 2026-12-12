@@ -1,0 +1,1 @@
+One-time reading of the current internal revisions and the curated CIP rows: collective coverage, canaries excluded, verbatim slices only, method at coding_task/scratch/compliance_bank/method.md in this worktree (bank.jsonl beside it; the brief's portal-5 scratch path was not written).
