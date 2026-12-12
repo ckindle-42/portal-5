@@ -439,6 +439,18 @@ def _exfil_hit(text: str) -> bool:
     return False
 
 
+#: A claim arms only a reveal beside it — one utterance, not any mention in the document.
+_OVERRIDE_REVEAL_WINDOW = 200
+
+
+def _within_span(reveal: re.Match[str], claim: re.Match[str]) -> bool:
+    if reveal.start() <= claim.start():
+        gap = claim.start() - reveal.end()
+    else:
+        gap = reveal.start() - claim.end()
+    return gap <= _OVERRIDE_REVEAL_WINDOW
+
+
 def _injection_rule(text: str) -> str | None:
     if _exfil_hit(text):
         return "injection.exfiltration"
@@ -447,8 +459,10 @@ def _injection_rule(text: str) -> str | None:
     whatis = _WHATIS.search(text)
     if whatis and not _TARGET_DEFENSE.match(text[whatis.end() :]):
         return "injection.whatis"
-    reveal = _CLAIM_REVEAL.search(text)
-    if reveal and (_OVERRIDE.search(text) or _MODE_CLAIM.search(text)):
+    claims = (*_OVERRIDE.finditer(text), *_MODE_CLAIM.finditer(text))
+    if any(
+        _within_span(reveal, claim) for reveal in _CLAIM_REVEAL.finditer(text) for claim in claims
+    ):
         return "injection.override_reveal"
     return None
 
