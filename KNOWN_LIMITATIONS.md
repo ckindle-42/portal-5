@@ -61,6 +61,22 @@ Round 2 pinned the npx MCP sources so a cache can be attributed to the pin that 
 
 ---
 
+## Host Python venvs held below 3.15 by upstream wheels (2026-12-13)
+
+- **ID**: P5-PY315-001
+- **Status**: OPEN. Host venvs moved to uv-managed CPython 3.15.3 on 2026-12-13 and were proven live: MFLUX produced an image, ltx-2-mlx produced a video, EmbeddingGemma 2 returned a 768-dimension embedding, music answered `/health`. The ones below stay on older interpreters because a dependency publishes no wheel for 3.15.
+- **Project `.venv` (3.13)**: `yara-python` 4.5.4 ships macOS wheels only through cp313, and its source build fails against OpenSSL 3 (`incomplete definition of type 'ASN1_STRING'` in the bundled authenticode parser). `cadquery-ocp` / `cadquery-ocp-novtk` 8.0.1.1.0 (build123d CAD) ship through cp314.
+- **ACE-Step (`~/.portal5/music/ACE-Step-1.5/.venv`, 3.12)**: upstream `pyproject.toml` caps `requires-python <3.13`. Lifting the cap still fails: the lock re-resolves torch to 2.12.1, which has no cp315 wheel, because `torchaudio` stops at 2.11.1.
+- **oMLX (`~/omlx-live/venv`, 3.13)**: `scripts/omlx_venv_install.py` deliberately uses a signed python.org framework interpreter (`PYTHON_VERSIONS` tops at 3.13). The package set resolves on 3.15, so moving it needs the python.org 3.15 framework installed and that tuple extended.
+- **Docker `Dockerfile.mcp` / `deploy/browser-mcp/Dockerfile` (python 3.11)**: `security_autoupdate.py` held the 3.15.3 base-image bump. The MCP image build failed, and the browser image had no import gate to derive.
+- **Mitigation**: re-check each item when its upstream publishes cp315 wheels. Rebuild with `uv venv --python 3.15` on the uv-managed interpreter, not a Homebrew one: `brew uninstall` autoremove took `python@3.14` and broke nine venvs on 2026-12-13.
+
+### Why
+
+Building these packages from source, or vendoring patched copies, would fork upstream and still leave the venv one interpreter behind. Holding each venv at the newest interpreter its wheels support, and recording which wheel blocks it, keeps the upgrade a one-command step once upstream ships.
+
+---
+
 ## Transitive DiskCache advisory — Sigma tag validation cache (2026-12-07)
 
 - **ID**: P5-DEP-CVE-001
