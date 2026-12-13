@@ -146,6 +146,7 @@ def read_pack(
     pack_text: str,
     seed: dict[str, Any] | None,
     budget: QueryBudget,
+    pivot_protocol: str = "",
 ) -> dict[str, Any]:
     """Ask the configured investigator workspace for the four analyst axes."""
     system = (
@@ -165,6 +166,8 @@ def read_pack(
         "lead row shows an effect. Use none only with benign_activity and insufficient only "
         "with insufficient_evidence. Return JSON without a schema wrapper or extra prose."
     )
+    if pivot_protocol:
+        system += " " + pivot_protocol
     user = "Evidence pack:\n" + pack_text
     if seed:
         user += (
@@ -201,9 +204,48 @@ def read_scope(
     return _read(system, user, "scope", budget)
 
 
+_UID_KEYS = ("auid", "euid", "uid")
+_KV_PAIR = re.compile(r"^(?P<key>[A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(?P<value>.+)$", re.DOTALL)
+
+
 def _indicator_key(value: str) -> str:
     """Fold case and equate escaped Windows/POSIX separators."""
     return re.sub(r"\\+", r"\\", value.casefold().replace("/", "\\"))
+
+
+def _trailing_separator_variant(value: str) -> str:
+    stripped = value.rstrip("/\\")
+    return stripped if len(stripped) >= 2 else ""
+
+
+def _path_variant_supported(value: str, text_key: str) -> bool:
+    """Accept a path indicator whose only difference is a trailing separator."""
+    key = _indicator_key(_trailing_separator_variant(value))
+    if not key:
+        return False
+    return re.search(re.escape(key) + r"(?![a-z0-9_])", text_key) is not None
+
+
+def _kv_variant_supported(value: str, row: dict[str, Any]) -> bool:
+    """Accept uid/auid/euid key-value indicators despite key or quoting variants."""
+    match = _KV_PAIR.fullmatch(value.strip())
+    if not match or match.group("key").casefold() not in _UID_KEYS:
+        return False
+    pair = match.group("value").strip().strip("'\"")
+    if not pair or not re.fullmatch(r"[a-z0-9_.:\-]+", pair, re.IGNORECASE):
+        return False
+    aliases = "|".join(_UID_KEYS)
+    pattern = rf"(?<![a-z])(?:{aliases})\s*=\s*[\"']?{re.escape(pair)}[\"']?(?![0-9a-z])"
+    if re.search(pattern, _row_text(row), re.IGNORECASE):
+        return True
+    return any(
+        _leaf_key(key) in _UID_KEYS and str(cell).strip().strip("'\"") == pair
+        for key, cell in row.items()
+    )
+
+
+def _leaf_key(key: str) -> str:
+    return str(key).casefold().rsplit(".", 1)[-1]
 
 
 def _row_text(row: dict[str, Any]) -> str:
@@ -245,7 +287,10 @@ def _value_supported(
 ) -> bool:
     if derived:
         return _derived_value_present(row_id, row, value, references)
-    return not row.get("derived") and _indicator_key(value) in _indicator_key(_row_text(row))
+    if row.get("derived") or _indicator_key(value) in _indicator_key(_row_text(row)):
+        return not row.get("derived")
+    text = _row_text(row)
+    return _path_variant_supported(value, _indicator_key(text)) or _kv_variant_supported(value, row)
 
 
 def _verified_indicator(
