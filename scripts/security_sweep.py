@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import http.client
 import json
 import os
 import plistlib
@@ -32,10 +33,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -464,12 +466,31 @@ def _split_npx_caches(
     return used, skipped
 
 
+def _retry_request[T](fn: Callable[[], T], *, attempts: int = 4, base_delay: float = 1.0) -> T:
+    """Retry transient HTTP/socket failures with exponential backoff."""
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in {408, 429, 500, 502, 503, 504} or attempt + 1 >= attempts:
+                raise
+        except (OSError, http.client.HTTPException, urllib.error.URLError):
+            if attempt + 1 >= attempts:
+                raise
+        time.sleep(base_delay * (2**attempt))
+    raise AssertionError("unreachable")
+
+
 def _npm_latest(package: str) -> str:
     url = f"https://registry.npmjs.org/{urllib.parse.quote(package, safe='@')}/latest"
-    try:
+
+    def _fetch() -> dict[str, object]:
         with urllib.request.urlopen(url, timeout=15) as response:
-            data = json.loads(response.read().decode())
-    except (OSError, ValueError, urllib.error.URLError):
+            return json.loads(response.read().decode())
+
+    try:
+        data = _retry_request(_fetch, attempts=3, base_delay=0.5)
+    except (OSError, ValueError, http.client.HTTPException, urllib.error.URLError):
         return ""
     return str(data.get("version", ""))
 
@@ -526,11 +547,16 @@ def collect_inventory(repo_root: Path, home: Path) -> Inventory:
 
 
 def _post_json(url: str, body: dict[str, object]) -> dict[str, object]:
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=45) as response:  # fixed OSV endpoint
-        return json.loads(response.read().decode())
+    payload = json.dumps(body).encode()
+
+    def _send() -> dict[str, object]:
+        req = urllib.request.Request(
+            url, data=payload, headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=45) as response:  # fixed OSV endpoint
+            return json.loads(response.read().decode())
+
+    return _retry_request(_send)
 
 
 def _version_key(value: str) -> tuple[int, ...]:
@@ -567,8 +593,12 @@ def _fixed_versions(vuln: Mapping[str, object], package: PackageRef) -> str:
 
 def _fetch_vuln(vuln_id: str) -> dict[str, object]:
     url = f"{OSV_API}/vulns/{urllib.parse.quote(vuln_id, safe='')}"
-    with urllib.request.urlopen(url, timeout=20) as response:  # fixed OSV endpoint
-        return json.loads(response.read().decode())
+
+    def _get() -> dict[str, object]:
+        with urllib.request.urlopen(url, timeout=20) as response:  # fixed OSV endpoint
+            return json.loads(response.read().decode())
+
+    return _retry_request(_get)
 
 
 def _finding(
@@ -632,13 +662,13 @@ def query_osv(packages: Iterable[PackageRef]) -> tuple[list[dict[str, str]], lis
         if vuln.get("id") and not isinstance(vuln.get("affected"), list)
     }
     details: dict[str, dict[str, object]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         requests = {pool.submit(_fetch_vuln, vuln_id): vuln_id for vuln_id in missing_ids}
         for future in concurrent.futures.as_completed(requests):
             vuln_id = requests[future]
             try:
                 details[vuln_id] = future.result()
-            except (OSError, ValueError, urllib.error.URLError) as exc:
+            except (OSError, ValueError, http.client.HTTPException, urllib.error.URLError) as exc:
                 errors.append(f"OSV detail {vuln_id}: {type(exc).__name__}")
     findings: list[dict[str, str]] = []
     seen: set[tuple[str, str, str, str]] = set()

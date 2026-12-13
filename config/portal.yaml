@@ -371,7 +371,7 @@ mcp_fleet:
     expose_to_ide: true
     command:
       type: local
-      command: ["npx", "-y", "@modelcontextprotocol/server-filesystem@2.4.0", "${HOME}/projects", "/tmp"]
+      command: ["npx", "-y", "@modelcontextprotocol/server-filesystem@2.4.3", "${HOME}/projects", "/tmp"]
   - id: fetch
     module: general
     name: fetch
@@ -655,7 +655,7 @@ mcp_fleet:
     expose_to_ide: true
     command:
       type: local
-      command: ['npx', '-y', '@upstash/context7-mcp@4.7.3', '--transport', 'stdio']
+      command: ['npx', '-y', '@upstash/context7-mcp@4.9.9', '--transport', 'stdio']
   - id: data
     module: data
     name: portal-data

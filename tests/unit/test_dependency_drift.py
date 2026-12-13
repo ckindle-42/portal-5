@@ -106,8 +106,8 @@ def test_lock_pillow_fork_retired_and_floor_holds():
     pyproject = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     lock = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))
 
-    assert 'requires-python = ">=3.11"' in pyproject
-    assert lock["requires-python"] == ">=3.11"
+    assert 'requires-python = ">=3.11.5"' in pyproject
+    assert lock["requires-python"] == ">=3.11.5"
     pillows = [pkg for pkg in lock["package"] if pkg["name"] == "pillow"]
     assert pillows, "no pillow entry in uv.lock"
     offending = [pkg["version"] for pkg in pillows if _key(pkg["version"]) < (13, 0, 0)]

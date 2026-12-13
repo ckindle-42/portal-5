@@ -2233,7 +2233,9 @@ CHECKERS = {
 }
 
 
-def _pushover(title: str, message: str, high: bool) -> None:
+def _pushover(
+    title: str, message: str, high: bool, *, attempts: int = 4, base_delay: float = 2.0
+) -> None:
     tok = os.environ.get("PUSHOVER_API_TOKEN", "")
     usr = os.environ.get("PUSHOVER_USER_KEY", "")
     if not (tok and usr):
@@ -2241,14 +2243,24 @@ def _pushover(title: str, message: str, high: bool) -> None:
     payload = {"token": tok, "user": usr, "title": title, "message": message[:1024]}
     if high:
         payload["priority"] = "1"
-    try:
-        urllib.request.urlopen(  # noqa: S310 - fixed api.pushover.net host
-            "https://api.pushover.net/1/messages.json",
-            data=urllib.parse.urlencode(payload).encode(),
-            timeout=15,
-        )
-    except urllib.error.URLError as e:
-        print(f"pushover send failed: {e}", file=sys.stderr)
+    encoded = urllib.parse.urlencode(payload).encode()
+    for attempt in range(attempts):
+        try:
+            urllib.request.urlopen(  # noqa: S310 - fixed api.pushover.net host
+                "https://api.pushover.net/1/messages.json",
+                data=encoded,
+                timeout=15,
+            )
+            return
+        except urllib.error.HTTPError as e:
+            if e.code not in {408, 429, 500, 502, 503, 504} or attempt + 1 >= attempts:
+                print(f"pushover send failed: {e}", file=sys.stderr)
+                return
+        except (urllib.error.URLError, OSError) as e:
+            if attempt + 1 >= attempts:
+                print(f"pushover send failed: {e}", file=sys.stderr)
+                return
+        time.sleep(base_delay * (2**attempt))
 
 
 def main(argv: list[str]) -> int:

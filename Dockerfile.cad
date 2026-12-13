@@ -19,7 +19,7 @@ WORKDIR /app
 # trixie's python3 is 3.13 — build123d/build123d-mcp need >=3.11 and publish
 # cp313 manylinux_2_31_aarch64 wheels. curl/ca-certificates: healthcheck.
 # libgl1/libegl1/libosmesa6/...: VTK offscreen (build123d-mcp render) + trimesh/pyrender.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     python3 \
     python3-venv \
     curl \
@@ -35,7 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Clean venv on PATH so `python` (ENTRYPOINT CMD) and `pip` resolve inside it
 # (trixie's system Python is PEP 668 externally-managed).
-RUN python3 -m venv /opt/venv
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --upgrade pip setuptools
 ENV PATH="/opt/venv/bin:${PATH}"
 
 # OpenSCAD 2026.11.16 from the base image; the binary accepts --backend=manifold.

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -47,8 +48,24 @@ def _sh(cmd: list[str], cwd: Path = REPO, timeout: int = 900, env: dict | None =
 UV = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
 
 
+def _fetch_origin_main(attempts: int = 4, base_delay: float = 5.0) -> subprocess.CompletedProcess:
+    """Retry git fetch with exponential backoff to ride out transient DNS/network blips."""
+    last = _sh(["git", "fetch", "--quiet", "origin", "main"])
+    for attempt in range(1, attempts):
+        if last.returncode == 0:
+            return last
+        delay = base_delay * (2 ** (attempt - 1))
+        log(
+            f"updates: git fetch origin/main failed (attempt {attempt}/{attempts}); "
+            f"retrying in {delay:.0f}s: {(last.stderr or last.stdout).strip()[-200:]}"
+        )
+        time.sleep(delay)
+        last = _sh(["git", "fetch", "--quiet", "origin", "main"])
+    return last
+
+
 def _main_worktree(path: Path) -> bool:
-    fetch = _sh(["git", "fetch", "--quiet", "origin", "main"])
+    fetch = _fetch_origin_main()
     if fetch.returncode:
         log("updates: could not fetch origin/main: " + (fetch.stderr or fetch.stdout)[-300:])
         return False
