@@ -38,6 +38,24 @@ _PERSISTENCE = re.compile(
     r"scheduled.?task|taskname|service.{0,30}(?:install|create)|servicename|"
     r"wmi.{0,30}(?:consumer|binding)|consumer(?:name)?|binding(?:name)?)"
 )
+_AUDIT_EXEC = re.compile(r"(?i)\btype=(?:USER_CMD|EXECVE)\b")
+_AUDIT_SUCCESS = {"success", "successful", "succeeded"}
+_AUDIT_FAILURE = {"failed", "fail", "failure", "denied", "deny"}
+_COMMAND_LEAVES = {"cmd", "exe", "comm", "proctitle", "a0", "command", "cmdline", "process", "_raw"}
+_SENSITIVE_PATH = re.compile(
+    r"(?i)(?:"
+    r"(?:^|[^\w])/etc/(?:shadow|gshadow|passwd|sudoers|security(?:/|$)|master\.passwd)|"
+    r"(?:^|[^\w])/root/|"
+    r"(?:^|[^\w])/(?:home|users)/[^/\s\"']+/\.(?:ssh|aws|kube|gnupg)/|"
+    r"\b(?:id_rsa|id_dsa|id_ecdsa|id_ed25519|authorized_keys|ntds\.dit|\.netrc)\b|"
+    r"\\(?:config\\)?(?:sam|security|system|ntds)\b|"
+    r"\.(?:pem|pfx|p12|kdbx)\b|keytab"
+    r")"
+)
+_PRIV_ESC = re.compile(
+    r"(?i)(?:\b(?:sudo|pkexec|doas|visudo|useradd|usermod|groupadd|adduser|passwd)\b|"
+    r"\bsetuid\b|\bchmod\b[^|\n]{0,30}(?:\+s|\b[246][0-7]{3}\b))"
+)
 
 
 def _pack_text(packs: list[EvidencePack]) -> str:
@@ -95,10 +113,57 @@ def _row_has_successful_principal(fields: dict[str, str]) -> bool:
     return status_ok and principal
 
 
+def _leaf_name(key: str) -> str:
+    return key.casefold().rsplit(".", 1)[-1]
+
+
+def _audit_result(text: str, fields: dict[str, str]) -> str:
+    values = [
+        value.strip().casefold()
+        for key, value in fields.items()
+        if _leaf_name(key) in {"res", "result"}
+    ]
+    if any(value in _AUDIT_FAILURE for value in values):
+        return "failed"
+    if any(value in _AUDIT_SUCCESS for value in values):
+        return "success"
+    if re.search(r"(?i)\bres=(?:failed|fail|denied)\b", text):
+        return "failed"
+    if re.search(r"(?i)\bres=success\b", text):
+        return "success"
+    return ""
+
+
+def _executed_command(fields: dict[str, str], decoded: str) -> str:
+    parts = [decoded]
+    for key, value in fields.items():
+        if re.search(r"(?i)parent", key):
+            continue
+        if _leaf_name(key) in _COMMAND_LEAVES:
+            parts.append(value)
+    return "\n".join(part for part in parts if part)
+
+
+def _audit_command_effect(text: str, fields: dict[str, str], decoded: str) -> str | None:
+    """Return an audit impact, '' when the row is audit exec without one, else None."""
+    kind = " ".join(value for key, value in fields.items() if _leaf_name(key) == "type")
+    if kind.casefold() not in {"user_cmd", "execve"} and not _AUDIT_EXEC.search(text):
+        return None
+    if _audit_result(text, fields) != "success":
+        return ""
+    command = _executed_command(fields, decoded)
+    if command.strip() and (_SENSITIVE_PATH.search(command) or _PRIV_ESC.search(command)):
+        return "audit_command_execution"
+    return ""
+
+
 def _row_shows_effect(
     row: dict[str, Any], decoded: str = "", process_create: bool = False
 ) -> str | None:
     text, fields = _rows_text(row, decoded)
+    audit_effect = _audit_command_effect(text, fields, decoded)
+    if audit_effect is not None:
+        return audit_effect or None
     lower = text.casefold()
     field_names = " ".join(fields)
     if _row_has_successful_principal(fields):
@@ -278,6 +343,33 @@ def _error_result(
     }
 
 
+def _apply_census_gaps(answer: dict[str, Any], packs: list[EvidencePack]) -> None:
+    skips = [item for pack in packs for item in pack.census_skips]
+    if not skips:
+        return
+    missing = answer.get("missing_evidence")
+    missing_items = list(missing) if isinstance(missing, list) else []
+    pivots = answer.get("scope_and_pivots")
+    pivot_items = list(pivots) if isinstance(pivots, list) else []
+    for item in skips:
+        gap = (
+            f"{item['sourcetype']} tier {item['tier']} events {item['events']} "
+            f"not sampled ({item['reason']})"
+        )
+        missing_items.append(gap)
+        pivot_items.append(
+            {
+                "entity": str(item["sourcetype"]),
+                "relation": "unsampled_sourcetype",
+                "status": "unread",
+                "row_ids": [],
+                "gap": gap,
+            }
+        )
+    answer["missing_evidence"] = missing_items
+    answer["scope_and_pivots"] = pivot_items
+
+
 def _report(
     answer: dict[str, Any],
     packs: list[EvidencePack],
@@ -292,6 +384,7 @@ def _report(
     indicators, indicator_failures = verify_indicators(answer, references)
     grounded_answer = dict(answer)
     grounded_answer["indicators_and_techniques"] = indicators
+    _apply_census_gaps(grounded_answer, packs)
     failures = citation_failures(grounded_answer, references)
     failures.extend(indicator_failures)
     activity, compromise, effect, decision_notes = _assess(
@@ -309,11 +402,11 @@ def _report(
         "compromise_assessment": compromise,
         "proposed_compromise_assessment": answer.get("compromise_assessment"),
         "indicators_and_techniques": indicators,
-        "scope_and_pivots": answer.get("scope_and_pivots", []),
+        "scope_and_pivots": grounded_answer.get("scope_and_pivots", []),
         "citation_gate": {"passed": not failures, "failures": failures},
         "effect_predicate": effect,
         "decision_gate": {"passed": not decision_notes, "failures": decision_notes},
-        "missing_evidence": answer.get("missing_evidence", []),
+        "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
         "cost": budget.cost(),

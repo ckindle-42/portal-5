@@ -21,6 +21,9 @@ from portal.platform import untrusted
 from .decoder import decode_row
 
 QUERY_LIMIT = 60
+CENSUS_QUERY_RESERVE = 6
+CENSUS_TIER3_RESERVE = 12
+CENSUS_ROW_CAP = 300
 WALL_LIMIT_SECONDS = 30 * 60
 QUERY_TIMEOUT_SECONDS = 30.0
 ROW_LIMIT = 100
@@ -86,6 +89,34 @@ HUNT_QUERY_IDS = {
     "authentication": "H-AUTH-NEW-PAIR-IN-7D",
     "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
 }
+_LINUX_CENSUS = re.compile(r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)")
+_TIER3_MARKERS = (
+    "perfmon:",
+    "perfmon",
+    "winhostmon",
+    "ess_content_importer",
+    "collectd",
+    "table_io_waits",
+    "error-too_small",
+    "stats.log",
+)
+_TIER1_MARKERS = (
+    "xmlwineventlog",
+    "wineventlog",
+    "sysmon",
+    "cloudtrail",
+    "osquery",
+    "powershell",
+    "suricata",
+    "eve.json",
+    "fast.log",
+    "access.log",
+    "access_combined",
+    "error.log",
+    "stream:http",
+    "stream:dns",
+)
+_TIER1_TOKENS = frozenset({"audit", "auth", "secure", "sshd", "sudo", "wmi"})
 
 
 @lru_cache(maxsize=1)
@@ -223,6 +254,7 @@ class EvidencePack:
     references: dict[str, dict[str, Any]] = field(default_factory=dict)
     characters: int = 0
     token_estimate: int = 0
+    census_skips: list[dict[str, Any]] = field(default_factory=list)
 
     def add(
         self,
@@ -371,6 +403,7 @@ class EvidencePack:
                 for section in self.sections
             ],
             "size": {"characters": self.characters, "tokens_estimate": self.token_estimate},
+            "census_skips": self.census_skips,
         }
 
 
@@ -453,6 +486,166 @@ def _tstats(
 
 def _normal_identifier(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(value).casefold())
+
+
+def _tier1_token(token: str) -> bool:
+    if token.startswith("author"):
+        return False
+    return token.startswith(("audit", "auth", "sshd"))
+
+
+def sourcetype_signal_tier(name: str) -> int:
+    """Rank a sourcetype by investigative signal: 1 security, 2 other logs, 3 metrics noise."""
+    folded = name.strip().casefold()
+    if not folded:
+        return 3
+    if folded.startswith("history-") or ":history-" in folded:
+        return 3
+    if any(marker in folded for marker in _TIER3_MARKERS):
+        return 3
+    if any(marker in folded for marker in _TIER1_MARKERS):
+        return 1
+    tokens = {part for part in re.split(r"[^a-z0-9]+", folded) if part}
+    if tokens & _TIER1_TOKENS or any(_tier1_token(token) for token in tokens):
+        return 1
+    return 2
+
+
+def order_census_sourcetypes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sample security tiers first, and the rarest sourcetype first inside a tier."""
+    present = [row for row in rows if str(row.get("sourcetype", "")).strip()]
+
+    def key(row: dict[str, Any]) -> tuple[int, int, str]:
+        name = str(row.get("sourcetype", ""))
+        return (sourcetype_signal_tier(name), _safe_int(row.get("events")), name.casefold())
+
+    return sorted(present, key=key)
+
+
+def census_candidate_rows(
+    source_rows: list[dict[str, Any]], host_indexed: bool, missing_cim: bool
+) -> list[dict[str, Any]]:
+    """Keep every sourcetype when CIM is missing, otherwise Linux logs plus tier-1 signal."""
+    if not host_indexed or missing_cim:
+        selected = source_rows
+    else:
+        selected = [
+            row
+            for row in source_rows
+            if _LINUX_CENSUS.search(str(row.get("sourcetype", "")))
+            or sourcetype_signal_tier(str(row.get("sourcetype", ""))) == 1
+        ]
+    return order_census_sourcetypes(selected)
+
+
+_IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
+_SOURCE_IP_FIELDS = frozenset({"src_ip", "sourceip", "source_ip"})
+
+
+def _cell_items(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    text = str(value or "").strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return [str(item).strip() for item in parsed if str(item).strip()]
+    return [text] if text else []
+
+
+def _name_of_lead(item: str, names: set[str]) -> bool:
+    key = item.casefold()
+    return any(key == name or key.startswith(f"{name}.") for name in names)
+
+
+def _identity_values(
+    rows: list[dict[str, Any]], entity: str, aliases: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Lead FQDNs plus source IPs from src_ip/SourceIp, when that set is small."""
+    names = {entity.casefold(), *(alias.casefold() for alias in aliases if alias)}
+    found: list[str] = []
+    seen = set(names)
+    addresses: list[str] = []
+    for row in rows:
+        for key, value in row.items():
+            ip_field = str(key).casefold() in _SOURCE_IP_FIELDS
+            for item in _cell_items(value):
+                folded = item.casefold()
+                if folded in seen:
+                    continue
+                if _name_of_lead(item, names):
+                    seen.add(folded)
+                    found.append(item)
+                elif ip_field and _IPV4.fullmatch(item):
+                    seen.add(folded)
+                    addresses.append(item)
+    if len(addresses) <= 4:
+        found.extend(addresses)
+    return tuple(found)
+
+
+def _lead_match(
+    entity_type: str,
+    entity: str,
+    seed: dict[str, Any] | None,
+    extras: tuple[str, ...] = (),
+) -> str | None:
+    fields = ENTITY_FIELDS.get(MODEL_ROOTS["network_traffic"], {}).get(entity_type, ())
+    if not fields:
+        return None
+    names = (*(_host_aliases(entity, seed) if entity_type == "host" else (entity,)), *extras)
+    terms = []
+    for name in names:
+        for field_name in fields:
+            left = f"'{field_name}'" if "." in field_name else field_name
+            terms.append(f"{left}={_quote(name)}")
+    if not terms:
+        return None
+    return terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
+
+
+def destination_rarity_query(
+    index: str,
+    start: float,
+    end: float,
+    entity_type: str,
+    entity: str,
+    seed: dict[str, Any] | None,
+    row_cap: int,
+    extras: tuple[str, ...] = (),
+) -> str:
+    """Estate destination rarity restricted to destinations the lead actually touched."""
+    lead = _lead_match(entity_type, entity, seed, extras)
+    if not lead:
+        return (
+            _tstats(
+                MODEL_ROOTS["network_traffic"],
+                "dc(host) as estate_hosts count as estate_events min(_time) as first_hour",
+                "All_Traffic.dest",
+                index,
+                start,
+                end,
+            )
+            + f" | sort 0 estate_hosts -estate_events | head {row_cap}"
+        )
+    grouped = _tstats(
+        MODEL_ROOTS["network_traffic"],
+        "count as events min(_time) as first_time",
+        "All_Traffic.dest All_Traffic.src host",
+        index,
+        start,
+        end,
+    )
+    return (
+        grouped
+        + " | stats dc(host) as estate_hosts sum(events) as estate_events"
+        + " min(first_time) as first_hour"
+        + f" sum(eval(if({lead}, events, 0))) as lead_events by All_Traffic.dest"
+        + f" | where lead_events>0 | sort 0 estate_hosts -lead_events | head {row_cap}"
+    )
 
 
 def _escu_context(seed: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -782,7 +975,9 @@ class EvidenceCollector:
             )
         return prior_coverage
 
-    def _network_history(self, pack: EvidencePack, coverage: dict[str, str]) -> None:
+    def _network_history(
+        self, pack: EvidencePack, coverage: dict[str, str], seed: dict[str, Any] | None
+    ) -> None:
         model = MODEL_ROOTS["network_traffic"]
         if not _fields_for(model, pack.entity_type, pack.entity):
             return
@@ -839,7 +1034,7 @@ class EvidenceCollector:
         )
         if current is None:
             return
-        self._network_comparison(pack, current, history, coverage)
+        self._network_comparison(pack, current, history, coverage, seed)
 
     def _network_comparison(
         self,
@@ -847,17 +1042,13 @@ class EvidenceCollector:
         current: EvidenceSection,
         history: EvidenceSection,
         coverage: dict[str, str],
+        seed: dict[str, Any] | None,
     ) -> None:
-        rarity = self._destination_rarity(pack)
+        rarity = self._destination_rarity(pack, seed)
         for row in current.query_rows + current.rows:
             destination = str(row.get("All_Traffic.dest", ""))
-            values = rarity.get(destination, {})
             if destination:
-                row["estate_hosts"] = values.get("estate_hosts")
-                row["first_hour"] = values.get("first_hour")
-                row["lead_count"] = _count(row)
-                hosts = values.get("estate_hosts")
-                row["estate_common"] = int(hosts) > 2 if hosts is not None else None
+                _apply_destination_rarity(row, rarity.get(destination, {}), _count(row))
         ordered = sorted(
             zip(current.rows, current.row_ids, strict=True),
             key=lambda pair: (
@@ -871,12 +1062,11 @@ class EvidenceCollector:
         current.row_ids = [row_id for _row, row_id in ordered]
         derived, history_complete = _network_first_seen_rows(current, history, coverage)
         for row in derived:
-            values = rarity.get(str(row.get("destination", "")), {})
-            row["estate_hosts"] = values.get("estate_hosts")
-            row["first_hour"] = values.get("first_hour")
-            row["lead_count"] = row["window_events"]
-            hosts = values.get("estate_hosts")
-            row["estate_common"] = int(hosts) > 2 if hosts is not None else None
+            _apply_destination_rarity(
+                row,
+                rarity.get(str(row.get("destination", "")), {}),
+                int(row.get("window_events") or 0),
+            )
         derived.sort(
             key=lambda row: (
                 row.get("estate_hosts") is None,
@@ -909,19 +1099,39 @@ class EvidenceCollector:
             section.status = "partial"
             section.error = "one or both network result sets were incomplete; first-seen flags are not evidence of absence"
 
-    def _destination_rarity(self, pack: EvidencePack) -> dict[str, dict[str, Any]]:
-        model = MODEL_ROOTS["network_traffic"]
-        row_cap = min(int(casefile_config()["hunt"]["max_aggregate_rows"]), 10_000)
+    def _lead_source_identities(
+        self, pack: EvidencePack, seed: dict[str, Any] | None
+    ) -> tuple[str, ...]:
+        if pack.entity_type != "host":
+            return ()
+        constraint = _lead_constraint(pack.entity_type, pack.entity, seed)
         query = (
-            _tstats(
-                model,
-                "dc(host) as estate_hosts count as estate_events min(_time) as first_hour",
-                "All_Traffic.dest",
-                self.index,
-                self.start,
-                self.end,
-            )
-            + f" | sort 0 estate_hosts - estate_events | head {row_cap}"
+            f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+            "| stats values(src_ip) as src_ip values(SourceIp) as SourceIp values(src) as src "
+            "| head 1"
+        )
+        try:
+            result = self.query(query)
+        except BudgetReachedError:
+            return ()
+        if result.error and not result.rows:
+            return ()
+        return _identity_values(rows_from(result), pack.entity, _host_aliases(pack.entity, seed))
+
+    def _destination_rarity(
+        self, pack: EvidencePack, seed: dict[str, Any] | None
+    ) -> dict[str, dict[str, Any]]:
+        row_cap = min(int(casefile_config()["hunt"]["max_aggregate_rows"]), 10_000)
+        extras = self._lead_source_identities(pack, seed)
+        query = destination_rarity_query(
+            self.index,
+            self.start,
+            self.end,
+            pack.entity_type,
+            pack.entity,
+            seed,
+            row_cap,
+            extras,
         )
         section = self._section(
             pack,
@@ -935,6 +1145,8 @@ class EvidenceCollector:
         return {
             str(row.get("All_Traffic.dest", "")): {
                 "estate_hosts": row.get("estate_hosts"),
+                "estate_events": row.get("estate_events"),
+                "lead_events": row.get("lead_events"),
                 "first_hour": row.get("first_hour"),
             }
             for row in rows
@@ -1315,6 +1527,52 @@ class EvidenceCollector:
                 break
         return trimmed
 
+    def _census_stop(self, pack: EvidencePack, row_count: int, tier: int) -> str | None:
+        if (
+            row_count >= PACK_ROW_LIMIT - DISPLAY_LIMIT
+            or self._pack_tokens(pack) >= PACK_TOKEN_LIMIT
+        ):
+            return "pack_ceiling"
+        remaining = self.budget.query_limit - self.budget.queries
+        if remaining <= CENSUS_QUERY_RESERVE:
+            return "query_reserve"
+        if tier >= 3 and remaining <= CENSUS_TIER3_RESERVE:
+            return "tier3_budget"
+        return None
+
+    def _skip_census_tail(
+        self, pack: EvidencePack, rows: list[dict[str, Any]], reason: str
+    ) -> None:
+        for row in rows:
+            name = str(row.get("sourcetype", "")).strip()
+            if not name:
+                continue
+            pack.census_skips.append(
+                {
+                    "sourcetype": name,
+                    "tier": sourcetype_signal_tier(name),
+                    "events": _safe_int(row.get("events")),
+                    "reason": reason,
+                }
+            )
+        if pack.census_skips and not any(
+            section.name == "Census sourcetypes not sampled" for section in pack.sections
+        ):
+            pack.add_context(
+                "Census sourcetypes not sampled",
+                {
+                    "reason": reason,
+                    "sourcetypes": [
+                        {
+                            "sourcetype": item["sourcetype"],
+                            "tier": item["tier"],
+                            "events": item["events"],
+                        }
+                        for item in pack.census_skips
+                    ],
+                },
+            )
+
     def _census_fallback(
         self, pack: EvidencePack, coverage: dict[str, str], seed: dict[str, Any] | None
     ) -> None:
@@ -1322,13 +1580,14 @@ class EvidenceCollector:
         constraint = _lead_constraint(pack.entity_type, pack.entity, seed)
         query = (
             f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
-            "| stats count as events by sourcetype | sort 0 events | head 100"
+            "| stats count as events by sourcetype"
         )
         census = self._section(
             pack,
             "Lead sourcetype census",
             query,
-            row_cap=100,
+            row_cap=CENSUS_ROW_CAP,
+            row_limit=CENSUS_ROW_CAP,
             retain_query_rows=True,
         )
         source_rows = census.query_rows or census.rows
@@ -1337,33 +1596,23 @@ class EvidenceCollector:
         missing_cim = any(
             value in {"no_coverage", "error", "budget_stopped"} for value in coverage.values()
         )
-        linux_types = [
-            row
-            for row in source_rows
-            if re.search(
-                r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)",
-                str(row.get("sourcetype", "")),
-            )
-        ]
-        candidates = source_rows if not host_indexed or missing_cim else linux_types
+        candidates = census_candidate_rows(source_rows, host_indexed, missing_cim)
         row_count = len(pack.references)
-        for source_row in candidates:
+        for index, source_row in enumerate(candidates):
             sourcetype = str(source_row.get("sourcetype", ""))
-            if (
-                not sourcetype
-                or row_count >= PACK_ROW_LIMIT - DISPLAY_LIMIT
-                or self._pack_tokens(pack) >= PACK_TOKEN_LIMIT
-            ):
-                break
-            if self.budget.query_limit - self.budget.queries < 2:
+            reason = self._census_stop(pack, row_count, sourcetype_signal_tier(sourcetype))
+            if reason:
+                self._skip_census_tail(pack, candidates[index:], reason)
                 break
             try:
                 summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
             except BudgetReachedError:
+                self._skip_census_tail(pack, candidates[index:], "query_reserve")
                 break
-            remaining = min(DISPLAY_LIMIT, PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count)
-            sample_limit = min(5, remaining)
+            remaining_rows = min(DISPLAY_LIMIT, PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count)
+            sample_limit = min(5, remaining_rows)
             if sample_limit < 1:
+                self._skip_census_tail(pack, candidates[index:], "pack_ceiling")
                 break
             section = self._sample_lead(pack, sourcetype, constraint, summaries, sample_limit)
             row_count += len(section.rows)
@@ -1378,7 +1627,7 @@ class EvidenceCollector:
             if section and section.status == "empty" and coverage[key] == "no_coverage":
                 section.status = "no_coverage"
                 section.error = f"{MODEL_ROOTS[key]} has no summaries for this index/window; zero rows are not evidence of absence"
-        self._network_history(pack, coverage)
+        self._network_history(pack, coverage, seed)
         self._seed_context(pack, seed)
         catalog = self.raw_catalog()
         self._census_fallback(pack, coverage, seed)
@@ -1451,6 +1700,16 @@ class EvidenceCollector:
             f"Raw events: sourcetype={sourcetype or '(any)'} source={source or '(any)'}",
             query,
         )
+
+
+def _apply_destination_rarity(row: dict[str, Any], values: dict[str, Any], lead_count: int) -> None:
+    row["estate_hosts"] = values.get("estate_hosts")
+    row["estate_events"] = values.get("estate_events")
+    row["lead_events"] = values.get("lead_events")
+    row["first_hour"] = values.get("first_hour")
+    row["lead_count"] = lead_count
+    hosts = values.get("estate_hosts")
+    row["estate_common"] = int(hosts) > 2 if hosts is not None else None
 
 
 def _count(row: dict[str, str]) -> int:
