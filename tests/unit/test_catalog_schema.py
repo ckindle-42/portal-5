@@ -125,9 +125,9 @@ def test_hunt_reasoning_has_a_batching_seat_and_a_gguf_fallback() -> None:
 def test_compliance_reading_seat_serves_qwen36_with_an_ollama_fallback() -> None:
     """The reading seat serves Qwen3.6-35B-A3B at its 128k window (2026-11-28
     seat swap): the hint is the GGUF tag, so an oMLX outage falls back to
-    Ollama on the same weights, and the machine-seat twin carries the same hint
-    so machine calls that address the reading tag land in the bare
-    compliance-mapping lane."""
+    Ollama on the same weights. compliance-mapping is the bare machine seat,
+    promoted to Qwen4-35B-A3B-oQ4e-mtp (2026-12-13); it no longer shares this
+    hint, so the reading tag resolves to this conversational lane."""
     from portal.platform.inference import model_addressing
     from portal.platform.inference.cluster_backends import BackendRegistry
 
@@ -138,9 +138,10 @@ def test_compliance_reading_seat_serves_qwen36_with_an_ollama_fallback() -> None
     # The Qwen3.6 instruct card row, above the compliance lane's 0.3 ceiling and
     # recorded as the card's own value (settings_audit sampling_card_over_lane).
     assert float(reading["temperature"]) == 0.7
-    # The machine-seat twin must carry the same hint so machine calls that
-    # address the reading tag land in the bare compliance-mapping lane.
-    assert workspaces["compliance-mapping"]["model_hint"] == hint
+    # Machine seat promoted 2026-12-13; it stays bare (no persona, no tools).
+    mapping = workspaces["compliance-mapping"]
+    assert mapping["model_hint"] == "Qwen4-35B-A3B-oQ4e-mtp" and mapping.get("tools") == []
+    assert not mapping.get("system_prompt_append") and mapping.get("think") is False
     registry = BackendRegistry(str(REPO / "config/backends.yaml"))
     serving = {b.type for b in registry.list_backends() if b.resolve_model(hint or "")}
     assert {"omlx", "ollama"} <= serving
