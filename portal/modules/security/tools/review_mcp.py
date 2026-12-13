@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -29,6 +32,10 @@ from portal.platform.mcp_host.eval_scope import bind_native_context
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("REVIEW_MCP_PORT") or os.environ.get("MCP_PORT", "8943"))
+_READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
+_INDEX = re.compile(r"^[A-Za-z0-9_.-]+$")
+_RELATIVE = re.compile(r"^-(\d+)([smhdw])$")
+_RELATIVE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 mcp = MCPServer(
     "Portal Security Review",
     instructions=(
@@ -59,6 +66,51 @@ def _plain_dict(value: Any) -> dict[str, Any]:
     if not isinstance(plain, dict):
         raise TypeError("review response did not serialize to an object")
     return plain
+
+
+def _epoch(value: str) -> float:
+    """UTC epoch for now, a relative offset, or a casefile instant."""
+    text = value.strip()
+    if text == "now":
+        return time.time()
+    relative = _RELATIVE.fullmatch(text)
+    if relative:
+        return time.time() - int(relative.group(1)) * _RELATIVE_UNITS[relative.group(2)]
+    from portal.modules.security.core.casefile.cli import _instant
+
+    return _instant(text)
+
+
+def _window(start: str, end: str) -> tuple[float, float]:
+    start_epoch, end_epoch = _epoch(start), _epoch(end)
+    if end_epoch <= start_epoch:
+        raise ValueError("end must be after start")
+    return start_epoch, end_epoch
+
+
+def _one_index(index: str) -> str:
+    if not _INDEX.fullmatch(index):
+        raise ValueError("index must be one Splunk index name")
+    return index
+
+
+def _require_budget(max_queries: int, limit: int, label: str) -> None:
+    if max_queries != limit:
+        raise ValueError(
+            f"{label} query budget is fixed at {limit}; max_queries must equal {limit}"
+        )
+
+
+def _indicator_pairs(indicators: list[str]) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for value in indicators:
+        kind, separator, indicator = value.partition(":")
+        if not separator or not kind or not indicator:
+            raise ValueError("indicator must be type:value")
+        pairs.append((kind, indicator))
+    if not pairs:
+        raise ValueError("at least one indicator is required")
+    return pairs
 
 
 @mcp.tool()
@@ -288,6 +340,60 @@ def investigation_cancel(run_id: str) -> dict[str, Any]:
 def investigation_hold(run_id: str, holding: bool = True) -> dict[str, Any]:
     """Keep a run past the store's twenty most recent while it is still the evidence."""
     return _guard("investigation_hold", lambda: investigations.hold(run_id, holding))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+def casefile_investigate(
+    index: str,
+    entity: str,
+    entity_type: str = "host",
+    start: str = "-24h",
+    end: str = "now",
+    max_queries: int = 60,
+) -> dict[str, Any]:
+    """Read-only multi-axis casefile of one index entity; times are now, -24h, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
+
+    def run() -> dict[str, Any]:
+        from portal.modules.security.core.casefile.engine import investigate
+        from portal.modules.security.core.casefile.evidence import ENTITY_TYPES, QUERY_LIMIT
+
+        _require_budget(max_queries, QUERY_LIMIT, "casefile investigate")
+        if entity_type not in ENTITY_TYPES:
+            raise ValueError(f"entity_type must be one of {', '.join(ENTITY_TYPES)}")
+        if not entity or len(entity) > 160:
+            raise ValueError("entity must contain 1 to 160 characters")
+        start_epoch, end_epoch = _window(start, end)
+        return investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)
+
+    return _guard("casefile_investigate", run)
+
+
+@mcp.tool(annotations=_READ_ONLY)
+def casefile_scope(
+    index: str,
+    indicators: list[str],
+    start: str = "-24h",
+    end: str = "now",
+    max_queries: int = 60,
+) -> dict[str, Any]:
+    """Read-only estate sweep of type:value indicators in one index; times match casefile_investigate, and max_queries must equal the configured scope budget."""
+
+    def run() -> dict[str, Any]:
+        from portal.modules.security.core.casefile.evidence import casefile_config
+        from portal.modules.security.core.casefile.scope import scope_case
+
+        settings = casefile_config()["investigation"]
+        limit = int(settings.get("scope_max_queries", 60))
+        _require_budget(max_queries, limit, "casefile scope")
+        start_epoch, end_epoch = _window(start, end)
+        return scope_case(
+            index=_one_index(index),
+            start=start_epoch,
+            end=end_epoch,
+            on_demand=_indicator_pairs(indicators),
+        )
+
+    return _guard("casefile_scope", run)
 
 
 def _route(
