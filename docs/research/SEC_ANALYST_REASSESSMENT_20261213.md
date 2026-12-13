@@ -1,0 +1,71 @@
+# Security analyst reassessment — 2026-12-13
+
+**Objective:** a practical local security analyst over the Portal 5 estate — proactive discovery, hypothesis-driven pivoting, timeline/chain correlation, compromise vs scope vs competing explanations, defensible verdicts. **Input:** casefile v3 on `main` c8d24820e, measured Set-2 record: 1/12 compromised hosts confirmed, 8/12 stopped at `attempted_or_unconfirmed`, 3/12 missed entirely (s2_01 venus, s2_05 EC2AMAZ-1QDNI6F, s2_12 internal_share), 0/13 hard false positives on the benign/noisy hosts. Wired read-only on review-mcp :8943 via `review_mcp.py:346-368` (`casefile_investigate`, fixed 60-query budget enforced at `review_mcp.py:97-101`). Every file:line below was read in this session at HEAD.
+
+---
+
+## 1. Root-cause diagnosis — why casefile v3 cannot investigate consistently
+
+**Cause 1 — single-shot fixed census, not an investigation.** `engine.py:investigate` (engine.py:422-441) builds exactly one evidence pack (`EvidenceCollector.build_pack`, evidence.py:1620) and requests exactly one model read (`read_pack`, reader.py:145-174). `build_pack` runs six fixed CIM tstats templates (`evidence.py:_entity_query`, 891-949) plus a loudest-20-sourcetype census fallback (`_census_fallback`, evidence.py:1576-1618) whose raw samples are newest-first `| head 16` (`_raw_query`, evidence.py:1434; `_sample_lead`, evidence.py:1456-1492), trimmed at PACK_ROW_LIMIT=150 rows / PACK_TOKEN_LIMIT=12_000 tokens (evidence.py:32-33). venus's pack (q=43/60, 47k chars) filled with NETSTAT.EXE, findstr.exe, win_listening_ports.bat, Perfmon noise — a census sized by source count, not evidentiary value, drowns rare signal. internal_share saw only a generic /auth.log + suricata summary because tier-3 sourcetypes are culled before the model sees them (`census_candidate_rows`, evidence.py:525-538).
+
+**Cause 2 — the model must invent raw SPL it is bad at writing, while code denies it structure.** Qwen4-35B-A3B-oQ4e-mtp is a strong reader/synthesizer and weak at inventing raw SPL from scratch (Set-2 brief, "Local model reality"). Yet `investigate` hands the model one static slice and asks it to produce activity, compromise, indicators and pivots from scratch (reader.py system prompt, reader.py:151-166). The model can never ask for the next row: `EvidenceCollector.followup` refuses the "pivot" tool outright (evidence.py:1642-1645), and `investigate()` never calls `scope_case` (scope.py:909-974) — scope is only advertised afterwards as a separate command (engine.py:415-418). Every missed host follows this shape: s2_02 found 169.254.169.254 (AWS metadata SSRF, T1552.005) then stopped — no pivot on HTTP response, IAM credentials, or subsequent actions; s2_04 found SSH brute + ec2-user auth, never checked what ec2-user ran; s2_08 saw mypon.exe but never pulled parent/child processes, command lines, file writes or network connections. The design spends the model on what it cannot do (invent queries) and withholds what it can do (weigh rows, reconcile chains).
+
+**Cause 3 — `effect_predicate` is a brittle one-shot whitelist, not compromise evidence.** `effect_predicate` (engine.py:215-271) qualifies cited cells through `_row_shows_effect` (engine.py:160-212): audit execve/USER_CMD success, credential file read, file write, process create, persistence object, successful auth with principal. It cannot express AWS metadata SSRF (an HTTP action in no pattern), CloudTrail ListAccessKeys (an API call), post-login activity, or non-CIM execution such as MsiExec under XmlWinEventLog (s2_07: "effect_predicate missed non-CIM execution"). It is also section-gated — only "Endpoint.Processes evidence" or raw lead samples are examined (engine.py:261-266) — so XmlWinEventLog execution and C2 are invisible; that is exactly why s2_09's model-proposed `confirmed` was downgraded to `attempted_or_unconfirmed`. s2_11's decoded `cat /etc/shadow` by uid=1002 (T1003.008) stayed `attempted_or_unconfirmed` because no rule links attacker → uid=1002 → webshell; there is no chain correlation at all. `likely` requires two lead sourcetypes citing the same action (engine.py:318-322) — a correlation rule that cannot reconstruct a timeline.
+
+**Cause 4 — no timeline, no competing explanation, no scope after a claim.** Rows are flat within one pack, ordered nowhere; `_row_shows_effect` is row-local. `scope_case` (scope.py:909) exists but is never invoked from `investigate` (engine.py:389-416), so blast radius is never established from evidenced indicators. There is no competing-explanation check: `benign_activity` collapses compromise to `none` (engine.py:309-310) on silence, and `_assess` has no "positive ordinary evidence required" gate. s2_12 (internal_share, `insufficient_evidence`, q=32/60) shows the result: no hypothesis formed, nothing followed up.
+
+**Cause 5 — the verdict chain punishes the model for being right.** `proposed_compromise_assessment=confirmed` is downgraded when `effect_predicate` fails (engine.py:313-317); `likely` is downgraded on the two-sourcetype rule (engine.py:318-322). The model's synthesis is treated as suspect and code's rigid whitelist as authority — inverted from what a local analyst needs: code should execute deterministic reads and gate; the model should weigh chains and competing explanations.
+
+---
+
+## 2. OrcaCyber and research synthesis — what was missed, misused, prematurely discarded
+
+**Missed (never built).** Entity episodes: hunt/notables' spine builds them (spine.py:511-574 per ORCACYBER_ULTRA_REVIEW_20261202 §1.2) but no generator consumes them — "an entity behaving unlike itself is a data structure without a generator." Cross-source value flows: inventory flows were computed over empty value lists because `tstats ... by <field>` cannot aggregate search-time fields (ORCACYBER_CODE_REVIEW §2.1, inventory.py:120-125; all 32 botsv2 value-list queries returned `status: empty`). Alert ingestion: only one `kind=alert` card on botsv2 with empty roles, while detections live in `kind=activity` sources and the generator requires an `action` field (ORCACYBER_CODE_REVIEW §1.3, generators.py:158-168).
+
+**Misused.** The fixed census (ORCACYBER_HUNT_PLAN §1: "the read model is a census, not a search" — 0.118% of botsv2 read, 8/24 graded keys reachable); a flat per-source budget split across a 226M-event estate (~1.1k events/window/source, 9/14 steps censored, ORCACYBER_ULTRA_REVIEW_20261202 §0.3); the case ranker rewards ambient breadth with all weights 1.0 (ORCACYBER_ULTRA_REVIEW_20261202 §1.1, relate.py:1677-1716 per that review); merge weights encode absence — 31 of 50 head slots to similar_to_known with measured AUC 0.443 (ORCACYBER_CODE_REVIEW §5.2). The census also lacks per-file time awareness: D1's per-file route landed but placement/host/head did not (ORCACYBER_DEEP_DIVE_3 §1; ORCACYBER_DEEP_DIVE_2 §3.1).
+
+**Prematurely discarded — nothing of real weight.** The challenges (CHALLENGE_SECURITY_20261210_glm/grok) and deep dives agree the skeleton is right: typed reads instead of model-authored SPL, a shared row-cited ledger, a code-owned three-way verdict. What failed was cost (248 challenge queries re-deriving pivots already found, 15,155 model-seconds; DIAG_SECURITY_INVESTIGATION_20261210) and reach (casefile: 18 queries, 3 of 12 Case-1 facts; no host→IP resolution, no sensor sourcetypes). Retiring hunt/notables or bully before live proof is the wrong conservatism (CHALLENGE §B1: deletion-after-live-pass).
+
+**Arm-3 follow-up failure mode, stated precisely.** Freeform raw SPL generation against a schema the model cannot see: 127 empty searches costing 3,043 model-seconds in the reference run; the model wrote plausible SPL naming fields the events do not answer (23 Windows event sourcetypes, 38 with no sourcetype, 15 `stream:`). The correct division: deterministic code executes typed pivots (process tree, user session, network peer, HTTP/URI, file/hash, temporal window); the model chooses *which hypothesis and which typed pivot to pursue*. Raw-term controls accompany every filter so a zero is never mistaken for absence (ROOT_CAUSE_AUDIT_20261212, "typed zeros and raw control").
+
+---
+
+## 3. Concrete target architecture
+
+**Discovery (no model on volume).** Deterministic aggregate leads over the estate window, identity-collapsed, ranked once — casefile hunt already ranks current-vs-prior CIM aggregates (`evidence.py:_run_hunt_queries`, 1716-1766) — but re-localise reads on the lead's own time span and hosts instead of an equal newest-per-source slice (ORCACYBER_HUNT_PLAN §2.2-2.3, §6.6). Report what was *not* read so coverage is explicit; unread is not absence.
+
+**Evidence gathering (typed pivots, code-executed).** A small fixed menu — process tree, user session, network peer, HTTP/URI, file/hash, temporal window — each deterministic SPL executed by code, keyed on the entity and on keys a returned row carries (host, ip, account, hash, process). The model proposes which pivot; code runs it; rows come back numbered and cited (loop.py trace/more tools, loop.py:115-152). Decode Base64/UTF-16LE/hex in Python, not in the model (decoder.py:71-78 already does this; extend to process trees and command lines). Every pivot gets a raw-term control so filter zeros are never read as absence.
+
+**Compromise, scope, competing explanations.** Keep the five compromise names (`confirmed`, `likely`, `attempted_or_unconfirmed`, `none`, `insufficient`, engine.py _COMPROMISE 17-23) but re-base them: `confirmed` requires cited effect rows, never model say-so; `benign` requires positive ordinary evidence for the tested hypothesis *and* coverage of the relevant sources — silence never becomes benign (DECISION_SECURITY_ARCHITECTURE_20261211 §0, lines 47-49, 51); everything else is `insufficient`, naming the gap. Scope becomes an automatic bounded follow-on from a grounded hostile claim, expanding on evidenced indicators, every entity READ/PARTIAL/UNREAD with row_ids or a named gap (scope.py exists; wire it into `investigate` after the verdict instead of advertising it as a separate command). Competing explanations: the model names the discriminating observation before judging; code executes it; a filter zero needs a raw-term control before it counts against the claim.
+
+**Keep from casefile v3.** Evidence packs + stable references (evidence.py EvidencePack, 245-407); citation_gate, decision_gate, ground_claims (reader.py:285-363); the three verdict names; decoder (decoder.py:71-78); pack size ceilings; review-mcp surface (review_mcp.py:346-368). **Replace:** single-shot pack + one model read (engine.py:investigate); fixed census + tier culling (evidence.py build_pack/_census_fallback); effect_predicate as compromise authority (engine.py:215-271); pivot refusal (evidence.py:1642-1645); scope-as-separate-command.
+
+**Expose via MCP.** `casefile_investigate` becomes the typed-pivot investigation on :8943 (keep review_mcp.py:346-368 wiring); add typed pivots and scope as tools on the same server. detection_mcp.py:query_splunk (153-189) and scan_evtx/Zircolite (432-480) on :8938 stay candidate generators, never verdict oracles — a rule miss cannot imply absence of compromise.
+
+---
+
+## 4. Implementation roadmap (3 slices)
+
+**Slice 1 — retrieval the model can actually use.** Rework `EvidenceCollector.build_pack` so the model receives a lead-ranked, window-anchored pack instead of a flat census; add the six typed pivots as deterministic SPL executed by code with raw-term controls; wire `scope_case` into `investigate` as a bounded follow-on after a grounded hostile claim. No model prompt change beyond "choose the next pivot."
+
+**Slice 2 — chain and contradiction.** Episode/timeline assembly over cited rows (chronological correlation across host, process, account, network); competing-explanation check (model names the discriminating read, code runs it); verdict gate hardening — benign needs positive ordinary rows plus coverage, `insufficient` on gaps/truncation; demote `effect_predicate` from authority to a post-hoc cited-effect cross-check.
+
+**Slice 3 — surface and prove.** Expose pivots and scope through review-mcp (:8943) and detection-mcp (:8938 `query_splunk`/`scan_evtx`); run the Set-2 regression live (all 12 compromised hosts reachable from one lead each, 0/13 FPs held); measure confirmed rate, hypothesis follow-through, scope precision/recall on regression and unseen windows; freeze before any held-out proof sets.
+
+---
+
+## 5. Capability evaluation criteria
+
+- **Attack reconstruction:** all 12 Set-2 compromised entities reachable from one lead each; ≥2 of the 3 currently missed (venus, EC2AMAZ-1QDNI6F, internal_share) reach `confirmed` on replay; `confirmed` requires cited effect rows.
+- **Hypothesis follow-through:** every lead gets ≥1 typed pivot executed; pivots cite returned rows; chain reconstruction (parent→child, auth→process, HTTP→credential→action) where telemetry exists.
+- **Competing-explanation discrimination:** 0 hard FPs on the 13 benign/noisy hosts (regression holds); `benign` needs positive ordinary evidence; every `insufficient` names its missing source/gap.
+- **Scope:** affected entities enumerated READ/PARTIAL/UNREAD with row_ids or named gaps; no cross-host join on name similarity alone.
+- **Compromise accuracy:** confusion-style accounting on regression plus unseen (held-out) windows; `insufficient` rate reported separately from wrong verdicts; no credit for guessing.
+
+---
+
+## 6. Assumptions challenged and what remains unproven
+
+**Challenged:** "more model turns fix depth" — the reference run spent 248/442 queries and 15,155 model-seconds re-deriving pivots already found (DIAG_SECURITY_INVESTIGATION_20261210); depth came from rows, not turns. "freeform model SPL is the right interface" — `tstats` cannot aggregate search-time fields and the model names fields the events do not answer. "`effect_predicate` whitelist establishes compromise" — it misses SSRF, API calls, post-login activity and non-CIM execution.
+
+**Unproven (orchestrator owns live validation):** a live Set-2 replay of the new design against real Splunk telemetry; held-out window behavior; whether the typed-pivot menu covers the missed hosts' evidence without a live run; live performance of `scope_case` on the full estate window. Nothing in this document claims a live result.
