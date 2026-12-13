@@ -661,7 +661,7 @@ _disk_hygiene() {
 
     docker image prune -f 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
         | sed 's/^Total reclaimed space: /[portal-5] 🧹 host dangling images: /' || true
-    docker builder prune -f --keep-storage "$cache_cap" 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
+    docker builder prune -f --max-used-space "$cache_cap" 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
         | sed 's/^Total reclaimed space: /[portal-5] 🧹 host build cache: /' || true
 
     # Inside portal5-dind: dangling generations + build cache, then tagged images
@@ -673,7 +673,7 @@ _disk_hygiene() {
             "$PORTAL_ROOT/deploy/portal-5/docker-compose.yml" 2>/dev/null | sort -u | tr '\n' ' ') "
         docker exec portal5-dind docker image prune -f 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
             | sed 's/^Total reclaimed space: /[portal-5] 🧹 dind dangling images: /' || true
-        docker exec portal5-dind docker builder prune -f --keep-storage "$cache_cap" 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
+        docker exec portal5-dind docker builder prune -f --max-used-space "$cache_cap" 2>/dev/null | grep -oE 'Total reclaimed space: .*' \
             | sed 's/^Total reclaimed space: /[portal-5] 🧹 dind build cache: /' || true
         while IFS= read -r ref; do
             [ -n "$ref" ] || continue
