@@ -18,12 +18,16 @@ from portal.modules.security.core.investigator import render, spl_guard
 from portal.modules.security.core.investigator.evidence_splunk import SplunkEvidence
 from portal.platform import untrusted
 
+from .decoder import decode_row
+
 QUERY_LIMIT = 60
 WALL_LIMIT_SECONDS = 30 * 60
 QUERY_TIMEOUT_SECONDS = 30.0
 ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
 PACK_CELL_LIMIT = 2_000
+PACK_ROW_LIMIT = 150
+PACK_TOKEN_LIMIT = 12_000
 _MODULE_CONFIG = Path(__file__).resolve().parents[5] / "config" / "security" / "hunt.yaml"
 MODEL_ROOTS = {
     "processes": "Endpoint.Processes",
@@ -69,6 +73,7 @@ ENTITY_FIELDS = {
 TOOL_NAMES = (*MODEL_ROOTS, "events", "pivot")
 ENTITY_TYPES = ("host", "user", "ip", "hash", "process")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+_AUDIT_FIELDS = ("proctitle", "cmd", "exe", "comm", "syscall", "a0", "_raw")
 PIVOT_BASELINES = {
     "host": ("processes", "Processes.dest", 1),
     "user": ("authentication", "Authentication.user", 1),
@@ -90,15 +95,11 @@ def casefile_config() -> dict[str, Any]:
     settings = document.get("casefile")
     if not isinstance(settings, dict):
         raise ValueError(f"casefile settings are missing from {_MODULE_CONFIG}")
-    grounding = settings.get("grounding", {})
     pivot = settings.get("pivot_guard", {})
     hunt = settings.get("hunt", {})
     investigation = settings.get("investigation", {})
-    if not all(isinstance(section, dict) for section in (grounding, pivot, hunt, investigation)):
+    if not all(isinstance(section, dict) for section in (pivot, hunt, investigation)):
         raise ValueError(f"casefile settings are invalid in {_MODULE_CONFIG}")
-    if not str(grounding.get("model", "")).strip():
-        raise ValueError("casefile grounding model must be configured")
-    threshold = float(grounding.get("score_threshold", -1))
     share = float(pivot.get("volume_share_threshold", -1))
     fraction = float(pivot.get("distinct_entity_fraction", -1))
     row_cap = int(hunt.get("max_aggregate_rows", 0))
@@ -109,9 +110,8 @@ def casefile_config() -> dict[str, Any]:
     scope_hosts = int(investigation.get("scope_max_host_rows", 20))
     scope_raw_rows = int(investigation.get("scope_raw_rows_per_indicator", 6))
     scope_relations = int(investigation.get("scope_relation_rows", 20))
-    benign_fraction = float(investigation.get("benign_min_grounded_fraction", 0.75))
     scope_ipv4_prefix = int(investigation.get("scope_ipv4_default_prefix", 24))
-    if not 0 <= threshold <= 1 or not 0 < share <= 1 or not 0 < fraction <= 0.05:
+    if not 0 < share <= 1 or not 0 < fraction <= 0.05:
         raise ValueError("casefile score and pivot thresholds are outside their valid range")
     if row_cap < 1:
         raise ValueError("casefile hunt aggregate row cap must be positive")
@@ -123,7 +123,6 @@ def casefile_config() -> dict[str, Any]:
         or not 1 <= scope_hosts <= DISPLAY_LIMIT
         or not 1 <= scope_raw_rows <= DISPLAY_LIMIT
         or not 1 <= scope_relations <= DISPLAY_LIMIT
-        or not 0 < benign_fraction <= 1
         or not 1 <= scope_ipv4_prefix <= 30
     ):
         raise ValueError("casefile scope and benign decision settings are invalid")
@@ -165,6 +164,8 @@ class QueryBudget:
     model_seconds: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    finish_reason: str | None = None
+    parse_error: str | None = None
     query_limit: int = QUERY_LIMIT
     wall_limit_seconds: float = WALL_LIMIT_SECONDS
 
@@ -377,6 +378,43 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _host_indexed(entity_type: str, seed: dict[str, Any] | None) -> bool:
+    if entity_type != "host":
+        return False
+    if seed is None:
+        return True
+    return seed.get("host_indexed") is not False
+
+
+def _host_aliases(entity: str, seed: dict[str, Any] | None) -> tuple[str, ...]:
+    supplied: list[str] = []
+    raw: Any = ()
+    if seed is not None:
+        raw = seed.get("host_aliases", ())
+    if isinstance(raw, str):
+        raw = (raw,)
+    if isinstance(raw, (list, tuple)):
+        supplied.extend(str(item).strip() for item in raw)
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in (entity, *supplied):
+        cleaned = name.strip()
+        key = cleaned.casefold()
+        if cleaned and key not in seen:
+            seen.add(key)
+            names.append(cleaned)
+    return tuple(names)
+
+
+def _lead_constraint(entity_type: str, entity: str, seed: dict[str, Any] | None) -> str:
+    if not _host_indexed(entity_type, seed):
+        return _quote(entity)
+    terms = [f"host={_quote(name)}" for name in _host_aliases(entity, seed)]
+    if len(terms) == 1:
+        return terms[0]
+    return "(" + " OR ".join(terms) + ")"
+
+
 def _time(start: float, end: float) -> str:
     return f"earliest={start:.3f} latest={end:.3f}"
 
@@ -493,6 +531,7 @@ class EvidenceCollector:
         self._catalog: dict[str, Any] | None = None
         self._next_reference = first_reference
         self._metadata_limits: dict[str, dict[str, Any]] = {}
+        self._field_summaries: dict[tuple[str, str, str], list[dict[str, str]]] = {}
         self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self.pivot_guard_results: list[dict[str, Any]] = []
@@ -552,6 +591,7 @@ class EvidenceCollector:
             )
             self._next_reference += len(section.rows)
             section.query_limits = self._limits(selected_window, row_cap, result.seconds, row_limit)
+            section.query_limits["spl"] = query
             return section
         except BudgetReachedError as exc:
             section = EvidenceSection(
@@ -611,17 +651,9 @@ class EvidenceCollector:
                 summaries_only=True,
             )
             section = self._section(pack, f"CIM coverage: {model}", query, retain_query_rows=True)
-            if section.status in {"empty", "no_coverage"} and coverage.get(key) == "no_coverage":
+            if section.status in {"empty", "no_coverage"} and not section.query_error:
                 section.status = "no_coverage"
                 section.error = "the selected index/window has no CIM summary rows; zero rows are not evidence of absence"
-            elif (
-                section.status == "no_coverage"
-                and coverage.get(key) in {"ok", "partial"}
-                and section.result_rows == 0
-                and not section.query_error
-            ):
-                section.status = "empty"
-                section.error = None
             elif section.status == "no_coverage":
                 section.error = (
                     f"{MODEL_ROOTS[key]} returned no entity rows, but index/window coverage "
@@ -816,7 +848,43 @@ class EvidenceCollector:
         history: EvidenceSection,
         coverage: dict[str, str],
     ) -> None:
+        rarity = self._destination_rarity(pack)
+        for row in current.query_rows + current.rows:
+            destination = str(row.get("All_Traffic.dest", ""))
+            values = rarity.get(destination, {})
+            if destination:
+                row["estate_hosts"] = values.get("estate_hosts")
+                row["first_hour"] = values.get("first_hour")
+                row["lead_count"] = _count(row)
+                hosts = values.get("estate_hosts")
+                row["estate_common"] = int(hosts) > 2 if hosts is not None else None
+        ordered = sorted(
+            zip(current.rows, current.row_ids, strict=True),
+            key=lambda pair: (
+                pair[0].get("estate_hosts") is None,
+                int(pair[0].get("estate_hosts") or 0) > 2,
+                int(pair[0].get("estate_hosts") or 0),
+                -int(pair[0].get("lead_count") or _count(pair[0])),
+            ),
+        )
+        current.rows = [row for row, _row_id in ordered]
+        current.row_ids = [row_id for _row, row_id in ordered]
         derived, history_complete = _network_first_seen_rows(current, history, coverage)
+        for row in derived:
+            values = rarity.get(str(row.get("destination", "")), {})
+            row["estate_hosts"] = values.get("estate_hosts")
+            row["first_hour"] = values.get("first_hour")
+            row["lead_count"] = row["window_events"]
+            hosts = values.get("estate_hosts")
+            row["estate_common"] = int(hosts) > 2 if hosts is not None else None
+        derived.sort(
+            key=lambda row: (
+                row.get("estate_hosts") is None,
+                int(row.get("estate_hosts") or 0) > 2,
+                int(row.get("estate_hosts") or 0),
+                -int(row.get("lead_count") or 0),
+            )
+        )
         row_cap = int(casefile_config()["hunt"]["max_aggregate_rows"])
         section = pack.add_rows(
             "Network destination first-seen comparison",
@@ -840,6 +908,38 @@ class EvidenceCollector:
         elif not history_complete:
             section.status = "partial"
             section.error = "one or both network result sets were incomplete; first-seen flags are not evidence of absence"
+
+    def _destination_rarity(self, pack: EvidencePack) -> dict[str, dict[str, Any]]:
+        model = MODEL_ROOTS["network_traffic"]
+        row_cap = min(int(casefile_config()["hunt"]["max_aggregate_rows"]), 10_000)
+        query = (
+            _tstats(
+                model,
+                "dc(host) as estate_hosts count as estate_events min(_time) as first_hour",
+                "All_Traffic.dest",
+                self.index,
+                self.start,
+                self.end,
+            )
+            + f" | sort 0 estate_hosts - estate_events | head {row_cap}"
+        )
+        section = self._section(
+            pack,
+            "Network destination estate rarity",
+            query,
+            row_cap=row_cap,
+            row_limit=row_cap,
+            retain_query_rows=True,
+        )
+        rows = section.query_rows or section.rows
+        return {
+            str(row.get("All_Traffic.dest", "")): {
+                "estate_hosts": row.get("estate_hosts"),
+                "first_hour": row.get("first_hour"),
+            }
+            for row in rows
+            if row.get("All_Traffic.dest")
+        }
 
     def _seed_context(self, pack: EvidencePack, seed: dict[str, Any] | None) -> None:
         context = _escu_context(seed)
@@ -1056,8 +1156,15 @@ class EvidenceCollector:
             )
             self._next_reference += len(section.rows)
 
-    def _fieldsummary(self, sourcetype: str = "", source: str = "") -> set[str]:
+    def _fieldsummary_rows(
+        self, sourcetype: str = "", source: str = "", constraint: str = ""
+    ) -> list[dict[str, str]]:
+        key = (sourcetype, source, constraint)
+        if key in self._field_summaries:
+            return self._field_summaries[key]
         clauses = [f"index={_quote(self.index)}"]
+        if constraint:
+            clauses.append(constraint)
         if sourcetype:
             clauses.append(f"sourcetype={_quote(sourcetype)}")
         if source:
@@ -1066,9 +1173,24 @@ class EvidenceCollector:
         window = Window(self.start, self.end)
         result = self.query(query, window)
         self._metadata_limits["fieldsummary"] = self._limits(window, ROW_LIMIT, result.seconds)
-        fields = {row[0] for row in result.rows if row and _FIELD_NAME.fullmatch(row[0])}
-        self.raw_catalog()["fields"][(sourcetype, source)] = fields
-        return fields
+        summaries = [
+            dict(zip(result.columns, row, strict=False))
+            for row in result.rows
+            if row and _FIELD_NAME.fullmatch(row[0]) and row[0] != "_raw"
+        ]
+        summaries.sort(key=lambda row: _safe_int(row.get("distinct_count")), reverse=True)
+        self._field_summaries[key] = summaries
+        self.raw_catalog()["fields"][(sourcetype, source)] = {
+            str(row["field"]) for row in summaries
+        }
+        return summaries
+
+    def _fieldsummary(
+        self, sourcetype: str = "", source: str = "", constraint: str = ""
+    ) -> set[str]:
+        return {
+            str(row["field"]) for row in self._fieldsummary_rows(sourcetype, source, constraint)
+        }
 
     def _raw_query(
         self,
@@ -1079,6 +1201,7 @@ class EvidenceCollector:
         fields: tuple[str, ...] = (),
         start: float | None = None,
         end: float | None = None,
+        constraint: str = "",
     ) -> str:
         selected_start = self.start if start is None else start
         selected_end = self.end if end is None else end
@@ -1089,89 +1212,181 @@ class EvidenceCollector:
             pieces.append(f"source={_quote(source)}")
         catalog = self.raw_catalog()
         discovered = fields or tuple(catalog["fields"].get((sourcetype, source), ()))
+        if re.search(r"(?i)audit", sourcetype):
+            discovered = tuple(dict.fromkeys((*_AUDIT_FIELDS, *discovered)))
         usable = tuple(name for name in discovered if _FIELD_NAME.fullmatch(name))[:24]
-        pieces.append(_quote(entity))
+        pieces.append(constraint or _quote(entity))
         pieces.extend(_quote(term[:160]) for term in terms[:3])
         columns = " ".join(usable[:16])
         table = f" | table {columns}" if columns else " | table _time index source sourcetype host"
         return " ".join(pieces) + table + " | head 16"
 
-    def _fallback_query(self, pack: EvidencePack, fields: set[str], catalog: dict[str, Any]) -> str:
-        candidates = [
-            f"sourcetype={_quote(str(row['sourcetype']))}"
-            for row in catalog["sourcetypes"][:3]
-            if row.get("sourcetype")
-        ]
-        candidates.extend(
-            f"source={_quote(str(row['source']))}"
-            for row in catalog["sources"][:2]
-            if row.get("source")
+    def _activity_fields(self, summaries: list[dict[str, str]]) -> tuple[str, ...]:
+        audit = {"exe", "comm", "proctitle", "cmd", "syscall", "a0"}
+        roles = re.compile(
+            r"(?i)(?:command|cmdline|process|parent|image|path|file|user|account|ip|host|url|message|action|event|exe|comm|proctitle|cmd|syscall|a0)"
         )
-        source_filter = "(" + " OR ".join(candidates) + ")" if candidates else ""
-        usable = tuple(name for name in sorted(fields) if _FIELD_NAME.fullmatch(name))[:24]
-        entity_filter = _quote(pack.entity)
-        scope = " ".join(part for part in (source_filter, entity_filter) if part)
-        columns = " ".join(usable[:16])
-        table = f" | table {columns}" if columns else " | table _time index source sourcetype host"
-        return f"index={_quote(self.index)} {_time(self.start, self.end)} {scope}{table} | head 16"
+        recognized = []
+        for row in summaries:
+            name = str(row.get("field", ""))
+            if name and (name.casefold() in audit or roles.search(name)):
+                recognized.append(name)
+        fields = recognized or [str(row["field"]) for row in summaries if row.get("field")]
+        return tuple(dict.fromkeys(field for field in fields if field != "_raw"))[:16]
 
-    def raw_fallback(self, pack: EvidencePack, empty_models: list[str]) -> None:
-        catalog = self.raw_catalog()
-        selected_types = [str(row.get("sourcetype", "")) for row in catalog["sourcetypes"][:3]]
-        selected_sources = [str(row.get("source", "")) for row in catalog["sources"][:2]]
-        candidates = [("sourcetype", name) for name in selected_types if name]
-        if not candidates:
-            candidates = [("source", name) for name in selected_sources if name]
-        if not candidates:
-            pack.sections.append(
-                EvidenceSection(
-                    "Raw-event fallback for empty models: " + ", ".join(empty_models),
-                    "empty",
-                    error="metadata returned no sourcetypes or sources for the selected index",
-                )
-            )
-            return
-        fields = self._fieldsummary()
-        query = self._fallback_query(pack, fields, catalog)
-        self._capped_section(
-            pack,
-            "Raw-event fallback for empty models: " + ", ".join(empty_models),
-            query,
+    def _sample_fields(self, sourcetype: str, summaries: list[dict[str, str]]) -> tuple[str, ...]:
+        ranked = self._activity_fields(summaries)
+        if not re.search(r"(?i)audit", sourcetype):
+            return ranked
+        pinned = [name for name in _AUDIT_FIELDS if _FIELD_NAME.fullmatch(name)]
+        return tuple(dict.fromkeys((*pinned, *ranked)))[:16]
+
+    def _sample_lead(
+        self,
+        pack: EvidencePack,
+        sourcetype: str,
+        constraint: str,
+        summaries: list[dict[str, str]],
+        sample_limit: int,
+    ) -> EvidenceSection:
+        fields = self._sample_fields(sourcetype, summaries)
+        present = {str(row.get("field", "")) for row in summaries}
+        selected = " ".join(dict.fromkeys(("_time", "host", "source", "sourcetype", *fields)))
+        dedup_fields = [name for name in fields if name in present and name != "_raw"][:8]
+        dedup = f" | dedup keepempty=true {' '.join(dedup_fields)}" if dedup_fields else ""
+        command = (
+            ' | where match(_raw, "(?i)(?:cmd|proctitle)=")'
+            if re.search(r"(?i)audit", sourcetype)
+            else ""
         )
+
+        def build(extra: str) -> str:
+            return (
+                f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+                f"sourcetype={_quote(sourcetype)}{extra} | table {selected}{dedup} "
+                f"| head {sample_limit}"
+            )
+
+        name = f"Raw lead sample: {sourcetype}"
+        section = self._section(
+            pack, name, build(command), row_cap=sample_limit, row_limit=sample_limit
+        )
+        if command and not section.rows:
+            pack.sections.pop()
+            section = self._section(
+                pack, name, build(""), row_cap=sample_limit, row_limit=sample_limit
+            )
+        self._trim_sample_to_budget(pack, section)
+        return section
+
+    def _pack_tokens(self, pack: EvidencePack) -> int:
+        return max(1, (len(pack.prompt_text()) + 3) // 4)
+
+    def _trim_sample_to_budget(self, pack: EvidencePack, section: EvidenceSection) -> None:
+        while section.rows and (
+            self._pack_tokens(pack) > PACK_TOKEN_LIMIT or len(pack.references) > PACK_ROW_LIMIT
+        ):
+            row_id = section.row_ids.pop()
+            section.rows.pop()
+            pack.references.pop(row_id, None)
+            section.truncated = True
+            section.status = "partial"
+            section.error = "raw lead sample trimmed to the evidence-pack row or token ceiling"
+
+    def _trim_pack_samples(self, pack: EvidencePack) -> bool:
+        trimmed = False
+        for section in reversed(pack.sections):
+            if not section.name.startswith("Raw lead sample:"):
+                continue
+            while section.rows and (
+                self._pack_tokens(pack) > PACK_TOKEN_LIMIT or len(pack.references) > PACK_ROW_LIMIT
+            ):
+                row_id = section.row_ids.pop()
+                section.rows.pop()
+                pack.references.pop(row_id, None)
+                trimmed = True
+                section.truncated = True
+                section.status = "partial"
+                section.error = "raw lead sample trimmed to the evidence-pack row or token ceiling"
+            if (
+                self._pack_tokens(pack) <= PACK_TOKEN_LIMIT
+                and len(pack.references) <= PACK_ROW_LIMIT
+            ):
+                break
+        return trimmed
+
+    def _census_fallback(
+        self, pack: EvidencePack, coverage: dict[str, str], seed: dict[str, Any] | None
+    ) -> None:
+        host_indexed = _host_indexed(pack.entity_type, seed)
+        constraint = _lead_constraint(pack.entity_type, pack.entity, seed)
+        query = (
+            f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+            "| stats count as events by sourcetype | sort 0 events | head 100"
+        )
+        census = self._section(
+            pack,
+            "Lead sourcetype census",
+            query,
+            row_cap=100,
+            retain_query_rows=True,
+        )
+        source_rows = census.query_rows or census.rows
+        if census.status in {"error", "budget_stopped"} or not source_rows:
+            return
+        missing_cim = any(
+            value in {"no_coverage", "error", "budget_stopped"} for value in coverage.values()
+        )
+        linux_types = [
+            row
+            for row in source_rows
+            if re.search(
+                r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)",
+                str(row.get("sourcetype", "")),
+            )
+        ]
+        candidates = source_rows if not host_indexed or missing_cim else linux_types
+        row_count = len(pack.references)
+        for source_row in candidates:
+            sourcetype = str(source_row.get("sourcetype", ""))
+            if (
+                not sourcetype
+                or row_count >= PACK_ROW_LIMIT - DISPLAY_LIMIT
+                or self._pack_tokens(pack) >= PACK_TOKEN_LIMIT
+            ):
+                break
+            if self.budget.query_limit - self.budget.queries < 2:
+                break
+            try:
+                summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
+            except BudgetReachedError:
+                break
+            remaining = min(DISPLAY_LIMIT, PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count)
+            sample_limit = min(5, remaining)
+            if sample_limit < 1:
+                break
+            section = self._sample_lead(pack, sourcetype, constraint, summaries, sample_limit)
+            row_count += len(section.rows)
 
     def build_pack(
         self, entity_type: str, entity: str, seed: dict[str, Any] | None = None
     ) -> EvidencePack:
         pack = EvidencePack(self.index, entity_type, entity, self.start, self.end)
         coverage = self.coverage(pack)
-        content: dict[str, EvidenceSection | None] = {}
         for key in MODEL_ROOTS:
             section = self._entity_query(pack, key)
             if section and section.status == "empty" and coverage[key] == "no_coverage":
                 section.status = "no_coverage"
                 section.error = f"{MODEL_ROOTS[key]} has no summaries for this index/window; zero rows are not evidence of absence"
-            content[key] = section
         self._network_history(pack, coverage)
         self._seed_context(pack, seed)
-        self._add_catalog(pack, self.raw_catalog())
-        failed_content = {
-            key
-            for key, section in content.items()
-            if section is not None and section.status in {"empty", "error", "no_coverage"}
-        }
-        empty = [
-            MODEL_ROOTS[key]
-            for key, status in coverage.items()
-            if status in {"no_coverage", "error", "budget_stopped"} or key in failed_content
-        ]
-        if empty:
-            try:
-                self.raw_fallback(pack, empty)
-            except BudgetReachedError as exc:
-                pack.sections.append(
-                    EvidenceSection("Raw-event fallback", "budget_stopped", error=str(exc))
-                )
+        catalog = self.raw_catalog()
+        self._census_fallback(pack, coverage, seed)
+        self._add_catalog(pack, catalog)
         self.refresh_result_summaries(pack)
+        while self._trim_pack_samples(pack):
+            self.refresh_result_summaries(pack)
+        enrich_derived_rows(pack)
         pack.prompt_text()
         return pack
 
@@ -1215,11 +1430,12 @@ class EvidenceCollector:
         if not sourcetype and not source:
             raise ValueError("events requires a metadata-discovered sourcetype or source")
         field_key = (sourcetype, source)
+        constraint = _lead_constraint(pack.entity_type, str(request["entity"]), None)
         fields = catalog["fields"].get(field_key)
         if fields is None:
-            fields = self._fieldsummary(sourcetype, source)
+            fields = self._fieldsummary(sourcetype, source, constraint)
         requested_fields = tuple(request.get("fields") or ())
-        if any(name not in fields for name in requested_fields):
+        if any(name not in fields and name not in _AUDIT_FIELDS for name in requested_fields):
             raise ValueError("events fields must come from fieldsummary for the selected source")
         terms = tuple(str(term) for term in request.get("terms", ()))
         query = self._raw_query(
@@ -1228,6 +1444,7 @@ class EvidenceCollector:
             source,
             terms,
             requested_fields or tuple(sorted(fields)),
+            constraint=constraint,
         )
         return self._capped_section(
             pack,
@@ -1245,12 +1462,20 @@ def _count(row: dict[str, str]) -> int:
     return 0
 
 
+def _safe_int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _section_model(name: str) -> str | None:
     if name.startswith("CIM coverage: "):
         return name.removeprefix("CIM coverage: ").removesuffix(" prior 7 days")
     if name in {
         "Network destinations in the prior 7 days",
         "Network destination first-seen comparison",
+        "Network destination estate rarity",
     }:
         return "Network_Traffic"
     for model in MODEL_ROOTS.values():
@@ -1408,6 +1633,96 @@ def _host_key(value: str) -> tuple[str, str]:
 
 def rows_from(result: QueryResult) -> list[dict[str, str]]:
     return [dict(zip(result.columns, row, strict=False)) for row in result.rows]
+
+
+def _derived_candidates(
+    pack: EvidencePack,
+) -> list[tuple[str, str, dict[str, str], dict[str, Any]]]:
+    candidates: list[tuple[str, str, dict[str, str], dict[str, Any]]] = []
+    for parent_id, reference in list(pack.references.items()):
+        source_name = str(reference.get("section", ""))
+        if not (source_name.endswith(" evidence") or source_name.startswith("Raw lead sample:")):
+            continue
+        row = reference.get("row")
+        if not isinstance(row, dict) or row.get("_casefile_summary") or row.get("derived"):
+            continue
+        decoded = decode_row(row)
+        if decoded:
+            field_name, payload = decoded
+            candidates.append((parent_id, field_name, payload, reference))
+        if len(candidates) >= DISPLAY_LIMIT:
+            break
+    return candidates
+
+
+def _append_decoded_row(
+    pack: EvidencePack,
+    section: EvidenceSection,
+    parent_id: str,
+    field_name: str,
+    payload: dict[str, str],
+    parent: dict[str, Any],
+) -> bool:
+    row = {"parent_row_id": parent_id, "parent_field": field_name, **payload, "derived": True}
+    row_id = f"{parent_id}.dec"
+    section.rows.append(row)
+    section.row_ids.append(row_id)
+    reference = dict(parent)
+    reference["section"] = section.name
+    reference["row"] = row
+    pack.references[row_id] = reference
+    if (len(pack.prompt_text()) + 3) // 4 <= PACK_TOKEN_LIMIT:
+        return True
+    pack.references.pop(row_id, None)
+    section.rows.pop()
+    section.row_ids.pop()
+    section.status = "partial"
+    section.error = "decoded rows reached the evidence-pack token ceiling"
+    return False
+
+
+def _trim_derived_rows(pack: EvidencePack, section: EvidenceSection) -> None:
+    section.untrusted_findings = list(
+        untrusted.scan_logged("casefile_pack", json.dumps(section.rows, ensure_ascii=False))
+    )
+    while section.rows and (
+        len(pack.references) > PACK_ROW_LIMIT
+        or (len(pack.prompt_text()) + 3) // 4 > PACK_TOKEN_LIMIT
+    ):
+        row_id = section.row_ids.pop()
+        section.rows.pop()
+        pack.references.pop(row_id, None)
+        section.status = "partial"
+        section.error = "decoded rows trimmed to the evidence-pack row or token ceiling"
+
+
+def enrich_derived_rows(pack: EvidencePack) -> int:
+    """Attach one printable decoded child to each lead row with a payload."""
+    candidates = _derived_candidates(pack)
+    if not candidates:
+        return 0
+    derived_section = EvidenceSection("Decoded lead payloads", "ok", result_rows=len(candidates))
+    pack.sections.append(derived_section)
+    for parent_id, field_name, payload, parent in candidates:
+        if len(pack.references) >= PACK_ROW_LIMIT:
+            derived_section.status = "partial"
+            derived_section.error = "decoded rows reached the evidence-pack row ceiling"
+            break
+        if not _append_decoded_row(pack, derived_section, parent_id, field_name, payload, parent):
+            break
+    if not derived_section.rows:
+        pack.sections.remove(derived_section)
+        pack.prompt_text()
+        return 0
+    derived_section.result_rows = len(derived_section.rows)
+    _trim_derived_rows(pack, derived_section)
+    if not derived_section.rows:
+        pack.sections.remove(derived_section)
+        pack.prompt_text()
+        return 0
+    derived_section.result_rows = len(derived_section.rows)
+    pack.prompt_text()
+    return len(derived_section.rows)
 
 
 def pivot_guard(

@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="casefile")
     actions = parser.add_subparsers(dest="action", required=True)
     inspect = actions.add_parser(
-        "investigate", help="assemble evidence and request a cited verdict"
+        "investigate", help="assemble evidence and return a cited four-axis analyst receipt"
     )
     inspect.add_argument("--index", required=True)
     inspect.add_argument("--entity", required=True)
