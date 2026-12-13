@@ -73,12 +73,31 @@ def _json_object(content: str, name: str) -> dict[str, Any]:
     return max(candidates, key=lambda item: (len(expected.intersection(item[1])), item[0]))[1]
 
 
+def _finish_reason(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    finish = choices[0].get("finish_reason")
+    return finish if isinstance(finish, str) else None
+
+
+def reader_diagnostics(budget: QueryBudget) -> dict[str, str]:
+    """Receipt fields that separate a token cap from malformed reader JSON."""
+    noted: dict[str, str] = {}
+    if isinstance(budget.finish_reason, str):
+        noted["finish_reason"] = budget.finish_reason
+    if isinstance(budget.parse_error, str):
+        noted["parse_error"] = budget.parse_error
+    return noted
+
+
 def _read(
     system: str,
     user: str,
     name: str,
     budget: QueryBudget,
-    max_tokens: int = 4_000,
 ) -> dict[str, Any]:
     budget.check()
     body = {
@@ -88,7 +107,6 @@ def _read(
             {"role": "user", "content": user},
         ],
         "stream": False,
-        "max_tokens": max_tokens,
     }
     url = _setting("PIPELINE_URL", "http://localhost:9099").rstrip("/")
     key = _setting("PIPELINE_API_KEY", "")
@@ -106,6 +124,7 @@ def _read(
         )
         response.raise_for_status()
         payload = response.json()
+        budget.finish_reason = _finish_reason(payload)
         content = payload["choices"][0]["message"]["content"]
         if not isinstance(content, str):
             raise ValueError("Pipeline returned no text content")
@@ -116,6 +135,8 @@ def _read(
             budget.completion_tokens += int(usage.get("completion_tokens", 0) or 0)
         return answer
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+        if isinstance(exc, ValueError):
+            budget.parse_error = str(exc)
         raise RuntimeError(f"Pipeline {name} reader failed: {type(exc).__name__}: {exc}") from exc
     finally:
         budget.model_seconds += time.monotonic() - began

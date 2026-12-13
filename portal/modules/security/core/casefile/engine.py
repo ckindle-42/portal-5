@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
-from .reader import citation_failures, read_pack, verify_indicators
+from .reader import citation_failures, read_pack, reader_diagnostics, verify_indicators
 
 _ACTIVITIES = {
     "malicious_activity",
@@ -274,6 +274,7 @@ def _error_result(
         "error": str(error),
         "evidence_packs": [pack.public() for pack in packs],
         "cost": budget.cost(),
+        **reader_diagnostics(budget),
     }
 
 
@@ -316,6 +317,7 @@ def _report(
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
         "cost": budget.cost(),
+        **reader_diagnostics(budget),
         "within_soft_targets": budget.queries <= 20 and budget.elapsed <= 600,
         "scope_command": {
             "available": activity in {"malicious_activity", "suspicious_activity"} and not failures,

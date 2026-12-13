@@ -73,6 +73,7 @@ ENTITY_FIELDS = {
 TOOL_NAMES = (*MODEL_ROOTS, "events", "pivot")
 ENTITY_TYPES = ("host", "user", "ip", "hash", "process")
 _FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+_AUDIT_FIELDS = ("proctitle", "cmd", "exe", "comm", "syscall", "a0", "_raw")
 PIVOT_BASELINES = {
     "host": ("processes", "Processes.dest", 1),
     "user": ("authentication", "Authentication.user", 1),
@@ -163,6 +164,8 @@ class QueryBudget:
     model_seconds: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    finish_reason: str | None = None
+    parse_error: str | None = None
     query_limit: int = QUERY_LIMIT
     wall_limit_seconds: float = WALL_LIMIT_SECONDS
 
@@ -375,6 +378,43 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _host_indexed(entity_type: str, seed: dict[str, Any] | None) -> bool:
+    if entity_type != "host":
+        return False
+    if seed is None:
+        return True
+    return seed.get("host_indexed") is not False
+
+
+def _host_aliases(entity: str, seed: dict[str, Any] | None) -> tuple[str, ...]:
+    supplied: list[str] = []
+    raw: Any = ()
+    if seed is not None:
+        raw = seed.get("host_aliases", ())
+    if isinstance(raw, str):
+        raw = (raw,)
+    if isinstance(raw, (list, tuple)):
+        supplied.extend(str(item).strip() for item in raw)
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in (entity, *supplied):
+        cleaned = name.strip()
+        key = cleaned.casefold()
+        if cleaned and key not in seen:
+            seen.add(key)
+            names.append(cleaned)
+    return tuple(names)
+
+
+def _lead_constraint(entity_type: str, entity: str, seed: dict[str, Any] | None) -> str:
+    if not _host_indexed(entity_type, seed):
+        return _quote(entity)
+    terms = [f"host={_quote(name)}" for name in _host_aliases(entity, seed)]
+    if len(terms) == 1:
+        return terms[0]
+    return "(" + " OR ".join(terms) + ")"
+
+
 def _time(start: float, end: float) -> str:
     return f"earliest={start:.3f} latest={end:.3f}"
 
@@ -491,7 +531,7 @@ class EvidenceCollector:
         self._catalog: dict[str, Any] | None = None
         self._next_reference = first_reference
         self._metadata_limits: dict[str, dict[str, Any]] = {}
-        self._field_summaries: dict[tuple[str, str], list[dict[str, str]]] = {}
+        self._field_summaries: dict[tuple[str, str, str], list[dict[str, str]]] = {}
         self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self.pivot_guard_results: list[dict[str, Any]] = []
@@ -551,6 +591,7 @@ class EvidenceCollector:
             )
             self._next_reference += len(section.rows)
             section.query_limits = self._limits(selected_window, row_cap, result.seconds, row_limit)
+            section.query_limits["spl"] = query
             return section
         except BudgetReachedError as exc:
             section = EvidenceSection(
@@ -1115,11 +1156,15 @@ class EvidenceCollector:
             )
             self._next_reference += len(section.rows)
 
-    def _fieldsummary_rows(self, sourcetype: str = "", source: str = "") -> list[dict[str, str]]:
-        key = (sourcetype, source)
+    def _fieldsummary_rows(
+        self, sourcetype: str = "", source: str = "", constraint: str = ""
+    ) -> list[dict[str, str]]:
+        key = (sourcetype, source, constraint)
         if key in self._field_summaries:
             return self._field_summaries[key]
         clauses = [f"index={_quote(self.index)}"]
+        if constraint:
+            clauses.append(constraint)
         if sourcetype:
             clauses.append(f"sourcetype={_quote(sourcetype)}")
         if source:
@@ -1135,11 +1180,17 @@ class EvidenceCollector:
         ]
         summaries.sort(key=lambda row: _safe_int(row.get("distinct_count")), reverse=True)
         self._field_summaries[key] = summaries
-        self.raw_catalog()["fields"][key] = {str(row["field"]) for row in summaries}
+        self.raw_catalog()["fields"][(sourcetype, source)] = {
+            str(row["field"]) for row in summaries
+        }
         return summaries
 
-    def _fieldsummary(self, sourcetype: str = "", source: str = "") -> set[str]:
-        return {str(row["field"]) for row in self._fieldsummary_rows(sourcetype, source)}
+    def _fieldsummary(
+        self, sourcetype: str = "", source: str = "", constraint: str = ""
+    ) -> set[str]:
+        return {
+            str(row["field"]) for row in self._fieldsummary_rows(sourcetype, source, constraint)
+        }
 
     def _raw_query(
         self,
@@ -1150,6 +1201,7 @@ class EvidenceCollector:
         fields: tuple[str, ...] = (),
         start: float | None = None,
         end: float | None = None,
+        constraint: str = "",
     ) -> str:
         selected_start = self.start if start is None else start
         selected_end = self.end if end is None else end
@@ -1160,17 +1212,19 @@ class EvidenceCollector:
             pieces.append(f"source={_quote(source)}")
         catalog = self.raw_catalog()
         discovered = fields or tuple(catalog["fields"].get((sourcetype, source), ()))
+        if re.search(r"(?i)audit", sourcetype):
+            discovered = tuple(dict.fromkeys((*_AUDIT_FIELDS, *discovered)))
         usable = tuple(name for name in discovered if _FIELD_NAME.fullmatch(name))[:24]
-        pieces.append(_quote(entity))
+        pieces.append(constraint or _quote(entity))
         pieces.extend(_quote(term[:160]) for term in terms[:3])
         columns = " ".join(usable[:16])
         table = f" | table {columns}" if columns else " | table _time index source sourcetype host"
         return " ".join(pieces) + table + " | head 16"
 
     def _activity_fields(self, summaries: list[dict[str, str]]) -> tuple[str, ...]:
-        audit = {"exe", "comm", "proctitle", "syscall", "a0"}
+        audit = {"exe", "comm", "proctitle", "cmd", "syscall", "a0"}
         roles = re.compile(
-            r"(?i)(?:command|cmdline|process|parent|image|path|file|user|account|ip|host|url|message|action|event|exe|comm|proctitle|syscall|a0)"
+            r"(?i)(?:command|cmdline|process|parent|image|path|file|user|account|ip|host|url|message|action|event|exe|comm|proctitle|cmd|syscall|a0)"
         )
         recognized = []
         for row in summaries:
@@ -1179,6 +1233,51 @@ class EvidenceCollector:
                 recognized.append(name)
         fields = recognized or [str(row["field"]) for row in summaries if row.get("field")]
         return tuple(dict.fromkeys(field for field in fields if field != "_raw"))[:16]
+
+    def _sample_fields(self, sourcetype: str, summaries: list[dict[str, str]]) -> tuple[str, ...]:
+        ranked = self._activity_fields(summaries)
+        if not re.search(r"(?i)audit", sourcetype):
+            return ranked
+        pinned = [name for name in _AUDIT_FIELDS if _FIELD_NAME.fullmatch(name)]
+        return tuple(dict.fromkeys((*pinned, *ranked)))[:16]
+
+    def _sample_lead(
+        self,
+        pack: EvidencePack,
+        sourcetype: str,
+        constraint: str,
+        summaries: list[dict[str, str]],
+        sample_limit: int,
+    ) -> EvidenceSection:
+        fields = self._sample_fields(sourcetype, summaries)
+        present = {str(row.get("field", "")) for row in summaries}
+        selected = " ".join(dict.fromkeys(("_time", "host", "source", "sourcetype", *fields)))
+        dedup_fields = [name for name in fields if name in present and name != "_raw"][:8]
+        dedup = f" | dedup {' '.join(dedup_fields)}" if dedup_fields else ""
+        command = (
+            ' | where match(_raw, "(?i)(?:cmd|proctitle)=")'
+            if re.search(r"(?i)audit", sourcetype)
+            else ""
+        )
+
+        def build(extra: str) -> str:
+            return (
+                f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+                f"sourcetype={_quote(sourcetype)}{extra} | table {selected}{dedup} "
+                f"| head {sample_limit}"
+            )
+
+        name = f"Raw lead sample: {sourcetype}"
+        section = self._section(
+            pack, name, build(command), row_cap=sample_limit, row_limit=sample_limit
+        )
+        if command and not section.rows:
+            pack.sections.pop()
+            section = self._section(
+                pack, name, build(""), row_cap=sample_limit, row_limit=sample_limit
+            )
+        self._trim_sample_to_budget(pack, section)
+        return section
 
     def _pack_tokens(self, pack: EvidencePack) -> int:
         return max(1, (len(pack.prompt_text()) + 3) // 4)
@@ -1219,13 +1318,11 @@ class EvidenceCollector:
     def _census_fallback(
         self, pack: EvidencePack, coverage: dict[str, str], seed: dict[str, Any] | None
     ) -> None:
-        host_indexed = pack.entity_type == "host" and not (
-            seed and seed.get("host_indexed") is False
-        )
+        host_indexed = _host_indexed(pack.entity_type, seed)
+        constraint = _lead_constraint(pack.entity_type, pack.entity, seed)
         query = (
-            f"index={_quote(self.index)} {_time(self.start, self.end)} "
-            + (f"host={_quote(pack.entity)} " if host_indexed else f"{_quote(pack.entity)} ")
-            + "| stats count as events by sourcetype | sort 0 events | head 100"
+            f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+            "| stats count as events by sourcetype | sort 0 events | head 100"
         )
         census = self._section(
             pack,
@@ -1261,32 +1358,14 @@ class EvidenceCollector:
             if self.budget.query_limit - self.budget.queries < 2:
                 break
             try:
-                summaries = self._fieldsummary_rows(sourcetype)
+                summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
             except BudgetReachedError:
                 break
-            fields = self._activity_fields(summaries)
             remaining = min(DISPLAY_LIMIT, PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count)
             sample_limit = min(5, remaining)
-            selected_fields = tuple(
-                dict.fromkeys(("_time", "host", "source", "sourcetype", *fields))
-            )
-            table_fields = " ".join(selected_fields)
-            dedup = f" | dedup {' '.join(fields[:8])}" if fields else ""
-            query = (
-                f"index={_quote(self.index)} {_time(self.start, self.end)} "
-                + (f"host={_quote(pack.entity)} " if host_indexed else f"{_quote(pack.entity)} ")
-                + f"sourcetype={_quote(sourcetype)} | table {table_fields} "
-                + dedup
-                + f" | head {sample_limit}"
-            )
-            section = self._section(
-                pack,
-                f"Raw lead sample: {sourcetype}",
-                query,
-                row_cap=sample_limit,
-                row_limit=sample_limit,
-            )
-            self._trim_sample_to_budget(pack, section)
+            if sample_limit < 1:
+                break
+            section = self._sample_lead(pack, sourcetype, constraint, summaries, sample_limit)
             row_count += len(section.rows)
 
     def build_pack(
@@ -1351,11 +1430,12 @@ class EvidenceCollector:
         if not sourcetype and not source:
             raise ValueError("events requires a metadata-discovered sourcetype or source")
         field_key = (sourcetype, source)
+        constraint = _lead_constraint(pack.entity_type, str(request["entity"]), None)
         fields = catalog["fields"].get(field_key)
         if fields is None:
-            fields = self._fieldsummary(sourcetype, source)
+            fields = self._fieldsummary(sourcetype, source, constraint)
         requested_fields = tuple(request.get("fields") or ())
-        if any(name not in fields for name in requested_fields):
+        if any(name not in fields and name not in _AUDIT_FIELDS for name in requested_fields):
             raise ValueError("events fields must come from fieldsummary for the selected source")
         terms = tuple(str(term) for term in request.get("terms", ()))
         query = self._raw_query(
@@ -1364,6 +1444,7 @@ class EvidenceCollector:
             source,
             terms,
             requested_fields or tuple(sorted(fields)),
+            constraint=constraint,
         )
         return self._capped_section(
             pack,

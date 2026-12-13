@@ -18,7 +18,7 @@ from .evidence import (
     _time,
     casefile_config,
 )
-from .reader import ground_claims, read_scope, verify_indicators
+from .reader import ground_claims, read_scope, reader_diagnostics, verify_indicators
 
 _KINDS = frozenset(
     {"ip", "domain", "host", "path", "filename", "registry", "task", "account", "command", "hash"}
@@ -969,5 +969,6 @@ def scope_case(
         "evidence_pack": pack.public(),
         "errors": errors,
         "phase_costs": {"scope": budget.cost()},
+        **reader_diagnostics(budget),
         "within_soft_targets": budget.elapsed <= 600,
     }
