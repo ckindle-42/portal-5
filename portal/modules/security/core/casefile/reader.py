@@ -201,6 +201,11 @@ def read_scope(
     return _read(system, user, "scope", budget)
 
 
+def _indicator_key(value: str) -> str:
+    """Fold case and equate escaped Windows/POSIX separators."""
+    return re.sub(r"\\+", r"\\", value.casefold().replace("/", "\\"))
+
+
 def _row_text(row: dict[str, Any]) -> str:
     values = row.get("decoded_text") if row.get("derived") else None
     if isinstance(values, str):
@@ -227,7 +232,7 @@ def _derived_value_present(
         and decoded[0] == child.get("parent_field")
         and decoded[1].get("encoding") == child.get("encoding")
         and decoded[1].get("decoded_text") == child.get("decoded_text")
-        and value.casefold() in decoded[1].get("decoded_text", "").casefold()
+        and _indicator_key(value) in _indicator_key(str(decoded[1].get("decoded_text", "")))
     )
 
 
@@ -240,7 +245,7 @@ def _value_supported(
 ) -> bool:
     if derived:
         return _derived_value_present(row_id, row, value, references)
-    return not row.get("derived") and value.casefold() in _row_text(row).casefold()
+    return not row.get("derived") and _indicator_key(value) in _indicator_key(_row_text(row))
 
 
 def _verified_indicator(
