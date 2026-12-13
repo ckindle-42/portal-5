@@ -29,8 +29,7 @@ Ollama:  release tarball unpacked to ``~/.portal5/engines/ollama-<ver>/`` (live 
          flipped; LaunchDaemon ``com.portal5.ollama`` kickstarted (passwordless
          launchctl per the portal5 sudoers entry). Rollback flips it back.
 oMLX:    installs GitHub release wheels into a staged copy of ``~/omlx-live/venv``
-         when ``com.portal5.omlx`` is loaded; the Homebrew service remains a
-         fallback until cutover. ``~/.omlx/settings.json`` + ``model_settings.json``
+         via ``com.portal5.omlx``. ``~/.omlx/settings.json`` + ``model_settings.json``
          are backed up first. Rollback reinstalls the previous wheel and restores
          those settings. A repo patch in ``scripts/omlx/`` is re-applied to the
          new install's site-packages (and the service restarted) before the
@@ -90,12 +89,8 @@ TCC_WAIT_S = 1800
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_DAEMON = "system/com.portal5.ollama"
 OMLX_URL = "http://localhost:8085"
-OMLX_FORMULA = "jundot/omlx/omlx"
-OMLX_OPT = Path("/opt/homebrew/opt/omlx")
-OMLX_CELLAR = Path("/opt/homebrew/Cellar/omlx")
 OMLX_VENV = venv_path()
 OMLX_VENV_LABEL = "com.portal5.omlx"
-OMLX_BREW_LABEL = "sh.brew.omlx"
 OMLX_SETTINGS = [HOME / ".omlx" / "settings.json", HOME / ".omlx" / "model_settings.json"]
 # Repo-maintained forced tool_choice patches, one per oMLX version they apply to
 # (scripts/omlx/tool_choice_required_<ver>.patch). oMLX 0.8.4 ignores
@@ -256,8 +251,7 @@ def _repin_router() -> None:
 
 def _await_visible(engine: str, count, expected: int, version: str, restart) -> bool:
     """macOS asks the user before a NEW binary may read the external data01
-    volume (the popup seen on every Ollama upgrade, and on oMLX upgrades that
-    bring a new Homebrew Python): until someone clicks Allow, the engine answers
+    volume (the popup seen on every Ollama upgrade): until someone clicks Allow, the engine answers
     with no models. Detect that, ask for the click, and wait."""
     if count() >= expected:
         return True
@@ -315,33 +309,18 @@ def ollama_switch(version: str, expected_models: int) -> str:
 # ── oMLX ────────────────────────────────────────────────────────────────────
 
 
-def omlx_venv_active() -> bool:
-    if not (OMLX_VENV / "bin" / "python").is_file():
-        return False
-    return (
-        _run(["launchctl", "print", f"gui/{os.getuid()}/{OMLX_VENV_LABEL}"], timeout=10).returncode
-        == 0
-    )
-
-
-def omlx_service_label() -> str:
-    return OMLX_VENV_LABEL if omlx_venv_active() else OMLX_BREW_LABEL
-
-
 def omlx_running() -> str:
-    if omlx_venv_active():
-        r = _run(
-            [
-                str(OMLX_VENV / "bin" / "python"),
-                "-c",
-                "import importlib.metadata as m; print(m.version('omlx'))",
-            ],
-            timeout=20,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-        raise RuntimeError(f"could not read oMLX venv version: {r.stderr.strip()}")
-    return os.readlink(OMLX_OPT).rstrip("/").rsplit("/", 1)[-1]
+    r = _run(
+        [
+            str(OMLX_VENV / "bin" / "python"),
+            "-c",
+            "import importlib.metadata as m; print(m.version('omlx'))",
+        ],
+        timeout=20,
+    )
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip()
+    raise RuntimeError(f"could not read oMLX venv version: {r.stderr.strip()}")
 
 
 def omlx_latest() -> str:
@@ -431,13 +410,10 @@ def splash_contract(version: str) -> int:
 
 
 def _omlx_restart() -> bool:
-    if omlx_service_label() == OMLX_VENV_LABEL:
-        r = _run(
-            ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{OMLX_VENV_LABEL}"],
-            timeout=120,
-        )
-    else:
-        r = _run(["brew", "services", "restart", OMLX_FORMULA], timeout=120)
+    r = _run(
+        ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{OMLX_VENV_LABEL}"],
+        timeout=120,
+    )
     if r.returncode != 0:
         log(f"omlx: service restart failed: {r.stderr.strip()}")
         return False
@@ -469,22 +445,19 @@ def omlx_patch_for(version: str) -> Path | None:
 
 
 def _omlx_site_packages() -> Path | None:
-    """The site-packages the active oMLX imports from (venv wheel, else the keg)."""
-    if omlx_venv_active():
-        r = _run(
-            [
-                str(OMLX_VENV / "bin" / "python"),
-                "-c",
-                "import site; print(site.getsitepackages()[0])",
-            ],
-            timeout=20,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return Path(r.stdout.strip())
-        log(f"omlx: could not read venv site-packages: {r.stderr.strip()[-200:]}")
-        return None
-    hits = [p for p in OMLX_OPT.rglob("site-packages") if (p / "omlx").is_dir()]
-    return hits[0] if hits else None
+    """The site-packages directory of the active oMLX venv."""
+    r = _run(
+        [
+            str(OMLX_VENV / "bin" / "python"),
+            "-c",
+            "import site; print(site.getsitepackages()[0])",
+        ],
+        timeout=20,
+    )
+    if r.returncode == 0 and r.stdout.strip():
+        return Path(r.stdout.strip())
+    log(f"omlx: could not read venv site-packages: {r.stderr.strip()[-200:]}")
+    return None
 
 
 def omlx_apply_tool_choice_patch(version: str) -> tuple[str, str]:
@@ -531,65 +504,37 @@ def _omlx_finish(version: str, expected_models: int, restart) -> tuple[str, str]
 
 
 def omlx_upgrade(version: str, expected_models: int) -> tuple[str, str]:
-    """Install a release wheel or use brew fallback; return (outcome, detail)."""
-    if omlx_venv_active():
-        stage = stage_venv_upgrade(version, OMLX_VENV, _run)
-        activate_venv(stage, OMLX_VENV)
-        return _omlx_finish(version, expected_models, _omlx_restart)
-    r = _run(
-        ["brew", "upgrade", OMLX_FORMULA], timeout=1800, env={"HOMEBREW_NO_INSTALL_CLEANUP": "1"}
-    )
-    if r.returncode != 0:
-        log(f"omlx: brew upgrade failed: {r.stderr.strip()[-400:]}")
-        return "failed", r.stderr.strip()[-400:]
-    installed = omlx_running()
-    if installed != version:
-        log(f"omlx: Homebrew has {installed}; GitHub release {version} is not in the tap yet")
-        return "unavailable", f"Homebrew has {installed}"
+    """Install a release wheel into a staged venv; return (outcome, detail)."""
+    stage = stage_venv_upgrade(version, OMLX_VENV, _run)
+    activate_venv(stage, OMLX_VENV)
     return _omlx_finish(version, expected_models, _omlx_restart)
 
 
-def omlx_prune(keep: set[str]) -> None:
-    if omlx_venv_active():
-        for suffix in ("previous", "failed", "new"):
-            shutil.rmtree(OMLX_VENV.with_name(f"{OMLX_VENV.name}.{suffix}"), ignore_errors=True)
-        return
-    for d in OMLX_CELLAR.glob("*"):
-        if d.is_dir() and not d.is_symlink() and d.name not in keep:
-            log(f"omlx: pruning old keg {d}")
-            shutil.rmtree(d, ignore_errors=True)
+def omlx_prune() -> None:
+    for suffix in ("previous", "failed", "new"):
+        shutil.rmtree(OMLX_VENV.with_name(f"{OMLX_VENV.name}.{suffix}"), ignore_errors=True)
 
 
 def omlx_point_at(version: str) -> bool:
-    """Restore a previous service version and restart the active service."""
-    if omlx_venv_active():
-        if omlx_running() == version:
-            return _omlx_restart()
-        previous = OMLX_VENV.with_name(f"{OMLX_VENV.name}.previous")
-        if not previous.is_dir():
-            log(f"omlx: prior venv for {version} is gone — cannot roll back")
-            return False
-        stage = stage_venv_upgrade(version, previous, _run)
-        relocate_venv_entrypoints(stage, OMLX_VENV)
-        failed = OMLX_VENV.with_name(f"{OMLX_VENV.name}.failed")
-        shutil.rmtree(failed, ignore_errors=True)
-        if OMLX_VENV.exists():
-            OMLX_VENV.rename(failed)
-        try:
-            stage.rename(OMLX_VENV)
-        except OSError:
-            if failed.exists() and not OMLX_VENV.exists():
-                failed.rename(OMLX_VENV)
-            raise
+    """Restore a previous venv version and restart the service."""
+    if omlx_running() == version:
         return _omlx_restart()
-    if not (OMLX_CELLAR / version).is_dir():
-        log(f"omlx: keg {version} is gone — cannot roll back")
+    previous = OMLX_VENV.with_name(f"{OMLX_VENV.name}.previous")
+    if not previous.is_dir():
+        log(f"omlx: prior venv for {version} is gone — cannot roll back")
         return False
-    tmp = OMLX_OPT.with_name("omlx.autoupdate.tmp")
-    if tmp.is_symlink() or tmp.exists():
-        tmp.unlink()
-    tmp.symlink_to(Path("../Cellar/omlx") / version)
-    tmp.replace(OMLX_OPT)
+    stage = stage_venv_upgrade(version, previous, _run)
+    relocate_venv_entrypoints(stage, OMLX_VENV)
+    failed = OMLX_VENV.with_name(f"{OMLX_VENV.name}.failed")
+    shutil.rmtree(failed, ignore_errors=True)
+    if OMLX_VENV.exists():
+        OMLX_VENV.rename(failed)
+    try:
+        stage.rename(OMLX_VENV)
+    except OSError:
+        if failed.exists() and not OMLX_VENV.exists():
+            failed.rename(OMLX_VENV)
+        raise
     return _omlx_restart()
 
 
@@ -669,7 +614,6 @@ def _attempt_update(engine: str, old: str, new: str, tag: str) -> tuple[str, boo
 
 def _defer_failed_update(
     engine: str,
-    outcome: str,
     switched: bool,
     tcc: bool,
     state: dict,
@@ -678,11 +622,6 @@ def _defer_failed_update(
     tag: str,
     error: str,
 ) -> bool:
-    if engine == "omlx" and outcome == "unavailable":
-        state.setdefault("history", []).append(
-            {"utc": tag, "from": old, "to": new, "result": "release_unavailable"}
-        )
-        return True
     if engine == "omlx" and not switched and not tcc and omlx_running() == old:
         omlx_restore(tag)
         detail = f"{error[:400]}\n" if error else ""
@@ -703,7 +642,7 @@ def _record_success(engine: str, old: str, new: str, state: dict, entry: dict) -
     if engine == "ollama":
         ollama_prune({old, new})
     elif engine == "omlx":
-        omlx_prune({old, new})
+        omlx_prune()
     state.setdefault("history", []).append(entry | {"result": "updated"})
     detail = (
         "CLI version health check passed"
@@ -733,7 +672,7 @@ def _rollback_engine(engine: str, old: str, new: str, tag: str) -> int:
             log(f"{engine}: rollback restart failed: {e}")
     rc_old = (splash_contract(old) if engine == "splash" else contract(engine)) if back else 2
     if engine == "omlx" and rc_old == 0:
-        omlx_prune({old, new})
+        omlx_prune()
     if engine == "ollama":
         _repin_router()
     return rc_old
@@ -773,7 +712,7 @@ def update_engine(engine: str, state: dict, dry_run: bool) -> bool:
         return False
     tag = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     outcome, switched, tcc, new, error = _attempt_update(engine, old, new, tag)
-    if _defer_failed_update(engine, outcome, switched, tcc, state, old, new, tag, error):
+    if _defer_failed_update(engine, switched, tcc, state, old, new, tag, error):
         return True
     if outcome == "patch_failed":
         # The wheel installed but the repo's tool_choice patch no longer applies

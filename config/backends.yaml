@@ -31,11 +31,15 @@ backends:
   # the prior campaign's preflight probes.
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   # TASK_GENERAL_FAST_DEEP_WORKSPACES_V2: general-fast / general-deep seats.
   # Ollama fallback tags with num_ctx 98304 baked; oMLX
   # shadows them via the omlx-general aliases. Matched-context rule: both 96k (64k start, upgraded by W5 data).
   - id: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k
     supports_tools: true
+    repo: unsloth/Qwen3.6-35B-A3B-GGUF
+    filename: Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+    sha256: 707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450
   # auto-compliance::reading's Ollama fallback (2026-11-28 seat swap): the
   # registered tags stop at 96k, which would truncate the seat's 131072-token
   # dual-document payload. Same weights as the ctx96k parent, num_ctx 131072
@@ -43,18 +47,28 @@ backends:
   # omlx-general / omlx-reasoning alias it to the oMLX checkpoint.
   - id: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx128k
     supports_tools: true
+    repo: unsloth/Qwen3.6-35B-A3B-GGUF
+    filename: Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+    sha256: 707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450
   # s8 intake (2026-10-29): screen challenger, baked num_ctx; tool call probed clean
   # via /api/chat on Ollama 0.40.13. Replace in place: the loser is deleted after the screen.
   - id: hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL-ctx96k
     supports_tools: true
+    repo: unsloth/LFM2.5-24B-A2B-GGUF
+    filename: LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
+    sha256: a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   # WINDOW_AND_SEAT_V1 P4.2: candidate tags registered so the live tool-loop
   # test can address them through compliance-reading's ?model= override. Each
   # was probed (settings_audit.probe_tag) before registration; supports_tools
   # per the probe verdicts, not the registry's word.
   - id: hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k
     supports_tools: true
+    repo: bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF
+    filename: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_K_M.gguf
+    sha256: b520a8992e94c4d61e6a0833edffc499a46f42522df446c290d75dc5787a9158
   # PIPELINE_ALIGNMENT_V1 §P2: the reading seat's overflow variant — same
   # gemma-4-26b-a4b-it weights, PARAMETER num_ctx 65536 baked (trained ceiling
   # 262,144). compliance-reading-overflow moved to the QAT ctx64k tag on
@@ -80,6 +94,9 @@ backends:
     supports_tools: true
   - id: hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k
     supports_tools: false
+    repo: mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF
+    filename: gemma-4-E4B-it-OBLITERATED.Q4_K_M.gguf
+    sha256: 261dd5feb414b973867491cc98e29f0b104d1a22f36299d8aea43421f835fa54
   # P5-FANOUT-001 W3: the reading seat's big-window variant (granite4.1:30b
   # weights, PARAMETER num_ctx 98304 baked, trained ceiling 131,072). Serves
   # bench-granite41-30b-ctx98k; the reading loop's ~82k worst case must
@@ -155,6 +172,9 @@ backends:
     supports_tools: true
   - id: hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k
     supports_tools: false
+    repo: unsloth/Magistral-Small-2509-GGUF
+    filename: Magistral-Small-2509-Q8_0.gguf
+    sha256: 8638a8ce8e62a52e605037e86337089452ba0f54137896d1275cc73f38baf054
   - id: lfm2.5:8b-ctx8k
     supports_tools: true
   # 2026-11-24: ctx16k twin of the tag above (same weights, 0 extra bytes) —
@@ -173,15 +193,24 @@ backends:
   # declared tools were silently never offered to the model.
   - id: hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M
     supports_tools: true
+    repo: mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF
+    filename: Huihui-Qwen3.6-35B-A3B-abliterated.Q4_K_M.gguf
+    sha256: fbaa4eb3e2365abffd495c5efa7df88c2b2a5088ba32cd2895973d130991e92b
   # 2026-09-07 fleet closeout: auto-general-uncensored promotion (refusal 1.0 vs 0.75 incumbent).
   # The tag exists (Ollama names are case-insensitive: installed as :q4_K_M-ctx8k).
   - id: hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k
     supports_tools: true
+    repo: mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF
+    filename: Huihui-Qwen3.6-35B-A3B-abliterated.Q4_K_M.gguf
+    sha256: fbaa4eb3e2365abffd495c5efa7df88c2b2a5088ba32cd2895973d130991e92b
   # 2026-11-24: ctx32k twin of the tag above (same weights, 0 extra bytes).
   # Kept registered after 2026-11-25: auto-general-uncensored moved to
   # Inkling-2-Mini-abliterated-oQ4e-mtp; this tag is no longer that seat's hint.
   - id: hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k
     supports_tools: true
+    repo: mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF
+    filename: Huihui-Qwen3.6-35B-A3B-abliterated.Q4_K_M.gguf
+    sha256: fbaa4eb3e2365abffd495c5efa7df88c2b2a5088ba32cd2895973d130991e92b
   # V11 candidate intake (2026-06-30) — bench-only, PROMOTE_POLICY=confirm
   # V13 candidate intake (2026-07-08) — bench-only, PROMOTE_POLICY=confirm
   # GATE-D ablation hint-validation fix (2026-07-18): these bench-* models
@@ -221,17 +250,32 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
+    filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
+    sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-09-07 fleet closeout: auto-research promotion (research probe 0.9/0.8 vs 0.3/0.4)
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx16k
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin of the tag above (same weights, 0 extra bytes) —
   # auto-research's upgraded hint; 15 research tools + web results crowded 16k.
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   - id: hf.co/gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF:q4_K_M-ctx8k
     supports_tools: true
+    repo: gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF
+    filename: LFM2.5-8B-A1B-Uncensored-Gaston-Q4_K_M.gguf
+    sha256: 8c566f1d45e370f82ffa59d7ed563df955680b810b517c94fe6c1fbdab3ee29a
   - id: huihui_ai/gemma-4-abliterated:E2b-qat
     supports_tools: true
   # Same contradiction, settled the same way: `false` here, `true` under
@@ -247,8 +291,14 @@ backends:
     supports_tools: false
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   # 2026-09-07 fleet closeout: contender bench seats (WFE use-probe tier)
   - id: kat-coder-v2.5-dev:Q4_K_M
     supports_tools: true
@@ -319,8 +369,10 @@ backends:
   # (clean tool_calls, correctly typed arguments), not inferred.
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   # 2026-10-21 bench-only intake (module: eval) — Spark-X2.6-4B Q4_K_M screen
   # tags, built per ../portal-5-research-sage/coding_task/spark_kit (REPORT_SPARK
   # GO). supports_tools per the kit's conformance check 2: tool calls parse
@@ -362,6 +414,7 @@ backends:
     supports_tools: true
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   # 2026-11-27: auto-coding base seat won on this Ollama GGUF (15/16,
   # realuse_s5s7s10_20261030b). Served auto-coding directly on 2026-11-27 while
   # the oMLX Qwen3.8-27B-oQ4e-mtp alias ran away (P5-OMLX-QWEN38-MTP-001); root
@@ -371,6 +424,7 @@ backends:
   # ([general]) and auto-compliance ([reasoning, general]) stay on oMLX.
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   # MoE-vs-dense IDE-lane candidates added 2026-08-26. All three MoE, ~58-59
   # tok/s decode (vs the ~14-20 tok/s dense Qwen3.8-27B lanes above/below).
   # supports_tools:true verified via a direct /api/chat tool-call probe
@@ -429,6 +483,9 @@ backends:
   # via /api/chat on Ollama 0.40.13. Replace in place: the loser is deleted after the screen.
   - id: hf.co/unsloth/flint-GGUF:UD-Q4_K_XL-ctx256k
     supports_tools: true
+    repo: unsloth/flint-GGUF
+    filename: flint-UD-Q4_K_XL.gguf
+    sha256: 63c2ecc461ca545134b670c660e76fa20f47240f8d39b6510bfd21c4dd6e072f
   - id: qwen3-coder:30b-a3b-q4_K_M-ctx16k
     supports_tools: true
   - id: qwen3-coder:30b-a3b-q4_K_M-ctx32k
@@ -441,12 +498,21 @@ backends:
     supports_tools: true
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx16k
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin (same weights, 0 extra bytes) — registered beside the
   # ctx16k tag's coding-group entry, as in ollama-general.
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
     supports_tools: true
+    repo: sjakek/Nex-N2-mini-GGUF
+    filename: Nex-N2-mini-UD-Q4_K_M.gguf
+    sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   - id: glm-4.7-flash:Q4_K_M
     supports_tools: true
   - id: glm-4.7-flash:Q4_K_M-ctx64k
@@ -463,16 +529,28 @@ backends:
     supports_tools: true
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k
     supports_tools: true
+    repo: deepreinforce-ai/Ornith-1.0-35B-GGUF
+    filename: ornith-1.0-35b-Q4_K_M.gguf
+    sha256: ff25291b2599fb927a835e624d2b3540106af61761c3fa57ac4264046dbec002
     # supports_tools=true per model card (cohere_command4 parser). cohere2moe
   - id: hf.co/coder543/North-Mini-Code-1.0-QAD-GGUF:NVFP4-ctx8k
     # supports_tools=true per model card (cohere_command4 parser). cohere2moe
     # architecture smoke-loaded cleanly on this Ollama build (TASK_MODEL_EVAL_V10
     # 2026-06-29) — promoted to auto-coding-northmini 2026-06-30.
     supports_tools: true
+    repo: coder543/North-Mini-Code-1.0-QAD-GGUF
+    filename: north-mini-code-1.0-w4a16-nvfp4.gguf
+    sha256: e9d6e9816052ecbd21af67020eb51f568784121e47212b077c06b4a599b7ae6e
   # V11 candidate intake (2026-06-30) — bench-only, PROMOTE_POLICY=confirm
   # V13 candidate intake (2026-07-08) — bench-only, PROMOTE_POLICY=confirm
   type: ollama
@@ -489,6 +567,7 @@ backends:
     supports_tools: false
   - id: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0-ctx8k
     supports_tools: false
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   - id: glm-4.7-flash:Q4_K_M
     supports_tools: true
   - id: inkling-2-mini:ctx256k
@@ -511,10 +590,19 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
+    filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
+    sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
   - id: hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k
     supports_tools: true
+    repo: mradermacher/VulnLLM-R-7B-GGUF
+    filename: VulnLLM-R-7B.Q4_K_M.gguf
+    sha256: 22ef4df3a60aa194d85b88808d54b258631aa920d9926a89a3fb353190143817
   - id: hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx32k
     supports_tools: true
+    repo: mradermacher/VulnLLM-R-7B-GGUF
+    filename: VulnLLM-R-7B.Q4_K_M.gguf
+    sha256: 22ef4df3a60aa194d85b88808d54b258631aa920d9926a89a3fb353190143817
   - id: huihui_ai/gemma-4-abliterated:E2b-qat
     supports_tools: true
   - id: lfm2.5:8b-ctx8k
@@ -538,6 +626,7 @@ backends:
   # 2026-10-11). Same supports_tools as the reasoning entry (one flag per id).
   - id: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0
     supports_tools: false
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   aliases:
     Inkling-2-Mini-oQ4e-mtp: inkling-2-mini:ctx256k
     Inkling-2-Mini-abliterated-oQ4e-mtp: portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k
@@ -550,8 +639,14 @@ backends:
     supports_tools: false
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
     supports_tools: false
+    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
+    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
+    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: granite4.1:8b-ctx16k
     supports_tools: true
   - id: granite4.1:8b-ctx8k
@@ -580,26 +675,40 @@ backends:
   # for reasoning-group lineage diversity.
   - id: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k
     supports_tools: true
+    repo: unsloth/Qwen3.6-35B-A3B-GGUF
+    filename: Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+    sha256: 707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450
   # auto-compliance::reading's Ollama fallback (2026-11-28): the seat routes to
   # [reasoning, general], so the 128k tag it falls back to must be registered in
   # both groups. Same weights as the ctx32k/ctx96k tags, num_ctx 131072 baked.
   - id: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx128k
     supports_tools: true
+    repo: unsloth/Qwen3.6-35B-A3B-GGUF
+    filename: Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+    sha256: 707a55a8a4397ecde44de0c499d3e68c1ad1d240d1da65826b4949d1043f4450
   - id: phi4-mini-reasoning:latest-ctx24k
     supports_tools: false
   - id: hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k
     supports_tools: true
+    repo: unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF
+    filename: DeepSeek-R1-0528-Qwen3-8B-UD-Q4_K_XL.gguf
+    sha256: d52981546abfe5777437f9cd6e5562c850bc0b288e651297f711cec442737f5c
   # 2026-10-18 auto-reasoning challenger at the seat's 64k window: K2 Horizon MoVA 36B-A4B.
   - id: hf.co/bartowski/K2-Horizon-MoVA-36B-A4B-GGUF:Q4_K_M-ctx64k
     supports_tools: true
+    repo: bartowski/K2-Horizon-MoVA-36B-A4B-GGUF
+    filename: K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf
+    sha256: 467d639d9338124fe61c0aa6f31ad2cd240627a4e7a8f9e8d5d19e58278f01d1
   # Tier-2 deep lane (auto-reasoning?variant=deep, PROPOSED_REASONING_OVERHAUL
   # _V3). Dense Qwen3.8-27B. Ollama GGUF fallback; omlx-reasoning aliases it to
   # Qwen3.8-27B-oQ4e-mtp (MTP ~1.45x). ctx32k baked. Tool-calling audited
   # 2026-08-31 (clean tool_calls on the Ollama tag).
   - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     supports_tools: true
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   - id: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0
     supports_tools: false
+    unpinned: "local blob not on HF main (upstream moved or local import)"
   - id: qwen4:35b-a3b-q4_K_M-ctx128k
     supports_tools: true
   aliases:
@@ -647,9 +756,15 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
+    filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
+    sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
   # auto-vision::gemma4jangvision bakes its declared context_limit 8192 via this derived tag (2026-10-20)
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf-ctx8k
     supports_tools: true
+    repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
+    filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
+    sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
   # V11 candidate intake (2026-06-30) — bench-only, PROMOTE_POLICY=confirm
   type: ollama
   url: ${OLLAMA_URL:-http://host.docker.internal:11434}
@@ -674,6 +789,9 @@ backends:
     supports_tools: true
   - id: hf.co/gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF:q4_K_M-ctx8k
     supports_tools: true
+    repo: gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF
+    filename: LFM2.5-8B-A1B-Uncensored-Gaston-Q4_K_M.gguf
+    sha256: 8c566f1d45e370f82ffa59d7ed563df955680b810b517c94fe6c1fbdab3ee29a
   type: ollama
   url: ${OLLAMA_URL:-http://host.docker.internal:11434}
 # oMLX evaluation backend (P5-FUT-013 Phase 1, 2026-08-02).
@@ -803,7 +921,7 @@ backends:
 # tool_chat_template_deepseekr1.jinja, not hand-authored); (3) no mlx_lm
 # tool_parser recognized DeepSeek's `<｜tool▁calls▁begin｜>` format — added
 # mlx_lm/tool_parsers/deepseek_r1.py to the running oMLX install
-# (opt/homebrew/Cellar/omlx) and set tool_parser_type: deepseek_r1 in this
+# (~/omlx-live/venv via install_omlx_parsers.sh) and set tool_parser_type: deepseek_r1 in this
 # model's tokenizer_config.json (same explicit-override pattern as the prior
 # Laguna tool-parser fix, not a global auto-inference change). Re-audited:
 # 100% (6/6) at temperature=0, ~50-60% at default sampling — this 8B distill

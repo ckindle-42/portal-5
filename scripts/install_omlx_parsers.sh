@@ -1,9 +1,5 @@
 #!/bin/zsh
-# Install the repo-maintained oMLX tool parsers into the running brew oMLX
-# install and stamp the models that need them. Re-run after every
-# `brew upgrade omlx` — site-packages is replaced wholesale on upgrade and
-# any parser that only lived there silently disappears (it happened once:
-# the DeepSeek council-operator seat lost tool calls until this was found).
+# Install repo-maintained oMLX tool parsers into ~/omlx-live/venv and stamp models.
 #
 # Usage: scripts/install_omlx_parsers.sh
 set -euo pipefail
@@ -13,14 +9,13 @@ PARSER_SRC="$REPO_ROOT/scripts/omlx/deepseek_r1_tool_parser.py"
 MODEL_DIR="/Volumes/data01/omlx-models/DeepSeek-R1-0528-Qwen3-8B-4bit"
 
 OMLX_VENV_PATH="${OMLX_VENV_PATH:-$HOME/omlx-live/venv}"
-if [[ -x "$OMLX_VENV_PATH/bin/python" ]] \
-  && launchctl print "gui/$(id -u)/com.portal5.omlx" &>/dev/null; then
-  TARGET_DIR=$("$OMLX_VENV_PATH/bin/python" -c 'import site; from pathlib import Path; print(next((str(Path(p) / "mlx_lm" / "tool_parsers") for p in site.getsitepackages() if (Path(p) / "mlx_lm" / "tool_parsers").is_dir()), ""))')
-else
-  TARGET_DIR=$(ls -d /opt/homebrew/Cellar/omlx/*/libexec/lib/python*/site-packages/mlx_lm/tool_parsers 2>/dev/null | sort | tail -1)
+if [[ ! -x "$OMLX_VENV_PATH/bin/python" ]]; then
+  echo "ERROR: oMLX venv python not found at $OMLX_VENV_PATH — is omlx installed?" >&2
+  exit 1
 fi
+TARGET_DIR=$("$OMLX_VENV_PATH/bin/python" -c 'import site; from pathlib import Path; print(next((str(Path(p) / "mlx_lm" / "tool_parsers") for p in site.getsitepackages() if (Path(p) / "mlx_lm" / "tool_parsers").is_dir()), ""))')
 if [[ -z "$TARGET_DIR" ]]; then
-  echo "ERROR: no mlx_lm/tool_parsers dir under /opt/homebrew/Cellar/omlx — is omlx installed?" >&2
+  echo "ERROR: no mlx_lm/tool_parsers dir under $OMLX_VENV_PATH — is omlx installed?" >&2
   exit 1
 fi
 
@@ -39,4 +34,4 @@ else:
     print(f"already stamped: {cfg_path}")
 EOF
 
-echo "restart oMLX to pick up the parser using the active service label"
+echo "restart oMLX to pick up the parser: launchctl kickstart -k gui/$(id -u)/com.portal5.omlx"

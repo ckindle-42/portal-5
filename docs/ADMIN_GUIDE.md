@@ -308,18 +308,15 @@ The LaunchAgent template is `deploy/launchd/com.portal5.omlx.plist`. It runs `py
 
 That renders the template (`__OMLX_VENV__`, `__HOME__`), lints it, and reloads the agent: it waits for launchd to finish the previous job's teardown before bootstrapping, retries the bootstrap, and reports success only once `:8085/health` answers — a failed reload puts the previous plist back. Copying the template into `~/Library/LaunchAgents/` instead leaves the placeholders in place: launchd keeps the program it loaded until the next bootstrap, then cannot start the agent at login. `./launch.sh up` compares the installed copy with the rendered template and names this installer when they differ.
 
-Numbered host cutover checklist:
+Install and launch:
 
 1. Run `uv run python scripts/omlx_venv_install.py` and confirm the installer reports the fixed `~/omlx-live/venv` path.
 2. Install the agent with `./launch.sh install-omlx`.
-3. Stop the Homebrew formula with `brew services stop jundot/omlx/omlx`.
-4. Boot out any remaining Homebrew LaunchAgent with `launchctl bootout "gui/$(id -u)/sh.brew.omlx"` (ignore the error only if the label is already unloaded).
-5. Re-run `./launch.sh install-omlx` after step 4 if the Homebrew agent had taken the label.
-6. Verify `launchctl print "gui/$(id -u)/com.portal5.omlx"`, `curl -fsS http://127.0.0.1:8085/health`, and the expected model count. Keep the Homebrew formula installed until all three checks pass.
+3. Verify `launchctl print "gui/$(id -u)/com.portal5.omlx"`, `curl -fsS http://127.0.0.1:8085/health`, and the expected model count.
 
-Rollback: boot out `com.portal5.omlx`, restart the Homebrew formula with `brew services start jundot/omlx/omlx`, and verify `/health` plus the expected model count. Keep `~/.omlx/settings.json` and `model_settings.json` in place; the engine updater makes timestamped copies before a package switch and restores them after rollback. Do not uninstall the formula until the venv service has passed its live check.
+Keep `~/.omlx/settings.json` and `model_settings.json` in place; the engine updater makes timestamped copies before a package switch and restores them after rollback.
 
-The daily engine updater obtains oMLX versions from GitHub releases, upgrades the venv from a staged copy, restarts the loaded service label, waits for model visibility, and runs `scripts/engine_contract_check.py`. A failed contract reinstalls the previous release wheel and restores the settings backup. When `com.portal5.omlx` is not loaded, the existing Homebrew update path remains the fallback.
+The daily engine updater obtains oMLX versions from GitHub releases, upgrades the venv from a staged copy, restarts `com.portal5.omlx`, waits for model visibility, and runs `scripts/engine_contract_check.py`. A failed contract reinstalls the previous release wheel and restores the settings backup. (The former Homebrew oMLX fallback is retired.)
 
 ### Runtime VRAM vs File Size Gap
 

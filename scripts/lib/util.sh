@@ -1015,7 +1015,7 @@ _ensure_native_services() {
     fi
 
     # ── oMLX inference server (host-native, :8085) ──────────────────────────
-    # oMLX may be managed by the fixed-path Portal LaunchAgent or Homebrew.
+    # oMLX is managed by the fixed-path Portal LaunchAgent (com.portal5.omlx).
     local _omlx_venv
     _omlx_venv="$(_omlx_venv_path)"
     local _omlx_venv_active=false
@@ -1024,10 +1024,7 @@ _ensure_native_services() {
         && launchctl print "${_omlx_service_domain}/com.portal5.omlx" &>/dev/null; then
         _omlx_venv_active=true
     fi
-    if [ "$ARCH" = "arm64" ] && {
-        [ "$_omlx_venv_active" = true ] \
-            || { command -v brew &>/dev/null && brew services list 2>/dev/null | grep -q '^omlx'; }
-    }; then
+    if [ "$ARCH" = "arm64" ] && [ "$_omlx_venv_active" = true ]; then
         # oMLX caps every request at settings.json `sampling.max_context_window`
         # regardless of the per-request context — a stale 32768 there silently
         # truncated the auto-coding / laguna / heavy lanes below the context
@@ -1051,11 +1048,7 @@ sys.exit(0 if changed else 1)
 PY
         then
             echo "[portal-5]   oMLX settings.json context window raised to 262144 — restarting..."
-            if [ "$_omlx_venv_active" = true ]; then
-                launchctl kickstart -k "${_omlx_service_domain}/com.portal5.omlx" &>/dev/null || true
-            else
-                brew services restart jundot/omlx/omlx &>/dev/null || true
-            fi
+            launchctl kickstart -k "${_omlx_service_domain}/com.portal5.omlx" &>/dev/null || true
         fi
         local _omlx_api_key="${OMLX_API_KEY:-$(grep -m1 '^OMLX_API_KEY=' "${PORTAL_ROOT:-.}/.env" 2>/dev/null | cut -d= -f2-)}"
         local -a _omlx_auth=()
@@ -1066,11 +1059,7 @@ PY
             echo "[portal-5]   ✅ oMLX: running on :8085"
         else
             echo "[portal-5]   oMLX not answering on :8085 — restarting service..."
-            if [ "$_omlx_venv_active" = true ]; then
-                launchctl kickstart -k "${_omlx_service_domain}/com.portal5.omlx" &>/dev/null || true
-            else
-                brew services restart jundot/omlx/omlx &>/dev/null || true
-            fi
+            launchctl kickstart -k "${_omlx_service_domain}/com.portal5.omlx" &>/dev/null || true
         fi
 
         local _omlx_wd_label="com.portal5.omlx-watchdog"
@@ -1662,14 +1651,14 @@ for key, label, url in rows:
             printf "    ❌  %-28s %s\n" "Ollama" "not running — $(_portal5_root launchctl-system com.portal5.ollama 'sudo launchctl kickstart -k system/com.portal5.ollama')"
         fi
 
-        # oMLX inference server — serves the six omlx-* backend groups
-        if command -v brew &>/dev/null && brew services list 2>/dev/null | grep -q '^omlx'; then
+        # oMLX inference server — serves the omlx-* backend groups
+        if launchctl print "gui/$(id -u)/com.portal5.omlx" &>/dev/null 2>&1; then
             _OMK="${OMLX_API_KEY:-$(grep -m1 '^OMLX_API_KEY=' "${PORTAL_ROOT:-.}/.env" 2>/dev/null | cut -d= -f2-)}"
             if curl -sf -m 3 ${_OMK:+-H "Authorization: Bearer $_OMK"} -o /dev/null http://127.0.0.1:8085/v1/models 2>/dev/null; then
-                _OMV=$(brew list --versions omlx 2>/dev/null | awk '{print $2}')
+                _OMV="$("$(_omlx_venv_path)/bin/python" -c "import importlib.metadata as m; print(m.version('omlx'))" 2>/dev/null || true)"
                 printf "    ✅  %-28s %s\n" "oMLX" ":8085  (v${_OMV:-?})"
             else
-                printf "    ❌  %-28s %s\n" "oMLX" "wedged/not answering — brew services restart jundot/omlx/omlx"
+                printf "    ❌  %-28s %s\n" "oMLX" "wedged/not answering — launchctl kickstart -k gui/$(id -u)/com.portal5.omlx"
             fi
         fi
 

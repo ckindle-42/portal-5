@@ -356,17 +356,13 @@ def check_omlx() -> Report:
         except (OSError, subprocess.SubprocessError) as e:
             rep.lines.append(f"could not determine active venv version: {e}")
     if not rep.current:
-        try:
-            rep.current = os.readlink("/opt/homebrew/opt/omlx").rstrip("/").rsplit("/", 1)[-1]
-        except OSError as e:
-            rep.lines.append(f"could not determine installed oMLX version: {e}")
-            return rep
+        rep.lines.append(f"could not determine installed oMLX version from {venv}")
+        return rep
     _release_gap("jundot/omlx", _semver(rep.current), rep)
     _advisories("jundot/omlx", rep)
     if rep.status == "behind":
         rep.lines.append(
-            "  bump: scripts/engine_autoupdate.py (GitHub release wheel, contract-gated); "
-            "Homebrew remains the fallback until com.portal5.omlx is loaded"
+            "  bump: scripts/engine_autoupdate.py (GitHub release wheel into ~/omlx-live/venv, contract-gated)"
         )
     return rep
 
