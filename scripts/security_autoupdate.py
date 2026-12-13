@@ -223,6 +223,18 @@ def deps(dry_run: bool) -> int:  # noqa: PLR0912 -- sequential upgrade gates eac
                         name, [row.split(":", 1)[0] for row in changes], gate.stdout + gate.stderr
                     )
                     return 1
+            # The commit hook checks the worktree's own .venv against uv.lock; it was
+            # synced to the old lock, so bring it to the new one before committing.
+            synced = _sh(
+                [UV, "sync", "--all-extras", "--frozen", "--quiet"], cwd=work, timeout=3600
+            )
+            if synced.returncode:
+                _gate_failure(
+                    "worktree uv sync",
+                    [row.split(":", 1)[0] for row in changes],
+                    synced.stdout + synced.stderr,
+                )
+                return 1
             unresolved = []
             try:
                 remaining = _fixable_forks(work)
