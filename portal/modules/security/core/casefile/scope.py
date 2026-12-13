@@ -18,7 +18,7 @@ from .evidence import (
     _time,
     casefile_config,
 )
-from .reader import ground_claims, read_scope
+from .reader import ground_claims, read_scope, verify_indicators
 
 _KINDS = frozenset(
     {"ip", "domain", "host", "path", "filename", "registry", "task", "account", "command", "hash"}
@@ -388,19 +388,10 @@ def _case_references(
                 if not isinstance(row, dict):
                     raise ValueError("the investigation evidence pack contains a malformed row")
                 references[str(row_id)] = {"section": section.get("name", ""), "row": row}
-    claims = report.get("claims", [])
-    if not isinstance(claims, list):
-        raise ValueError("the investigation receipt has no grounded claims list")
-    if not all(isinstance(claim, dict) for claim in claims):
-        raise ValueError("the investigation receipt contains a malformed grounded claim")
-    if not claims:
-        raise ValueError("scope --case requires at least one grounded investigation claim")
-    malicious_claims = [
-        claim for claim in claims if claim.get("behavior_assessment") == "malicious"
-    ]
-    if not malicious_claims:
-        raise ValueError("scope --case requires a grounded malicious behavior claim")
-    return references, claims
+    indicators = report.get("indicators_and_techniques", [])
+    if not isinstance(indicators, list) or not all(isinstance(item, dict) for item in indicators):
+        raise ValueError("the investigation receipt has malformed indicators")
+    return references, indicators
 
 
 def _auth_domains(references: dict[str, dict[str, Any]], row_ids: set[str]) -> set[str]:
@@ -423,44 +414,64 @@ def _auth_domains(references: dict[str, dict[str, Any]], row_ids: set[str]) -> s
 def _indicators_from_case(
     report: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    if report.get("verdict") != "malicious":
-        raise ValueError("scope --case requires an investigation with verdict=malicious")
+    if report.get("activity_assessment") not in {"malicious_activity", "suspicious_activity"}:
+        raise ValueError("scope --case requires malicious or suspicious activity")
     citation_gate = report.get("citation_gate")
-    grounding = report.get("grounding")
     if not isinstance(citation_gate, dict) or not citation_gate.get("passed"):
         raise ValueError("scope --case requires a passed investigation citation gate")
-    if not isinstance(grounding, dict) or grounding.get("mode") != "bespoke_minicheck_ollama":
-        raise ValueError("scope --case requires MiniCheck-grounded investigation claims")
-    references, claims = _case_references(report)
-    cited_ids = [claim.get("row_ids") for claim in claims]
-    row_ids: set[str] = set()
-    for values in cited_ids:
-        if not isinstance(values, list) or not values:
-            raise ValueError("the investigation receipt contains an uncited grounded claim")
-        row_ids.update(str(row_id) for row_id in values)
-    missing = sorted(row_id for row_id in row_ids if row_id not in references)
-    if missing:
-        raise ValueError("scope --case has cited rows missing from its evidence packs")
-    entity = report.get("entity")
-    root = str(entity.get("value", "")) if isinstance(entity, dict) else ""
+    references, raw_indicators = _case_references(report)
+    valid, failures = verify_indicators({"indicators_and_techniques": raw_indicators}, references)
+    if failures:
+        raise ValueError(
+            "investigation receipt has invalid indicator citations: " + "; ".join(failures)
+        )
     prefix = int(casefile_config()["investigation"].get("scope_ipv4_default_prefix", 24))
-    found: dict[tuple[str, str], dict[str, Any]] = {}
-    auth_domains = _auth_domains(references, row_ids)
-    for number, claim in enumerate(claims, 1):
-        if claim.get("behavior_assessment") != "malicious":
-            continue
-        cited_ids = claim.get("row_ids", [])
-        if not isinstance(cited_ids, list):
-            continue
-        for row_id in cited_ids:
-            if str(row_id) not in references:
-                continue
-            reference = references[str(row_id)]
-            row = reference["row"]
-            if not isinstance(row, dict) or row.get("_casefile_summary"):
-                continue
-            _extract_row(row, found, prefix, auth_domains, root, number, str(row_id))
-    return _ordered(found), claims
+    output: list[dict[str, Any]] = []
+    for item in valid:
+        kind, value = item["kind"], item["value"]
+        if kind not in _KINDS:
+            raise ValueError(f"unsupported cited indicator type: {kind}")
+        direct = _direct_indicators([(kind, value)], prefix)[0]
+        row_id = item["source_row_id"]
+        source_row = references[row_id]["row"]
+        if source_row.get("derived"):
+            source_row = references[str(source_row.get("parent_row_id", ""))]["row"]
+        estate_hosts = source_row.get("estate_hosts")
+        try:
+            estate_hosts = int(estate_hosts) if estate_hosts is not None else None
+        except (TypeError, ValueError):
+            estate_hosts = None
+        destination = str(source_row.get("All_Traffic.dest", source_row.get("destination", "")))
+        common = (
+            kind in {"ip", "domain", "host"}
+            and value.casefold() == destination.casefold()
+            and (
+                bool(source_row.get("estate_common"))
+                or (estate_hosts is not None and estate_hosts > 2)
+            )
+        )
+        cardinality_missing = (
+            kind in {"ip", "domain", "host"}
+            and value.casefold() == destination.casefold()
+            and estate_hosts is None
+        )
+        output.append(
+            {
+                **direct,
+                "sources": ["casefile_indicator"],
+                "source_row_ids": [row_id],
+                "estate_hosts": estate_hosts,
+                "estate_common": common,
+                "scope_gap": (
+                    "estate_common"
+                    if common
+                    else "estate_host_cardinality_unavailable"
+                    if cardinality_missing
+                    else None
+                ),
+            }
+        )
+    return output, valid
 
 
 def _ordered(found: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
@@ -743,7 +754,7 @@ def _scope_inputs(
             raise ValueError("scope --case requires numeric investigation time bounds") from exc
         entity = case_report.get("entity")
         root = str(entity.get("value", "")) if isinstance(entity, dict) else ""
-        source = "grounded_phase1_claims"
+        source = "casefile_indicators"
     else:
         if not index or start is None or end is None:
             raise ValueError("scope without --case requires --index, --start and --end")
@@ -886,8 +897,8 @@ def _read_scope_claims(
         answer = read_scope(indicators, phase1_claims, pack.prompt_text(), budget)
         valid_claims, invalid = _valid_scope_claims(answer, pack)
         claims, grounding = ground_claims({"claims": valid_claims}, pack.references, budget)
-        if grounding.get("mode") != "bespoke_minicheck_ollama":
-            return [], grounding, "MiniCheck did not run; scope narrative withheld"
+        if grounding.get("mode") != "literal_cell_citation":
+            return [], grounding, "deterministic citation verification did not run"
         if invalid:
             return claims, grounding, "scope reader returned claims with invalid citations"
     except Exception as exc:
@@ -909,7 +920,12 @@ def scope_case(
         case_report, index, start, end, on_demand, prefix
     )
     max_indicators = int(settings.get("scope_max_indicators", 20))
-    omitted, indicators = indicators[max_indicators:], indicators[:max_indicators]
+    suppressed = [item for item in indicators if item.get("scope_gap")]
+    eligible = [item for item in indicators if not item.get("scope_gap")]
+    for item in suppressed:
+        item["status"] = "unread"
+        item["gap"] = item["scope_gap"]
+    omitted, indicators = [*suppressed, *eligible[max_indicators:]], eligible[:max_indicators]
     prior_days = int(settings.get("scope_prior_days", 7))
     prior_start = max(0.0, start - prior_days * 86_400)
     budget = QueryBudget(
@@ -934,7 +950,7 @@ def scope_case(
     if narrative_error:
         errors.append(narrative_error)
     errors.extend(
-        f"{indicator['id']} was not swept because scope_max_indicators was reached"
+        f"{indicator['id']} was not swept because {indicator.get('gap', 'scope_max_indicators')}"
         for indicator in omitted
     )
     return {

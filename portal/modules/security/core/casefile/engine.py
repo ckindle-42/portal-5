@@ -1,299 +1,261 @@
-"""Investigation orchestration, controlled follow-ups and citation gating."""
+"""Single-pass multi-axis security investigation with deterministic effect checks."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from .evidence import (
-    ENTITY_TYPES,
-    TOOL_NAMES,
-    BudgetReachedError,
-    EvidenceCollector,
-    EvidencePack,
-    QueryBudget,
-    casefile_config,
+from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
+from .reader import citation_failures, read_pack, verify_indicators
+
+_ACTIVITIES = {
+    "malicious_activity",
+    "suspicious_activity",
+    "benign_activity",
+    "insufficient_evidence",
+}
+_COMPROMISE = {
+    "confirmed",
+    "likely",
+    "attempted_or_unconfirmed",
+    "none",
+    "insufficient",
+}
+_PROCESS_FIELDS = re.compile(r"(?i)(?:process|image|command|cmdline|executable|^exe$|proctitle)")
+_EXECUTION = re.compile(
+    r"(?i)(?:process[_ ]?(?:create|start)|processcreate|execve|event(?:id|code)[=: ]+(?:1|4688))"
 )
-from .reader import citation_failures, ground_claims, read_pack
-
-SUPPORT_THRESHOLD = 0.8
-CORE_MODELS = ("Endpoint.Processes", "Authentication", "Network_Traffic")
-
-
-def _same_lead(kind: str, value: str, root_type: str, root_entity: str) -> bool:
-    if kind != root_type:
-        return False
-    if value.casefold().rstrip(".") == root_entity.casefold().rstrip("."):
-        return True
-    return (
-        kind == "host"
-        and value.split(".", 1)[0].casefold() == root_entity.split(".", 1)[0].casefold()
-    )
+_CREDENTIAL_READ = re.compile(
+    r"(?i)\b(?:cat|type|more|less|head|tail|Get-Content|gc|copy|cp)\b.{0,120}"
+    r"(?:/etc/(?:shadow|passwd)|\\(?:Windows\\System32\\config\\)?(?:SAM|SECURITY)|"
+    r"NTDS\.dit|id_rsa|credentials?)"
+)
+_FILE_WRITE = re.compile(
+    r"(?i)(?:>>?\s*\S|\b(?:Set-Content|Out-File|Add-Content|tee|copy|cp|mv)\b)"
+)
+_PERSISTENCE = re.compile(
+    r"(?i)(?:\\CurrentVersion\\Run(?:Once)?|root\\subscription|"
+    r"scheduled.?task|taskname|service.{0,30}(?:install|create)|servicename|"
+    r"wmi.{0,30}(?:consumer|binding)|consumer(?:name)?|binding(?:name)?)"
+)
 
 
 def _pack_text(packs: list[EvidencePack]) -> str:
     return "\n\n".join(pack.prompt_text() for pack in packs)
 
 
-def _row_ids(packs: list[EvidencePack]) -> set[str]:
-    return {row_id for pack in packs for row_id in pack.references}
+def _references(packs: list[EvidencePack]) -> dict[str, dict[str, Any]]:
+    return {row_id: ref for pack in packs for row_id, ref in pack.references.items()}
 
 
-def _weight_failures(answer: dict[str, Any]) -> list[str]:
-    explanations = answer.get("explanations")
-    if not isinstance(explanations, list) or len(explanations) < 2:
-        return ["fewer than two competing explanations were returned"]
-    try:
-        ids = [str(item["id"]) for item in explanations]
-        total = sum(float(item["weight"]) for item in explanations)
-        assessments_ok = all(item["assessment"] in {"malicious", "benign"} for item in explanations)
-    except (KeyError, TypeError, ValueError):
-        return ["explanation weights were missing or invalid"]
-    failures = []
-    if abs(total - 1.0) > 0.02:
-        failures.append(f"explanation weights sum to {total:.3f}, not 1")
-    if len(ids) != len(set(ids)) or not assessments_ok:
-        failures.append("explanation IDs or assessments were invalid")
-    return failures
-
-
-def _narrative(answer: dict[str, Any]) -> str:
-    return "\n".join(
-        f"- {claim['text']} " + " ".join(f"[{row_id}]" for row_id in claim["row_ids"])
-        for claim in answer.get("claims", [])
-    )
-
-
-def _initial_gate(answer: dict[str, Any], packs: list[EvidencePack]) -> list[str]:
-    return citation_failures(
-        answer,
-        _row_ids(packs),
-        require_claims=True,
-    ) + _weight_failures(answer)
-
-
-def _supported_weight(answer: dict[str, Any]) -> dict[str, Any]:
-    """Count only explanations that still have a grounded narrative claim."""
-    claim_ids = {
-        explanation_id
-        for claim in answer.get("claims", [])
-        if isinstance(claim, dict)
-        for explanation_id in claim.get("explanation_ids", [])
+def _cited_row_ids(answer: dict[str, Any]) -> set[str]:
+    raw_indicators = answer.get("indicators_and_techniques", [])
+    raw_pivots = answer.get("scope_and_pivots", [])
+    row_ids = {
+        str(item["source_row_id"])
+        for item in (raw_indicators if isinstance(raw_indicators, list) else [])
+        if isinstance(item, dict) and item.get("source_row_id")
     }
-    weights = {"malicious": 0.0, "benign": 0.0}
-    for explanation in answer.get("explanations", []):
-        if not isinstance(explanation, dict) or explanation.get("id") not in claim_ids:
-            continue
-        assessment = explanation.get("assessment")
-        if assessment in weights:
-            try:
-                weights[assessment] += float(explanation.get("weight", 0.0))
-            except (TypeError, ValueError):
-                continue
-    selected = max(weights, key=lambda assessment: weights[assessment])
-    return {
-        "by_verdict": {key: round(value, 4) for key, value in weights.items()},
-        "selected": selected,
-        "selected_weight": round(weights[selected], 4),
-        "threshold": SUPPORT_THRESHOLD,
-        "passed": weights[selected] >= SUPPORT_THRESHOLD,
-    }
+    for item in raw_pivots if isinstance(raw_pivots, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("row_ids"), list):
+            row_ids.update(str(row_id) for row_id in item["row_ids"])
+    return row_ids
 
 
-def _ground_answer(
-    answer: dict[str, Any], packs: list[EvidencePack], budget: QueryBudget
-) -> dict[str, Any]:
-    """Drop unsupported prose before the controller evaluates explanation support."""
-    references = {key: value for pack in packs for key, value in pack.references.items()}
-    claims, audit = ground_claims(answer, references, budget)
-    grounded = dict(answer)
-    grounded["claims"] = claims
-    grounded["_grounding"] = audit
-    return grounded
+def _rows_text(row: dict[str, Any], decoded: str = "") -> tuple[str, dict[str, str]]:
+    fields = {str(key): str(value) for key, value in row.items() if value is not None}
+    text = "\n".join(f"{key}={value}" for key, value in fields.items())
+    if decoded:
+        text += "\n" + decoded
+    return text, fields
 
 
-def _decision_failures(answer: dict[str, Any], packs: list[EvidencePack]) -> list[str]:
-    if answer.get("verdict") == "benign":
-        return list(_benign_gate(answer, packs)["failures"])
-    if answer.get("verdict") == "insufficient":
-        return _initial_gate(answer, packs)
-    failures = _initial_gate(answer, packs)
-    support = _supported_weight(answer)
-    if not answer.get("claims"):
-        failures.append("no grounded narrative claims remain")
-    if support["selected"] != "malicious" or not support["passed"]:
-        failures.append(
-            f"grounded malicious support is {support['by_verdict']['malicious']:.3f}; "
-            f"requires {SUPPORT_THRESHOLD:.2f} and must be the selected explanation"
-        )
-    if not any(
-        isinstance(claim, dict) and claim.get("behavior_assessment") == "malicious"
-        for claim in answer.get("claims", [])
-    ):
-        failures.append("no grounded claim describes malicious behavior")
-    return failures
+def _row_has_successful_principal(fields: dict[str, str]) -> bool:
+    status_ok = False
+    principal = False
+    for key, value in fields.items():
+        field = re.sub(r"[^a-z]", "", key.casefold())
+        clean = value.strip().casefold()
+        if field.endswith(("result", "status", "outcome", "success", "action", "response")):
+            status_ok |= clean in {
+                "success",
+                "succeeded",
+                "successful",
+                "true",
+                "allowed",
+                "200",
+                "201",
+            }
+        if field.endswith(("errorcode", "returncode", "statuscode")):
+            status_ok |= clean in {"0", "0x0", "none", "null"}
+        if field.endswith(
+            ("principal", "principalid", "user", "username", "account", "accountname", "identity")
+        ):
+            principal |= bool(value.strip())
+    return status_ok and principal
 
 
-def _positive_benign_support(
-    answer: dict[str, Any], claims: list[Any]
-) -> tuple[list[dict[str, Any]], float]:
-    explanation_ids = {
-        explanation.get("id")
-        for explanation in answer.get("explanations", [])
-        if isinstance(explanation, dict)
-        and explanation.get("assessment") == "benign"
-        and str(explanation.get("explanation", "")).strip()
-    }
-    claims_with_support = [
-        claim
-        for claim in claims
-        if isinstance(claim, dict)
-        and claim.get("behavior_assessment") == "benign"
-        and set(claim.get("explanation_ids", [])) & explanation_ids
-    ]
-    support_ids = {
-        explanation_id
-        for claim in claims_with_support
-        for explanation_id in claim.get("explanation_ids", [])
-    }
-    support = sum(
-        float(explanation.get("weight", 0.0))
-        for explanation in answer.get("explanations", [])
-        if isinstance(explanation, dict)
-        and explanation.get("id") in support_ids
-        and explanation.get("assessment") == "benign"
-    )
-    return claims_with_support, support
-
-
-def _core_coverage(packs: list[EvidencePack]) -> dict[str, bool]:
-    coverage = {}
-    for model in CORE_MODELS:
-        section = next(
-            (
-                item
-                for pack in packs
-                for item in pack.sections
-                if item.name == f"CIM coverage: {model}"
-            ),
-            None,
-        )
-        coverage[model] = bool(
-            section
-            and section.status in {"ok", "partial"}
-            and section.result_rows
-            and not section.query_truncated
-            and not section.query_error
-        )
-    return coverage
-
-
-def _benign_gate(answer: dict[str, Any], packs: list[EvidencePack]) -> dict[str, Any]:
-    settings = casefile_config()["investigation"]
-    audit = answer.get("_grounding", {})
-    checked = int(audit.get("checked_claims", 0))
-    grounded = int(audit.get("grounded_claims", 0))
-    fraction = grounded / checked if checked else 0.0
-    threshold = float(settings.get("benign_min_grounded_fraction", 0.75))
-    claims = answer.get("claims", [])
-    valid_classes = {"malicious", "benign", "neutral"}
-    classifications_valid = all(
-        claim.get("behavior_assessment") in valid_classes
-        for claim in claims
-        if isinstance(claim, dict)
-    ) and all(isinstance(claim, dict) for claim in claims)
-    malicious_claims = [
-        number
-        for number, claim in enumerate(claims, 1)
-        if isinstance(claim, dict) and claim.get("behavior_assessment") == "malicious"
-    ]
-    benign_claims, benign_support = _positive_benign_support(answer, claims)
-    coverage = _core_coverage(packs)
-    failures = _initial_gate(answer, packs)
-    if fraction < threshold:
-        failures.append(f"grounded claim fraction {fraction:.3f} is below {threshold:.2f}")
-    if not benign_claims or benign_support < SUPPORT_THRESHOLD:
-        failures.append(
-            "positive benign behavior is not supported by a grounded benign claim and "
-            f"benign explanation weight of at least {SUPPORT_THRESHOLD:.2f}"
-        )
-    if not classifications_valid:
-        failures.append("grounded claims lack a valid behaviour assessment")
-    if malicious_claims:
-        failures.append(
-            "grounded claims describe malicious behaviour: " + ", ".join(map(str, malicious_claims))
-        )
-    missing_coverage = [model for model, confirmed in coverage.items() if not confirmed]
-    if missing_coverage:
-        failures.append("core data-model coverage is unconfirmed: " + ", ".join(missing_coverage))
-    return {
-        "passed": not failures,
-        "grounded_claims": grounded,
-        "checked_claims": checked,
-        "grounded_fraction": round(fraction, 4),
-        "threshold": threshold,
-        "malicious_claim_numbers": malicious_claims,
-        "positive_benign_claims": len(benign_claims),
-        "benign_explanation_support": round(benign_support, 4),
-        "claim_classifications_valid": classifications_valid,
-        "core_coverage": coverage,
-        "failures": failures,
-    }
-
-
-def _validate_request(
-    request: Any, packs: list[EvidencePack], root_type: str, root_entity: str
+def _row_shows_effect(
+    row: dict[str, Any], decoded: str = "", process_create: bool = False
 ) -> str | None:
-    if not isinstance(request, dict):
-        return "follow-up request was not an object"
-    tool = request.get("tool")
-    kind = request.get("entity_type")
-    entity = request.get("entity")
-    if (
-        tool not in TOOL_NAMES
-        or kind not in ENTITY_TYPES
-        or not isinstance(entity, str)
-        or not entity
-    ):
-        return "follow-up request was outside the fixed menu"
-    if not _same_lead(kind, entity, root_type, root_entity):
-        return f"phase 1 follow-up entity must remain the lead {root_type}"
-    if tool == "pivot":
-        return "phase 1 does not expand pivots"
+    text, fields = _rows_text(row, decoded)
+    lower = text.casefold()
+    field_names = " ".join(fields)
+    if _row_has_successful_principal(fields):
+        return "successful_auth_or_api_with_principal"
+    if (process_create or _EXECUTION.search(lower)) and _PROCESS_FIELDS.search(field_names):
+        command = (
+            " ".join(
+                value
+                for key, value in fields.items()
+                if _PROCESS_FIELDS.search(key) and not re.search(r"(?i)parent", key)
+            )
+            + " "
+            + decoded
+        )
+        if _CREDENTIAL_READ.search(command):
+            return "credential_file_read"
+        if _FILE_WRITE.search(command):
+            return "file_write"
+        if command.strip():
+            return "process_create_execution"
+    event = " ".join(
+        f"{key}={value}"
+        for key, value in fields.items()
+        if re.search(r"(?i)(?:eventid|eventcode|action|operation|recordtype|eventtype)", key)
+    )
+    object_fields = " ".join(
+        f"{key}={value}"
+        for key, value in fields.items()
+        if re.search(r"(?i)(?:task|service|consumer|binding|registry|object|target|path|key)", key)
+    )
+    created = bool(
+        re.search(r"(?i)(?:create|created|install|installed|new|4698|7045|eventid=12)", event)
+    )
+    if created and _PERSISTENCE.search(object_fields):
+        return "persistence_object_created"
+    operation = " ".join(
+        value
+        for key, value in fields.items()
+        if re.search(r"(?i)(?:action|operation|eventtype|eventid|eventcode|accesses?)", key)
+    )
+    target = " ".join(
+        value for key, value in fields.items() if re.search(r"(?i)(?:file|path|target)", key)
+    )
+    if re.search(r"(?i)(?:write|create|created|modified|\b11\b)", operation) and target:
+        return "file_write"
     return None
 
 
-def _follow_up_read(
-    first: dict[str, Any],
-    collector: EvidenceCollector,
-    packs: list[EvidencePack],
+def effect_predicate(
+    answer: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    entity_type: str | None = None,
+    entity: str | None = None,
+) -> dict[str, Any]:
+    """Require a cited lead row to show a concrete effect in event cells."""
+    checked: list[str] = []
+    derived_parents = (
+        {
+            str(item.get("source_row_id"))
+            for item in answer.get("indicators_and_techniques", [])
+            if isinstance(item, dict) and item.get("derived") and item.get("source_row_id")
+        }
+        if isinstance(answer.get("indicators_and_techniques", []), list)
+        else set()
+    )
+    for row_id in sorted(_cited_row_ids(answer)):
+        reference = references.get(row_id)
+        if not isinstance(reference, dict):
+            continue
+        if entity_type and reference.get("entity_type") != entity_type:
+            continue
+        if entity and str(reference.get("entity", "")).casefold() != entity.casefold():
+            continue
+        row = reference.get("row")
+        if not isinstance(row, dict) or row.get("_casefile_summary"):
+            continue
+        if row_id in derived_parents and not row.get("derived"):
+            child = references.get(f"{row_id}.dec")
+            if isinstance(child, dict) and isinstance(child.get("row"), dict):
+                reference = child
+                row = child["row"]
+                checked.append(f"{row_id}.dec")
+        checked.append(row_id)
+        decoded = ""
+        source = reference
+        if row.get("derived"):
+            parent_id = str(row.get("parent_row_id", ""))
+            parent = references.get(parent_id)
+            if not parent or not isinstance(parent.get("row"), dict):
+                continue
+            decoded = str(row.get("decoded_text", ""))
+            row = parent["row"]
+            source = parent
+            checked.append(parent_id)
+        if (
+            source.get("section") != "Endpoint.Processes evidence"
+            and not str(source.get("section", "")).startswith("Raw lead sample:")
+            and not str(source.get("section", "")).endswith(" evidence")
+        ):
+            continue
+        process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
+        effect = _row_shows_effect(row, decoded, process_create)
+        if effect:
+            return {"passed": True, "effect": effect, "row_ids": sorted(set(checked))}
+    return {"passed": False, "effect": None, "row_ids": sorted(set(checked))}
+
+
+def _likely_supported(answer: dict[str, Any], references: dict[str, dict[str, Any]]) -> bool:
+    by_value: dict[str, set[str]] = {}
+    items = answer.get("indicators_and_techniques", [])
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        row_id = str(item.get("source_row_id", ""))
+        reference = references.get(row_id, {})
+        row = reference.get("row", {})
+        if isinstance(row, dict) and row.get("derived"):
+            parent = references.get(str(row.get("parent_row_id", "")), {})
+            row = parent.get("row", {})
+        if isinstance(row, dict) and row.get("sourcetype"):
+            by_value.setdefault(str(item.get("value", "")).casefold(), set()).add(
+                str(row["sourcetype"])
+            )
+    return any(len(types) >= 2 for value, types in by_value.items() if value)
+
+
+def _assess(
+    answer: dict[str, Any],
+    references: dict[str, dict[str, Any]],
     entity_type: str,
     entity: str,
-    seed: dict[str, Any] | None,
-    budget: QueryBudget,
-) -> tuple[dict[str, Any], list[str]]:
-    grounded_first = _ground_answer(first, packs, budget)
-    issues: list[str] = []
-    if not _decision_failures(grounded_first, packs):
-        return grounded_first, issues
-    accepted = 0
-    for request in first.get("followups", [])[:3]:
-        problem = _validate_request(request, packs, entity_type, entity)
-        if problem:
-            issues.append(problem)
-            continue
-        try:
-            collector.followup(packs[0], request)
-            accepted += 1
-        except (BudgetReachedError, ValueError) as exc:
-            issues.append(str(exc))
-    if not accepted:
-        return grounded_first, issues
-    try:
-        final = read_pack(_pack_text(packs), seed, budget, final=True)
-    except BudgetReachedError as exc:
-        issues.append(f"phase 1 stopped before its final read: {exc}")
-        return grounded_first, issues
-    return _ground_answer(final, packs, budget), issues
+) -> tuple[str, str, dict[str, Any], list[str]]:
+    activity = str(answer.get("activity_assessment", "insufficient_evidence"))
+    if activity not in _ACTIVITIES:
+        activity = "insufficient_evidence"
+    compromise = str(answer.get("compromise_assessment", "insufficient"))
+    if compromise not in _COMPROMISE:
+        compromise = "insufficient"
+    effect = effect_predicate(answer, references, entity_type, entity)
+    failures: list[str] = []
+    if activity == "insufficient_evidence":
+        compromise = "insufficient"
+    elif activity == "benign_activity":
+        compromise = "none"
+    elif compromise == "none":
+        compromise = "attempted_or_unconfirmed"
+    elif compromise == "confirmed" and not effect["passed"]:
+        compromise = "attempted_or_unconfirmed"
+        failures.append(
+            "confirmed was downgraded because cited cells did not show a qualifying effect"
+        )
+    elif compromise == "likely" and not _likely_supported(answer, references):
+        compromise = "attempted_or_unconfirmed"
+        failures.append(
+            "likely was downgraded because two lead sourcetypes did not cite the same action"
+        )
+    return activity, compromise, effect, failures
 
 
 def _error_result(
@@ -317,7 +279,6 @@ def _error_result(
 
 def _report(
     answer: dict[str, Any],
-    issues: list[str],
     packs: list[EvidencePack],
     index: str,
     entity_type: str,
@@ -326,61 +287,38 @@ def _report(
     end: float,
     budget: QueryBudget,
 ) -> dict[str, Any]:
-    proposed = str(answer.get("verdict", "insufficient"))
-    support = _supported_weight(answer)
-    citation_failures_found = _initial_gate(answer, packs)
-    benign_acceptance = _benign_gate(answer, packs) if proposed == "benign" else None
-    decision_failures = _decision_failures(answer, packs)
-    if benign_acceptance:
-        decision_failures = list(benign_acceptance["failures"])
-    accepted_benign = bool(benign_acceptance and benign_acceptance["passed"])
-    verdict = (
-        "insufficient"
-        if proposed == "insufficient" or decision_failures
-        else "benign"
-        if accepted_benign
-        else "malicious"
+    references = _references(packs)
+    indicators, indicator_failures = verify_indicators(answer, references)
+    grounded_answer = dict(answer)
+    grounded_answer["indicators_and_techniques"] = indicators
+    failures = citation_failures(grounded_answer, references)
+    failures.extend(indicator_failures)
+    activity, compromise, effect, decision_notes = _assess(
+        grounded_answer, references, entity_type, entity
     )
-    controller_decision = dict(support)
-    if benign_acceptance:
-        controller_decision["passed"] = benign_acceptance["passed"]
-        controller_decision["benign_acceptance"] = benign_acceptance
     text = _pack_text(packs)
     pack_size = {"characters": len(text), "tokens_estimate": max(1, (len(text) + 3) // 4)}
-    status = "citation_gate_failed" if citation_failures_found else "complete"
     return {
-        "status": status,
+        "status": "complete" if not failures else "citation_gate_failed",
         "index": index,
         "window": {"start": start, "end": end},
         "entity": {"type": entity_type, "value": entity},
-        "verdict": verdict,
-        "proposed_verdict": proposed,
-        "sufficient": bool(answer.get("sufficient")),
-        "controller_decision": controller_decision,
-        "narrative": _narrative(answer),
-        "competing_explanations": answer.get("explanations", []),
-        "attack_techniques": answer.get("attack_techniques", []),
-        "claims": answer.get("claims", []),
+        "activity_assessment": activity,
+        "proposed_activity_assessment": answer.get("activity_assessment"),
+        "compromise_assessment": compromise,
+        "proposed_compromise_assessment": answer.get("compromise_assessment"),
+        "indicators_and_techniques": indicators,
+        "scope_and_pivots": answer.get("scope_and_pivots", []),
+        "citation_gate": {"passed": not failures, "failures": failures},
+        "effect_predicate": effect,
+        "decision_gate": {"passed": not decision_notes, "failures": decision_notes},
         "missing_evidence": answer.get("missing_evidence", []),
-        "followup_notes": issues,
-        "pivot_guard": answer.get("_pivot_guard", []),
-        "citation_gate": {
-            "passed": not citation_failures_found,
-            "failures": citation_failures_found,
-        },
-        "decision_gate": {
-            "passed": not decision_failures,
-            "failures": decision_failures,
-            "verdict": verdict,
-        },
-        "benign_acceptance": benign_acceptance,
-        "grounding": answer.get("_grounding", {}),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
         "cost": budget.cost(),
         "within_soft_targets": budget.queries <= 20 and budget.elapsed <= 600,
         "scope_command": {
-            "available": verdict == "malicious",
+            "available": activity in {"malicious_activity", "suspicious_activity"} and not failures,
             "command": "casefile scope --case <investigation.json>",
         },
     }
@@ -394,24 +332,15 @@ def investigate(
     end: float,
     seed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build and judge evidence for one lead without expanding scope."""
-    phase1_budget = QueryBudget()
-    collector = EvidenceCollector(index, start, end, phase1_budget)
+    """Build one bounded evidence pack and request one multi-axis judgement."""
+    budget = QueryBudget()
+    collector = EvidenceCollector(index, start, end, budget)
     packs: list[EvidencePack] = []
     try:
         packs.append(collector.build_pack(entity_type, entity, seed))
-        first = read_pack(_pack_text(packs), seed, phase1_budget)
-        answer, issues = _follow_up_read(
-            first, collector, packs, entity_type, entity, seed, phase1_budget
-        )
+        answer = read_pack(_pack_text(packs), seed, budget)
     except BudgetReachedError as exc:
-        result = _error_result("partial", index, entity_type, entity, exc, packs, phase1_budget)
-        result["phase_costs"] = {"investigate": phase1_budget.cost()}
-        return result
+        return _error_result("partial", index, entity_type, entity, exc, packs, budget)
     except Exception as exc:
-        result = _error_result("blocked", index, entity_type, entity, exc, packs, phase1_budget)
-        result["phase_costs"] = {"investigate": phase1_budget.cost()}
-        return result
-    report = _report(answer, issues, packs, index, entity_type, entity, start, end, phase1_budget)
-    report["phase_costs"] = {"investigate": phase1_budget.cost()}
-    return report
+        return _error_result("blocked", index, entity_type, entity, exc, packs, budget)
+    return _report(answer, packs, index, entity_type, entity, start, end, budget)
