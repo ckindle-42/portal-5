@@ -24,9 +24,13 @@ _EXTRACT_SYSTEM = (
     "If nothing in this document bears on it, reply exactly NONE. Do not judge compliance."
 )
 _ANSWER_SYSTEM = (
-    "You are a NERC CIP compliance analyst. Answer only from the STANDARD and OPERATOR DOCUMENTS given. "
-    "Quote the exact standard text and the exact operator text you rely on, naming the document and section. "
-    "End with one line 'CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|N/A-explanatory>' and say what is missing if not COVERED. "
+    "You are a compliance analyst. Use only the supplied STANDARD and OPERATOR DOCUMENTS. "
+    "Quote relevant operative text verbatim from every operator document named in the question and each cross-referenced target section; name each document and section. "
+    "A traceability table or bare cross-reference alone is not proof. Do not call clauses identical or aligned if a required trigger, verb/function, or notification target is omitted or narrower. "
+    "Separate documented policy/procedure from site-specific plans, asset configurations, and execution/performance records; name relevant operational record types missing from the packet. "
+    "Apply standard conditions literally, including 'if any' and 'where technically feasible'. If the operator prohibits the conditioned asset class, the 'if any' set is empty and that conditional requirement is COVERED. Do not invent requirements or workflows. "
+    "Answer directly without reasoning aloud or second-guessing the question. For recommendations, give the minimal concrete wording change. If the conclusion is not COVERED or CONSISTENT, state what is missing or conflicting before the final line. "
+    "End with exactly one line: CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|CONSISTENT|N/A-explanatory>. "
     "Measures are examples of evidence, not requirements. If the documents do not settle it, say so."
 )
 
