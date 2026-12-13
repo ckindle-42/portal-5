@@ -46,6 +46,14 @@ DOCKER = shutil.which("docker") or "/usr/local/bin/docker"
 PIPELINE_HEALTH = "http://localhost:9099/health"
 
 
+def _failure_tail(output: str, max_chars: int = 8000) -> str:
+    """Keep enough build output to include the failing step's stderr before BuildKit's footer."""
+    text = output.strip()
+    if len(text) <= max_chars:
+        return text
+    return text[-max_chars:]
+
+
 def _run(cmd: list[str], timeout: int, input_: str | None = None) -> subprocess.CompletedProcess:
     log("$ " + " ".join(cmd))
     r = subprocess.run(
@@ -57,7 +65,7 @@ def _run(cmd: list[str], timeout: int, input_: str | None = None) -> subprocess.
         input=input_ if input_ is not None else "",  # EOF for launch.sh prompts
     )
     if r.returncode != 0:
-        log(f"  rc={r.returncode}\n{(r.stdout + r.stderr)[-1500:]}")
+        log(f"  rc={r.returncode}\n{_failure_tail((r.stdout or '') + (r.stderr or ''))}")
     return r
 
 
@@ -65,16 +73,34 @@ def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
     return _run([DOCKER, "compose", "-f", str(COMPOSE), *args], timeout)
 
 
+def _is_buildkit_wrapper(line: str) -> bool:
+    return bool(
+        re.match(
+            r"^(?:target\s+\S+:\s+failed to solve:|View build details:|-{4,}|^\d+\s*\|)",
+            line,
+            re.I,
+        )
+    )
+
+
 def _failure_details(result: subprocess.CompletedProcess, fallback: str) -> str:
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     errors = [
-        line for line in lines if re.search(r"error|failed|denied|invalid|not found", line, re.I)
+        line
+        for line in lines
+        if re.search(
+            r"error|failed|denied|invalid|not found|requires .* which is not installed|has requirement .* but you have",
+            line,
+            re.I,
+        )
     ]
     target = fallback
     for line in errors:
         match = re.search(
-            r"\bERROR\s+\[([a-z0-9][a-z0-9_-]*)\s+(?:internal|stage|[0-9])", line, re.I
+            r"\b(?:ERROR\s+\[|target\s+)([a-z0-9][a-z0-9_-]*)(?:\s+(?:internal|stage|[0-9])|:)",
+            line,
+            re.I,
         )
         if match:
             target = match.group(1)
@@ -85,12 +111,10 @@ def _failure_details(result: subprocess.CompletedProcess, fallback: str) -> str:
             if match:
                 target = match.group(1)
                 break
-    detail = (
-        errors[-1]
-        if errors
-        else (lines[-1] if lines else f"exit {result.returncode} without error output")
-    )
-    return f"target {target}; last error: {detail[:240]}"
+    real_errors = [line for line in errors if not _is_buildkit_wrapper(line)]
+    tail_lines = real_errors[-4:] if real_errors else (errors[-2:] if errors else lines[-3:])
+    detail = " | ".join(tail_lines) if tail_lines else f"exit {result.returncode} without output"
+    return f"target {target}; error: {detail[:500]}"
 
 
 def _build_args() -> list[str]:
@@ -148,7 +172,12 @@ def _sandbox_images() -> bool:
         ).returncode
         == 0
     )
-    data = "FROM python:3.11-slim\nRUN pip install --no-cache-dir pandas openpyxl pytest\n"
+    data = (
+        "FROM python:3.11-slim\n"
+        "RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*\n"
+        "RUN pip install --no-cache-dir --upgrade pip setuptools wheel \\\n"
+        "    && pip install --no-cache-dir pandas openpyxl pytest\n"
+    )
     ok &= (
         _run(
             [DOCKER, "build", "--pull", "-t", "portal5-sandbox-data:latest", "-"], 1800, data
@@ -186,7 +215,9 @@ def main(argv: list[str]) -> int:
         return 0
 
     t0 = time.monotonic()
-    build = _compose("build", "--pull", "--no-cache", *_build_args(), timeout=7200)
+    build = _compose(
+        "build", "--progress=plain", "--pull", "--no-cache", *_build_args(), timeout=7200
+    )
     if build.returncode != 0:
         detail = _failure_details(build, "compose build")
         _pushover(

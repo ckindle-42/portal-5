@@ -8,6 +8,8 @@
 ARG OPENWEBUI_VERSION=v0.14.0
 FROM ghcr.io/open-webui/open-webui:${OPENWEBUI_VERSION}
 
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 RUN pip install --no-cache-dir --upgrade pip setuptools \
     && pip install --no-cache-dir --upgrade \
         "accelerate>=1.16.0" \

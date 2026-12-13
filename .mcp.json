@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@modelcontextprotocol/server-filesystem@2.4.0",
+        "@modelcontextprotocol/server-filesystem@2.4.3",
         "${HOME}/projects",
         "/tmp"
       ]
@@ -126,7 +126,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@upstash/context7-mcp@4.7.3",
+        "@upstash/context7-mcp@4.9.9",
         "--transport",
         "stdio"
       ]

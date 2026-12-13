@@ -1,5 +1,5 @@
 # Stage 0: pull the docker CLI binary (for code sandbox DinD connectivity)
-FROM docker:29.10.1-cli AS docker-cli
+FROM docker:29.10.2-cli AS docker-cli
 
 FROM python:3.11.18-slim
 
@@ -11,7 +11,7 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 # System deps for document generation and audio
 # openssh-client — needed by the proxmox MCP for host/LXC exec (proxmox_node_exec /
 # proxmox_container_exec shell out to `ssh`); harmless elsewhere in the shared image.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libmagic1 \
     ffmpeg \
     curl \

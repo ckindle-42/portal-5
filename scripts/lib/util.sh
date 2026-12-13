@@ -545,7 +545,7 @@ _build_portal_image() {
         portal5-pwsh:latest)
             docker build -t "$1" -f "$PORTAL_ROOT/Dockerfile.pwsh" "$PORTAL_ROOT" ;;
         portal5-sandbox-data:latest)
-            printf 'FROM python:3.11-slim\nRUN pip install --no-cache-dir pandas openpyxl pytest\n' \
+            printf 'FROM python:3.11-slim\nRUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*\nRUN pip install --no-cache-dir --upgrade pip setuptools wheel && pip install --no-cache-dir pandas openpyxl pytest\n' \
                 | docker build -t "$1" - ;;
         portal5-attack:latest)
             docker build -t "$1" -f "$PORTAL_ROOT/Dockerfile.attack" "$PORTAL_ROOT" ;;

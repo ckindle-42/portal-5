@@ -33,7 +33,7 @@ WORKDIR /app
 
 # Runtime libs Obscura's render/stealth build links against (BoringSSL is static;
 # these cover font/graphics rasterization for screenshots/PDF).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
         curl libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -42,7 +42,8 @@ COPY --from=obscura-build /out-obscura-worker /usr/local/bin/obscura-worker
 RUN chmod +x /usr/local/bin/obscura /usr/local/bin/obscura-worker
 
 # Wrapper deps (matches the fleet's MCP SDK pin).
-RUN pip install --no-cache-dir httpx "starlette>=1.3.0" uvicorn "mcp>=2.0.0"
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
+    && pip install --no-cache-dir httpx "starlette>=1.3.0" uvicorn "mcp>=2.0.0"
 
 RUN mkdir -p /app /profiles /audit
 COPY portal/modules/research/tools/browser_mcp.py /app/browser_mcp.py
