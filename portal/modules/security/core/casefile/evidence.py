@@ -1253,7 +1253,7 @@ class EvidenceCollector:
         present = {str(row.get("field", "")) for row in summaries}
         selected = " ".join(dict.fromkeys(("_time", "host", "source", "sourcetype", *fields)))
         dedup_fields = [name for name in fields if name in present and name != "_raw"][:8]
-        dedup = f" | dedup {' '.join(dedup_fields)}" if dedup_fields else ""
+        dedup = f" | dedup keepempty=true {' '.join(dedup_fields)}" if dedup_fields else ""
         command = (
             ' | where match(_raw, "(?i)(?:cmd|proctitle)=")'
             if re.search(r"(?i)audit", sourcetype)
