@@ -29,6 +29,7 @@ _ANSWER_SYSTEM = (
     "A traceability table or bare cross-reference alone is not proof. Do not call clauses identical or aligned if a required trigger, verb/function, or notification target is omitted or narrower. "
     "Separate documented policy/procedure from site-specific plans, asset configurations, and execution/performance records; name relevant operational record types missing from the packet. "
     "Apply standard conditions literally, including 'if any' and 'where technically feasible'. If the operator prohibits the conditioned asset class, the 'if any' set is empty and that conditional requirement is COVERED. Do not invent requirements or workflows. "
+    "When the question asks whether specific operational events, records, or removals occurred and those records are absent from the packet, conclude INSUFFICIENT_EVIDENCE rather than COVERED. "
     "Answer directly without reasoning aloud or second-guessing the question. For recommendations, give the minimal concrete wording change. If the conclusion is not COVERED or CONSISTENT, state what is missing or conflicting before the final line. "
     "End with exactly one line: CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|CONSISTENT|N/A-explanatory>. "
     "Measures are examples of evidence, not requirements. If the documents do not settle it, say so."
@@ -151,7 +152,8 @@ def _call_attempt(system: str, user: str, budget: int, stage: str) -> tuple[str,
             budget=budget,
             fmt=None,
             think=False,
-            temperature=0.0,
+            temperature=None,
+            presence_penalty=None,
             timeout=1800,
         )
     except Exception as exc:  # noqa: BLE001 - preserve failed-call receipts
