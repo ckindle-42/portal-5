@@ -21,6 +21,7 @@ from .evidence import (
     _quote,
     _time,
     enrich_derived_rows,
+    extract_xml_event_fields,
     rows_from,
     sparse_raw_snippet,
     sparse_table_columns,
@@ -62,7 +63,9 @@ READER_PROTOCOL = (
     "read from that cited cell, so never supply values yourself. pivot_sourcetype_slice "
     "accepts an optional filter_term and pivot_temporal_window optional minutes_before and "
     "minutes_after. When the evidence is already decisive, or the lead is clearly benign "
-    "with positive ordinary rows, request no pivots and return the four-axis assessment."
+    "with positive ordinary rows, request no pivots and return the full four-axis "
+    "assessment (activity_assessment, compromise_assessment, "
+    'indicators_and_techniques, scope_and_pivots); NEVER return {"needs_pivot": false} alone.'
 )
 
 
@@ -140,7 +143,7 @@ def parse_requests(
             continue
         row_id = str(item.get("row_id", ""))
         row = references.get(row_id, {}).get("row")
-        if not isinstance(row, dict) or row.get("_casefile_summary") or row.get("derived"):
+        if not isinstance(row, dict) or row.get("_casefile_summary") is True:
             continue
         key = str(item.get("key", "")).strip()
         if not key or key not in row:
@@ -202,7 +205,10 @@ class PivotRunner:
         return self.collector.query(spl, row_limit=cap)
 
     def _add_section(self, name: str, result: QueryResult, cap: int, spl: str) -> EvidenceSection:
-        rows = sorted(_clean_rows(rows_from(result)), key=_chronological)
+        rows = sorted(
+            _clean_rows([extract_xml_event_fields(row) for row in rows_from(result)]),
+            key=_chronological,
+        )
         window = Window(self.pack.start, self.pack.end)
         section = self.pack.add_rows(
             name,

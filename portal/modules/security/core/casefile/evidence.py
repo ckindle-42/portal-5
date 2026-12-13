@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
 import os
@@ -67,6 +68,10 @@ PRESERVE_FIELDS = (
     "auid",
     "uid",
     "res",
+    "Hashes",
+    "TargetFilename",
+    "TargetObject",
+    "Details",
 )
 PACK_CELL_LIMIT = 2_000
 PACK_ROW_LIMIT = 150
@@ -333,7 +338,10 @@ class EvidencePack:
             note = f"showing {len(shown)} rows; the source returned more or marked the result cut"
             error = f"{error}; {note}" if error else note
             status = "partial"
-        all_rows = [dict(zip(result.columns, raw, strict=False)) for raw in result.rows]
+        all_rows = [
+            extract_xml_event_fields(dict(zip(result.columns, raw_row, strict=False)))
+            for raw_row in result.rows
+        ]
         section = EvidenceSection(
             name,
             status,
@@ -374,6 +382,8 @@ class EvidencePack:
         display_limit: int = DISPLAY_LIMIT,
         id_prefix: str = "R",
     ) -> EvidenceSection:
+        for row in rows:
+            extract_xml_event_fields(row)
         status = "error" if error and not rows else "ok" if rows else "empty"
         section = EvidenceSection(name, status, error=error)
         section.query_limits = query_limits
@@ -513,8 +523,105 @@ def sparse_table_columns(extra: tuple[str, ...] = ()) -> str:
 
 
 def sparse_raw_snippet() -> str:
-    """Keep a compact raw snippet so sparse unstructured rows stay decodable."""
-    return f" | eval _raw=substr(_raw, 1, {RAW_SNIPPET_CHARS})"
+    """Widen XML rows so Python can extract EventData before truncating to a snippet."""
+    return (
+        ' | eval _raw=if(match(_raw, "<EventData>|<EventID>|<UserData>"), '
+        f"substr(_raw, 1, {PACK_CELL_LIMIT}), substr(_raw, 1, {RAW_SNIPPET_CHARS}))"
+    )
+
+
+_XML_EVENT_ID = re.compile(r"<EventID\b[^>]*>([^<]+)</EventID>", re.IGNORECASE)
+_XML_DATA = re.compile(
+    r"<Data\b[^>]*\bName\s*=\s*(['\"])(.*?)\1[^>]*>(.*?)</Data\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_XML_USER_DATA = re.compile(r"<UserData\b[^>]*>(.*?)</UserData\s*>", re.IGNORECASE | re.DOTALL)
+_XML_LEAF = re.compile(r"<([A-Za-z_][A-Za-z0-9_.]*)\b[^>]*>([^<]*)</\1\s*>")
+_XML_SYSTEM_END = re.compile(r"</System\s*>", re.IGNORECASE)
+_XML_FIELDS = (
+    "Image",
+    "OriginalFileName",
+    "CommandLine",
+    "ParentImage",
+    "ParentCommandLine",
+    "DestinationIp",
+    "DestinationPort",
+    "SourceIp",
+    "User",
+    "TargetUserName",
+    "Account_Name",
+    "Consumer",
+    "Filter",
+    "Name",
+    "Query",
+    "ScriptBlockText",
+    "Hashes",
+    "TargetFilename",
+    "TargetObject",
+    "Details",
+)
+_XML_FIELD_BY_FOLD = {name.casefold(): name for name in (*_XML_FIELDS, "EventCode")}
+_XML_LONG_FIELDS = frozenset({"ScriptBlockText", "CommandLine", "Query"})
+
+
+def _xml_raw_column(sourcetype: str) -> str:
+    return " _raw" if "xmlwineventlog" in sourcetype.casefold() else ""
+
+
+def _xml_value(value: str, field: str) -> str:
+    text = html.unescape(value.replace("<![CDATA[", "").replace("]]>", "")).strip()
+    limit = 1600 if field in _XML_LONG_FIELDS else 800
+    return text[:limit]
+
+
+def _put_xml_field(row: dict[str, Any], present: set[str], field: str, value: str) -> bool:
+    if field.casefold() in present:
+        return False
+    text = _xml_value(value, field)
+    if not text:
+        return False
+    row[field] = text
+    present.add(field.casefold())
+    return True
+
+
+def extract_xml_event_fields(row: dict[str, Any]) -> dict[str, Any]:
+    """Copy XmlWinEventLog EventData/UserData cells into row fields; drop the System header."""
+    raw = row.get("_raw")
+    if not isinstance(raw, str) or not raw:
+        return row
+    sourcetype = str(row.get("sourcetype", "")).casefold()
+    if "<event" not in raw.casefold() and "xmlwineventlog" not in sourcetype:
+        return row
+    present = {str(key).casefold() for key, value in row.items() if value not in (None, "")}
+    event = _XML_EVENT_ID.search(raw)
+    if event:
+        _put_xml_field(row, present, "EventCode", event.group(1))
+    data_extracted = False
+    for match in _XML_DATA.finditer(raw):
+        canonical = _XML_FIELD_BY_FOLD.get(match.group(2).strip().casefold())
+        if canonical:
+            data_extracted = (
+                _put_xml_field(row, present, canonical, match.group(3)) or data_extracted
+            )
+    user_data = _XML_USER_DATA.search(raw)
+    if user_data:
+        for match in _XML_LEAF.finditer(user_data.group(1)):
+            canonical = _XML_FIELD_BY_FOLD.get(match.group(1).casefold())
+            if canonical:
+                data_extracted = (
+                    _put_xml_field(row, present, canonical, match.group(2)) or data_extracted
+                )
+    if data_extracted:
+        system_end = _XML_SYSTEM_END.search(raw)
+        remainder = raw[system_end.end() :].lstrip() if system_end else raw
+        if remainder:
+            row["_raw"] = remainder[:RAW_SNIPPET_CHARS]
+        else:
+            row.pop("_raw", None)
+    else:
+        row["_raw"] = raw[:RAW_SNIPPET_CHARS]
+    return row
 
 
 def _clean_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -1536,7 +1643,11 @@ class EvidenceCollector:
     ) -> EvidenceSection:
         fields = self._sample_fields(sourcetype, summaries)
         present = {str(row.get("field", "")) for row in summaries}
-        selected = " ".join(dict.fromkeys(("_time", "host", "source", "sourcetype", *fields)))
+        xml_column = _xml_raw_column(sourcetype)
+        selected = " ".join(
+            dict.fromkeys(("_time", "host", "source", "sourcetype", *fields, *xml_column.split()))
+        )
+        raw_eval = sparse_raw_snippet() if xml_column else ""
         dedup_fields = [name for name in fields if name in present and name != "_raw"][:8]
         dedup = f" | dedup keepempty=true {' '.join(dedup_fields)}" if dedup_fields else ""
         command = (
@@ -1548,7 +1659,7 @@ class EvidenceCollector:
         def build(extra: str) -> str:
             return (
                 f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
-                f"sourcetype={_quote(sourcetype)}{extra} | table {selected}{dedup} "
+                f"sourcetype={_quote(sourcetype)}{extra}{raw_eval} | table {selected}{dedup} "
                 f"| head {sample_limit}"
             )
 
@@ -1586,7 +1697,7 @@ class EvidenceCollector:
         )
         window = Window(self.start, self.end)
         result = self.query(query, row_limit=sample_limit)
-        rows = _clean_rows(rows_from(result))
+        rows = _clean_rows([extract_xml_event_fields(row) for row in rows_from(result)])
         section = pack.add_rows(
             f"Raw lead sample: {sourcetype}",
             rows,
@@ -1644,6 +1755,7 @@ class EvidenceCollector:
                 )
             ]
         if _DENSE_WINDOWS.search(sourcetype):
+            raw_column = _xml_raw_column(sourcetype)
             return [
                 (
                     "events by code and image",
@@ -1658,7 +1770,7 @@ class EvidenceCollector:
                 (
                     "high-signal code slice",
                     base + " (EventCode IN (19,20,21,4104,4688,4697,4698,4720,4722,4732,4781,7045))"
-                    f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
+                    f"{sparse_raw_snippet()} | table {sparse_table_columns()}{raw_column} | head 15",
                 ),
             ]
         if _DENSE_OSQUERY.search(sourcetype):

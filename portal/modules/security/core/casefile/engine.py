@@ -540,6 +540,16 @@ def _report(
     }
 
 
+def _has_valid_axes(answer: dict[str, Any]) -> bool:
+    """True only when Pass 1 returned the full four-axis assessment shape."""
+    return (
+        answer.get("activity_assessment") in _ACTIVITIES
+        and answer.get("compromise_assessment") in _COMPROMISE
+        and isinstance(answer.get("indicators_and_techniques"), list)
+        and isinstance(answer.get("scope_and_pivots"), list)
+    )
+
+
 def _requests_pivots(answer: dict[str, Any]) -> bool:
     flag = answer.get("needs_pivot")
     if isinstance(flag, bool):
@@ -587,6 +597,8 @@ def investigate(
             hypotheses = _hypotheses(answer)
             requests: list[PivotRequest] = parse_requests(answer, pack.references)
             pivots_executed = execute_pivots(collector, pack, seed, requests)
+            answer = read_pack(_pack_text(packs), seed, budget)
+        elif not _has_valid_axes(answer):
             answer = read_pack(_pack_text(packs), seed, budget)
     except BudgetReachedError as exc:
         return _error_result(
