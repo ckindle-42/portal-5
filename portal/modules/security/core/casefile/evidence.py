@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -28,6 +29,45 @@ WALL_LIMIT_SECONDS = 30 * 60
 QUERY_TIMEOUT_SECONDS = 30.0
 ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
+SPARSE_EVENT_THRESHOLD = 50
+SPARSE_ROW_CAP = 50
+RAW_SNIPPET_CHARS = 240
+#: Security-relevant fields preserved verbatim on sparse-sourcetype fetches and pivot rows.
+PRESERVE_FIELDS = (
+    "_time",
+    "sourcetype",
+    "host",
+    "EventCode",
+    "EventType",
+    "Image",
+    "OriginalFileName",
+    "ParentImage",
+    "CommandLine",
+    "ParentCommandLine",
+    "ScriptBlockText",
+    "DestinationIp",
+    "DestinationPort",
+    "SourceIp",
+    "User",
+    "Account_Name",
+    "TargetUserName",
+    "Consumer",
+    "Filter",
+    "Name",
+    "Query",
+    "eventName",
+    "errorCode",
+    "sourceIPAddress",
+    "uri",
+    "status",
+    "cmd",
+    "exe",
+    "comm",
+    "unit",
+    "auid",
+    "uid",
+    "res",
+)
 PACK_CELL_LIMIT = 2_000
 PACK_ROW_LIMIT = 150
 PACK_TOKEN_LIMIT = 12_000
@@ -117,6 +157,11 @@ _TIER1_MARKERS = (
     "stream:dns",
 )
 _TIER1_TOKENS = frozenset({"audit", "auth", "secure", "sshd", "sudo", "wmi"})
+_DENSE_CLOUD = re.compile(r"(?i)cloudtrail")
+_DENSE_WINDOWS = re.compile(r"(?i)wineventlog|sysmon|powershell")
+_DENSE_OSQUERY = re.compile(r"(?i)osquery")
+_DENSE_AUDIT = re.compile(r"(?i)audit")
+_DENSE_AUTH = re.compile(r"(?i)auth|secure|sshd")
 
 
 @lru_cache(maxsize=1)
@@ -255,6 +300,11 @@ class EvidencePack:
     characters: int = 0
     token_estimate: int = 0
     census_skips: list[dict[str, Any]] = field(default_factory=list)
+    zero_controls: list[dict[str, Any]] = field(default_factory=list)
+
+    def record_zero_control(self, control: dict[str, Any]) -> None:
+        """Record why a filtered query found no rows that a fallback query did find."""
+        self.zero_controls.append(control)
 
     def add(
         self,
@@ -262,6 +312,8 @@ class EvidencePack:
         result: QueryResult,
         first_number: int = 1,
         retain_query_rows: bool = False,
+        display_limit: int = DISPLAY_LIMIT,
+        id_prefix: str = "R",
     ) -> EvidenceSection:
         status = (
             "no_coverage"
@@ -274,7 +326,7 @@ class EvidencePack:
             if result.rows
             else "empty"
         )
-        shown = result.rows[:DISPLAY_LIMIT]
+        shown = result.rows[:display_limit]
         truncated = result.truncated or len(result.rows) > len(shown)
         error = result.error
         if truncated:
@@ -293,7 +345,7 @@ class EvidencePack:
             query_rows=all_rows if retain_query_rows else [],
         )
         for offset, row in enumerate(all_rows[: len(shown)]):
-            row_id = f"R{first_number + offset}"
+            row_id = f"{id_prefix}{first_number + offset}"
             section.rows.append(row)
             section.row_ids.append(row_id)
             self.references[row_id] = self._reference(name, row)
@@ -319,14 +371,16 @@ class EvidencePack:
         first_number: int,
         error: str | None = None,
         query_limits: dict[str, Any] | None = None,
+        display_limit: int = DISPLAY_LIMIT,
+        id_prefix: str = "R",
     ) -> EvidenceSection:
         status = "error" if error and not rows else "ok" if rows else "empty"
         section = EvidenceSection(name, status, error=error)
         section.query_limits = query_limits
         section.result_rows = len(rows)
         section.query_error = error
-        for offset, row in enumerate(rows[:DISPLAY_LIMIT]):
-            row_id = f"R{first_number + offset}"
+        for offset, row in enumerate(rows[:display_limit]):
+            row_id = f"{id_prefix}{first_number + offset}"
             section.rows.append(row)
             section.row_ids.append(row_id)
             self.references[row_id] = self._reference(name, row)
@@ -404,6 +458,7 @@ class EvidencePack:
             ],
             "size": {"characters": self.characters, "tokens_estimate": self.token_estimate},
             "census_skips": self.census_skips,
+            "zero_controls": self.zero_controls,
         }
 
 
@@ -450,6 +505,24 @@ def _lead_constraint(entity_type: str, entity: str, seed: dict[str, Any] | None)
 
 def _time(start: float, end: float) -> str:
     return f"earliest={start:.3f} latest={end:.3f}"
+
+
+def sparse_table_columns(extra: tuple[str, ...] = ()) -> str:
+    """Column list that preserves the security-relevant fields verbatim."""
+    return " ".join(dict.fromkeys((*PRESERVE_FIELDS, *extra)))
+
+
+def sparse_raw_snippet() -> str:
+    """Keep a compact raw snippet so sparse unstructured rows stay decodable."""
+    return f" | eval _raw=substr(_raw, 1, {RAW_SNIPPET_CHARS})"
+
+
+def _clean_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Drop empty cells so lossless fetches keep only non-empty security fields."""
+    return [
+        {key: value for key, value in row.items() if value is not None and value != ""}
+        for row in rows
+    ]
 
 
 def _fields_for(model: str, entity_type: str, entity: str) -> str | None:
@@ -1484,12 +1557,199 @@ class EvidenceCollector:
             pack, name, build(command), row_cap=sample_limit, row_limit=sample_limit
         )
         if command and not section.rows:
+            pack.record_zero_control(
+                {
+                    "sourcetype": sourcetype,
+                    "reason": "FIELD_NOT_EXTRACTED",
+                    "detail": "the cmd/proctitle row filter matched 0 rows; retried without it",
+                }
+            )
             pack.sections.pop()
             section = self._section(
                 pack, name, build(""), row_cap=sample_limit, row_limit=sample_limit
             )
         self._trim_sample_to_budget(pack, section)
         return section
+
+    def _sparse_lead(
+        self,
+        pack: EvidencePack,
+        sourcetype: str,
+        constraint: str,
+        sample_limit: int,
+    ) -> EvidenceSection:
+        """Lossless fetch: every row, non-empty security fields kept, compact raw snippet."""
+        query = (
+            f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+            f"sourcetype={_quote(sourcetype)}{sparse_raw_snippet()} "
+            f"| table {sparse_table_columns()} _raw | head {sample_limit}"
+        )
+        window = Window(self.start, self.end)
+        result = self.query(query, row_limit=sample_limit)
+        rows = _clean_rows(rows_from(result))
+        section = pack.add_rows(
+            f"Raw lead sample: {sourcetype}",
+            rows,
+            self._next_reference,
+            result.error,
+            self._limits(window, sample_limit, result.seconds, sample_limit) | {"spl": query},
+            display_limit=sample_limit,
+        )
+        self._next_reference += len(section.rows)
+        if not section.rows:
+            self._record_sparse_zero(pack, sourcetype, result)
+        self._trim_sample_to_budget(pack, section)
+        return section
+
+    def _record_sparse_zero(self, pack: EvidencePack, sourcetype: str, result: QueryResult) -> None:
+        if result.error and not result.absent:
+            reason = "QUERY_ERROR"
+        elif result.truncated:
+            reason = "TRUNCATED"
+        elif result.absent:
+            reason = "NO_SOURCETYPE"
+        else:
+            reason = "NO_ROWS"
+        pack.record_zero_control(
+            {
+                "sourcetype": sourcetype,
+                "reason": reason,
+                "detail": "sparse lossless fetch returned no rows",
+                "error": result.error or "",
+            }
+        )
+
+    def _dense_summary_queries(
+        self,
+        sourcetype: str,
+        constraint: str,
+        summaries: list[dict[str, str]],
+    ) -> list[tuple[str, str]]:
+        """Class-appropriate statistical summaries for one dense sourcetype."""
+        base = (
+            f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
+            f"sourcetype={_quote(sourcetype)}"
+        )
+        present = {str(row.get("field", "")) for row in summaries}
+
+        def first(names: tuple[str, ...]) -> str | None:
+            return next((name for name in names if name in present), None)
+
+        if _DENSE_CLOUD.search(sourcetype):
+            return [
+                (
+                    "api events by name",
+                    base + " | stats count as events values(sourceIPAddress) as src_ips"
+                    " by eventName errorCode | sort 0 -events | head 25",
+                )
+            ]
+        if _DENSE_WINDOWS.search(sourcetype):
+            return [
+                (
+                    "events by code and image",
+                    base + " | stats count as events dc(DestinationIp) as dest_ips"
+                    " values(DestinationIp) as destinations by EventCode Image OriginalFileName"
+                    " | sort 0 -events | head 25",
+                ),
+                (
+                    "rare network peers",
+                    base + " EventCode=3 | rare limit=15 Image DestinationIp DestinationPort",
+                ),
+                (
+                    "high-signal code slice",
+                    base + " (EventCode IN (19,20,21,4104,4688,4697,4698,4720,4722,4732,4781,7045))"
+                    f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
+                ),
+            ]
+        if _DENSE_OSQUERY.search(sourcetype):
+            field = first(("name", "cmd", "command", "query"))
+            if not field:
+                return []
+            return [
+                (
+                    f"events by {field}",
+                    base + f" | stats count as events by {field} | sort 0 -events | head 15",
+                )
+            ]
+        if _DENSE_AUDIT.search(sourcetype):
+            field = first(("unit", "exe", "comm"))
+            if field:
+                return [("rare subjects", base + f" | rare limit=15 {field}")]
+            return [
+                (
+                    "exec slice",
+                    base + " (type=EXECVE OR type=USER_CMD OR type=SERVICE_START)"
+                    f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
+                )
+            ]
+        if _DENSE_AUTH.search(sourcetype):
+            return [
+                (
+                    "privilege and login slice",
+                    base + ' (su OR sudo OR Accepted OR Failed OR "session opened")'
+                    f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
+                )
+            ]
+        return self._dense_network_queries(base, first)
+
+    def _dense_network_queries(
+        self, base: str, first: Callable[[tuple[str, ...]], str | None]
+    ) -> list[tuple[str, str]]:
+        """Web, IDS and database summaries chosen by the fields the sourcetype exposes."""
+        uri_field = first(("uri", "uri_path", "cs_uri_stem", "url", "c_uri"))
+        if uri_field:
+            return [("rare uris", base + f" | rare limit=15 {uri_field}")]
+        signature = first(("signature", "alert.signature", "signature_id", "rule"))
+        if signature:
+            return [
+                (
+                    f"alerts by {signature}",
+                    base + f" | stats count as events by {signature} | sort 0 -events | head 15",
+                )
+            ]
+        error_field = first(("errorCode", "err_no", "errno", "error", "sqlstate", "reason"))
+        if error_field:
+            return [
+                (
+                    f"events by {error_field}",
+                    base + f" | stats count as events by {error_field} | sort 0 -events | head 15",
+                )
+            ]
+        return []
+
+    def _dense_lead(
+        self,
+        pack: EvidencePack,
+        sourcetype: str,
+        constraint: str,
+        summaries: list[dict[str, str]],
+        sample_limit: int,
+    ) -> int:
+        """Summary- and rarity-first triage before the small raw sample; returns rows added."""
+        window = Window(self.start, self.end)
+        added = 0
+        for label, query in self._dense_summary_queries(sourcetype, constraint, summaries):
+            result = self.query(query, row_limit=DISPLAY_LIMIT)
+            section = pack.add_rows(
+                f"Dense triage: {sourcetype} {label}",
+                rows_from(result),
+                self._next_reference,
+                result.error,
+                self._limits(window, DISPLAY_LIMIT, result.seconds, DISPLAY_LIMIT) | {"spl": query},
+                display_limit=DISPLAY_LIMIT,
+            )
+            self._next_reference += len(section.rows)
+            added += len(section.rows)
+            if result.truncated and not section.rows:
+                pack.record_zero_control(
+                    {
+                        "sourcetype": sourcetype,
+                        "reason": "TRUNCATED",
+                        "detail": f"dense summary {label!r} was cut before any row arrived",
+                    }
+                )
+        sample = self._sample_lead(pack, sourcetype, constraint, summaries, sample_limit)
+        return added + len(sample.rows)
 
     def _pack_tokens(self, pack: EvidencePack) -> int:
         return max(1, (len(pack.prompt_text()) + 3) // 4)
@@ -1604,18 +1864,34 @@ class EvidenceCollector:
             if reason:
                 self._skip_census_tail(pack, candidates[index:], reason)
                 break
+            slots = PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count
+            if slots < 1:
+                self._skip_census_tail(pack, candidates[index:], "pack_ceiling")
+                break
             try:
-                summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
+                row_count += self._census_sample_one(
+                    pack, sourcetype, constraint, _safe_int(source_row.get("events")), slots
+                )
             except BudgetReachedError:
                 self._skip_census_tail(pack, candidates[index:], "query_reserve")
                 break
-            remaining_rows = min(DISPLAY_LIMIT, PACK_ROW_LIMIT - DISPLAY_LIMIT - row_count)
-            sample_limit = min(5, remaining_rows)
-            if sample_limit < 1:
-                self._skip_census_tail(pack, candidates[index:], "pack_ceiling")
-                break
-            section = self._sample_lead(pack, sourcetype, constraint, summaries, sample_limit)
-            row_count += len(section.rows)
+
+    def _census_sample_one(
+        self,
+        pack: EvidencePack,
+        sourcetype: str,
+        constraint: str,
+        events: int,
+        slots: int,
+    ) -> int:
+        """Sample one census sourcetype: lossless when sparse, summaries first when dense."""
+        sparse = events <= SPARSE_EVENT_THRESHOLD
+        sample_limit = min(SPARSE_ROW_CAP if sparse else 5, slots)
+        if sparse:
+            section = self._sparse_lead(pack, sourcetype, constraint, sample_limit)
+            return len(section.rows)
+        summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
+        return self._dense_lead(pack, sourcetype, constraint, summaries, min(5, slots))
 
     def build_pack(
         self, entity_type: str, entity: str, seed: dict[str, Any] | None = None
@@ -1900,10 +2176,16 @@ def _derived_candidates(
     candidates: list[tuple[str, str, dict[str, str], dict[str, Any]]] = []
     for parent_id, reference in list(pack.references.items()):
         source_name = str(reference.get("section", ""))
-        if not (source_name.endswith(" evidence") or source_name.startswith("Raw lead sample:")):
+        if not (
+            source_name.endswith(" evidence")
+            or source_name.startswith("Raw lead sample:")
+            or source_name.startswith("Pivot ")
+        ):
             continue
         row = reference.get("row")
         if not isinstance(row, dict) or row.get("_casefile_summary") or row.get("derived"):
+            continue
+        if f"{parent_id}.dec" in pack.references:
             continue
         decoded = decode_row(row)
         if decoded:
@@ -1955,12 +2237,12 @@ def _trim_derived_rows(pack: EvidencePack, section: EvidenceSection) -> None:
         section.error = "decoded rows trimmed to the evidence-pack row or token ceiling"
 
 
-def enrich_derived_rows(pack: EvidencePack) -> int:
+def enrich_derived_rows(pack: EvidencePack, section_name: str = "Decoded lead payloads") -> int:
     """Attach one printable decoded child to each lead row with a payload."""
     candidates = _derived_candidates(pack)
     if not candidates:
         return 0
-    derived_section = EvidenceSection("Decoded lead payloads", "ok", result_rows=len(candidates))
+    derived_section = EvidenceSection(section_name, "ok", result_rows=len(candidates))
     pack.sections.append(derived_section)
     for parent_id, field_name, payload, parent in candidates:
         if len(pack.references) >= PACK_ROW_LIMIT:

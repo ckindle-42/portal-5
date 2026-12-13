@@ -1,4 +1,4 @@
-"""Single-pass multi-axis security investigation with deterministic effect checks."""
+"""Bounded two-pass multi-axis security investigation with deterministic effect checks."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
+from .pivots import READER_PROTOCOL, PivotRequest, execute_pivots, parse_requests
 from .reader import citation_failures, read_pack, reader_diagnostics, verify_indicators
 
 _ACTIVITIES = {
@@ -21,9 +22,12 @@ _COMPROMISE = {
     "none",
     "insufficient",
 }
-_PROCESS_FIELDS = re.compile(r"(?i)(?:process|image|command|cmdline|executable|^exe$|proctitle)")
+_PROCESS_FIELDS = re.compile(
+    r"(?i)(?:process|image|command|cmdline|executable|^exe$|proctitle|scriptblock)"
+)
 _EXECUTION = re.compile(
-    r"(?i)(?:process[_ ]?(?:create|start)|processcreate|execve|event(?:id|code)[=: ]+(?:1|4688))"
+    r"(?i)(?:process[_ ]?(?:create|start)|processcreate|execve|"
+    r"event(?:id|code)[=: ]+(?:1|4104|4688)(?!\d))"
 )
 _CREDENTIAL_READ = re.compile(
     r"(?i)\b(?:cat|type|more|less|head|tail|Get-Content|gc|copy|cp)\b.{0,120}"
@@ -55,6 +59,39 @@ _SENSITIVE_PATH = re.compile(
 _PRIV_ESC = re.compile(
     r"(?i)(?:\b(?:sudo|pkexec|doas|visudo|useradd|usermod|groupadd|adduser|passwd)\b|"
     r"\bsetuid\b|\bchmod\b[^|\n]{0,30}(?:\+s|\b[246][0-7]{3}\b))"
+)
+_WMI_CODES = frozenset({19, 20, 21})
+_WMI_MARKER = re.compile(r"(?i)consumer|binding|eventnamespace")
+_ACCOUNT_CODES = frozenset({4720, 4722, 4732, 4781})
+_NOTABLE_CLOUD_APIS = frozenset(
+    {
+        "runinstances",
+        "createaccesskey",
+        "createuser",
+        "createrole",
+        "createpolicy",
+        "attachuserpolicy",
+        "attachrolepolicy",
+        "putuserpolicy",
+        "putrolepolicy",
+        "putbucketpolicy",
+        "createbucket",
+        "createsecuritygroup",
+        "authorizesecuritygroupingress",
+        "modifyinstanceattribute",
+        "getsecretvalue",
+        "getpassworddata",
+    }
+)
+_INTERPRETER = re.compile(
+    r"(?i)(?:powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|cmd\.exe"
+    r"|/bin/(?:ba|z|da)?sh|python\d?|perl|ruby|osascript|curl|wget)"
+)
+_METADATA_HOST = "169.254.169.254"
+_DEST_FIELD = re.compile(r"(?i)destinationip|dest_ip|destip|destinationhostname|dest_host")
+_SUDO_MARK = re.compile(r"(?i)\b(?:sudo|su)(?:\[\d+\])?\b")
+_ROOT_TARGET = re.compile(
+    r"(?i)(?:USER=root|session opened for user\s+(?:root|\d+)\b|for user root\b)"
 )
 
 
@@ -157,6 +194,84 @@ def _audit_command_effect(text: str, fields: dict[str, str], decoded: str) -> st
     return ""
 
 
+def _event_code(fields: dict[str, str]) -> int | None:
+    for key, value in fields.items():
+        if _leaf_name(key) in {"eventcode", "eventid", "eventrecordid"}:
+            try:
+                return int(float(value))
+            except ValueError:
+                continue
+    return None
+
+
+def _origin_uid(text: str) -> int | None:
+    for match in re.finditer(r"(?i)\b(?:auid|euid|uid)=(\d+)", text):
+        uid = int(match.group(1))
+        if uid:
+            return uid
+    return None
+
+
+def _auth_escalation(text: str) -> str | None:
+    """Recognize su/sudo-to-root from a non-root origin, or with a sensitive target."""
+    if not (_SUDO_MARK.search(text) and _ROOT_TARGET.search(text)):
+        return None
+    origin = _origin_uid(text)
+    if origin is not None and origin < 1000:
+        return "auth_privilege_escalation"
+    if _SENSITIVE_PATH.search(text):
+        return "auth_privilege_escalation"
+    return None
+
+
+def _network_effect(row: dict[str, Any], text: str, fields: dict[str, str]) -> str | None:
+    if _METADATA_HOST in text:
+        return "cloud_metadata_access"
+    if not any(_DEST_FIELD.search(key) for key in fields):
+        return None
+    code = _event_code(fields)
+    sourcetype = str(row.get("sourcetype", "")).casefold()
+    sensor = sourcetype.startswith(("stream:", "suricata", "zeek")) or "eve.json" in sourcetype
+    if code != 3 and not sensor:
+        return None
+    process_values = " ".join(value for key, value in fields.items() if _PROCESS_FIELDS.search(key))
+    if _INTERPRETER.search(process_values):
+        return "suspicious_process_network_connection"
+    return None
+
+
+def _osquery_command(row: dict[str, Any], fields: dict[str, str]) -> str | None:
+    if "osquery" not in str(row.get("sourcetype", "")).casefold():
+        return None
+    if any(
+        value.strip() and _leaf_name(key) in {"cmd", "command", "cmdline"}
+        for key, value in fields.items()
+    ):
+        return "command_execution"
+    return None
+
+
+def _telemetry_class_effect(
+    row: dict[str, Any], text: str, fields: dict[str, str], decoded: str
+) -> str | None:
+    """Recognize effect rows across Windows, Linux, cloud, network and osquery telemetry."""
+    code = _event_code(fields)
+    if code in _WMI_CODES and _WMI_MARKER.search(" ".join(fields) + " " + decoded):
+        return "wmi_persistence_object"
+    if code in _ACCOUNT_CODES:
+        return "account_manipulation"
+    for key, value in fields.items():
+        if _leaf_name(key) == "eventname" and value.strip().casefold() in _NOTABLE_CLOUD_APIS:
+            return "notable_cloud_api_call"
+    network = _network_effect(row, text, fields)
+    if network:
+        return network
+    escalation = _auth_escalation(text)
+    if escalation:
+        return escalation
+    return _osquery_command(row, fields)
+
+
 def _row_shows_effect(
     row: dict[str, Any], decoded: str = "", process_create: bool = False
 ) -> str | None:
@@ -195,7 +310,10 @@ def _row_shows_effect(
         if re.search(r"(?i)(?:task|service|consumer|binding|registry|object|target|path|key)", key)
     )
     created = bool(
-        re.search(r"(?i)(?:create|created|install|installed|new|4698|7045|eventid=12)", event)
+        re.search(
+            r"(?i)(?:create|created|install|installed|new|4698|7045|eventid=12|eventcode[=: ]+12(?!\d))",
+            event,
+        )
     )
     if created and _PERSISTENCE.search(object_fields):
         return "persistence_object_created"
@@ -209,6 +327,9 @@ def _row_shows_effect(
     )
     if re.search(r"(?i)(?:write|create|created|modified|\b11\b)", operation) and target:
         return "file_write"
+    class_effect = _telemetry_class_effect(row, text, fields, decoded)
+    if class_effect:
+        return class_effect
     return None
 
 
@@ -258,12 +379,6 @@ def effect_predicate(
             row = parent["row"]
             source = parent
             checked.append(parent_id)
-        if (
-            source.get("section") != "Endpoint.Processes evidence"
-            and not str(source.get("section", "")).startswith("Raw lead sample:")
-            and not str(source.get("section", "")).endswith(" evidence")
-        ):
-            continue
         process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
         effect = _row_shows_effect(row, decoded, process_create)
         if effect:
@@ -331,6 +446,7 @@ def _error_result(
     error: Exception,
     packs: list[EvidencePack],
     budget: QueryBudget,
+    pivots_executed: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -339,6 +455,7 @@ def _error_result(
         "error": str(error),
         "evidence_packs": [pack.public() for pack in packs],
         "cost": budget.cost(),
+        "pivots_executed": list(pivots_executed or ()),
         **reader_diagnostics(budget),
     }
 
@@ -379,6 +496,8 @@ def _report(
     start: float,
     end: float,
     budget: QueryBudget,
+    pivots_executed: list[dict[str, Any]] | None = None,
+    hypotheses: list[str] | None = None,
 ) -> dict[str, Any]:
     references = _references(packs)
     indicators, indicator_failures = verify_indicators(answer, references)
@@ -406,6 +525,8 @@ def _report(
         "citation_gate": {"passed": not failures, "failures": failures},
         "effect_predicate": effect,
         "decision_gate": {"passed": not decision_notes, "failures": decision_notes},
+        "pivots_executed": list(pivots_executed or ()),
+        "hypotheses": list(hypotheses or ()),
         "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
@@ -419,6 +540,31 @@ def _report(
     }
 
 
+def _requests_pivots(answer: dict[str, Any]) -> bool:
+    flag = answer.get("needs_pivot")
+    if isinstance(flag, bool):
+        return flag
+    if str(flag).casefold() == "true":
+        return True
+    raw = answer.get("pivot_requests")
+    return isinstance(raw, list) and bool(raw)
+
+
+def _hypotheses(answer: dict[str, Any]) -> list[str]:
+    raw = answer.get("hypotheses")
+    collected: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str) and item.strip():
+            collected.append(item.strip()[:400])
+        elif isinstance(item, dict) and str(item.get("statement", "")).strip():
+            kind = str(item.get("kind", "")).strip()
+            statement = str(item["statement"]).strip()[:400]
+            collected.append(f"{kind}: {statement}" if kind else statement)
+        if len(collected) >= 8:
+            break
+    return collected
+
+
 def investigate(
     index: str,
     entity_type: str,
@@ -427,15 +573,38 @@ def investigate(
     end: float,
     seed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build one bounded evidence pack and request one multi-axis judgement."""
+    """Triage pass, at most one bounded pivot round, then a final multi-axis judgement."""
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
     packs: list[EvidencePack] = []
+    pivots_executed: list[dict[str, Any]] = []
+    hypotheses: list[str] = []
     try:
-        packs.append(collector.build_pack(entity_type, entity, seed))
-        answer = read_pack(_pack_text(packs), seed, budget)
+        pack = collector.build_pack(entity_type, entity, seed)
+        packs.append(pack)
+        answer = read_pack(_pack_text(packs), seed, budget, pivot_protocol=READER_PROTOCOL)
+        if _requests_pivots(answer):
+            hypotheses = _hypotheses(answer)
+            requests: list[PivotRequest] = parse_requests(answer, pack.references)
+            pivots_executed = execute_pivots(collector, pack, seed, requests)
+            answer = read_pack(_pack_text(packs), seed, budget)
     except BudgetReachedError as exc:
-        return _error_result("partial", index, entity_type, entity, exc, packs, budget)
+        return _error_result(
+            "partial", index, entity_type, entity, exc, packs, budget, pivots_executed
+        )
     except Exception as exc:
-        return _error_result("blocked", index, entity_type, entity, exc, packs, budget)
-    return _report(answer, packs, index, entity_type, entity, start, end, budget)
+        return _error_result(
+            "blocked", index, entity_type, entity, exc, packs, budget, pivots_executed
+        )
+    return _report(
+        answer,
+        packs,
+        index,
+        entity_type,
+        entity,
+        start,
+        end,
+        budget,
+        pivots_executed,
+        hypotheses,
+    )

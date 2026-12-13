@@ -1,0 +1,476 @@
+"""Deterministic typed investigative pivots; Python authors every SPL query."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from .evidence import (
+    PACK_ROW_LIMIT,
+    PACK_TOKEN_LIMIT,
+    BudgetReachedError,
+    EvidenceCollector,
+    EvidencePack,
+    EvidenceSection,
+    QueryResult,
+    Window,
+    _clean_rows,
+    _lead_constraint,
+    _quote,
+    _time,
+    enrich_derived_rows,
+    rows_from,
+    sparse_raw_snippet,
+    sparse_table_columns,
+)
+
+MAX_PIVOTS = 3
+PIVOT_ROW_CAP = 12
+PIVOT_TEMPORAL_CAP = 15
+QUERY_RESERVE = 2
+TERM_CHARS = 160
+TIMELINE_CAP = 80
+_SPLUNK_TIME = "%m/%d/%Y %H:%M:%S.%f"
+
+PIVOT_TOOLS = {
+    "pivot_process_tree": (
+        "parent/child process, image, command line and script-block events for a binary or command"
+    ),
+    "pivot_user_session": (
+        "authentication and post-login process, osquery and audit activity for an account or uid"
+    ),
+    "pivot_network_peer": "all telemetry across sourcetypes for a discovered IP, host or domain",
+    "pivot_web_or_app": (
+        "HTTP, access, MySQL and application logs for a URI, cookie, scanner or webshell path"
+    ),
+    "pivot_sourcetype_slice": (
+        "a targeted raw slice of one sourcetype named in the pack, optional filter_term"
+    ),
+    "pivot_temporal_window": ("chronological cross-sourcetype slice around a cited _time anchor"),
+}
+
+READER_PROTOCOL = (
+    'Pivot protocol: instead of judging, you may return {"needs_pivot": true, "hypotheses": '
+    '[competing malicious and benign explanations], "pivot_requests": [...]} with at most '
+    "3 requests when the pack holds a lead that needs more telemetry. Each request has tool, "
+    "row_id and key. tool is one of "
+    + "; ".join(f"{name} ({text})" for name, text in PIVOT_TOOLS.items())
+    + ". row_id cites a pack row such as R12 and key names a field present in that row (for "
+    "example _time, DestinationIp, sourcetype, Image, eventName, uid); the pivot value is "
+    "read from that cited cell, so never supply values yourself. pivot_sourcetype_slice "
+    "accepts an optional filter_term and pivot_temporal_window optional minutes_before and "
+    "minutes_after. When the evidence is already decisive, or the lead is clearly benign "
+    "with positive ordinary rows, request no pivots and return the four-axis assessment."
+)
+
+
+@dataclass(frozen=True)
+class PivotRequest:
+    """One validated typed pivot; the value was read from the cited pack row."""
+
+    tool: str
+    row_id: str
+    key: str
+    value: str
+    filter_term: str = ""
+    minutes_before: int = 5
+    minutes_after: int = 10
+
+
+def _clean_term(value: Any) -> str:
+    return re.sub(r"[\r\n]+", " ", str(value or "").strip())[:TERM_CHARS]
+
+
+def _clamped_minutes(value: Any, default: int) -> int:
+    try:
+        return max(0, min(120, int(float(value))))
+    except (TypeError, ValueError):
+        return default
+
+
+def time_value(value: Any) -> float | None:
+    """Parse an epoch or Splunk-rendered _time cell into UTC epoch seconds."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    candidate = text.replace("Z", "+00:00")
+    try:
+        moment = datetime.fromisoformat(candidate)
+    except ValueError:
+        try:
+            moment = datetime.strptime(candidate, _SPLUNK_TIME)
+        except ValueError:
+            return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.timestamp()
+
+
+def _wildcard(value: str) -> str:
+    inner = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"*{inner}*"'
+
+
+def _rows_tail(cap: int) -> str:
+    return f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head {cap}"
+
+
+def parse_requests(
+    answer: dict[str, Any], references: dict[str, dict[str, Any]]
+) -> list[PivotRequest]:
+    """Validate model pivot requests; values come from the cited rows, never the model."""
+    raw = answer.get("pivot_requests")
+    if not isinstance(raw, list):
+        return []
+    requests: list[PivotRequest] = []
+    seen: set[tuple[str, str, str]] = set()
+    for item in raw:
+        if len(requests) >= MAX_PIVOTS:
+            break
+        if not isinstance(item, dict):
+            continue
+        tool = str(item.get("tool", ""))
+        if tool not in PIVOT_TOOLS:
+            continue
+        row_id = str(item.get("row_id", ""))
+        row = references.get(row_id, {}).get("row")
+        if not isinstance(row, dict) or row.get("_casefile_summary") or row.get("derived"):
+            continue
+        key = str(item.get("key", "")).strip()
+        if not key or key not in row:
+            continue
+        value = _clean_term(row.get(key))
+        marker = (tool, row_id, key)
+        if not value or marker in seen:
+            continue
+        seen.add(marker)
+        requests.append(
+            PivotRequest(
+                tool=tool,
+                row_id=row_id,
+                key=key,
+                value=value,
+                filter_term=_clean_term(item.get("filter_term")),
+                minutes_before=_clamped_minutes(item.get("minutes_before"), 5),
+                minutes_after=_clamped_minutes(item.get("minutes_after"), 10),
+            )
+        )
+    return requests
+
+
+class PivotRunner:
+    """Execute validated pivots as fixed SPL under the shared query budget."""
+
+    def __init__(
+        self,
+        collector: EvidenceCollector,
+        pack: EvidencePack,
+        seed: dict[str, Any] | None,
+    ) -> None:
+        self.collector, self.pack, self.seed = collector, pack, seed
+        self._next = 1
+        self._rows_added = 0
+        self.sections: list[EvidenceSection] = []
+
+    def execute(self, requests: list[PivotRequest]) -> list[dict[str, Any]]:
+        return [self._execute_one(request) for request in requests]
+
+    def _constraint(self) -> str:
+        return _lead_constraint(self.pack.entity_type, self.pack.entity, self.seed)
+
+    def _base(
+        self,
+        constraint: str = "",
+        start: float | None = None,
+        end: float | None = None,
+    ) -> str:
+        window_start = self.pack.start if start is None else start
+        window_end = self.pack.end if end is None else end
+        head = (
+            f"index={_quote(self.pack.index)} {_time(window_start, window_end)}"
+            f"{' ' + constraint if constraint else ''}"
+        )
+        return head + " "
+
+    def _run(self, spl: str, cap: int) -> QueryResult:
+        return self.collector.query(spl, row_limit=cap)
+
+    def _add_section(self, name: str, result: QueryResult, cap: int, spl: str) -> EvidenceSection:
+        rows = sorted(_clean_rows(rows_from(result)), key=_chronological)
+        window = Window(self.pack.start, self.pack.end)
+        section = self.pack.add_rows(
+            name,
+            rows,
+            self._next,
+            result.error,
+            self.collector._limits(window, cap, result.seconds, cap) | {"spl": spl},
+            display_limit=cap,
+            id_prefix="P",
+        )
+        self._next += len(section.rows)
+        self._rows_added += len(section.rows)
+        self.sections.append(section)
+        self._trim_to_ceilings()
+        return section
+
+    def _over_ceilings(self) -> bool:
+        tokens = max(1, (len(self.pack.prompt_text()) + 3) // 4)
+        return tokens > PACK_TOKEN_LIMIT or len(self.pack.references) > PACK_ROW_LIMIT
+
+    def _trim_to_ceilings(self) -> None:
+        """Drop the newest pivot rows first; Stage-1 rows cited by Pass 1 are never removed."""
+        while any(section.rows for section in self.sections) and self._over_ceilings():
+            section = next(item for item in reversed(self.sections) if item.rows)
+            row_id = section.row_ids.pop()
+            section.rows.pop()
+            self.pack.references.pop(row_id, None)
+            section.truncated = True
+            section.status = "partial"
+            section.error = "pivot rows trimmed to the evidence-pack row or token ceiling"
+
+    def _budget_left(self) -> bool:
+        return self.collector.budget.query_limit - self.collector.budget.queries > QUERY_RESERVE
+
+    def _execute_one(self, request: PivotRequest) -> dict[str, Any]:
+        receipt: dict[str, Any] = {
+            "tool": request.tool,
+            "args": _receipt_args(request),
+            "rows_returned": 0,
+            "zero_reason": None,
+        }
+        before = self._rows_added
+        if not self._budget_left():
+            receipt["zero_reason"] = "TRUNCATED"
+            receipt["args"]["skipped"] = "query_reserve"
+            return receipt
+        try:
+            reason = self._dispatch(request)
+        except BudgetReachedError:
+            reason = "TRUNCATED"
+            receipt["args"]["skipped"] = "query_reserve_stopped"
+        receipt["rows_returned"] = self._rows_added - before
+        receipt["zero_reason"] = reason if receipt["rows_returned"] == 0 else None
+        return receipt
+
+    def _dispatch(self, request: PivotRequest) -> str | None:
+        if request.tool == "pivot_process_tree":
+            return self._process_tree(request)
+        if request.tool == "pivot_user_session":
+            return self._user_session(request)
+        if request.tool == "pivot_network_peer":
+            return self._network_peer(request)
+        if request.tool == "pivot_web_or_app":
+            return self._web_or_app(request)
+        if request.tool == "pivot_sourcetype_slice":
+            return self._sourcetype_slice(request)
+        return self._temporal_window(request)
+
+    def _field_then_raw(self, request: PivotRequest, field_spl: str, raw_spl: str) -> str | None:
+        name = f"Pivot {request.tool}: {request.value}"
+        field = self._add_section(
+            name, self._run(field_spl, PIVOT_ROW_CAP), PIVOT_ROW_CAP, field_spl
+        )
+        if field.rows:
+            return None
+        control = self._add_section(name, self._run(raw_spl, PIVOT_ROW_CAP), PIVOT_ROW_CAP, raw_spl)
+        reason = "FIELD_NOT_EXTRACTED" if control.rows else "NO_ROWS"
+        self.pack.record_zero_control(
+            {
+                "tool": request.tool,
+                "reason": reason,
+                "detail": (
+                    f"field pivot {request.key}={request.value!r} matched 0 rows; "
+                    + (
+                        "raw-term control returned rows"
+                        if control.rows
+                        else "raw-term control also returned 0 rows"
+                    )
+                ),
+            }
+        )
+        return reason
+
+    def _single(self, request: PivotRequest, spl: str) -> str | None:
+        section = self._add_section(
+            f"Pivot {request.tool}: {request.value}",
+            self._run(spl, PIVOT_ROW_CAP),
+            PIVOT_ROW_CAP,
+            spl,
+        )
+        if section.rows:
+            return None
+        reason = "QUERY_ERROR" if section.query_error else "NO_ROWS"
+        self.pack.record_zero_control(
+            {
+                "tool": request.tool,
+                "reason": reason,
+                "detail": f"sourcetype slice {request.value!r} returned 0 rows",
+                "error": section.query_error or "",
+            }
+        )
+        return reason
+
+    def _process_tree(self, request: PivotRequest) -> str | None:
+        value = _quote(request.value)
+        variants = " OR ".join(
+            (
+                f"Image={value}",
+                f"ParentImage={value}",
+                f"NewProcessName={value}",
+                f"ProcessName={value}",
+                f"exe={value}",
+                f"comm={value}",
+                f"CommandLine={_wildcard(request.value)}",
+                f"ParentCommandLine={_wildcard(request.value)}",
+                f"ScriptBlockText={_wildcard(request.value)}",
+                f"proctitle={_wildcard(request.value)}",
+            )
+        )
+        field_spl = self._base(self._constraint()) + f"({variants})" + _rows_tail(PIVOT_ROW_CAP)
+        raw_spl = self._base(self._constraint()) + _quote(request.value) + _rows_tail(PIVOT_ROW_CAP)
+        return self._field_then_raw(request, field_spl, raw_spl)
+
+    def _user_session(self, request: PivotRequest) -> str | None:
+        value = _quote(request.value)
+        variants = " OR ".join(
+            (
+                f"User={value}",
+                f"Account_Name={value}",
+                f"TargetUserName={value}",
+                f"src_user={value}",
+                f"SourceUserName={value}",
+                f"userIdentity.userName={value}",
+                f"uid={value}",
+                f"auid={value}",
+                f"euid={value}",
+            )
+        )
+        field_spl = self._base(self._constraint()) + f"({variants})" + _rows_tail(PIVOT_ROW_CAP)
+        raw_spl = self._base(self._constraint()) + _quote(request.value) + _rows_tail(PIVOT_ROW_CAP)
+        return self._field_then_raw(request, field_spl, raw_spl)
+
+    def _network_peer(self, request: PivotRequest) -> str | None:
+        value = _quote(request.value)
+        variants = " OR ".join(
+            (
+                f"DestinationIp={value}",
+                f"SourceIp={value}",
+                f"sourceIPAddress={value}",
+                f"src_ip={value}",
+                f"dest_ip={value}",
+                f"src={value}",
+                f"dest={value}",
+                f"SourceHostname={value}",
+                f"DestinationHostname={value}",
+                f"query={value}",
+                f"DestinationDomain={value}",
+            )
+        )
+        field_spl = self._base() + f"({variants})" + _rows_tail(PIVOT_ROW_CAP)
+        raw_spl = self._base() + _quote(request.value) + _rows_tail(PIVOT_ROW_CAP)
+        return self._field_then_raw(request, field_spl, raw_spl)
+
+    def _web_or_app(self, request: PivotRequest) -> str | None:
+        wildcard = _wildcard(request.value)
+        variants = " OR ".join(
+            (
+                f"uri={wildcard}",
+                f"uri_path={wildcard}",
+                f"url={wildcard}",
+                f"cs_uri_stem={wildcard}",
+                f"c_uri={wildcard}",
+                f"uri_query={wildcard}",
+                f"Referer={wildcard}",
+            )
+        )
+        field_spl = self._base() + f"({variants})" + _rows_tail(PIVOT_ROW_CAP)
+        raw_spl = self._base() + _quote(request.value) + _rows_tail(PIVOT_ROW_CAP)
+        return self._field_then_raw(request, field_spl, raw_spl)
+
+    def _sourcetype_slice(self, request: PivotRequest) -> str | None:
+        term = f" {_quote(request.filter_term)}" if request.filter_term else ""
+        spl = (
+            self._base(self._constraint())
+            + f"sourcetype={_quote(request.value)}{term}"
+            + _rows_tail(PIVOT_ROW_CAP)
+        )
+        return self._single(request, spl)
+
+    def _temporal_window(self, request: PivotRequest) -> str | None:
+        anchor = time_value(request.value)
+        if anchor is None:
+            self.pack.record_zero_control(
+                {
+                    "tool": request.tool,
+                    "reason": "NO_ROWS",
+                    "detail": f"the cited {request.key} cell {request.value!r} did not parse "
+                    "as a timestamp",
+                }
+            )
+            return "NO_ROWS"
+        start = max(0.0, anchor - request.minutes_before * 60)
+        end = anchor + request.minutes_after * 60
+        spl = (
+            self._base(self._constraint(), start, end)
+            + "| sort 0 _time"
+            + _rows_tail(PIVOT_TEMPORAL_CAP)
+        )
+        return self._single(request, spl)
+
+
+def _receipt_args(request: PivotRequest) -> dict[str, Any]:
+    args: dict[str, Any] = {"row_id": request.row_id, "key": request.key, "value": request.value}
+    if request.filter_term:
+        args["filter_term"] = request.filter_term
+    if request.tool == "pivot_temporal_window":
+        args["minutes_before"] = request.minutes_before
+        args["minutes_after"] = request.minutes_after
+    return args
+
+
+def _chronological(row: dict[str, Any]) -> tuple[int, float]:
+    moment = time_value(row.get("_time"))
+    return (moment is None, moment if moment is not None else 0.0)
+
+
+def merge_timeline(pack: EvidencePack) -> None:
+    """Add a compact chronological row order across Stage-1 and pivot evidence."""
+    entries: list[dict[str, Any]] = []
+    for row_id, reference in pack.references.items():
+        row = reference.get("row")
+        if not isinstance(row, dict) or row.get("derived"):
+            continue
+        moment = time_value(row.get("_time"))
+        if moment is None:
+            continue
+        entries.append(
+            {"row_id": row_id, "time": moment, "sourcetype": str(row.get("sourcetype", ""))}
+        )
+    entries.sort(key=lambda item: (item["time"], item["row_id"]))
+    if entries:
+        pack.add_context(
+            "Chronological timeline (row_id to epoch time)", {"entries": entries[:TIMELINE_CAP]}
+        )
+
+
+def execute_pivots(
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    seed: dict[str, Any] | None,
+    requests: list[PivotRequest],
+) -> list[dict[str, Any]]:
+    """Run validated pivots, decode payloads, refresh summaries and merge the timeline."""
+    if not requests:
+        return []
+    runner = PivotRunner(collector, pack, seed)
+    receipts = runner.execute(requests)
+    enrich_derived_rows(pack, "Decoded pivot payloads")
+    collector.refresh_result_summaries(pack)
+    merge_timeline(pack)
+    return receipts
