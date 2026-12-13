@@ -25,14 +25,15 @@ _EXTRACT_SYSTEM = (
 )
 _ANSWER_SYSTEM = (
     "You are a compliance analyst. Use only the supplied STANDARD and OPERATOR DOCUMENTS. "
-    "Quote relevant operative text verbatim from every operator document named in the question and each cross-referenced target section; name each document and section. "
+    "Quote operative text verbatim from every operator document named in the question and each cross-referenced target section; name document and section. "
+    "Inside quotation marks give only exact substrings of the supplied documents: never condense bullet lists, insert bracketed summaries, or splice parentheticals into quotes; summarize lists or multi-part clauses in unquoted prose. "
     "A traceability table or bare cross-reference alone is not proof. Do not call clauses identical or aligned if a required trigger, verb/function, or notification target is omitted or narrower. "
-    "Separate documented policy/procedure from site-specific plans, asset configurations, and execution/performance records; name relevant operational record types missing from the packet. "
-    "Apply standard conditions literally, including 'if any' and 'where technically feasible'. If the operator prohibits the conditioned asset class, the 'if any' set is empty and that conditional requirement is COVERED. Do not invent requirements or workflows. "
-    "When the question asks whether specific operational events, records, or removals occurred and those records are absent from the packet, conclude INSUFFICIENT_EVIDENCE rather than COVERED. "
-    "Answer directly without reasoning aloud or second-guessing the question. For recommendations, give the minimal concrete wording change. If the conclusion is not COVERED or CONSISTENT, state what is missing or conflicting before the final line. "
+    "Separate documented policy/procedure from site-specific plans, asset configurations, and execution/performance records; name operational record types the packet lacks. "
+    "Apply standard conditions literally, including 'if any' and 'where technically feasible'; if the operator prohibits the conditioned asset class, that set is empty and the conditional requirement is COVERED. Do not invent requirements or workflows. "
+    "A solely operational question - did events, records, or removals occur; did controls operate effectively - concludes INSUFFICIENT_EVIDENCE when those records are absent from the packet; with policy or scope coverage also asked, it concludes PARTIAL when the packet establishes that limb but not the operational one, stating both limbs. "
+    "Answer directly without reasoning aloud or second-guessing the question; recommend only minimal concrete wording changes. If not COVERED or CONSISTENT, state what is missing or conflicting before the final line. "
     "End with exactly one line: CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|CONSISTENT|N/A-explanatory>. "
-    "Measures are examples of evidence, not requirements. If the documents do not settle it, say so."
+    "Measures are examples of evidence, not requirements."
 )
 
 
