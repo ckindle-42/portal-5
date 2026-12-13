@@ -576,8 +576,8 @@ def _dockerfile_imports(text: str) -> tuple[set[str], set[str]]:
         argv = json.loads(cmd) if cmd.startswith("[") else []
     except json.JSONDecodeError:
         argv = []
-    if len(argv) >= 3 and Path(str(argv[0])).name.startswith("python"):
-        if argv[1] == "-m":
+    if len(argv) >= 2 and Path(str(argv[0])).name.startswith("python"):
+        if argv[1] == "-m" and len(argv) >= 3:
             modules.add(str(argv[2]))
         elif str(argv[1]).endswith(".py"):
             scripts.add(str(argv[1]))
