@@ -2983,6 +2983,8 @@ workspaces:
     - risk_hunt_read
     - risk_hunt_cancel
     - risk_hunt_replay
+    - casefile_investigate
+    - casefile_scope
     expose_to_owui: true
     # C3 growth guard: declared user-facing engine — security engine (merge scope excludes security; unchanged)
     engine: true

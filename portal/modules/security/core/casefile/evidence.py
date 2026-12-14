@@ -32,7 +32,9 @@ ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
 SPARSE_EVENT_THRESHOLD = 50
 SPARSE_ROW_CAP = 50
-RAW_SNIPPET_CHARS = 240
+RAW_SNIPPET_CHARS = 1000
+#: Compact model-facing `_raw` trim after XML extraction; `raw_row` keeps up to RAW_SNIPPET_CHARS.
+RENDERED_RAW_CHARS = 240
 #: Security-relevant fields preserved verbatim on sparse-sourcetype fetches and pivot rows.
 PRESERVE_FIELDS = (
     "_time",
@@ -354,9 +356,10 @@ class EvidencePack:
         )
         for offset, row in enumerate(all_rows[: len(shown)]):
             row_id = f"{id_prefix}{first_number + offset}"
-            section.rows.append(row)
+            reference = self._reference(name, row)
+            section.rows.append(reference["row"])
             section.row_ids.append(row_id)
-            self.references[row_id] = self._reference(name, row)
+            self.references[row_id] = reference
         section.untrusted_findings = list(
             untrusted.scan_logged("casefile_pack", json.dumps(section.rows, ensure_ascii=False))
         )
@@ -364,9 +367,14 @@ class EvidencePack:
         return section
 
     def _reference(self, name: str, row: dict[str, Any]) -> dict[str, Any]:
+        rendered = dict(row)
+        raw = rendered.get("_raw")
+        if isinstance(raw, str) and len(raw) > RENDERED_RAW_CHARS:
+            rendered["_raw"] = raw[:RENDERED_RAW_CHARS]
         return {
             "section": name,
-            "row": row,
+            "row": rendered,
+            "raw_row": row,
             "index": self.index,
             "entity_type": self.entity_type,
             "entity": self.entity,
@@ -391,9 +399,10 @@ class EvidencePack:
         section.query_error = error
         for offset, row in enumerate(rows[:display_limit]):
             row_id = f"{id_prefix}{first_number + offset}"
-            section.rows.append(row)
+            reference = self._reference(name, row)
+            section.rows.append(reference["row"])
             section.row_ids.append(row_id)
-            self.references[row_id] = self._reference(name, row)
+            self.references[row_id] = reference
         section.truncated = len(rows) > DISPLAY_LIMIT
         if section.truncated:
             section.status = "partial"
@@ -2294,6 +2303,7 @@ def _derived_candidates(
             source_name.endswith(" evidence")
             or source_name.startswith("Raw lead sample:")
             or source_name.startswith("Pivot ")
+            or source_name.startswith("Dense triage:")
         ):
             continue
         row = reference.get("row")
