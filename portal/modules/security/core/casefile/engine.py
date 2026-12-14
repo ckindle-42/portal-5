@@ -6,8 +6,14 @@ import re
 from typing import Any
 
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
-from .pivots import READER_PROTOCOL, PivotRequest, execute_pivots, parse_requests
-from .reader import citation_failures, read_pack, reader_diagnostics, verify_indicators
+from .pivots import PivotRequest, execute_pivots, parse_requests
+from .reader import (
+    citation_failures,
+    plan_pivots,
+    read_pack,
+    reader_diagnostics,
+    verify_indicators,
+)
 
 _ACTIVITIES = {
     "malicious_activity",
@@ -498,6 +504,8 @@ def _report(
     budget: QueryBudget,
     pivots_executed: list[dict[str, Any]] | None = None,
     hypotheses: list[str] | None = None,
+    discriminating_question: str = "",
+    pivot_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     references = _references(packs)
     indicators, indicator_failures = verify_indicators(answer, references)
@@ -527,6 +535,8 @@ def _report(
         "decision_gate": {"passed": not decision_notes, "failures": decision_notes},
         "pivots_executed": list(pivots_executed or ()),
         "hypotheses": list(hypotheses or ()),
+        "discriminating_question": discriminating_question,
+        "pivot_plan": pivot_plan or {"action": "", "requested": 0, "executed": 0},
         "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
@@ -592,14 +602,22 @@ def investigate(
     try:
         pack = collector.build_pack(entity_type, entity, seed)
         packs.append(pack)
-        answer = read_pack(_pack_text(packs), seed, budget, pivot_protocol=READER_PROTOCOL)
-        if _requests_pivots(answer):
-            hypotheses = _hypotheses(answer)
-            requests: list[PivotRequest] = parse_requests(answer, pack.references)
-            pivots_executed = execute_pivots(collector, pack, seed, requests)
+        plan = plan_pivots(_pack_text(packs), seed, budget)
+        hypotheses = _hypotheses(plan)
+        discriminating_question = str(plan.get("discriminating_question") or "").strip()[:400]
+        action = str(plan.get("action", "")).casefold()
+        raw_requests: list[PivotRequest] = []
+        if action == "pivot" or _requests_pivots(plan):
+            raw_requests = parse_requests(plan, pack.references)
+            pivots_executed = execute_pivots(collector, pack, seed, raw_requests)
+        answer = read_pack(_pack_text(packs), seed, budget)
+        if not _has_valid_axes(answer):
             answer = read_pack(_pack_text(packs), seed, budget)
-        elif not _has_valid_axes(answer):
-            answer = read_pack(_pack_text(packs), seed, budget)
+        pivot_plan = {
+            "action": action,
+            "requested": len(raw_requests),
+            "executed": len(pivots_executed),
+        }
     except BudgetReachedError as exc:
         return _error_result(
             "partial", index, entity_type, entity, exc, packs, budget, pivots_executed
@@ -619,4 +637,6 @@ def investigate(
         budget,
         pivots_executed,
         hypotheses,
+        discriminating_question,
+        pivot_plan,
     )
