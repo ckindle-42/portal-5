@@ -376,7 +376,7 @@ def casefile_scope(
     end: str = "now",
     max_queries: int = 60,
 ) -> dict[str, Any]:
-    """Read-only estate sweep of type:value indicators in one index; times match casefile_investigate, and max_queries must equal the configured scope budget."""
+    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index; times match casefile_investigate, and max_queries must equal the configured scope budget."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import casefile_config
