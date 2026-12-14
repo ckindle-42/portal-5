@@ -2983,6 +2983,7 @@ workspaces:
     - risk_hunt_read
     - risk_hunt_cancel
     - risk_hunt_replay
+    - casefile_hunt
     - casefile_investigate
     - casefile_scope
     expose_to_owui: true

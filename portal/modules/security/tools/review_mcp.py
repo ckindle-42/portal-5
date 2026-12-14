@@ -396,6 +396,19 @@ def casefile_scope(
     return _guard("casefile_scope", run)
 
 
+@mcp.tool(annotations=_READ_ONLY)
+def casefile_hunt(index: str, start: str = "-24h", end: str = "now") -> dict[str, Any]:
+    """Read-only estate-wide baseline hunt for one index; times match casefile_investigate."""
+
+    def run() -> dict[str, Any]:
+        from portal.modules.security.core.casefile.evidence import hunt
+
+        start_epoch, end_epoch = _window(start, end)
+        return hunt(_one_index(index), start_epoch, end_epoch)
+
+    return _guard("casefile_hunt", run)
+
+
 def _route(
     path: str,
     methods: list[str],
