@@ -6,15 +6,25 @@ from portal.modules.security.core.casefile.engine import _report, effect_predica
 from portal.modules.security.core.casefile.evidence import (
     CENSUS_QUERY_RESERVE,
     MODEL_ROOTS,
+    RENDERED_RAW_CHARS,
     EvidenceCollector,
     EvidencePack,
     QueryBudget,
     QueryResult,
+    _collapse_host_leads,
     enrich_derived_rows,
+    extract_xml_event_fields,
     order_census_sourcetypes,
     sourcetype_signal_tier,
 )
-from portal.modules.security.core.casefile.reader import verify_indicators
+from portal.modules.security.core.casefile.pivots import PivotRequest, PivotRunner, parse_requests
+from portal.modules.security.core.casefile.reader import _json_object, verify_indicators
+from portal.modules.security.core.casefile.scope import (
+    _KINDS,
+    ASSOCIATION_NOTE,
+    ASSOCIATION_STATUS,
+    _kind,
+)
 
 _HEX = "636174202F6574632F736861646F77"
 _SHADOW = "cat /etc/shadow"
@@ -199,3 +209,129 @@ def test_effect_unread_scope_and_indicator_folding() -> None:
         "\\ETC\\SHADOW",
     ]
     assert len(failures) == 1 and "absent" in failures[0]
+
+
+def test_v4_outer_json_xml_raw_row_and_grounded_pivots() -> None:
+    plan_json = (
+        '{"action":"pivot","hypotheses":["Malicious: C2"],"discriminating_question":"C2?",'
+        '"pivot_requests":[{"tool":"pivot_network_peer","row_id":"R1","key":"_raw"}]}'
+    )
+    parsed = _json_object(f"```json\n{plan_json}\n```", "plan")
+    assert parsed["action"] == "pivot" and len(parsed["pivot_requests"]) == 1
+
+    xml_raw = (
+        "<Event><System><EventID>19</EventID></System><EventData>"
+        "<Data Name='Image'>C:\\Windows\\System32\\wbem\\WmiPrvSE.exe</Data>"
+        "<Data Name='Consumer'>AtomicConsumer</Data></EventData></Event>" + ("X" * 400)
+    )
+    extracted = extract_xml_event_fields({"sourcetype": "XmlWinEventLog", "_raw": xml_raw})
+    assert extracted["EventCode"] == "19" and extracted["Consumer"] == "AtomicConsumer"
+    pack = _pack()
+    pack.add_rows(
+        "Raw lead sample: fast.log",
+        [{"_raw": ("A" * 300) + " 172.19.131.174 -> 10.0.0.5"}],
+        1,
+    )
+    ref = pack.references["R1"]
+    assert "172.19.131.174" in ref["raw_row"]["_raw"]
+    assert len(ref["row"]["_raw"]) <= RENDERED_RAW_CHARS + 3
+    assert "raw_row" not in str(pack.public())
+
+    reqs = parse_requests(
+        {
+            "pivot_requests": [
+                {
+                    "tool": "pivot_network_peer",
+                    "row_id": "R1",
+                    "key": "_raw",
+                    "filter_term": "172.19.131.174",
+                },
+                {
+                    "tool": "pivot_network_peer",
+                    "row_id": "R1",
+                    "key": "_raw",
+                    "filter_term": "9.9.9.9",
+                },
+            ]
+        },
+        pack.references,
+    )
+    assert len(reqs) == 1 and reqs[0].value == "172.19.131.174"
+
+    spls: list[str] = []
+
+    def _capture(spl: str, _name: str) -> QueryResult:
+        spls.append(spl)
+        return _rows()
+
+    runner = PivotRunner(_script(QueryBudget(), _capture), pack, None)
+    runner._sourcetype_slice(PivotRequest("pivot_sourcetype_slice", "R1", "s", "/dnsmasq.log"))
+    assert any('source="*/dnsmasq.log"' in s for s in spls)
+    spls.clear()
+    runner._sourcetype_slice(
+        PivotRequest(
+            "pivot_sourcetype_slice",
+            "R1",
+            "s",
+            "WinEventLog:Microsoft-Windows-Sysmon/Operational",
+        )
+    )
+    assert any('sourcetype="WinEventLog:Microsoft-Windows-Sysmon/Operational"' in s for s in spls)
+
+
+def test_v4_fqdn_collapse_account_scope_and_multi_row_grounding() -> None:
+    leads = {
+        ("host", "wrk-abungst"): {
+            "entity_type": "host",
+            "entity": "wrk-abungst",
+            "rank_signals": (1, 0),
+            "hypotheses": [{"query_id": "H1", "statement": "s1"}],
+        },
+        ("host", "wrk-abungst.frothly.local"): {
+            "entity_type": "host",
+            "entity": "wrk-abungst.frothly.local",
+            "rank_signals": (2, 0),
+            "hypotheses": [{"query_id": "H2", "statement": "s2"}],
+        },
+        ("host", "a.corp.local"): {
+            "entity_type": "host",
+            "entity": "a.corp.local",
+            "rank_signals": (1, 0),
+            "hypotheses": [],
+        },
+        ("host", "a.lab.local"): {
+            "entity_type": "host",
+            "entity": "a.lab.local",
+            "rank_signals": (1, 0),
+            "hypotheses": [],
+        },
+    }
+    _collapse_host_leads(leads)
+    assert ("host", "wrk-abungst.frothly.local") in leads and ("host", "wrk-abungst") not in leads
+    assert "wrk-abungst" in leads[("host", "wrk-abungst.frothly.local")].get("aliases", [])
+    assert ("host", "a.corp.local") in leads and ("host", "a.lab.local") in leads
+
+    assert _kind("user") == "account" and _kind("account") == "account"
+    assert "account" in _KINDS and "unsupported_xyz" not in _KINDS
+    assert ASSOCIATION_STATUS == "indicator_associated" and "compromise" in ASSOCIATION_NOTE.lower()
+
+    multi_refs = {
+        "R1": {"section": "Raw lead sample: error.log", "row": {"msg": "/dev/tcp/1.2.3.4/4444"}},
+        "R2": {"section": "Pivot pivot_network_peer: 1.2.3.4", "row": {"dst": "1.2.3.4"}},
+    }
+    grounded = _judgement(
+        "malicious_activity",
+        "confirmed",
+        multi_refs,
+        [_indicator("R1", "/dev/tcp/1.2.3.4/4444", False), _indicator("R2", "1.2.3.4", False)],
+    )
+    assert grounded["citation_gate"]["passed"] is True
+    assert grounded["compromise_assessment"] == "confirmed"
+    ungrounded = _judgement(
+        "malicious_activity",
+        "confirmed",
+        multi_refs,
+        [_indicator("R1", "hallucinated_ioc", False), _indicator("R2", "1.2.3.4", False)],
+    )
+    assert ungrounded["citation_gate"]["passed"] is False
+    assert ungrounded["compromise_assessment"] == "attempted_or_unconfirmed"

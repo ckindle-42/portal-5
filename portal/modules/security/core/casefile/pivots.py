@@ -168,13 +168,14 @@ def parse_requests(
         key = str(item.get("key", "")).strip()
         if not key or key not in row:
             continue
-        value = _clean_term(row.get(key))
+        raw_text = re.sub(r"[\r\n]+", " ", str(row.get(key) or "").strip())
+        value = raw_text[:TERM_CHARS]
         filter_term = _clean_term(item.get("filter_term"))
-        # Grounded filter_term: use verified substring as value for _raw / long / list cells
+        # Grounded filter_term: match against full authoritative raw_text before truncation
         if (
             len(filter_term) >= 3
-            and (key == "_raw" or len(value) > 80 or value.startswith("["))
-            and filter_term.lower() in value.lower()
+            and (key == "_raw" or len(raw_text) > 80 or raw_text.startswith("["))
+            and filter_term.lower() in raw_text.lower()
         ):
             value = filter_term
         marker = (tool, row_id, key)
