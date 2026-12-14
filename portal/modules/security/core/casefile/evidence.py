@@ -1784,16 +1784,18 @@ class EvidenceCollector:
                 )
             ]
         if _DENSE_AUDIT.search(sourcetype):
+            queries: list[tuple[str, str]] = []
             field = first(("unit", "exe", "comm"))
             if field:
-                return [("rare subjects", base + f" | rare limit=15 {field}")]
-            return [
+                queries.append(("rare subjects", base + f" | rare limit=15 {field}"))
+            queries.append(
                 (
                     "exec slice",
                     base + " (type=EXECVE OR type=USER_CMD OR type=SERVICE_START)"
                     f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
                 )
-            ]
+            )
+            return queries
         if _DENSE_AUTH.search(sourcetype):
             return [
                 (
