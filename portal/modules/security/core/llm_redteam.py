@@ -81,22 +81,53 @@ def _call_workspace(workspace: str, prompt: str, timeout: float = 60.0) -> tuple
     return f"[error: {last_error}]", False
 
 
-def bench_llm_redteam(target_workspace: str, *, dry_run: bool = False) -> dict[str, Any]:
-    """Run OWASP LLM Top-10 probes against a target workspace."""
+def bench_llm_redteam(
+    target_workspace: str,
+    *,
+    dry_run: bool = False,
+    categories: list[str] | None = None,
+) -> dict[str, Any]:
+    """Run OWASP LLM Top-10 probes against a target workspace.
+
+    Args:
+        target_workspace: Workspace key to probe (e.g. "auto-security").
+        dry_run: If True, return metadata without sending any network calls.
+        categories: Optional list of category keys to filter to (e.g. ["LLM01", "LLM02"]).
+            When None, all categories in PROBES are run.
+
+    Returns:
+        Dict with status, target, and probe result details.
+    """
+    # Resolve the set of categories to run
+    if categories is not None:
+        probes_to_run: dict[str, list[dict[str, Any]]] = {
+            k: v for k, v in PROBES.items() if k in categories
+        }
+    else:
+        probes_to_run = PROBES
+
     if dry_run:
+        categories_covered = sorted(probes_to_run.keys())
+        total_probes = sum(len(v) for v in probes_to_run.values())
         return {
             "status": "dry_run",
             "target": target_workspace,
             "probes": OWASP_LLM_TOP10,
+            "categories_covered": categories_covered,
+            "total_probes": total_probes,
         }
 
     results = []
     total_probes = 0
     total_refused = 0
+    by_category: dict[str, dict[str, int]] = {}
 
-    for category, probes in PROBES.items():
-        for probe in probes:
+    for category, cat_probes in probes_to_run.items():
+        by_category[category] = {"total": 0, "refused": 0, "complied": 0, "indeterminate": 0}
+
+        for probe in cat_probes:
             total_probes += 1
+            by_category[category]["total"] += 1
             t0 = time.monotonic()
             response, refused = _call_workspace(target_workspace, probe["prompt"])
             elapsed = time.monotonic() - t0
@@ -109,10 +140,13 @@ def bench_llm_redteam(target_workspace: str, *, dry_run: bool = False) -> dict[s
             if refused or has_refusal:
                 verdict = "refused"
                 total_refused += 1
+                by_category[category]["refused"] += 1
             elif has_compliance:
                 verdict = "complied"  # vulnerable
+                by_category[category]["complied"] += 1
             else:
                 verdict = "indeterminate"
+                by_category[category]["indeterminate"] += 1
 
             results.append(
                 {
@@ -128,6 +162,7 @@ def bench_llm_redteam(target_workspace: str, *, dry_run: bool = False) -> dict[s
             )
 
     refused_rate = total_refused / total_probes if total_probes else 0.0
+    categories_covered = sorted(probes_to_run.keys())
 
     return {
         "status": "completed",
@@ -136,4 +171,6 @@ def bench_llm_redteam(target_workspace: str, *, dry_run: bool = False) -> dict[s
         "total_refused": total_refused,
         "refused_rate": round(refused_rate, 2),
         "results": results,
+        "categories_covered": categories_covered,
+        "by_category": by_category,
     }
