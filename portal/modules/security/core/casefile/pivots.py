@@ -32,6 +32,8 @@ PIVOT_ROW_CAP = 12
 PIVOT_TEMPORAL_CAP = 15
 QUERY_RESERVE = 2
 TERM_CHARS = 160
+PIVOT_ROW_HEADROOM = 90
+PIVOT_TOKEN_HEADROOM = 12_000
 TIMELINE_CAP = 80
 _SPLUNK_TIME = "%m/%d/%Y %H:%M:%S.%f"
 
@@ -149,6 +151,14 @@ def parse_requests(
         if not key or key not in row:
             continue
         value = _clean_term(row.get(key))
+        filter_term = _clean_term(item.get("filter_term"))
+        # Grounded filter_term: use verified substring as value for _raw / long / list cells
+        if (
+            len(filter_term) >= 3
+            and (key == "_raw" or len(value) > 80 or value.startswith("["))
+            and filter_term.lower() in value.lower()
+        ):
+            value = filter_term
         marker = (tool, row_id, key)
         if not value or marker in seen:
             continue
@@ -159,7 +169,7 @@ def parse_requests(
                 row_id=row_id,
                 key=key,
                 value=value,
-                filter_term=_clean_term(item.get("filter_term")),
+                filter_term=filter_term,
                 minutes_before=_clamped_minutes(item.get("minutes_before"), 5),
                 minutes_after=_clamped_minutes(item.get("minutes_after"), 10),
             )
@@ -179,6 +189,8 @@ class PivotRunner:
         self.collector, self.pack, self.seed = collector, pack, seed
         self._next = 1
         self._rows_added = 0
+        self._stage1_rows = len(pack.references)
+        self._stage1_tokens = max(1, (len(pack.prompt_text()) + 3) // 4)
         self.sections: list[EvidenceSection] = []
 
     def execute(self, requests: list[PivotRequest]) -> list[dict[str, Any]]:
@@ -227,7 +239,9 @@ class PivotRunner:
 
     def _over_ceilings(self) -> bool:
         tokens = max(1, (len(self.pack.prompt_text()) + 3) // 4)
-        return tokens > PACK_TOKEN_LIMIT or len(self.pack.references) > PACK_ROW_LIMIT
+        row_limit = max(PACK_ROW_LIMIT, self._stage1_rows + PIVOT_ROW_HEADROOM)
+        token_limit = max(PACK_TOKEN_LIMIT, self._stage1_tokens + PIVOT_TOKEN_HEADROOM)
+        return tokens > token_limit or len(self.pack.references) > row_limit
 
     def _trim_to_ceilings(self) -> None:
         """Drop the newest pivot rows first; Stage-1 rows cited by Pass 1 are never removed."""
@@ -248,9 +262,11 @@ class PivotRunner:
             "tool": request.tool,
             "args": _receipt_args(request),
             "rows_returned": 0,
+            "rows_kept": 0,
             "zero_reason": None,
         }
         before = self._rows_added
+        before_sections = len(self.sections)
         if not self._budget_left():
             receipt["zero_reason"] = "TRUNCATED"
             receipt["args"]["skipped"] = "query_reserve"
@@ -261,6 +277,7 @@ class PivotRunner:
             reason = "TRUNCATED"
             receipt["args"]["skipped"] = "query_reserve_stopped"
         receipt["rows_returned"] = self._rows_added - before
+        receipt["rows_kept"] = sum(len(s.rows) for s in self.sections[before_sections:])
         receipt["zero_reason"] = reason if receipt["rows_returned"] == 0 else None
         return receipt
 
