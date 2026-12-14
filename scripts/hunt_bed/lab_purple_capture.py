@@ -365,23 +365,33 @@ def _capture_container_files(
                 "/usr/local/tomcat/logs/catalina.*.log",
             ):
                 result = lab_host._host_exec(
-                    f"docker exec {shlex.quote(container)} tail -n 1000 {shlex.quote(log_path)}",
+                    f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
                     timeout=30,
                 )
                 if result.get("ok") and result.get("output"):
-                    file_logs.append((log_path, str(result.get("output", ""))))
+                    file_logs.append((log_path.replace(".*", ""), str(result.get("output", ""))))
         elif kind == "solr":
             for log_path in (
                 "/var/solr/logs/solr.log",
                 "/opt/solr/server/logs/solr.log",
             ):
                 result = lab_host._host_exec(
-                    f"docker exec {shlex.quote(container)} tail -n 1000 {shlex.quote(log_path)}",
+                    f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
                     timeout=30,
                 )
                 if result.get("ok") and result.get("output"):
                     file_logs.append((log_path, str(result.get("output", ""))))
     return file_logs
+
+
+def _safe_timestamp(text: str, year: int) -> float | None:
+    try:
+        ts = parse_time(text, year)
+    except (OverflowError, ValueError):
+        return None
+    if ts is None or not math.isfinite(ts) or ts < 0 or ts > time.time() + 86400:
+        return None
+    return ts
 
 
 def _log_events(
@@ -392,6 +402,7 @@ def _log_events(
     *,
     container_file_logs: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
+    _target, _path, kind = _target_details(target_id)
     events: list[dict[str, Any]] = []
     year = datetime.now(UTC).year
     for _container, output in logs:
@@ -400,43 +411,36 @@ def _log_events(
             if not line.strip():
                 continue
             match = _DOCKER_TS_RE.match(line)
-            try:
-                timestamp = parse_time(match.group(1), year) if match else None
-            except (OverflowError, ValueError):
-                timestamp = None
-            if timestamp is not None and (
-                not math.isfinite(timestamp) or timestamp < 0 or timestamp > time.time() + 86400
-            ):
-                timestamp = None
+            timestamp = _safe_timestamp(match.group(1), year) if match else None
             raw = match.group(2) if match else line
             if not raw.strip():
                 continue
-            sourcetype = canonical_sourcetype(target_id, raw)
-            event = {
+            event: dict[str, Any] = {
                 "host": target_host,
                 "index": index,
-                "source": f"/var/log/docker/{_container}.log",
-                "sourcetype": sourcetype,
+                "source": f"/var/log/{kind}/stdout.log",
+                "sourcetype": canonical_sourcetype(target_id, raw),
                 "event": raw,
             }
             if timestamp is not None:
                 event["time"] = timestamp
             events.append(event)
-    if container_file_logs:
-        for container_path, output in container_file_logs:
-            for line in output.splitlines():
-                line = line.replace("\x00", "")
-                if not line.strip():
-                    continue
-                sourcetype = canonical_sourcetype(target_id, line)
-                event = {
-                    "host": target_host,
-                    "index": index,
-                    "source": container_path,
-                    "sourcetype": sourcetype,
-                    "event": line,
-                }
-                events.append(event)
+    for container_path, output in container_file_logs or ():
+        for line in output.splitlines():
+            line = line.replace("\x00", "")
+            if not line.strip():
+                continue
+            timestamp = _safe_timestamp(line, year)
+            event = {
+                "host": target_host,
+                "index": index,
+                "source": container_path,
+                "sourcetype": canonical_sourcetype(target_id, line),
+                "event": line,
+            }
+            if timestamp is not None:
+                event["time"] = timestamp
+            events.append(event)
     return events
 
 
