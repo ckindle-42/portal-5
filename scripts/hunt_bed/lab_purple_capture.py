@@ -25,11 +25,22 @@ from scripts.hunt_bed.ingest_native import parse_time
 KEYS_DIR = Path("/Volumes/data01/hunt_keys")
 ATTACKER_IP = "198.51.100.77"
 BENIGN_IPS = tuple(f"192.0.2.{number}" for number in range(10, 31))
-CANONICAL_SOURCETYPES = {"access_combined", "syslog", "redis:log", "solr:log"}
+CANONICAL_SOURCETYPES = {
+    "access_combined",
+    "syslog",
+    "redis:log",
+    "solr:log",
+    "nginx:error",
+    "tomcat:catalina",
+}
 _INDEX_RE = re.compile(r"^hb_lab_[A-Za-z0-9_-]{1,100}$")
 _RAW_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _COMBINED_RE = re.compile(r'^\S+ \S+ \S+ \[[^]]+\] "[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _DOCKER_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\S+) (.*)$")
+_NGINX_ERROR_RE = re.compile(
+    r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[(?:error|warn|notice|crit|alert|emerg)\]"
+)
+_TOMCAT_CATALINA_RE = re.compile(r"(?:org\.apache\.catalina|org\.apache\.coyote|INFO \[|SEVERE \[)")
 _RAW_CVES = {
     "httpd/cve-2021-41773": "CVE-2021-41773",
     "struts2/s2-045": "CVE-2017-5638",
@@ -98,8 +109,13 @@ def canonical_sourcetype(target_id: str, raw_line: str) -> str:
         return "redis:log"
     if kind == "solr":
         return "solr:log"
-    if kind in {"nginx", "tomcat", "httpd", "struts2", "spring"} and _COMBINED_RE.match(raw_line):
-        return "access_combined"
+    if kind in {"nginx", "tomcat", "httpd", "struts2", "spring"}:
+        if _COMBINED_RE.match(raw_line):
+            return "access_combined"
+        if kind == "nginx" and _NGINX_ERROR_RE.match(raw_line):
+            return "nginx:error"
+        if kind == "tomcat" and _TOMCAT_CATALINA_RE.match(raw_line):
+            return "tomcat:catalina"
     return "syslog"
 
 
@@ -108,9 +124,15 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
     host = str((target or {}).get("host", lab_targets.LAB_VULHUB_HOST))
     port = (target or {}).get("port")
     sourcetypes = (
-        ["access_combined", "syslog"]
-        if kind in {"nginx", "tomcat", "httpd"}
-        else [{"redis": "redis:log", "solr": "solr:log"}.get(kind, "syslog")]
+        ["access_combined", "nginx:error"]
+        if kind == "nginx"
+        else (
+            ["access_combined", "tomcat:catalina"]
+            if kind == "tomcat"
+            else ["access_combined", "syslog"]
+            if kind == "httpd"
+            else [{"redis": "redis:log", "solr": "solr:log"}.get(kind, "syslog")]
+        )
     )
     return {
         "status": "dry_run",
@@ -329,8 +351,46 @@ def _capture_container_logs(containers: list[str], since: str) -> list[tuple[str
     return captured
 
 
+def _capture_container_files(
+    containers: list[str],
+    target_id: str,
+) -> list[tuple[str, str]]:
+    """Read native in-container log files (non-stdout) for known services; missing paths skipped."""
+    _target, path, kind = _target_details(target_id)
+    file_logs: list[tuple[str, str]] = []
+    for container in containers:
+        if kind == "tomcat":
+            for log_path in (
+                "/usr/local/tomcat/logs/localhost_access_log.*.txt",
+                "/usr/local/tomcat/logs/catalina.*.log",
+            ):
+                result = lab_host._host_exec(
+                    f"docker exec {shlex.quote(container)} tail -n 1000 {shlex.quote(log_path)}",
+                    timeout=30,
+                )
+                if result.get("ok") and result.get("output"):
+                    file_logs.append((log_path, str(result.get("output", ""))))
+        elif kind == "solr":
+            for log_path in (
+                "/var/solr/logs/solr.log",
+                "/opt/solr/server/logs/solr.log",
+            ):
+                result = lab_host._host_exec(
+                    f"docker exec {shlex.quote(container)} tail -n 1000 {shlex.quote(log_path)}",
+                    timeout=30,
+                )
+                if result.get("ok") and result.get("output"):
+                    file_logs.append((log_path, str(result.get("output", ""))))
+    return file_logs
+
+
 def _log_events(
-    target_id: str, target_host: str, index: str, logs: list[tuple[str, str]]
+    target_id: str,
+    target_host: str,
+    index: str,
+    logs: list[tuple[str, str]],
+    *,
+    container_file_logs: list[tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     year = datetime.now(UTC).year
@@ -355,12 +415,28 @@ def _log_events(
             event = {
                 "host": target_host,
                 "index": index,
+                "source": f"/var/log/docker/{_container}.log",
                 "sourcetype": sourcetype,
                 "event": raw,
             }
             if timestamp is not None:
                 event["time"] = timestamp
             events.append(event)
+    if container_file_logs:
+        for container_path, output in container_file_logs:
+            for line in output.splitlines():
+                line = line.replace("\x00", "")
+                if not line.strip():
+                    continue
+                sourcetype = canonical_sourcetype(target_id, line)
+                event = {
+                    "host": target_host,
+                    "index": index,
+                    "source": container_path,
+                    "sourcetype": sourcetype,
+                    "event": line,
+                }
+                events.append(event)
     return events
 
 
@@ -464,10 +540,13 @@ def run_capture(
     keep_up: bool = False,
     dry_run: bool = False,
     sync_clock: bool = False,
+    no_attack: bool = False,
+    host_name: str | None = None,
     keys_dir: Path = KEYS_DIR,
 ) -> dict[str, Any]:
     _validate_request(index, benign_requests)
     target, path, kind = _target_details(target_id)
+    effective_host = host_name or str((target or {}).get("host", lab_targets.LAB_VULHUB_HOST))
     if dry_run:
         return _dry_run_plan(target_id, index, benign_requests)
     clock_drift_s = _clock_sync_preflight(sync_clock)
@@ -480,30 +559,35 @@ def run_capture(
         up_result = lab_targets.cmd_up(target_ref)
         if up_result.get("status") != "running":
             raise RuntimeError(f"target did not start: {up_result}")
-        host = str(
-            up_result.get("host") or (target or {}).get("host") or lab_targets.LAB_VULHUB_HOST
-        )
+        host = effective_host
         port = int(up_result.get("port") or (target or {}).get("port") or 8080)
         containers = _container_names(target_id, path)
         benign_count = _send_benign_traffic(kind, host, port, target_id, index, benign_requests)
-        attack_start = _utc_timestamp()
-        attack_count, attacker_indicators = _send_attack_probe(kind, host, port)
-        attack_end = _utc_timestamp()
+        if no_attack:
+            attack_start = None
+            attack_end = None
+            attack_count = 0
+            attacker_indicators = {}
+        else:
+            attack_start = _utc_timestamp()
+            attack_count, attacker_indicators = _send_attack_probe(kind, host, port)
+            attack_end = _utc_timestamp()
         logs = _capture_container_logs(containers, capture_start)
-        events = _log_events(target_id, host, index, logs)
+        container_file_logs = _capture_container_files(containers, target_id)
+        events = _log_events(target_id, host, index, logs, container_file_logs=container_file_logs)
         _ensure_splunk_index(index)
         _ship_events(index, events)
         cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
         answer = {
             "target_id": target_id,
-            "attack_window": {"start": attack_start, "end": attack_end},
+            "attack_window": {"start": attack_start, "end": attack_end} if attack_start else None,
             "attack_start_ts": attack_start,
             "attack_end_ts": attack_end,
-            "attacker_ips": [ATTACKER_IP],
+            "attacker_ips": [ATTACKER_IP] if not no_attack else [],
             "attacker_indicators": attacker_indicators,
             "target_host": host,
-            "cve": cve,
-            "mitre_techniques": ["T1190"] if cve else [],
+            "cve": cve if not no_attack else None,
+            "mitre_techniques": ["T1190"] if (cve and not no_attack) else [],
             "clock_drift_s": clock_drift_s,
             "benign_count": benign_count,
             "attack_count": attack_count,
@@ -548,6 +632,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run", action="store_true", help="print the plan without external actions"
     )
+    parser.add_argument(
+        "--no-attack",
+        action="store_true",
+        help="skip the attack phase; capture benign traffic only",
+    )
+    parser.add_argument(
+        "--host-name",
+        default=None,
+        help="override the event host name (defaults to target IP)",
+    )
     return parser
 
 
@@ -561,6 +655,8 @@ def main() -> None:
             keep_up=args.keep_up,
             dry_run=args.dry_run,
             sync_clock=args.sync_clock,
+            no_attack=args.no_attack,
+            host_name=args.host_name,
         )
     except Exception as exc:
         print(f"capture failed: {exc}", file=sys.stderr)
