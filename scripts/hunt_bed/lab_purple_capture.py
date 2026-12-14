@@ -550,7 +550,6 @@ def run_capture(
 ) -> dict[str, Any]:
     _validate_request(index, benign_requests)
     target, path, kind = _target_details(target_id)
-    effective_host = host_name or str((target or {}).get("host", lab_targets.LAB_VULHUB_HOST))
     if dry_run:
         return _dry_run_plan(target_id, index, benign_requests)
     clock_drift_s = _clock_sync_preflight(sync_clock)
@@ -563,10 +562,15 @@ def run_capture(
         up_result = lab_targets.cmd_up(target_ref)
         if up_result.get("status") != "running":
             raise RuntimeError(f"target did not start: {up_result}")
-        host = effective_host
+        connect_host = str(
+            up_result.get("host") or (target or {}).get("host") or lab_targets.LAB_VULHUB_HOST
+        )
+        event_host = host_name or connect_host
         port = int(up_result.get("port") or (target or {}).get("port") or 8080)
         containers = _container_names(target_id, path)
-        benign_count = _send_benign_traffic(kind, host, port, target_id, index, benign_requests)
+        benign_count = _send_benign_traffic(
+            kind, connect_host, port, target_id, index, benign_requests
+        )
         if no_attack:
             attack_start = None
             attack_end = None
@@ -574,11 +578,13 @@ def run_capture(
             attacker_indicators = {}
         else:
             attack_start = _utc_timestamp()
-            attack_count, attacker_indicators = _send_attack_probe(kind, host, port)
+            attack_count, attacker_indicators = _send_attack_probe(kind, connect_host, port)
             attack_end = _utc_timestamp()
         logs = _capture_container_logs(containers, capture_start)
         container_file_logs = _capture_container_files(containers, target_id)
-        events = _log_events(target_id, host, index, logs, container_file_logs=container_file_logs)
+        events = _log_events(
+            target_id, event_host, index, logs, container_file_logs=container_file_logs
+        )
         _ensure_splunk_index(index)
         _ship_events(index, events)
         cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
@@ -589,7 +595,7 @@ def run_capture(
             "attack_end_ts": attack_end,
             "attacker_ips": [ATTACKER_IP] if not no_attack else [],
             "attacker_indicators": attacker_indicators,
-            "target_host": host,
+            "target_host": event_host,
             "cve": cve if not no_attack else None,
             "mitre_techniques": ["T1190"] if (cve and not no_attack) else [],
             "clock_drift_s": clock_drift_s,
@@ -600,7 +606,7 @@ def run_capture(
         return {
             "status": "complete",
             "container_names": containers,
-            "target_host": host,
+            "target_host": event_host,
             "port": port,
             "clock_drift_s": clock_drift_s,
             "events_captured": len(events),
