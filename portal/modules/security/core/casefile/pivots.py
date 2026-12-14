@@ -417,7 +417,11 @@ class PivotRunner:
         return self._field_then_raw(request, field_spl, raw_spl)
 
     def _sourcetype_slice(self, request: PivotRequest) -> str | None:
-        term = f" {_quote(request.filter_term)}" if request.filter_term else ""
+        # Skip the filter_term clause when it is the sourcetype name itself —
+        # the sourcetype filter already covers it; appending a redundant term
+        # produces malformed SPL for hyphenated/dotted sourcetype strings.
+        ft = request.filter_term
+        term = f" {_quote(ft)}" if ft and ft != request.value else ""
         spl = (
             self._base(self._constraint())
             + f"sourcetype={_quote(request.value)}{term}"

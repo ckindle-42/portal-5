@@ -394,20 +394,30 @@ def effect_predicate(
 
 def _likely_supported(answer: dict[str, Any], references: dict[str, dict[str, Any]]) -> bool:
     by_value: dict[str, set[str]] = {}
-    items = answer.get("indicators_and_techniques", [])
-    for item in items if isinstance(items, list) else []:
+    # Collect sourcetypes from indicators AND pivot rows cited in scope_and_pivots.
+    # Pivot rows (P1..Pn) discovered via typed pivots are independent evidence
+    # and must count toward the two-lead-sourcetypes check.
+    items: list[dict[str, Any]] = list(answer.get("indicators_and_techniques") or [])
+    items.extend(item for item in (answer.get("scope_and_pivots") or []) if isinstance(item, dict))
+    for item in items:
         if not isinstance(item, dict):
             continue
-        row_id = str(item.get("source_row_id", ""))
-        reference = references.get(row_id, {})
-        row = reference.get("row", {})
-        if isinstance(row, dict) and row.get("derived"):
-            parent = references.get(str(row.get("parent_row_id", "")), {})
-            row = parent.get("row", {})
-        if isinstance(row, dict) and row.get("sourcetype"):
-            by_value.setdefault(str(item.get("value", "")).casefold(), set()).add(
-                str(row["sourcetype"])
-            )
+        # Indicators cite a single source_row_id; pivots cite a list of row_ids.
+        if "source_row_id" in item:
+            row_ids = [str(item["source_row_id"])]
+        elif "row_ids" in item and isinstance(item["row_ids"], list):
+            row_ids = [str(rid) for rid in item["row_ids"]]
+        else:
+            continue
+        for row_id in row_ids:
+            row = references.get(row_id, {}).get("row", {})
+            if isinstance(row, dict) and row.get("derived"):
+                parent = references.get(str(row.get("parent_row_id", "")), {})
+                row = parent.get("row", {})
+            if isinstance(row, dict) and row.get("sourcetype"):
+                by_value.setdefault(str(item.get("value", "") or "").casefold(), set()).add(
+                    str(row["sourcetype"])
+                )
     return any(len(types) >= 2 for value, types in by_value.items() if value)
 
 
