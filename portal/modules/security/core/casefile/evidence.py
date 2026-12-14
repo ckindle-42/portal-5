@@ -1835,7 +1835,13 @@ class EvidenceCollector:
         """Web, IDS and database summaries chosen by the fields the sourcetype exposes."""
         uri_field = first(("uri", "uri_path", "cs_uri_stem", "url", "c_uri"))
         if uri_field:
-            return [("rare uris", base + f" | rare limit=15 {uri_field}")]
+            queries = [("rare uris", base + f" | rare limit=15 {uri_field}")]
+            status_field = first(("status", "http_status", "sc_status", "status_code"))
+            method_field = first(("method", "http_method", "cs_method"))
+            if status_field or method_field:
+                cols = " ".join(f for f in (status_field, method_field, uri_field) if f)
+                queries.append(("rare status and method", base + f" | rare limit=15 {cols}"))
+            return queries
         signature = first(("signature", "alert.signature", "signature_id", "rule"))
         if signature:
             return [
