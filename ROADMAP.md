@@ -10,7 +10,7 @@ Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue
 4. `P5-FUT-MODEL-CHAINWALK` — `preferred_models` is dead metadata (`scripts/persona_intent_audit.py`). No chain-walk consumes it. `workspace_model` is what `portal/platform/inference/config.py` reads.
 5. `P5-FUT-WS-FROM-MODULE` — a workspace is not derived from a module. The served selector remains `workspace_model`.
 6. `P5-FUT-SPEECH-002` — see the speech shootout unit. The candidates are not in `config/portal.yaml`.
-7. Now doable: move the security MCP HuggingFace cache off the Docker named volume (`P5-DISK-001`, `deploy/portal-5/docker-compose.yml`).
+7. Now doable → landed in compose (2026-12-14): the security MCP HuggingFace cache bind-mounts `${SECURITY_HF_CACHE_DIR:-/Volumes/data01/portal5_security_hf_cache}` (`P5-DISK-001`, `deploy/portal-5/docker-compose.yml`); only the one-time 13 GB volume migration + `security-mcp` recreate remains, orchestrator-owned during restart.
 8. Now doable: choose a per-workspace `auto_rag_kb_id` and set `AUTO_RAG_ENABLED`. The call shape in `portal/platform/inference/router/context_inject.py` is already corrected (`SEAM-V1-AUTORAG-001`).
 9. Now doable: bind the compliance cancel token on the MCP-protocol path the way `invoke_tool` already does (`HOST-MEMORY-SAFETY-W3-MCP`, `portal/modules/compliance/tools/compliance_mcp.py`).
 
