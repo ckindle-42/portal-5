@@ -466,7 +466,7 @@ def _ship_events(index: str, events: list[dict[str, Any]]) -> None:
     for event in events:
         if event.get("index") != index or event.get("sourcetype") not in CANONICAL_SOURCETYPES:
             raise ValueError("refusing to ship an event outside the canonical capture envelope")
-        if set(event) - {"host", "index", "sourcetype", "event", "time"}:
+        if set(event) - {"host", "index", "source", "sourcetype", "event", "time"}:
             raise ValueError("refusing to ship event metadata beyond the zero-label envelope")
         response = httpx.request(
             "POST",
