@@ -335,10 +335,17 @@ def _value_supported(
 ) -> bool:
     if derived:
         return _derived_value_present(row_id, row, value, references)
-    if row.get("derived") or _indicator_key(value) in _indicator_key(_row_text(row)):
+    reference = references.get(row_id, {}) if isinstance(references, dict) else {}
+    raw_row = reference.get("raw_row") if isinstance(reference, dict) else None
+    if not isinstance(raw_row, dict):
+        raw_row = row
+    text = _row_text(raw_row)
+    if row.get("derived") or _indicator_key(value) in _indicator_key(text):
         return not row.get("derived")
-    text = _row_text(row)
-    return _path_variant_supported(value, _indicator_key(text)) or _kv_variant_supported(value, row)
+    rendered_text = _row_text(row)
+    return _path_variant_supported(value, _indicator_key(rendered_text)) or _kv_variant_supported(
+        value, row
+    )
 
 
 def _verified_indicator(

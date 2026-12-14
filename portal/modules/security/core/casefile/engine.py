@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .decoder import decode_row
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
 from .pivots import PivotRequest, execute_pivots, parse_requests
 from .reader import (
@@ -364,32 +365,85 @@ def effect_predicate(
             continue
         if entity and str(reference.get("entity", "")).casefold() != entity.casefold():
             continue
-        row = reference.get("row")
-        if not isinstance(row, dict) or row.get("_casefile_summary"):
-            continue
-        if row_id in derived_parents and not row.get("derived"):
-            child = references.get(f"{row_id}.dec")
-            if isinstance(child, dict) and isinstance(child.get("row"), dict):
-                reference = child
-                row = child["row"]
-                checked.append(f"{row_id}.dec")
-        checked.append(row_id)
-        decoded = ""
-        source = reference
-        if row.get("derived"):
-            parent_id = str(row.get("parent_row_id", ""))
-            parent = references.get(parent_id)
-            if not parent or not isinstance(parent.get("row"), dict):
-                continue
-            decoded = str(row.get("decoded_text", ""))
-            row = parent["row"]
-            source = parent
-            checked.append(parent_id)
-        process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
-        effect = _row_shows_effect(row, decoded, process_create)
+        effect = _cited_row_effect(row_id, reference, references, derived_parents, checked)
         if effect:
             return {"passed": True, "effect": effect, "row_ids": sorted(set(checked))}
     return {"passed": False, "effect": None, "row_ids": sorted(set(checked))}
+
+
+def _cited_row_effect(
+    row_id: str,
+    reference: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    derived_parents: set[str],
+    checked: list[str],
+) -> str | None:
+    """Evaluate one cited row for a concrete effect using ``raw_row`` (fallback ``row``) plus any decoded payload."""
+    row = reference.get("raw_row")
+    if not isinstance(row, dict):
+        row = reference.get("row")
+    if not isinstance(row, dict) or row.get("_casefile_summary"):
+        return None
+    if row_id in derived_parents and not row.get("derived"):
+        child = references.get(f"{row_id}.dec")
+        if isinstance(child, dict) and isinstance(child.get("row"), dict):
+            reference = child
+            row = child["row"]
+            checked.append(f"{row_id}.dec")
+    checked.append(row_id)
+    decoded = ""
+    source = reference
+    if row.get("derived"):
+        parent_id = str(row.get("parent_row_id", ""))
+        parent = references.get(parent_id)
+        if not parent or not isinstance(parent.get("row"), dict):
+            return None
+        decoded = str(row.get("decoded_text", ""))
+        row = parent["row"]
+        source = parent
+        checked.append(parent_id)
+    else:
+        decoded_row = decode_row(row)
+        if decoded_row:
+            decoded = decoded_row[1].get("decoded_text", "")
+    process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
+    return _row_shows_effect(row, decoded, process_create)
+
+
+def _section_telemetry_class(section_name: Any) -> str | None:
+    """Infer a telemetry class from a dense/aggregate section name that carries no sourcetype cell."""
+    name = str(section_name or "")
+    if name.startswith("Dense triage: "):
+        rest = name[len("Dense triage: ") :].strip()
+        return rest.split(None, 1)[0] if rest else None
+    if name.startswith("Network destination") or name.startswith("Network_Traffic"):
+        return "Network_Traffic"
+    if name.startswith("Endpoint.Processes"):
+        return "Endpoint.Processes"
+    if name.startswith("Authentication"):
+        return "Authentication"
+    if name.startswith("Web"):
+        return "Web"
+    return None
+
+
+def _row_telemetry_class(row_id: str, references: dict[str, dict[str, Any]]) -> str | None:
+    """Telemetry class for one cited row: its sourcetype, else a class inferred from the section name."""
+    reference = references.get(row_id, {})
+    if not isinstance(reference, dict):
+        return None
+    row = reference.get("row", {})
+    if isinstance(row, dict) and row.get("derived"):
+        parent = references.get(str(row.get("parent_row_id", "")), {})
+        if isinstance(parent, dict):
+            reference = parent
+            row = parent.get("row", {})
+    if not isinstance(row, dict):
+        return None
+    sourcetype = str(row.get("sourcetype") or "")
+    if not sourcetype:
+        sourcetype = _section_telemetry_class(reference.get("section")) or ""
+    return sourcetype or None
 
 
 def _likely_supported(answer: dict[str, Any], references: dict[str, dict[str, Any]]) -> bool:
@@ -409,16 +463,14 @@ def _likely_supported(answer: dict[str, Any], references: dict[str, dict[str, An
             row_ids = [str(rid) for rid in item["row_ids"]]
         else:
             continue
+        value = str(item.get("value", "") or "").casefold()
+        if not value:
+            continue
         for row_id in row_ids:
-            row = references.get(row_id, {}).get("row", {})
-            if isinstance(row, dict) and row.get("derived"):
-                parent = references.get(str(row.get("parent_row_id", "")), {})
-                row = parent.get("row", {})
-            if isinstance(row, dict) and row.get("sourcetype"):
-                by_value.setdefault(str(item.get("value", "") or "").casefold(), set()).add(
-                    str(row["sourcetype"])
-                )
-    return any(len(types) >= 2 for value, types in by_value.items() if value)
+            sourcetype = _row_telemetry_class(row_id, references)
+            if sourcetype:
+                by_value.setdefault(value, set()).add(sourcetype)
+    return any(len(types) >= 2 for types in by_value.values())
 
 
 def _assess(

@@ -144,7 +144,12 @@ def parse_requests(
         if tool not in PIVOT_TOOLS:
             continue
         row_id = str(item.get("row_id", ""))
-        row = references.get(row_id, {}).get("row")
+        reference = references.get(row_id, {})
+        if not isinstance(reference, dict):
+            continue
+        row = reference.get("raw_row")
+        if not isinstance(row, dict):
+            row = reference.get("row")
         if not isinstance(row, dict) or row.get("_casefile_summary") is True:
             continue
         key = str(item.get("key", "")).strip()
