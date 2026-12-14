@@ -446,6 +446,49 @@ def _row_telemetry_class(row_id: str, references: dict[str, dict[str, Any]]) -> 
     return sourcetype or None
 
 
+def _verified_cited_row_ids(
+    answer: dict[str, Any], references: dict[str, dict[str, Any]]
+) -> set[str]:
+    """Cited indicator and scope row ids that name a real, non-summary pack row."""
+    verified: set[str] = set()
+    for row_id in _cited_row_ids(answer):
+        reference = references.get(row_id)
+        if not isinstance(reference, dict):
+            continue
+        row = reference.get("raw_row")
+        if not isinstance(row, dict):
+            row = reference.get("row")
+        if isinstance(row, dict) and not row.get("_casefile_summary"):
+            verified.add(row_id)
+    return verified
+
+
+def _confirmed_note(
+    activity: str, citation_passed: bool, effect_passed: bool, multi: bool
+) -> str | None:
+    """Why `confirmed` is refused, or None when grounding accepts it."""
+    if activity == "malicious_activity" and citation_passed and (effect_passed or multi):
+        return None
+    if not citation_passed:
+        return "confirmed was downgraded because the citation gate did not pass"
+    if activity != "malicious_activity":
+        return "confirmed was downgraded because activity was not malicious_activity"
+    return "confirmed was downgraded because cited cells did not show a qualifying effect"
+
+
+def _likely_note(activity: str, citation_passed: bool, supported: bool, multi: bool) -> str | None:
+    """Why `likely` is refused, or None when grounding accepts it."""
+    if (
+        activity in {"malicious_activity", "suspicious_activity"}
+        and citation_passed
+        and (supported or multi)
+    ):
+        return None
+    if not citation_passed:
+        return "likely was downgraded because the citation gate did not pass"
+    return "likely was downgraded because two lead sourcetypes did not cite the same action"
+
+
 def _likely_supported(answer: dict[str, Any], references: dict[str, dict[str, Any]]) -> bool:
     by_value: dict[str, set[str]] = {}
     # Collect sourcetypes from indicators AND pivot rows cited in scope_and_pivots.
@@ -478,6 +521,7 @@ def _assess(
     references: dict[str, dict[str, Any]],
     entity_type: str,
     entity: str,
+    citation_passed: bool,
 ) -> tuple[str, str, dict[str, Any], list[str]]:
     activity = str(answer.get("activity_assessment", "insufficient_evidence"))
     if activity not in _ACTIVITIES:
@@ -486,6 +530,7 @@ def _assess(
     if compromise not in _COMPROMISE:
         compromise = "insufficient"
     effect = effect_predicate(answer, references, entity_type, entity)
+    multi = len(_verified_cited_row_ids(answer, references)) >= 2
     failures: list[str] = []
     if activity == "insufficient_evidence":
         compromise = "insufficient"
@@ -493,16 +538,16 @@ def _assess(
         compromise = "none"
     elif compromise == "none":
         compromise = "attempted_or_unconfirmed"
-    elif compromise == "confirmed" and not effect["passed"]:
-        compromise = "attempted_or_unconfirmed"
-        failures.append(
-            "confirmed was downgraded because cited cells did not show a qualifying effect"
-        )
-    elif compromise == "likely" and not _likely_supported(answer, references):
-        compromise = "attempted_or_unconfirmed"
-        failures.append(
-            "likely was downgraded because two lead sourcetypes did not cite the same action"
-        )
+    elif compromise == "confirmed":
+        note = _confirmed_note(activity, citation_passed, bool(effect["passed"]), multi)
+        if note:
+            compromise = "attempted_or_unconfirmed"
+            failures.append(note)
+    elif compromise == "likely":
+        note = _likely_note(activity, citation_passed, _likely_supported(answer, references), multi)
+        if note:
+            compromise = "attempted_or_unconfirmed"
+            failures.append(note)
     return activity, compromise, effect, failures
 
 
@@ -577,7 +622,7 @@ def _report(
     failures = citation_failures(grounded_answer, references)
     failures.extend(indicator_failures)
     activity, compromise, effect, decision_notes = _assess(
-        grounded_answer, references, entity_type, entity
+        grounded_answer, references, entity_type, entity, not failures
     )
     text = _pack_text(packs)
     pack_size = {"characters": len(text), "tokens_estimate": max(1, (len(text) + 3) // 4)}

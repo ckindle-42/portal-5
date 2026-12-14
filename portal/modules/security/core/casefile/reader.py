@@ -110,13 +110,10 @@ def reader_diagnostics(budget: QueryBudget) -> dict[str, str]:
     return noted
 
 
-def _read(
-    system: str,
-    user: str,
-    name: str,
-    budget: QueryBudget,
-) -> dict[str, Any]:
-    budget.check()
+_LENGTH_NUDGE = " Keep internal reasoning brief and output the complete JSON object immediately."
+
+
+def _completion(system: str, user: str, name: str, budget: QueryBudget) -> dict[str, Any]:
     body = {
         "model": _workspace(),
         "messages": [
@@ -146,6 +143,7 @@ def _read(
         if not isinstance(content, str):
             raise ValueError("Pipeline returned no text content")
         answer = _json_object(content, name)
+        budget.parse_error = None
         usage = payload.get("usage", {})
         if isinstance(usage, dict):
             budget.prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
@@ -157,6 +155,24 @@ def _read(
         raise RuntimeError(f"Pipeline {name} reader failed: {type(exc).__name__}: {exc}") from exc
     finally:
         budget.model_seconds += time.monotonic() - began
+
+
+def _read(
+    system: str,
+    user: str,
+    name: str,
+    budget: QueryBudget,
+) -> dict[str, Any]:
+    budget.check()
+    try:
+        return _completion(system, user, name, budget)
+    except RuntimeError as exc:
+        if budget.finish_reason != "length" or not isinstance(exc.__cause__, ValueError):
+            raise
+        if str(exc.__cause__) != "reader returned no JSON object":
+            raise
+        budget.check()
+        return _completion(system + _LENGTH_NUDGE, user, name, budget)
 
 
 def plan_pivots(

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from portal.modules.security.core.investigator import spl_guard
+
 from .evidence import (
     PACK_ROW_LIMIT,
     PACK_TOKEN_LIMIT,
@@ -124,6 +126,17 @@ def _wildcard(value: str) -> str:
 
 def _rows_tail(cap: int) -> str:
     return f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head {cap}"
+
+
+def _posix_source(value: str) -> bool:
+    """A source path. A sourcetype that contains both ':' and '/' stays a sourcetype."""
+    return "/" in value and ":" not in value
+
+
+def _slice_clause(value: str) -> str:
+    if _posix_source(value):
+        return f"source={_quote('*' + value)}"
+    return f"sourcetype={_quote(value)}"
 
 
 def parse_requests(
@@ -427,11 +440,33 @@ class PivotRunner:
         # produces malformed SPL for hyphenated/dotted sourcetype strings.
         ft = request.filter_term
         term = f" {_quote(ft)}" if ft and ft != request.value else ""
+        spl = self._base(self._constraint()) + _slice_clause(request.value) + term
+        spl += _rows_tail(PIVOT_ROW_CAP)
+        if spl_guard.check(spl):
+            return self._raw_term_slice(request, term)
+        reason = self._single(request, spl)
+        if reason == "QUERY_ERROR":
+            return self._raw_term_slice(request, term)
+        return reason
+
+    def _raw_term_slice(self, request: PivotRequest, term: str) -> str | None:
+        """Raw-term search of the pivot value under the entity constraint."""
         spl = (
             self._base(self._constraint())
-            + f"sourcetype={_quote(request.value)}{term}"
+            + _quote(request.value)
+            + term
             + _rows_tail(PIVOT_ROW_CAP)
         )
+        if spl_guard.check(spl):
+            self.pack.record_zero_control(
+                {
+                    "tool": request.tool,
+                    "reason": "QUERY_ERROR",
+                    "detail": f"sourcetype slice {request.value!r} was refused before search",
+                    "error": spl_guard.check(spl) or "",
+                }
+            )
+            return "QUERY_ERROR"
         return self._single(request, spl)
 
     def _temporal_window(self, request: PivotRequest) -> str | None:

@@ -329,7 +329,13 @@ NATIVE_TOOL_NAMES = {
     "data": ["attach_source", "list_session", "profile_table", "run_sql"],
     "netforensics": ["conversations", "extract_fields", "protocol_hierarchy", "recon_scan"],
     "review": [
-        *("casefile_investigate", "casefile_scope", "investigation_cancel", "investigation_follow"),
+        *(
+            "casefile_hunt",
+            "casefile_investigate",
+            "casefile_scope",
+            "investigation_cancel",
+            "investigation_follow",
+        ),
         "investigation_hold",
         "investigation_read",
         "investigation_start",

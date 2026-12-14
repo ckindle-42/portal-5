@@ -32,8 +32,8 @@ ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
 SPARSE_EVENT_THRESHOLD = 50
 SPARSE_ROW_CAP = 50
-RAW_SNIPPET_CHARS = 1000
-#: Compact model-facing `_raw` trim after XML extraction; `raw_row` keeps up to RAW_SNIPPET_CHARS.
+RAW_SNIPPET_CHARS = 2_000
+#: Model display trims `_raw` to RENDERED_RAW_CHARS; `raw_row` keeps RAW_SNIPPET_CHARS.
 RENDERED_RAW_CHARS = 240
 #: Security-relevant fields preserved verbatim on sparse-sourcetype fetches and pivot rows.
 PRESERVE_FIELDS = (
@@ -532,7 +532,7 @@ def sparse_table_columns(extra: tuple[str, ...] = ()) -> str:
 
 
 def sparse_raw_snippet() -> str:
-    """Widen XML rows so Python can extract EventData before truncating to a snippet."""
+    """Capture `_raw` to RAW_SNIPPET_CHARS for `raw_row`; display stays RENDERED_RAW_CHARS."""
     return (
         ' | eval _raw=if(match(_raw, "<EventData>|<EventID>|<UserData>"), '
         f"substr(_raw, 1, {PACK_CELL_LIMIT}), substr(_raw, 1, {RAW_SNIPPET_CHARS}))"
