@@ -5,7 +5,7 @@ This file lists work that is still wanted. Completed milestones stay in `CHANGEL
 Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue. An input-side refusal already runs before routing, so `P5-FUT-PROMPT-GUARD-INLINE` is PARKED (2026-12-06): `portal/platform/inference/router/handlers.py` calls `safety_guard.check_body`, and unit `unit-p5-roadmap-p5-fut-prompt-guard-inline` carries its decision, evidence and reopen triggers.
 
 1. `P5-FUT-RBP-MCP-SECURITY` — `config/challenge_classes.yaml` still marks classes `status: aspirational`.
-2. `P5-FUT-RBP-LLM-SECURITY-EXPAND` — extend the OWASP probe set in `portal/modules/security/core/llm_redteam.py`.
+2. `P5-FUT-RBP-LLM-SECURITY-EXPAND` — OWASP probe set expanded to all 10 categories (20 probes); live dogfood run against Pipeline pending (orchestrator).
 3. `P5-FUT-ABLATION-CAPTURE-PERSIST` — `portal/modules/security/core/corpus_replay_bench.py` records verdicts and does not record Expert/Hunter handoffs.
 4. `P5-FUT-MODEL-CHAINWALK` — `preferred_models` is dead metadata (`scripts/persona_intent_audit.py`). No chain-walk consumes it. `workspace_model` is what `portal/platform/inference/config.py` reads.
 5. `P5-FUT-WS-FROM-MODULE` — a workspace is not derived from a module. The served selector remains `workspace_model`.
