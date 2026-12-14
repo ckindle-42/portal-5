@@ -446,42 +446,30 @@ def _row_telemetry_class(row_id: str, references: dict[str, dict[str, Any]]) -> 
     return sourcetype or None
 
 
-def _verified_cited_row_ids(
-    answer: dict[str, Any], references: dict[str, dict[str, Any]]
-) -> set[str]:
-    """Cited indicator and scope row ids that name a real, non-summary pack row."""
-    verified: set[str] = set()
-    for row_id in _cited_row_ids(answer):
-        reference = references.get(row_id)
-        if not isinstance(reference, dict):
-            continue
-        row = reference.get("raw_row")
-        if not isinstance(row, dict):
-            row = reference.get("row")
-        if isinstance(row, dict) and not row.get("_casefile_summary"):
-            verified.add(row_id)
-    return verified
-
-
 def _confirmed_note(
-    activity: str, citation_passed: bool, effect_passed: bool, multi: bool
+    activity: str, citation_passed: bool, effect_passed: bool, corroborated: bool
 ) -> str | None:
     """Why `confirmed` is refused, or None when grounding accepts it."""
-    if activity == "malicious_activity" and citation_passed and (effect_passed or multi):
+    if activity == "malicious_activity" and citation_passed and (effect_passed or corroborated):
         return None
     if not citation_passed:
         return "confirmed was downgraded because the citation gate did not pass"
     if activity != "malicious_activity":
         return "confirmed was downgraded because activity was not malicious_activity"
-    return "confirmed was downgraded because cited cells did not show a qualifying effect"
+    return (
+        "confirmed was downgraded because cited evidence showed neither a concrete effect "
+        "nor cross-telemetry corroboration"
+    )
 
 
-def _likely_note(activity: str, citation_passed: bool, supported: bool, multi: bool) -> str | None:
+def _likely_note(
+    activity: str, citation_passed: bool, corroborated: bool, effect_passed: bool
+) -> str | None:
     """Why `likely` is refused, or None when grounding accepts it."""
     if (
         activity in {"malicious_activity", "suspicious_activity"}
         and citation_passed
-        and (supported or multi)
+        and (corroborated or effect_passed)
     ):
         return None
     if not citation_passed:
@@ -530,7 +518,7 @@ def _assess(
     if compromise not in _COMPROMISE:
         compromise = "insufficient"
     effect = effect_predicate(answer, references, entity_type, entity)
-    multi = len(_verified_cited_row_ids(answer, references)) >= 2
+    corroborated = _likely_supported(answer, references)
     failures: list[str] = []
     if activity == "insufficient_evidence":
         compromise = "insufficient"
@@ -539,12 +527,12 @@ def _assess(
     elif compromise == "none":
         compromise = "attempted_or_unconfirmed"
     elif compromise == "confirmed":
-        note = _confirmed_note(activity, citation_passed, bool(effect["passed"]), multi)
+        note = _confirmed_note(activity, citation_passed, bool(effect["passed"]), corroborated)
         if note:
             compromise = "attempted_or_unconfirmed"
             failures.append(note)
     elif compromise == "likely":
-        note = _likely_note(activity, citation_passed, _likely_supported(answer, references), multi)
+        note = _likely_note(activity, citation_passed, corroborated, bool(effect["passed"]))
         if note:
             compromise = "attempted_or_unconfirmed"
             failures.append(note)

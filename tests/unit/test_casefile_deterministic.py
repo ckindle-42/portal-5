@@ -316,17 +316,54 @@ def test_v4_fqdn_collapse_account_scope_and_multi_row_grounding() -> None:
     assert ASSOCIATION_STATUS == "indicator_associated" and "compromise" in ASSOCIATION_NOTE.lower()
 
     multi_refs = {
-        "R1": {"section": "Raw lead sample: error.log", "row": {"msg": "/dev/tcp/1.2.3.4/4444"}},
-        "R2": {"section": "Pivot pivot_network_peer: 1.2.3.4", "row": {"dst": "1.2.3.4"}},
+        "R1": {
+            "section": "Raw lead sample: error.log",
+            "row": {"sourcetype": "apache:error", "msg": "connect 1.2.3.4:4444"},
+        },
+        "R2": {
+            "section": "Pivot pivot_network_peer: 1.2.3.4",
+            "row": {"sourcetype": "stream:tcp", "dst": "1.2.3.4"},
+        },
     }
-    grounded = _judgement(
+    corroborated = _judgement(
         "malicious_activity",
         "confirmed",
         multi_refs,
-        [_indicator("R1", "/dev/tcp/1.2.3.4/4444", False), _indicator("R2", "1.2.3.4", False)],
+        [_indicator("R1", "1.2.3.4", False), _indicator("R2", "1.2.3.4", False)],
     )
-    assert grounded["citation_gate"]["passed"] is True
-    assert grounded["compromise_assessment"] == "confirmed"
+    assert corroborated["citation_gate"]["passed"] is True
+    assert corroborated["compromise_assessment"] == "confirmed"
+
+    same_source_probes = {
+        "R1": {
+            "section": "Raw lead sample: access.log",
+            "row": {
+                "sourcetype": "access_combined",
+                "uri": "/cgi-bin/.%2e/etc/passwd",
+                "status": "404",
+            },
+        },
+        "R2": {
+            "section": "Raw lead sample: access.log",
+            "row": {
+                "sourcetype": "access_combined",
+                "uri": "/cgi-bin/.%2e/etc/shadow",
+                "status": "404",
+            },
+        },
+    }
+    rejected = _judgement(
+        "malicious_activity",
+        "confirmed",
+        same_source_probes,
+        [
+            _indicator("R1", "/cgi-bin/.%2e/etc/passwd", False),
+            _indicator("R2", "/cgi-bin/.%2e/etc/shadow", False),
+        ],
+    )
+    assert rejected["citation_gate"]["passed"] is True
+    assert rejected["compromise_assessment"] == "attempted_or_unconfirmed"
+
     ungrounded = _judgement(
         "malicious_activity",
         "confirmed",
