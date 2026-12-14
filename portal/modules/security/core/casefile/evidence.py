@@ -135,7 +135,21 @@ HUNT_QUERY_IDS = {
     "processes": "H-PROC-NEW-IN-7D",
     "authentication": "H-AUTH-NEW-PAIR-IN-7D",
     "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
+    "network_rare": "H-NET-RARE-DEST",
+    "noncim_security": "H-NONCIM-SECURITY",
 }
+#: Hunt runs the Tier-1 security-sourcetype fallback only while CIM triggers stay this sparse.
+NONCIM_SPARSE_HYPOTHESES = 3
+#: Estate-rare external destination: at most this many distinct internal sources.
+RARE_DESTINATION_SOURCE_CAP = 2
+_NONCIM_SECURITY_SOURCETYPES = (
+    "XmlWinEventLog*",
+    "audit.log",
+    "auth.log",
+    "eve.json",
+    "fast.log",
+    "aws:cloudtrail",
+)
 _LINUX_CENSUS = re.compile(r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)")
 _TIER3_MARKERS = (
     "perfmon:",
@@ -2678,6 +2692,205 @@ def _host_fallback(
             lead["rank_signals"][2] += _count(row)
 
 
+def _external_destination(value: str) -> bool:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    )
+
+
+def _rare_destination_rows(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    incomplete: list[str],
+) -> list[dict[str, str]]:
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    query = (
+        _tstats(
+            MODEL_ROOTS["network_traffic"],
+            "count as events dc(All_Traffic.src) as estate_hosts values(All_Traffic.src) as srcs",
+            "All_Traffic.dest",
+            index,
+            current.start,
+            current.end,
+        )
+        + f" | where estate_hosts <= {RARE_DESTINATION_SOURCE_CAP} | sort 0 events"
+        + f" | head {row_limit}"
+    )
+    result = collector.query(query, current, row_limit=row_limit)
+    if _incomplete(result):
+        incomplete.append("network_rare_destination")
+    return rows_from(result)
+
+
+def _rare_destination_leads(
+    rows: list[dict[str, str]],
+    network_rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior_window: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    if "network_rare_destination" in incomplete:
+        return
+    prior_destinations = {
+        row.get("All_Traffic.dest", "") for row in network_rows["network_traffic_prior"]
+    }
+    current_destinations = {
+        row.get("All_Traffic.dest", "") for row in network_rows["network_traffic"]
+    }
+    for row in rows:
+        dest = row.get("All_Traffic.dest", "")
+        if not dest or dest in prior_destinations or not _external_destination(dest):
+            continue
+        estate_hosts = _safe_int(row.get("estate_hosts"))
+        for source in _cell_items(row.get("srcs")):
+            kind, value = _host_key(source)
+            lead = _lead(leads, kind, value)
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["network_rare"],
+                    "statement": (
+                        f"{source!r} contacted external destination {dest!r}, seen from "
+                        f"{estate_hosts} estate source(s) and new versus the prior 7 days"
+                    ),
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["network_rare"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["network_rare"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "destinations",
+                        "window": len(current_destinations - {""}),
+                        "baseline": len(prior_destinations - {""}),
+                    },
+                    "estate_hosts": estate_hosts,
+                    "status": "unconfirmed_trigger",
+                }
+            )
+            lead["rank_signals"][1] += 1
+            lead["rank_signals"][2] += _count(row)
+
+
+def _noncim_security_leads(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    terms = " OR ".join(
+        f"sourcetype={name if name.endswith('*') else _quote(name)}"
+        for name in _NONCIM_SECURITY_SOURCETYPES
+    )
+    base = (
+        f"| tstats summariesonly=false count as events values(sourcetype) as sourcetypes "
+        f"where index={_quote(index)} ({terms}) "
+    )
+    now = collector.query(
+        base + _time(current.start, current.end) + " by host | sort 0 events",
+        current,
+        row_limit=row_limit,
+    )
+    then = collector.query(
+        base + _time(prior.start, prior.end) + " by host | sort 0 events",
+        prior,
+        row_limit=row_limit,
+    )
+    if _incomplete(now) or _incomplete(then):
+        incomplete.append("noncim_security")
+        return
+    now_rows = rows_from(now)
+    previous = {row.get("host", ""): _count(row) for row in rows_from(then)}
+    for row in now_rows:
+        host = row.get("host", "")
+        if not host:
+            continue
+        kind, value = _host_key(host)
+        lead = _lead(leads, kind, value)
+        fresh = host not in previous
+        sourcetypes = _cell_items(row.get("sourcetypes"))
+        lead["hypotheses"].append(
+            {
+                "query_id": HUNT_QUERY_IDS["noncim_security"],
+                "statement": (
+                    f"{host!r} produced {_count(row)} Tier-1 security-sourcetype event(s)"
+                    + (" and is new versus the prior 7 days" if fresh else "")
+                    + (f" across {', '.join(sorted(sourcetypes))}" if sourcetypes else "")
+                ),
+                "observed": _hunt_result(
+                    HUNT_QUERY_IDS["noncim_security"] + ":current", current, _count(row)
+                ),
+                "baseline": _hunt_result(
+                    HUNT_QUERY_IDS["noncim_security"] + ":prior", prior, previous.get(host, 0)
+                ),
+                "denominator": {
+                    "unit": "hosts",
+                    "window": len(now_rows),
+                    "baseline": len(set(previous) - {""}),
+                },
+                "new_versus_prior": fresh,
+                "status": "unconfirmed_trigger",
+            }
+        )
+        if fresh:
+            lead["rank_signals"][0] += 1
+        lead["rank_signals"][2] += _count(row)
+
+
+def _first_label(value: str) -> str:
+    return value.casefold().rstrip(".").split(".", 1)[0]
+
+
+def _merge_lead(target: dict[str, Any], merged: dict[str, Any]) -> None:
+    target["hypotheses"].extend(merged["hypotheses"])
+    target["rank_signals"] = [
+        first + second
+        for first, second in zip(target["rank_signals"], merged["rank_signals"], strict=True)
+    ]
+    aliases = target.setdefault("aliases", [])
+    for name in (merged["entity"], *merged.get("aliases", [])):
+        if name not in aliases:
+            aliases.append(name)
+
+
+def _collapse_host_leads(leads: dict[tuple[str, str], dict[str, Any]]) -> None:
+    """Fold a short hostname into its FQDN so one host never holds two ranks."""
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for key, lead in leads.items():
+        if lead["entity_type"] == "host":
+            groups.setdefault(_first_label(lead["entity"]), []).append(key)
+    for keys in groups.values():
+        if len(keys) < 2 or not any("." not in leads[key]["entity"] for key in keys):
+            continue
+        canonical = max(keys, key=lambda key: (len(leads[key]["entity"]), leads[key]["entity"]))
+        for key in sorted(keys, key=lambda item: leads[item]["entity"].casefold()):
+            if key != canonical:
+                _merge_lead(leads[canonical], leads.pop(key))
+
+
+def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
+    cim = frozenset(HUNT_QUERY_IDS.values()) - {HUNT_QUERY_IDS["noncim_security"]}
+    return sum(
+        1
+        for lead in leads.values()
+        for hypothesis in lead["hypotheses"]
+        if hypothesis["query_id"] in cim
+    )
+
+
 def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     ranked = sorted(
         leads.values(),
@@ -2704,12 +2917,25 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
     _process_leads(rows, current, prior, incomplete, leads)
     _network_leads(rows, current, prior, incomplete, leads)
     _account_leads(rows, current, prior, incomplete, leads)
+    if "network_traffic" not in incomplete and "network_traffic:prior_7d" not in no_coverage:
+        _rare_destination_leads(
+            _rare_destination_rows(collector, index, current, incomplete),
+            rows,
+            current,
+            prior,
+            incomplete,
+            leads,
+        )
+    if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
+        _noncim_security_leads(collector, index, current, prior, incomplete, leads)
+    _collapse_host_leads(leads)
     ranked = _rank(leads)
     components = ("processes", "authentication", "network_traffic")
     hypotheses = [
         {
             "entity_type": lead["entity_type"],
             "entity": lead["entity"],
+            "aliases": lead.get("aliases", []),
             "rank": lead["rank"],
             "status": "unconfirmed_trigger",
             "hypotheses": lead["hypotheses"],

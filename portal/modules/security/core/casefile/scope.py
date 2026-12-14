@@ -14,6 +14,8 @@ from .evidence import (
     EvidencePack,
     QueryBudget,
     Window,
+    _cell_items,
+    _host_key,
     _quote,
     _time,
     casefile_config,
@@ -82,8 +84,32 @@ _ROW_FIELDS = (
 )
 
 
+ASSOCIATION_STATUS = "indicator_associated"
+ASSOCIATION_NOTE = (
+    "Scope matches record indicator association only; establish compromise by investigating "
+    "each entity (casefile_investigate) before calling any of them compromised."
+)
+_NONCIM_ACCOUNT_SOURCETYPES = (
+    "aws:cloudtrail",
+    "auth.log",
+    "audit.log",
+    "XmlWinEventLog*",
+    "WinEventLog*",
+)
+_ACCOUNT_HOST_FIELDS = ("Authentication.dest", "Processes.dest", "host")
+
+
 def _key(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+#: Operators and investigators say "user"; the sweep store calls it "account".
+_KIND_ALIASES = {"user": "account"}
+
+
+def _kind(value: str) -> str:
+    cleaned = str(value).strip().casefold()
+    return _KIND_ALIASES.get(cleaned, cleaned)
 
 
 def _root_host(value: str, root: str) -> bool:
@@ -428,7 +454,7 @@ def _indicators_from_case(
     prefix = int(casefile_config()["investigation"].get("scope_ipv4_default_prefix", 24))
     output: list[dict[str, Any]] = []
     for item in valid:
-        kind, value = item["kind"], item["value"]
+        kind, value = _kind(item["kind"]), item["value"]
         if kind not in _KINDS:
             raise ValueError(f"unsupported cited indicator type: {kind}")
         direct = _direct_indicators([(kind, value)], prefix)[0]
@@ -510,6 +536,7 @@ def _direct_indicators(values: list[tuple[str, str]], prefix: int) -> list[dict[
     found: dict[tuple[str, str], dict[str, Any]] = {}
     root = ""
     for kind, value in values:
+        kind = _kind(kind)
         if kind not in _KINDS:
             raise ValueError(f"unsupported scope indicator type: {kind}")
         _add(found, kind, value, prefix, set(), root, "operator")
@@ -559,6 +586,110 @@ def _indicator_queries(
     return aggregate, raw
 
 
+def _sourcetype_term(name: str) -> str:
+    return f"sourcetype={name}" if name.endswith("*") else f"sourcetype={_quote(name)}"
+
+
+def _account_queries(
+    index: str, value: str, start: float, end: float, cap: int
+) -> tuple[tuple[str, str], ...]:
+    quoted, window, scope = _quote(value), _time(start, end), _quote(index)
+    authentication = (
+        f"| tstats summariesonly=false count as events values(Authentication.src) as srcs "
+        f"values(sourcetype) as sourcetypes from datamodel=Authentication "
+        f"where index={scope} {window} "
+        f"(Authentication.user={quoted} OR Authentication.src_user={quoted}) "
+        f"by Authentication.dest | sort 0 events | head {cap}"
+    )
+    processes = (
+        f"| tstats summariesonly=false count as events values(Processes.process_name) as processes "
+        f"values(sourcetype) as sourcetypes from datamodel=Endpoint.Processes "
+        f"where index={scope} {window} Processes.user={quoted} "
+        f"by Processes.dest | sort 0 events | head {cap}"
+    )
+    terms = " OR ".join(map(_sourcetype_term, _NONCIM_ACCOUNT_SOURCETYPES))
+    non_cim = (
+        f"index={scope} {window} {quoted} ({terms})"
+        " | stats count as events values(sourcetype) as sourcetypes"
+        " min(_time) as first_seen max(_time) as last_seen by host"
+        f" | sort 0 events | head {cap}"
+    )
+    return (
+        ("Account authentication hosts", authentication),
+        ("Account process hosts", processes),
+        ("Account non-CIM sources", non_cim),
+    )
+
+
+def _account_hosts(row: dict[str, Any], row_id: str, hosts: dict[str, dict[str, Any]]) -> None:
+    names = [item for field in _ACCOUNT_HOST_FIELDS for item in _cell_items(row.get(field))]
+    names.extend(_cell_items(row.get("srcs")))
+    events = int(float(row.get("events", 0) or 0))
+    for name in names:
+        cleaned = name.strip()
+        if not cleaned or cleaned.casefold() in {"unknown", "null", "none", "n/a", "-"}:
+            continue
+        item = hosts.setdefault(
+            cleaned.casefold(),
+            {"entity": cleaned, "events": 0, "sourcetypes": set(), "row_ids": set()},
+        )
+        item["events"] += events
+        item["row_ids"].add(row_id)
+        item["sourcetypes"].update(_cell_items(row.get("sourcetypes")))
+
+
+def _account_sweep(
+    indicator: dict[str, Any],
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    index: str,
+    start: float,
+    end: float,
+    cap: int,
+    next_reference: int,
+    affected: dict[tuple[str, str], dict[str, Any]],
+) -> tuple[dict[str, Any], int, list[str]]:
+    hosts: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    for name, query in _account_queries(index, indicator["value"], start, end, cap):
+        try:
+            section, next_reference = _append_result(
+                collector,
+                pack,
+                f"{name} {indicator['id']}",
+                query,
+                Window(start, end),
+                cap,
+                next_reference,
+            )
+        except Exception as exc:
+            errors.append(f"{indicator['id']} {name}: {type(exc).__name__}: {exc}")
+            continue
+        if section.query_error or section.query_truncated:
+            errors.append(f"{indicator['id']} {name} sweep was incomplete")
+        for row_id, row in _row_maps(section):
+            _account_hosts(row, row_id, hosts)
+    for item in hosts.values():
+        kind, entity = _host_key(item["entity"])
+        for row_id in item["row_ids"]:
+            _match(affected, kind, entity, indicator["id"], row_id)
+    ranked = sorted(hosts.values(), key=lambda item: (-item["events"], item["entity"].casefold()))
+    summary = {
+        "association_status": ASSOCIATION_STATUS,
+        "hosts": [
+            {
+                "entity": item["entity"],
+                "events": item["events"],
+                "sourcetypes": sorted(item["sourcetypes"]),
+                "row_ids": sorted(item["row_ids"]),
+            }
+            for item in ranked
+        ],
+        "sourcetypes": sorted({name for item in hosts.values() for name in item["sourcetypes"]}),
+    }
+    return summary, next_reference, errors
+
+
 def _row_maps(section: Any) -> list[tuple[str, dict[str, Any]]]:
     return list(zip(section.row_ids, section.rows, strict=True)) if section else []
 
@@ -585,6 +716,7 @@ def _affected_from_summary(
         "id": indicator["id"],
         "kind": indicator["kind"],
         "value": indicator["value"],
+        "association_status": ASSOCIATION_STATUS,
         "current_hosts": sorted(matched_hosts, key=str.casefold),
         "first_seen_hosts": sorted(
             host for host in matched_hosts if host.casefold() not in prior_hosts
@@ -693,6 +825,7 @@ def _affected_entities(affected: dict[tuple[str, str], dict[str, Any]]) -> list[
         {
             "entity_type": item["entity_type"],
             "entity": item["entity"],
+            "association_status": ASSOCIATION_STATUS,
             "indicator_ids": sorted(item["indicator_ids"]),
             "row_ids": sorted(item["row_ids"]),
         }
@@ -800,7 +933,12 @@ def _sweep_one(
     except Exception as exc:
         error = f"{indicator['id']} aggregate: {type(exc).__name__}: {exc}"
         return (
-            {**indicator, "status": "budget_stopped", "history_complete": False},
+            {
+                **indicator,
+                "association_status": ASSOCIATION_STATUS,
+                "status": "budget_stopped",
+                "history_complete": False,
+            },
             next_reference,
             [error],
             True,
@@ -831,6 +969,11 @@ def _sweep_one(
     sweep["sample_row_ids"] = list(raw_section.row_ids)
     if raw_section.query_error or raw_section.query_truncated:
         errors.append(f"{indicator['id']} event samples were incomplete")
+    if indicator["kind"] == "account":
+        sweep["account_scope"], next_reference, account_errors = _account_sweep(
+            indicator, collector, pack, index, start, end, host_cap, next_reference, affected
+        )
+        errors.extend(account_errors)
     return sweep, next_reference, errors, False
 
 
@@ -959,6 +1102,8 @@ def scope_case(
         "window": {"start": start, "end": end},
         "prior_days": prior_days,
         "indicator_source": source,
+        "association_status": ASSOCIATION_STATUS,
+        "association_note": ASSOCIATION_NOTE,
         "indicators": sweeps,
         "indicators_not_swept": omitted,
         "affected_entities": _affected_entities(affected),
