@@ -95,6 +95,12 @@ _NONCIM_ACCOUNT_SOURCETYPES = (
     "audit.log",
     "XmlWinEventLog*",
     "WinEventLog*",
+    "_json",
+    "json",
+    "o365:*",
+    "kube:*",
+    "linux_audit",
+    "linux_secure",
 )
 _ACCOUNT_HOST_FIELDS = ("Authentication.dest", "Processes.dest", "host")
 
@@ -139,9 +145,11 @@ def _clean_ip(value: str, prefix: int) -> str | None:
     return str(address)
 
 
-def _clean_host(kind: str, value: str, auth_domains: set[str], root: str) -> str | None:
+def _clean_host(
+    kind: str, value: str, auth_domains: set[str], root: str, allow_local: bool = False
+) -> str | None:
     candidate = value.casefold().rstrip(".")
-    if candidate.endswith(".local") or any(
+    if (candidate.endswith(".local") and not allow_local) or any(
         candidate == domain or candidate.endswith(f".{domain}") for domain in auth_domains
     ):
         return None
@@ -154,7 +162,14 @@ def _clean_host(kind: str, value: str, auth_domains: set[str], root: str) -> str
     return candidate
 
 
-def _clean(kind: str, value: str, prefix: int, auth_domains: set[str], root: str) -> str | None:
+def _clean(
+    kind: str,
+    value: str,
+    prefix: int,
+    auth_domains: set[str],
+    root: str,
+    allow_local: bool = False,
+) -> str | None:
     cleaned = value.strip().strip("\"'[]{}()<> ").rstrip(".,;:")
     if (
         not cleaned
@@ -165,7 +180,7 @@ def _clean(kind: str, value: str, prefix: int, auth_domains: set[str], root: str
     if kind == "ip":
         return _clean_ip(cleaned, prefix)
     if kind in {"domain", "host"}:
-        return _clean_host(kind, cleaned, auth_domains, root)
+        return _clean_host(kind, cleaned, auth_domains, root, allow_local)
     if kind == "registry" and not re.match(r"(?i)^HK(?:LM|CU|CR|U|CC):?\\", cleaned):
         return None
     if kind == "path" and not (
@@ -193,10 +208,11 @@ def _add(
     source: str,
     claim_number: int | None = None,
     row_id: str | None = None,
+    allow_local: bool = False,
 ) -> None:
     if kind not in _KINDS:
         return
-    cleaned = _clean(kind, value, prefix, auth_domains, root)
+    cleaned = _clean(kind, value, prefix, auth_domains, root, allow_local)
     if not cleaned:
         return
     key = (kind, cleaned.casefold())
@@ -539,7 +555,7 @@ def _direct_indicators(values: list[tuple[str, str]], prefix: int) -> list[dict[
         kind = _kind(kind)
         if kind not in _KINDS:
             raise ValueError(f"unsupported scope indicator type: {kind}")
-        _add(found, kind, value, prefix, set(), root, "operator")
+        _add(found, kind, value, prefix, set(), root, "operator", allow_local=True)
     if not found:
         raise ValueError("at least one valid --indicator type:value is required")
     return _ordered(found)
@@ -590,6 +606,18 @@ def _sourcetype_term(name: str) -> str:
     return f"sourcetype={name}" if name.endswith("*") else f"sourcetype={_quote(name)}"
 
 
+def _account_noncim_term(value: str) -> str:
+    quoted = _quote(value)
+    if "\\" not in value:
+        return quoted
+    escaped = _quote(value.replace("\\", "\\\\"))
+    fields = " OR ".join(
+        f"{f}={quoted}"
+        for f in ("User", "SourceUser", "TargetUser", "TargetUserName", "SubjectUserName")
+    )
+    return f"({quoted} OR {escaped} OR {fields})"
+
+
 def _account_queries(
     index: str, value: str, start: float, end: float, cap: int
 ) -> tuple[tuple[str, str], ...]:
@@ -609,7 +637,7 @@ def _account_queries(
     )
     terms = " OR ".join(map(_sourcetype_term, _NONCIM_ACCOUNT_SOURCETYPES))
     non_cim = (
-        f"index={scope} {window} {quoted} ({terms})"
+        f"index={scope} {window} {_account_noncim_term(value)} ({terms})"
         " | stats count as events values(sourcetype) as sourcetypes"
         " min(_time) as first_seen max(_time) as last_seen by host"
         f" | sort 0 events | head {cap}"
