@@ -7,10 +7,10 @@ what to capture when the analyst gets something wrong.
 
 ## Status
 
-The Security Analyst has a working baseline and is transitioning to UAT.
-Development is complete for this milestone. Future refinements should come from
-UAT usage and operator-reported defects; use the checklist below to make those
-reports reproducible.
+The Security Analyst has a working baseline. Formal UAT readiness is pending
+live evaluation on unseen cases, including non-HTTP services, mixed estates,
+and cases with incomplete telemetry. Use the checklist below to make observed
+defects reproducible.
 
 The analyst reads indexed telemetry and returns evidence-grounded assessments.
 It is an analyst aid: the operator owns the final verdict and every response
@@ -70,6 +70,12 @@ the oMLX model residency used by `compliance-mapping`.
 The public MCP wrappers are in
 `portal/modules/security/tools/review_mcp.py`. The indexed rows and returned
 receipts are the evidence to review; model prose alone is not a finding.
+
+Operators can recover recent run status at `GET /casefile/progress` and a
+persisted investigation at `GET /casefile/progress/{run_id}`. Send the
+administrator key as an Authorization bearer token. The service uses
+`PORTAL5_ADMIN_KEY`, with `PIPELINE_API_KEY` as the fallback when the
+administrator key is unset.
 
 ## Demonstrated capabilities and measured results
 

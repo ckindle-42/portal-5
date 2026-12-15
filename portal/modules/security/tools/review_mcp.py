@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, cast
 
+from fastapi import HTTPException
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
@@ -33,6 +34,7 @@ from portal.modules.security.core.review.service import (
     build_default_runtime,
 )
 from portal.modules.security.core.review.window import SourceSpec
+from portal.platform.inference.router.auth import PORTAL5_ADMIN_KEY, _verify_admin_key
 from portal.platform.mcp_host.eval_scope import bind_native_context
 
 logger = logging.getLogger(__name__)
@@ -667,8 +669,24 @@ async def health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "review-mcp", "port": _port})
 
 
+def _casefile_progress_auth(request: Request) -> JSONResponse | None:
+    if not PORTAL5_ADMIN_KEY.strip():
+        return JSONResponse({"error": "casefile progress unavailable"}, status_code=503)
+    try:
+        _verify_admin_key(request.headers.get("authorization"))
+    except HTTPException as exc:
+        return JSONResponse(
+            {"error": exc.detail},
+            status_code=exc.status_code,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return None
+
+
 @_route("/casefile/progress", methods=["GET"])
 async def casefile_progress(request: Request) -> JSONResponse:
+    if (denied := _casefile_progress_auth(request)) is not None:
+        return denied
     rows = _read_progress()
     index = request.query_params.get("index")
     if index:
@@ -684,6 +702,8 @@ async def casefile_progress(request: Request) -> JSONResponse:
 
 @_route("/casefile/progress/{run_id}", methods=["GET"])
 async def casefile_progress_result(request: Request) -> JSONResponse:
+    if (denied := _casefile_progress_auth(request)) is not None:
+        return denied
     run_id = str(request.path_params.get("run_id", ""))
     if not _INDEX.fullmatch(run_id):
         return JSONResponse({"error": "invalid run_id"}, status_code=400)
