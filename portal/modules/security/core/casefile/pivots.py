@@ -133,9 +133,39 @@ def _posix_source(value: str) -> bool:
     return "/" in value and ":" not in value
 
 
-def _slice_clause(value: str) -> str:
-    if _posix_source(value):
-        return f"source={_quote('*' + value)}"
+def _extract_value(raw_value: Any, filter_term: str) -> str:
+    """Extract a single string from a cell — handles lists/tuples and scalars.
+
+    For a Splunk multivalue cell (list/tuple), if *filter_term* matches one item
+    (case-insensitive substring) pick that item; otherwise pick the first
+    non-empty item.  For a scalar, return the cleaned string.
+
+    Returns the **full** string (truncation is applied later by the caller
+    once the grounded filter_term check has run).
+    """
+    if isinstance(raw_value, (list, tuple)):
+        items = [re.sub(r"[\r\n]+", " ", str(v).strip()) for v in raw_value if str(v).strip()]
+        if not items:
+            return ""
+        if filter_term:
+            matched = [it for it in items if filter_term.lower() in it.lower()]
+            return matched[0] if matched else items[0]
+        return items[0]
+    return re.sub(r"[\r\n]+", " ", str(raw_value or "").strip())
+
+
+def _slice_clause(key: str, value: str) -> str:
+    """Return an exact-match field clause for source or sourcetype.
+
+    If *key* names a source field ("source" / "sources"), or the value looks
+    like a POSIX path ("/" present, no ":"), emit ``source=<quoted value>``
+    with **no leading wildcard** so ``spl_guard`` and Splunk accept the exact
+    field filter.
+
+    Otherwise the value is treated as a sourcetype name.
+    """
+    if key.casefold() in {"source", "sources"} or _posix_source(value):
+        return f"source={_quote(value)}"
     return f"sourcetype={_quote(value)}"
 
 
@@ -168,9 +198,10 @@ def parse_requests(
         key = str(item.get("key", "")).strip()
         if not key or key not in row:
             continue
-        raw_text = re.sub(r"[\r\n]+", " ", str(row.get(key) or "").strip())
-        value = raw_text[:TERM_CHARS]
+        raw_value = row.get(key)
         filter_term = _clean_term(item.get("filter_term"))
+        raw_text = _extract_value(raw_value, filter_term)
+        value = raw_text[:TERM_CHARS]
         # Grounded filter_term: match against full authoritative raw_text before truncation
         if (
             len(filter_term) >= 3
@@ -441,7 +472,7 @@ class PivotRunner:
         # produces malformed SPL for hyphenated/dotted sourcetype strings.
         ft = request.filter_term
         term = f" {_quote(ft)}" if ft and ft != request.value else ""
-        spl = self._base(self._constraint()) + _slice_clause(request.value) + term
+        spl = self._base(self._constraint()) + _slice_clause(request.key, request.value) + term
         spl += _rows_tail(PIVOT_ROW_CAP)
         if spl_guard.check(spl):
             return self._raw_term_slice(request, term)

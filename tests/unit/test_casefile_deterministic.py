@@ -266,7 +266,7 @@ def test_v4_outer_json_xml_raw_row_and_grounded_pivots() -> None:
 
     runner = PivotRunner(_script(QueryBudget(), _capture), pack, None)
     runner._sourcetype_slice(PivotRequest("pivot_sourcetype_slice", "R1", "s", "/dnsmasq.log"))
-    assert any('source="*/dnsmasq.log"' in s for s in spls)
+    assert any('source="/dnsmasq.log"' in s for s in spls)
     spls.clear()
     runner._sourcetype_slice(
         PivotRequest(
