@@ -352,17 +352,14 @@ def _capture_container_logs(containers: list[str], since: str) -> list[tuple[str
 
 
 def _list_container_files(container: str, glob_pattern: str) -> list[str]:
-    """List files matching a glob pattern inside a container via docker exec."""
+    """List existing files matching a glob pattern inside a container via docker exec."""
     result = lab_host._host_exec(
-        f"docker exec {shlex.quote(container)} sh -c 'echo {glob_pattern}'",
+        f'docker exec {shlex.quote(container)} sh -c \'for f in {glob_pattern}; do [ -f "$f" ] && echo "$f"; done\'',
         timeout=15,
     )
     if not result.get("ok"):
         return []
-    output = str(result.get("output", "")).strip()
-    if not output:
-        return []
-    return [f for f in output.splitlines() if f.strip()]
+    return [f.strip() for f in str(result.get("output", "")).splitlines() if f.strip()]
 
 
 def _capture_files_for_container(
@@ -374,21 +371,35 @@ def _capture_files_for_container(
     """Capture log files for a single container based on its service kind."""
     results: list[tuple[str, str]] = []
     if kind == "tomcat":
-        for log_path in (
+        globs = (
             "/usr/local/tomcat/logs/localhost_access_log.*.txt",
             "/usr/local/tomcat/logs/catalina.*.log",
-        ):
-            results.extend(
-                _capture_files_for_path(container, target_id, log_path, keep_up, is_tomcat=True)
-            )
+        )
+        if not keep_up:
+            matched = [(gp, _list_container_files(container, gp)) for gp in globs]
+            if any(files for _gp, files in matched):
+                stop = lab_host._host_exec(
+                    f"docker stop -t 10 {shlex.quote(container)}",
+                    timeout=30,
+                )
+                if stop.get("ok"):
+                    for gp, files in matched:
+                        for fpath in files:
+                            cp = lab_host._host_exec(
+                                f"docker cp {shlex.quote(container)}:{shlex.quote(fpath)} - | tar -xO",
+                                timeout=30,
+                            )
+                            if cp.get("ok") and cp.get("output"):
+                                results.append((gp.replace(".*", ""), str(cp.get("output", ""))))
+                    return results
+        for log_path in globs:
+            results.extend(_capture_files_for_path(container, target_id, log_path, is_tomcat=True))
     elif kind == "solr":
         for log_path in (
             "/var/solr/logs/solr.log",
             "/opt/solr/server/logs/solr.log",
         ):
-            results.extend(
-                _capture_files_for_path(container, target_id, log_path, keep_up, is_tomcat=False)
-            )
+            results.extend(_capture_files_for_path(container, target_id, log_path, is_tomcat=False))
     return results
 
 
@@ -396,45 +407,22 @@ def _capture_files_for_path(
     container: str,
     target_id: str,
     log_path: str,
-    keep_up: bool,
     *,
     is_tomcat: bool,
 ) -> list[tuple[str, str]]:
-    """Capture a single log file path from a container."""
-    results: list[tuple[str, str]] = []
-    if not keep_up and is_tomcat:
-        files = _list_container_files(container, log_path)
-        if files:
-            stop = lab_host._host_exec(
-                f"docker stop -t 10 {shlex.quote(container)}",
-                timeout=30,
+    """Capture a single log file path from a running container via docker exec."""
+    result = lab_host._host_exec(
+        f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
+        timeout=30,
+    )
+    if result.get("ok") and result.get("output"):
+        return [
+            (
+                log_path.replace(".*", "") if is_tomcat else log_path,
+                str(result.get("output", "")),
             )
-            if stop.get("ok"):
-                for fpath in files:
-                    cp_result = lab_host._host_exec(
-                        f"docker cp {shlex.quote(container)}:{shlex.quote(fpath)} -",
-                        timeout=30,
-                    )
-                    if cp_result.get("ok") and cp_result.get("output"):
-                        results.append(
-                            (
-                                log_path.replace(".*", ""),
-                                str(cp_result.get("output", "")),
-                            )
-                        )
-    else:
-        result = lab_host._host_exec(
-            f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
-            timeout=30,
-        )
-        if result.get("ok") and result.get("output"):
-            results.append(
-                (
-                    log_path.replace(".*", "") if is_tomcat else log_path,
-                    str(result.get("output", "")),
-                )
-            )
-    return results
+        ]
+    return []
 
 
 def _capture_container_files(
