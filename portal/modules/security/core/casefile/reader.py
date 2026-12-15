@@ -386,20 +386,36 @@ def _value_supported(
     value: str,
     derived: bool,
     references: dict[str, dict[str, Any]],
-) -> bool:
+) -> tuple[bool, bool]:
+    """Return (supported, normalize_derived_to_false).
+
+    When *derived* is True the caller asked for a decoded-child check.
+    If the row is an ordinary non-``.dec`` row and no ``.dec`` child exists,
+    fall back to standard verbatim verification so the indicator is still
+    accepted and ``derived`` is normalised to ``False`` for downstream consumers.
+
+    ``.dec`` rows are never weakened — strict ``_derived_value_present``
+    enforcement always applies.
+    """
     if derived:
-        return _derived_value_present(row_id, row, value, references)
+        if _derived_value_present(row_id, row, value, references):
+            return True, False
+        # Derived flag on an ordinary non-.dec row — fall back to verbatim check
+        if not row_id.endswith(".dec") and f"{row_id}.dec" not in references:
+            supported, _ = _value_supported(row_id, row, value, False, references)
+            return supported, supported
+        return False, False
     reference = references.get(row_id, {}) if isinstance(references, dict) else {}
     raw_row = reference.get("raw_row") if isinstance(reference, dict) else None
     if not isinstance(raw_row, dict):
         raw_row = row
     text = _row_text(raw_row)
     if row.get("derived") or _indicator_key(value) in _indicator_key(text):
-        return not row.get("derived")
+        return not row.get("derived"), False
     rendered_text = _row_text(row)
-    return _path_variant_supported(value, _indicator_key(rendered_text)) or _kv_variant_supported(
-        value, row
-    )
+    has_path = _path_variant_supported(value, _indicator_key(rendered_text))
+    has_kv = _kv_variant_supported(value, row)
+    return has_path or has_kv, False
 
 
 def _verified_indicator(
@@ -420,7 +436,8 @@ def _verified_indicator(
     derived = item.get("derived")
     if not isinstance(derived, bool):
         return None, f"indicator {number} has no boolean derived flag"
-    if not _value_supported(row_id, row, value, derived, references):
+    supported, normalize_derived = _value_supported(row_id, row, value, derived, references)
+    if not supported:
         return None, f"indicator {number} value is absent from its cited cell and decoded child"
     if item.get("technique_id") is not None and not isinstance(item.get("technique_id"), str):
         return None, f"indicator {number} has an invalid technique_id"
@@ -432,7 +449,7 @@ def _verified_indicator(
         "kind": kind,
         "technique_id": item.get("technique_id"),
         "source_row_id": row_id,
-        "derived": derived,
+        "derived": False if normalize_derived else derived,
     }, None
 
 
