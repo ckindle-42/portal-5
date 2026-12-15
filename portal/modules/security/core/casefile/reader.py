@@ -21,6 +21,39 @@ _QUOTED = re.compile(r"(['\"])(.+?)\1")
 _PATH = re.compile(r"(?i)(?:\b[A-Z]:[\\/]|(?:HKLM|HKCU|HKCR|HKU|HKCC):\\|\\\\|/)[^\s\"'<>|,;]+")
 _IP_ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _HASH = re.compile(r"\b[0-9a-f]{16,}\b", re.IGNORECASE)
+_CLOSER_TO_OPENER = {")": "(", "]": "[", "}": "{"}
+
+
+def _clean_path_marker(value: str) -> str:
+    """Drop prose punctuation trailing a _PATH marker while keeping interior bracket pairs."""
+    cleaned = value
+    while cleaned:
+        trimmed = cleaned.rstrip(".,;:!?")
+        if trimmed != cleaned:
+            cleaned = trimmed
+            continue
+        closer = cleaned[-1]
+        opener = _CLOSER_TO_OPENER.get(closer)
+        if opener is None:
+            break
+        match = -1
+        depth = 0
+        for index in range(len(cleaned) - 2, -1, -1):
+            char = cleaned[index]
+            if char == closer:
+                depth += 1
+            elif char == opener:
+                if depth == 0:
+                    match = index
+                    break
+                depth -= 1
+        if match < 0:
+            cleaned = cleaned[:-1]
+        elif match == 0:
+            cleaned = cleaned[1:-1]
+        else:
+            break
+    return cleaned
 
 
 def _setting(name: str, default: str) -> str:
@@ -466,7 +499,11 @@ def ground_claims(
         document = "\n".join(_row_text(row) for row in rows)
         text = str(claim.get("text", "")) if isinstance(claim, dict) else ""
         markers = {value.casefold() for _quote, value in _QUOTED.findall(text) if value.strip()}
-        markers.update(value.casefold() for value in _PATH.findall(text))
+        markers.update(
+            marker.casefold()
+            for value in _PATH.findall(text)
+            if (marker := _clean_path_marker(value)) not in ("", "/")
+        )
         markers.update(value.casefold() for value in _IP_ADDRESS.findall(text))
         markers.update(value.casefold() for value in _HASH.findall(text))
         markers.update(_NUMBER.findall(text))
