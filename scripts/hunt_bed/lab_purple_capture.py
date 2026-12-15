@@ -28,6 +28,7 @@ BENIGN_IPS = tuple(f"192.0.2.{number}" for number in range(10, 31))
 CANONICAL_SOURCETYPES = {
     "access_combined",
     "syslog",
+    "container:stdout",
     "redis:log",
     "solr:log",
     "nginx:error",
@@ -116,7 +117,7 @@ def canonical_sourcetype(target_id: str, raw_line: str) -> str:
             return "nginx:error"
         if kind == "tomcat" and _TOMCAT_CATALINA_RE.match(raw_line):
             return "tomcat:catalina"
-    return "syslog"
+    return "container:stdout"
 
 
 def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str, Any]:
@@ -131,7 +132,7 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
             if kind == "tomcat"
             else ["access_combined", "syslog"]
             if kind == "httpd"
-            else [{"redis": "redis:log", "solr": "solr:log"}.get(kind, "syslog")]
+            else [{"redis": "redis:log", "solr": "solr:log"}.get(kind, "container:stdout")]
         )
     )
     return {

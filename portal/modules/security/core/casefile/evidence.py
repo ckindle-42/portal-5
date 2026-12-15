@@ -1897,6 +1897,30 @@ class EvidenceCollector:
                     base + f" | stats count as events by {error_field} | sort 0 -events | head 15",
                 )
             ]
+        # Zeek / Bro / Suricata / NetFlow dense triage
+        src_field = first(("id.orig_h", "id_orig_h", "src_ip", "src"))
+        dst_field = first(("id.resp_h", "id_resp_h", "dest_ip", "dest"))
+        if src_field and dst_field:
+            port_field = first(("id.resp_p", "id_resp_p", "dest_port", "dst_port"))
+            proto_field = first(("service", "proto", "transport"))
+            state_field = first(("conn_state", "action"))
+            by = " ".join(f for f in (src_field, proto_field, state_field) if f)
+            ports = f" values({port_field}) as dst_ports" if port_field else ""
+            flow_queries: list[tuple[str, str]] = [
+                (
+                    "top network flows",
+                    base
+                    + f" | stats count as flows dc({dst_field}) as unique_dsts{ports} by {by} | sort 0 -flows | head 25",
+                ),
+            ]
+            rare_cols = " ".join(f for f in (src_field, dst_field, port_field) if f)
+            flow_queries.append(
+                (
+                    "rare network flow pairs",
+                    base + f" | rare limit=15 {rare_cols}",
+                )
+            )
+            return flow_queries
         return []
 
     def _dense_json_windows_queries(
