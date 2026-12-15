@@ -29,6 +29,16 @@ _COMPROMISE = {
     "none",
     "insufficient",
 }
+_GENERIC_FORMAT_SOURCETYPES = frozenset({"_json", "json", "syslog", "container:stdout"})
+_PRODUCER_KEYS = (
+    "Channel",
+    "channel",
+    "eventSource",
+    "Workload",
+    "log_name",
+    "ProviderName",
+    "source",
+)
 _PROCESS_FIELDS = re.compile(
     r"(?i)(?:process|image|command|cmdline|executable|^exe$|proctitle|scriptblock)"
 )
@@ -428,7 +438,7 @@ def _section_telemetry_class(section_name: Any) -> str | None:
 
 
 def _row_telemetry_class(row_id: str, references: dict[str, dict[str, Any]]) -> str | None:
-    """Telemetry class for one cited row: its sourcetype, else a class inferred from the section name."""
+    """Telemetry class for one cited row: its sourcetype, disambiguated by producer metadata for generic formats."""
     reference = references.get(row_id, {})
     if not isinstance(reference, dict):
         return None
@@ -443,7 +453,14 @@ def _row_telemetry_class(row_id: str, references: dict[str, dict[str, Any]]) -> 
     sourcetype = str(row.get("sourcetype") or "")
     if not sourcetype:
         sourcetype = _section_telemetry_class(reference.get("section")) or ""
-    return sourcetype or None
+    if not sourcetype:
+        return None
+    if sourcetype.casefold() in _GENERIC_FORMAT_SOURCETYPES:
+        for key in _PRODUCER_KEYS:
+            val = row.get(key)
+            if val and str(val).strip():
+                return f"{sourcetype}:{str(val).strip().casefold()}"
+    return sourcetype
 
 
 def _confirmed_note(
