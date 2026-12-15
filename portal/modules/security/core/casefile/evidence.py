@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import html
 import ipaddress
 import json
@@ -180,6 +181,7 @@ _TIER1_MARKERS = (
 _TIER1_TOKENS = frozenset({"audit", "auth", "secure", "sshd", "sudo", "wmi"})
 _DENSE_CLOUD = re.compile(r"(?i)cloudtrail")
 _DENSE_WINDOWS = re.compile(r"(?i)wineventlog|sysmon|powershell")
+_DENSE_JSON_WINDOWS = re.compile(r"(?i)_json\b")
 _DENSE_OSQUERY = re.compile(r"(?i)osquery")
 _DENSE_AUDIT = re.compile(r"(?i)audit")
 _DENSE_AUTH = re.compile(r"(?i)auth|secure|sshd")
@@ -1584,7 +1586,10 @@ class EvidenceCollector:
             clauses.append(f"sourcetype={_quote(sourcetype)}")
         if source:
             clauses.append(f"source={_quote(source)}")
-        query = " ".join(clauses + [_time(self.start, self.end)]) + " | fieldsummary maxvals=5"
+        query = (
+            " ".join(clauses + [_time(self.start, self.end)])
+            + " | fieldsummary maxvals=5 | sort 0 -count"
+        )
         window = Window(self.start, self.end)
         result = self.query(query, window)
         self._metadata_limits["fieldsummary"] = self._limits(window, ROW_LIMIT, result.seconds)
@@ -1799,6 +1804,10 @@ class EvidenceCollector:
                     f"{sparse_raw_snippet()} | table {sparse_table_columns()}{raw_column} | head 15",
                 ),
             ]
+        if _DENSE_JSON_WINDOWS.search(sourcetype):
+            json_queries = self._dense_json_windows_queries(base, first, present)
+            if json_queries:
+                return json_queries
         if _DENSE_OSQUERY.search(sourcetype):
             field = first(("name", "cmd", "command", "query"))
             if not field:
@@ -1886,6 +1895,47 @@ class EvidenceCollector:
                 )
             ]
         return []
+
+    def _dense_json_windows_queries(
+        self,
+        base: str,
+        first: Callable[[tuple[str, ...]], str | None],
+        present: set[str],
+    ) -> list[tuple[str, str]]:
+        """Dense triage for JSON Windows telemetry (EventID + Image/CommandLine/Channel)."""
+        event_id = first(("EventID",))
+        if not event_id:
+            return []
+        if not any(
+            f in present
+            for f in ("Image", "CommandLine", "Channel", "ParentImage", "ScriptBlockText")
+        ):
+            return []
+        by = "EventID"
+        vals = ""
+        if "Channel" in present:
+            by += " Channel"
+        if "Image" in present:
+            vals += " values(Image) as images"
+        if "DestinationIp" in present:
+            vals += " values(DestinationIp) as dst_ips"
+        rare_fields = [event_id] + [
+            f
+            for f in ("Image", "CommandLine", "DestinationIp", "TargetFilename", "Channel")
+            if f in present
+        ][:2]
+        return [
+            (
+                "windows json events by EventID",
+                base + f" | stats count as events{vals} by {by} | sort 0 -events | head 25",
+            ),
+            (
+                "rare high-signal windows json activity",
+                base
+                + " EventID IN (1,3,7,8,10,11,12,13,22,4104,4624,4625,4648,4672,4688,4697,4698,4720,4732,7045)"
+                + f" | rare limit=15 {' '.join(rare_fields)}",
+            ),
+        ]
 
     def _dense_lead(
         self,
@@ -2466,6 +2516,47 @@ def pivot_guard(
     }
 
 
+def _iso_utc(epoch: float) -> str:
+    """Convert epoch seconds to an ISO-8601 UTC string."""
+    return datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _index_time_bounds(
+    collector: EvidenceCollector,
+    index: str,
+) -> dict[str, Any] | None:
+    """Return index time bounds from a single metadata read (zero-lead only)."""
+    query = (
+        f"| metadata type=sourcetypes index={_quote(index)} "
+        "| stats min(firstTime) as earliest max(lastTime) as latest sum(totalCount) as count"
+    )
+    try:
+        result = collector.query(query)
+    except Exception:
+        return None
+    if not result.rows or result.error:
+        return None
+    columns = result.columns
+    row = dict(zip(columns, result.rows[0], strict=False))
+    total = _safe_int(row.get("count", "0"))
+    if total <= 0:
+        return None
+    earliest = row.get("earliest", "")
+    latest = row.get("latest", "")
+    try:
+        earliest_f = float(earliest)
+        latest_f = float(latest)
+    except (ValueError, TypeError):
+        return None
+    return {
+        "earliest": earliest_f,
+        "latest": latest_f,
+        "earliest_utc": _iso_utc(earliest_f),
+        "latest_utc": _iso_utc(latest_f),
+        "total_events": total,
+    }
+
+
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
 ) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window]:
@@ -2963,6 +3054,9 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
         _noncim_security_leads(collector, index, current, prior, incomplete, leads)
     _collapse_host_leads(leads)
     ranked = _rank(leads)
+    index_time_bounds: dict[str, Any] | None = None
+    if not ranked:
+        index_time_bounds = _index_time_bounds(collector, index)
     components = ("processes", "authentication", "network_traffic")
     hypotheses = [
         {
@@ -2980,6 +3074,7 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
         "index": index,
         "window": {"start": start, "end": end},
         "hypotheses": hypotheses,
+        "index_time_bounds": index_time_bounds,
         "hypothesis_cap": 50,
         "incomplete_components": incomplete,
         "no_coverage_components": no_coverage,
