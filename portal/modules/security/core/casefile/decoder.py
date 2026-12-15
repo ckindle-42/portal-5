@@ -13,8 +13,20 @@ _HEX = re.compile(r"(?<![A-Fa-f0-9])([A-Fa-f0-9]{12,})(?![A-Fa-f0-9])")
 
 
 def _printable(value: str) -> bool:
-    visible = sum(char.isprintable() or char.isspace() for char in value)
-    return bool(value) and visible / len(value) >= 0.85
+    if not value:
+        return False
+    visible = sum(32 <= ord(char) <= 126 or char in "\r\n\t" for char in value)
+    if visible / len(value) < 0.85:
+        return False
+    return any("a" <= char.lower() <= "z" for char in value)
+
+
+def _utf16le_plausible(raw: bytes) -> bool:
+    """True when raw looks like ASCII-range UTF-16LE (high bytes mostly NUL)."""
+    if len(raw) < 4 or len(raw) % 2:
+        return False
+    high = raw[1::2]
+    return high.count(0) / len(high) >= 0.6
 
 
 def _base64_bytes(value: str) -> bytes | None:
@@ -26,10 +38,14 @@ def _base64_bytes(value: str) -> bytes | None:
 
 
 def _decode_base64(value: str) -> tuple[str, str] | None:
+    if re.fullmatch(r"[A-Fa-f0-9]+", value):
+        return None
     raw = _base64_bytes(value)
     if not raw:
         return None
     for encoding, codec in (("base64_utf8", "utf-8"), ("base64_utf16le", "utf-16le")):
+        if codec == "utf-16le" and not _utf16le_plausible(raw):
+            continue
         try:
             decoded = raw.decode(codec).strip("\x00\r\n\t ")
         except UnicodeDecodeError:
@@ -44,7 +60,7 @@ def decode_cell(value: str) -> dict[str, str] | None:
     powershell = _POWERSHELL.search(value)
     if powershell:
         raw = _base64_bytes(powershell.group(1))
-        if raw:
+        if raw and _utf16le_plausible(raw):
             try:
                 decoded = raw.decode("utf-16le").strip("\x00\r\n\t ")
             except UnicodeDecodeError:
