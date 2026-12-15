@@ -515,13 +515,115 @@ def _ensure_splunk_index(index: str) -> None:
     response = httpx.request(
         "POST",
         f"{base_url}/services/data/indexes",
-        data={"name": index},
+        data={"name": index, "frozenTimePeriodInSecs": "946080000"},
         auth=auth,
         timeout=30.0,
         verify=False,
     )
     if response.status_code not in {201, 409}:
         raise RuntimeError(f"Splunk index creation failed with HTTP {response.status_code}")
+
+
+_CORRUPT_HOSTS = frozenset(
+    {"2026", "INFO", "error", "UTC", "notice", "warn", "Warning", "WARN", "GMT", "ERROR", "unknown"}
+)
+
+
+def _as_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return [str(value)]
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _verify_index_accuracy(index: str, expected_min_events: int = 1) -> dict[str, Any]:
+    """Read-only post-ingest gate: count, time range and host sanity for one index."""
+    base_url = os.environ.get("LAB_SPLUNK_URL", "https://10.0.1.30:8089").rstrip("/")
+    auth = (
+        os.environ.get("LAB_SPLUNK_USER", "admin"),
+        os.environ.get("LAB_SPLUNK_PASSWORD", ""),
+    )
+    search = (
+        f"search index={index} | stats count min(_time) as tmin max(_time) as tmax "
+        "values(host) as hosts values(sourcetype) as sourcetypes"
+    )
+    issues: list[str] = []
+    row: dict[str, Any] = {}
+    try:
+        response = httpx.request(
+            "POST",
+            f"{base_url}/services/search/jobs/export",
+            data={
+                "search": search,
+                "earliest_time": "0",
+                "latest_time": "now",
+                "output_mode": "json",
+            },
+            auth=auth,
+            timeout=60.0,
+            verify=False,
+        )
+        if response.status_code != 200:
+            issues.append(f"accuracy search failed with HTTP {response.status_code}")
+        else:
+            for line in response.text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(payload, dict) and isinstance(payload.get("result"), dict):
+                    row = payload["result"]
+    except httpx.HTTPError as exc:
+        issues.append(f"accuracy search error: {type(exc).__name__}")
+    try:
+        event_count = int(row.get("count", 0))
+    except (TypeError, ValueError):
+        event_count = 0
+    tmin = _as_float(row.get("tmin"))
+    tmax = _as_float(row.get("tmax"))
+    hosts = sorted(_as_list(row.get("hosts")))
+    sourcetypes = sorted(_as_list(row.get("sourcetypes")))
+    corrupt_hosts = [host for host in hosts if host in _CORRUPT_HOSTS]
+    if event_count < expected_min_events:
+        issues.append(f"event_count {event_count} < expected_min_events {expected_min_events}")
+    if corrupt_hosts:
+        issues.append(f"corrupt host values: {corrupt_hosts}")
+    if tmin is None or tmax is None:
+        issues.append("missing _time range")
+    return {
+        "passed": event_count >= expected_min_events
+        and not corrupt_hosts
+        and tmin is not None
+        and tmax is not None,
+        "event_count": event_count,
+        "tmin": tmin,
+        "tmax": tmax,
+        "hosts": hosts,
+        "sourcetypes": sourcetypes,
+        "corrupt_hosts": corrupt_hosts,
+        "issues": issues,
+    }
+
+
+def _accuracy_gate_with_flush_poll(index: str) -> dict[str, Any]:
+    receipt = _verify_index_accuracy(index, expected_min_events=1)
+    for _ in range(7):  # bounded ~15s wait for Splunk to flush
+        if receipt["event_count"] > 0:
+            break
+        time.sleep(2)
+        receipt = _verify_index_accuracy(index, expected_min_events=1)
+    return receipt
 
 
 def _ship_events(index: str, events: list[dict[str, Any]]) -> None:
@@ -649,6 +751,7 @@ def run_capture(
         )
         _ensure_splunk_index(index)
         _ship_events(index, events)
+        accuracy_gate = _accuracy_gate_with_flush_poll(index)
         cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
         answer = {
             "target_id": target_id,
@@ -675,6 +778,7 @@ def run_capture(
             "hec_events_accepted": len(events),
             "answer_key_path": str(key_path),
             "answer_key": answer,
+            "accuracy_gate": accuracy_gate,
         }
     except BaseException:
         primary_error = True
