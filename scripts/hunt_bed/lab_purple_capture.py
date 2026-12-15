@@ -13,6 +13,7 @@ import socket
 import struct
 import sys
 import time
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -525,7 +526,25 @@ def _ensure_splunk_index(index: str) -> None:
 
 
 _CORRUPT_HOSTS = frozenset(
-    {"2026", "INFO", "error", "UTC", "notice", "warn", "Warning", "WARN", "GMT", "ERROR", "unknown"}
+    {
+        "2026",
+        "INFO",
+        "error",
+        "UTC",
+        "notice",
+        "warn",
+        "Warning",
+        "WARN",
+        "GMT",
+        "ERROR",
+        "unknown",
+        "CST",
+        "EST",
+        "PST",
+        "PDT",
+        "EDT",
+        "CDT",
+    }
 )
 
 
@@ -544,7 +563,27 @@ def _as_float(value: Any) -> float | None:
         return None
 
 
-def _verify_index_accuracy(index: str, expected_min_events: int = 1) -> dict[str, Any]:
+def _find_unexpected_hosts(
+    observed: list[str],
+    expected: Iterable[str],
+) -> list[str]:
+    """Return observed hosts that do not match any expected host (exact or short-name)."""
+    expected_set: set[str] = set()
+    for h in expected:
+        expected_set.add(h.casefold())
+        expected_set.add(h.split(".")[0].casefold())
+    return [
+        obs
+        for obs in observed
+        if obs.casefold() not in expected_set and obs.split(".")[0].casefold() not in expected_set
+    ]
+
+
+def _verify_index_accuracy(
+    index: str,
+    expected_min_events: int = 1,
+    expected_hosts: Iterable[str] | None = None,
+) -> dict[str, Any]:
     """Read-only post-ingest gate: count, time range and host sanity for one index."""
     base_url = os.environ.get("LAB_SPLUNK_URL", "https://10.0.1.30:8089").rstrip("/")
     auth = (
@@ -601,28 +640,38 @@ def _verify_index_accuracy(index: str, expected_min_events: int = 1) -> dict[str
         issues.append(f"corrupt host values: {corrupt_hosts}")
     if tmin is None or tmax is None:
         issues.append("missing _time range")
+    unexpected_hosts = _find_unexpected_hosts(hosts, expected_hosts) if expected_hosts else []
+    if unexpected_hosts:
+        issues.append(f"unexpected host values: {unexpected_hosts}")
     return {
         "passed": event_count >= expected_min_events
         and not corrupt_hosts
         and tmin is not None
-        and tmax is not None,
+        and tmax is not None
+        and not unexpected_hosts,
         "event_count": event_count,
         "tmin": tmin,
         "tmax": tmax,
         "hosts": hosts,
         "sourcetypes": sourcetypes,
         "corrupt_hosts": corrupt_hosts,
+        "unexpected_hosts": unexpected_hosts,
         "issues": issues,
     }
 
 
-def _accuracy_gate_with_flush_poll(index: str) -> dict[str, Any]:
-    receipt = _verify_index_accuracy(index, expected_min_events=1)
+def _accuracy_gate_with_flush_poll(
+    index: str,
+    expected_hosts: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    receipt = _verify_index_accuracy(index, expected_min_events=1, expected_hosts=expected_hosts)
     for _ in range(7):  # bounded ~15s wait for Splunk to flush
         if receipt["event_count"] > 0:
             break
         time.sleep(2)
-        receipt = _verify_index_accuracy(index, expected_min_events=1)
+        receipt = _verify_index_accuracy(
+            index, expected_min_events=1, expected_hosts=expected_hosts
+        )
     return receipt
 
 
@@ -751,7 +800,8 @@ def run_capture(
         )
         _ensure_splunk_index(index)
         _ship_events(index, events)
-        accuracy_gate = _accuracy_gate_with_flush_poll(index)
+        expected_hosts = sorted({e["host"] for e in events}) if events else None
+        accuracy_gate = _accuracy_gate_with_flush_poll(index, expected_hosts=expected_hosts)
         cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
         answer = {
             "target_id": target_id,
