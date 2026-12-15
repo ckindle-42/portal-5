@@ -605,6 +605,20 @@ def _apply_census_gaps(answer: dict[str, Any], packs: list[EvidencePack]) -> Non
     answer["scope_and_pivots"] = pivot_items
 
 
+def _conclusion_citation_grounded(
+    indicators: list[dict[str, Any]],
+    scope_failures: list[str],
+    indicator_failures: list[str],
+) -> bool:
+    """Decide whether the conclusion is citation-grounded despite dropped indicators."""
+    if scope_failures:
+        return False
+    if not indicator_failures:
+        return True
+    # Majority-hallucinated or zero-verified still rejected.
+    return bool(indicators) and len(indicators) >= len(indicator_failures)
+
+
 def _report(
     answer: dict[str, Any],
     packs: list[EvidencePack],
@@ -624,15 +638,16 @@ def _report(
     grounded_answer = dict(answer)
     grounded_answer["indicators_and_techniques"] = indicators
     _apply_census_gaps(grounded_answer, packs)
-    failures = citation_failures(grounded_answer, references)
-    failures.extend(indicator_failures)
+    scope_failures = citation_failures(grounded_answer, references)
+    failures = [*scope_failures, *indicator_failures]
+    grounded = _conclusion_citation_grounded(indicators, scope_failures, indicator_failures)
     activity, compromise, effect, decision_notes = _assess(
-        grounded_answer, references, entity_type, entity, not failures
+        grounded_answer, references, entity_type, entity, grounded
     )
     text = _pack_text(packs)
     pack_size = {"characters": len(text), "tokens_estimate": max(1, (len(text) + 3) // 4)}
     return {
-        "status": "complete" if not failures else "citation_gate_failed",
+        "status": "complete" if grounded else "citation_gate_failed",
         "index": index,
         "window": {"start": start, "end": end},
         "entity": {"type": entity_type, "value": entity},
@@ -642,7 +657,13 @@ def _report(
         "proposed_compromise_assessment": answer.get("compromise_assessment"),
         "indicators_and_techniques": indicators,
         "scope_and_pivots": grounded_answer.get("scope_and_pivots", []),
-        "citation_gate": {"passed": not failures, "failures": failures},
+        "citation_gate": {
+            "passed": not failures,
+            "conclusion_grounded": grounded,
+            "verified_indicators": len(indicators),
+            "dropped_indicators": len(indicator_failures),
+            "failures": failures,
+        },
         "effect_predicate": effect,
         "decision_gate": {"passed": not decision_notes, "failures": decision_notes},
         "pivots_executed": list(pivots_executed or ()),
@@ -656,7 +677,7 @@ def _report(
         **reader_diagnostics(budget),
         "within_soft_targets": budget.queries <= 20 and budget.elapsed <= 600,
         "scope_command": {
-            "available": activity in {"malicious_activity", "suspicious_activity"} and not failures,
+            "available": activity in {"malicious_activity", "suspicious_activity"} and grounded,
             "command": "casefile scope --case <investigation.json>",
         },
     }
