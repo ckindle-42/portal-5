@@ -2244,23 +2244,41 @@ class EvidenceCollector:
                     "reason": reason,
                 }
             )
-        if pack.census_skips and not any(
-            section.name == "Census sourcetypes not sampled" for section in pack.sections
-        ):
-            pack.add_context(
-                "Census sourcetypes not sampled",
+        if not pack.census_skips:
+            return
+        counts: dict[str, int] = {}
+        for item in pack.census_skips:
+            counts[str(item["reason"])] = counts.get(str(item["reason"]), 0) + 1
+        context = {
+            "reason": pack.census_skips[0]["reason"],
+            "sourcetypes": [
                 {
-                    "reason": reason,
-                    "sourcetypes": [
-                        {
-                            "sourcetype": item["sourcetype"],
-                            "tier": item["tier"],
-                            "events": item["events"],
-                        }
-                        for item in pack.census_skips
-                    ],
-                },
-            )
+                    "sourcetype": item["sourcetype"],
+                    "tier": item["tier"],
+                    "events": item["events"],
+                    "reason": item["reason"],
+                }
+                for item in pack.census_skips
+            ],
+        }
+        error = (
+            f"{len(pack.census_skips)} census sourcetypes not sampled ("
+            + ", ".join(f"{name}={count}" for name, count in counts.items())
+            + ")"
+        )
+        existing = next(
+            (
+                section
+                for section in pack.sections
+                if section.name == "Census sourcetypes not sampled"
+            ),
+            None,
+        )
+        if existing is None:
+            pack.add_context("Census sourcetypes not sampled", context).error = error
+        else:
+            existing.context = context
+            existing.error = error
 
     def _census_fallback(
         self, pack: EvidencePack, coverage: dict[str, str], seed: dict[str, Any] | None
@@ -2286,6 +2304,10 @@ class EvidenceCollector:
             value in {"no_coverage", "error", "budget_stopped"} for value in coverage.values()
         )
         candidates = census_candidate_rows(source_rows, host_indexed, missing_cim)
+        candidate_ids = {id(row) for row in candidates}
+        excluded = [row for row in source_rows if id(row) not in candidate_ids]
+        if excluded:
+            self._skip_census_tail(pack, order_census_sourcetypes(excluded), "tier_filter")
         row_count = len(pack.references)
         for index, source_row in enumerate(candidates):
             sourcetype = str(source_row.get("sourcetype", ""))
@@ -2322,6 +2344,37 @@ class EvidenceCollector:
         summaries = self._fieldsummary_rows(sourcetype, constraint=constraint)
         return self._dense_lead(pack, sourcetype, constraint, summaries, min(5, slots))
 
+    @staticmethod
+    def _successful_empty(section: EvidenceSection) -> bool:
+        error = section.query_error or ""
+        return not error or "state=NO_ROWS" in error
+
+    def _census_coverage_caveat(self, pack: EvidencePack, coverage: dict[str, str]) -> None:
+        skipped = pack.census_skips
+        if not skipped:
+            return
+        counts: dict[str, int] = {}
+        for item in skipped:
+            counts[str(item["reason"])] = counts.get(str(item["reason"]), 0) + 1
+        reasons = ", ".join(f"{name}={count}" for name, count in counts.items())
+        names = ", ".join(str(item["sourcetype"]) for item in skipped)
+        for key, model in MODEL_ROOTS.items():
+            if coverage.get(key) not in {"ok", "partial"}:
+                continue
+            section = next(
+                (item for item in pack.sections if item.name == f"{model} evidence"),
+                None,
+            )
+            if not section or section.status != "empty" or section.result_rows != 0:
+                continue
+            caveat = (
+                f"{model} summaries exist estate-wide but returned no rows for this "
+                f"entity; {len(skipped)} native census sourcetypes were not sampled "
+                f"({reasons}): {names}; zero CIM rows are not evidence of absence "
+                "in native logs"
+            )
+            section.error = f"{section.error}; {caveat}" if section.error else caveat
+
     def build_pack(
         self, entity_type: str, entity: str, seed: dict[str, Any] | None = None
     ) -> EvidencePack:
@@ -2332,10 +2385,20 @@ class EvidenceCollector:
             if section and section.status == "empty" and coverage[key] == "no_coverage":
                 section.status = "no_coverage"
                 section.error = f"{MODEL_ROOTS[key]} has no summaries for this index/window; zero rows are not evidence of absence"
+            elif (
+                section
+                and section.status == "no_coverage"
+                and section.result_rows == 0
+                and self._successful_empty(section)
+                and coverage[key] in {"ok", "partial"}
+            ):
+                section.status = "empty"
+                section.error = None
         self._network_history(pack, coverage, seed)
         self._seed_context(pack, seed)
         catalog = self.raw_catalog()
         self._census_fallback(pack, coverage, seed)
+        self._census_coverage_caveat(pack, coverage)
         self._add_catalog(pack, catalog)
         self.refresh_result_summaries(pack)
         while self._trim_pack_samples(pack):
@@ -2362,7 +2425,7 @@ class EvidenceCollector:
                 section
                 and section.status == "no_coverage"
                 and section.result_rows == 0
-                and not section.query_error
+                and self._successful_empty(section)
                 and coverage
                 and coverage.status in {"ok", "partial"}
             ):
