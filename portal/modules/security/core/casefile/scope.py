@@ -23,7 +23,19 @@ from .evidence import (
 from .reader import ground_claims, read_scope, reader_diagnostics, verify_indicators
 
 _KINDS = frozenset(
-    {"ip", "domain", "host", "path", "filename", "registry", "task", "account", "command", "hash"}
+    {
+        "ip",
+        "domain",
+        "host",
+        "path",
+        "filename",
+        "registry",
+        "task",
+        "account",
+        "command",
+        "hash",
+        "url",
+    }
 )
 _IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _DOMAIN = re.compile(
@@ -43,6 +55,8 @@ _ACCOUNT_FIELD = re.compile(
     r"(?i)\b(?:TargetUserName|Target_Account_Name|NewAccountName|New_Account(?:_Name)?|"
     r"SamAccountName|AccountName|Account_Name)\s*[:=]\s*([^,\r\n]+)"
 )
+_URL_FIELDS = ("Web.url", "Web.uri_path", "uri_path", "uri", "url", "cs_uri_stem")
+_URL_GENERIC_PATHS = frozenset({"/", "/index.html", "/favicon.ico", "/robots.txt", "/health"})
 _USER_KEYS = frozenset(
     {
         "targetusername",
@@ -109,8 +123,8 @@ def _key(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", value.casefold())
 
 
-#: Operators and investigators say "user"; the sweep store calls it "account".
-_KIND_ALIASES = {"user": "account"}
+#: Operators say "user" and "uri"; the sweep store calls them "account" and "url".
+_KIND_ALIASES = {"user": "account", "uri": "url"}
 
 
 def _kind(value: str) -> str:
@@ -162,6 +176,27 @@ def _clean_host(
     return candidate
 
 
+def _clean_url(value: str) -> str | None:
+    bare = value.startswith("/")
+    if not bare and "://" not in value:
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if bare and (parts.scheme or parts.netloc):
+        return None
+    if not bare and (not parts.scheme or not parts.netloc):
+        return None
+    path = parts.path.rstrip(".,;:")
+    if len(path) < 3 or path.casefold() in _URL_GENERIC_PATHS:
+        return None
+    cleaned = ("" if bare else f"{parts.scheme}://{parts.netloc}") + path
+    if parts.query:
+        cleaned += f"?{parts.query}"
+    return cleaned[:256]
+
+
 def _clean(
     kind: str,
     value: str,
@@ -187,6 +222,8 @@ def _clean(
         PureWindowsPath(cleaned).is_absolute() or PurePosixPath(cleaned).is_absolute()
     ):
         return None
+    if kind == "url":
+        return _clean_url(cleaned)
     if kind == "filename":
         cleaned = PureWindowsPath(cleaned).name or PurePosixPath(cleaned).name
     if kind == "hash" and not _HASH.fullmatch(cleaned):
@@ -531,6 +568,7 @@ def _ordered(found: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any
                 "command",
                 "path",
                 "filename",
+                "url",
             )
         )
     }
@@ -582,10 +620,24 @@ def _append_result(
     return section, next_reference
 
 
+def _url_term(value: str) -> str:
+    parts = urlsplit(value)
+    path = parts.path
+    specific = len(path) >= 3 and path.casefold() not in _URL_GENERIC_PATHS
+    terms = [f"{field}={_quote(path)}" for field in _URL_FIELDS] if specific else []
+    if parts.netloc and specific:
+        terms.append(_quote(path))
+    terms.append(_quote(value))
+    return "(" + " OR ".join(terms) + ")"
+
+
 def _indicator_queries(
     index: str, indicator: dict[str, Any], start: float, end: float, cap: int
 ) -> tuple[str, str]:
-    base = f"index={_quote(index)} {_time(start, end)} {_quote(indicator['value'])}"
+    term = (
+        _url_term(indicator["value"]) if indicator["kind"] == "url" else _quote(indicator["value"])
+    )
+    base = f"index={_quote(index)} {_time(start, end)} {term}"
     aggregate = (
         base
         + f' | eval period=if(_time < {start:.6f}, "prior", "window")'
@@ -594,7 +646,7 @@ def _indicator_queries(
         + f" | sort 0 first_seen | head {cap}"
     )
     raw = (
-        f"index={_quote(index)} {_time(start, end)} {_quote(indicator['value'])}"
+        f"index={_quote(index)} {_time(start, end)} {term}"
         + " | sort 0 _time | table "
         + " ".join(_ROW_FIELDS)
         + f" | head {cap}"
@@ -865,12 +917,12 @@ def _affected_entities(affected: dict[tuple[str, str], dict[str, Any]]) -> list[
 
 def _valid_scope_claims(
     answer: dict[str, Any], pack: EvidencePack
-) -> tuple[list[dict[str, Any]], bool]:
+) -> tuple[list[dict[str, Any]], list[Any]]:
     raw = answer.get("claims", [])
     if not isinstance(raw, list):
-        return [], True
+        return [], []
     valid = []
-    invalid = False
+    invalid: list[Any] = []
     for claim in raw:
         if (
             not isinstance(claim, dict)
@@ -880,7 +932,7 @@ def _valid_scope_claims(
             or not claim["row_ids"]
             or any(str(row_id) not in pack.references for row_id in claim["row_ids"])
         ):
-            invalid = True
+            invalid.append(claim)
             continue
         valid.append(claim)
     return valid, invalid
@@ -1068,9 +1120,10 @@ def _read_scope_claims(
         answer = read_scope(indicators, phase1_claims, pack.prompt_text(), budget)
         valid_claims, invalid = _valid_scope_claims(answer, pack)
         claims, grounding = ground_claims({"claims": valid_claims}, pack.references, budget)
+        grounding["dropped_claims"] = len(invalid)
         if grounding.get("mode") != "literal_cell_citation":
             return [], grounding, "deterministic citation verification did not run"
-        if invalid:
+        if invalid and (not claims or len(claims) < len(invalid)):
             return claims, grounding, "scope reader returned claims with invalid citations"
     except Exception as exc:
         return [], grounding, f"{type(exc).__name__}: {exc}"
