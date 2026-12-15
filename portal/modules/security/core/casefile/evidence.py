@@ -1777,6 +1777,9 @@ class EvidenceCollector:
                     " by eventName errorCode | sort 0 -events | head 25",
                 )
             ]
+        cloud_audit = self._dense_o365_queries(base, first)
+        if cloud_audit:
+            return cloud_audit
         if _DENSE_WINDOWS.search(sourcetype):
             raw_column = _xml_raw_column(sourcetype)
             return [
@@ -1828,6 +1831,30 @@ class EvidenceCollector:
                 )
             ]
         return self._dense_network_queries(base, first)
+
+    def _dense_o365_queries(
+        self, base: str, first: Callable[[tuple[str, ...]], str | None]
+    ) -> list[tuple[str, str]]:
+        """Cloud-audit / O365 summaries when the sourcetype exposes Operation + actor fields."""
+        op = first(("Operation", "operationName"))
+        actor = first(("UserId", "UserPrincipalName", "actor"))
+        if not (op and actor):
+            return []
+        result = first(("ResultStatus", "result"))
+        ip = first(("ClientIP", "src_ip"))
+        by = " ".join(f for f in (op, result) if f)
+        ips = f" values({ip}) as src_ips" if ip else ""
+        return [
+            (
+                "tenant operations by name",
+                base + f" | stats count as events values({actor}) as users{ips}"
+                f" by {by} | sort 0 -events | head 25",
+            ),
+            (
+                "rare operations and actors",
+                base + f" | rare limit=15 {op} {actor}",
+            ),
+        ]
 
     def _dense_network_queries(
         self, base: str, first: Callable[[tuple[str, ...]], str | None]
