@@ -1818,6 +1818,9 @@ class EvidenceCollector:
                     base + f" | stats count as events by {field} | sort 0 -events | head 15",
                 )
             ]
+        k8s_audit = self._dense_k8s_audit_queries(base, first)
+        if k8s_audit:
+            return k8s_audit
         if _DENSE_AUDIT.search(sourcetype):
             queries: list[tuple[str, str]] = []
             field = first(("unit", "exe", "comm"))
@@ -1934,6 +1937,38 @@ class EvidenceCollector:
                 base
                 + " EventID IN (1,3,7,8,10,11,12,13,22,4104,4624,4625,4648,4672,4688,4697,4698,4720,4732,7045)"
                 + f" | rare limit=15 {' '.join(rare_fields)}",
+            ),
+        ]
+
+    def _dense_k8s_audit_queries(
+        self, base: str, first: Callable[[tuple[str, ...]], str | None]
+    ) -> list[tuple[str, str]]:
+        """Kubernetes API-server audit summaries when the sourcetype exposes verb + objectRef/user fields."""
+        verb = first(("verb",))
+        if not verb:
+            return []
+        has_ref = first(("objectRef.resource", "user.username", "requestURI"))
+        if not has_ref:
+            return []
+        resource = first(("objectRef.resource",))
+        status = first(("responseStatus.code",))
+        by = " ".join(f for f in (verb, resource, status) if f)
+        vals = ""
+        user = first(("user.username",))
+        if user:
+            vals += f" values({user}) as users"
+        ip = first(("sourceIPs{}", "sourceIPs"))
+        if ip:
+            vals += f" values({ip}) as src_ips"
+        rare_fields = " ".join(f for f in (verb, resource, user, ip) if f)
+        return [
+            (
+                "k8s api activity by verb and resource",
+                base + f" | stats count as events{vals} by {by} | sort 0 -events | head 25",
+            ),
+            (
+                "rare k8s api verbs and actors",
+                base + f" | rare limit=15 {rare_fields}",
             ),
         ]
 
