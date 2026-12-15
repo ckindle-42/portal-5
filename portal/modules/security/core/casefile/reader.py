@@ -227,7 +227,12 @@ def read_pack(
         "with insufficient_evidence. Confirmed applies when cited host, audit, cloud, or "
         "network rows directly demonstrate a malicious effect on the entity (execution, "
         "persistence, credential/shadow access, account tampering, attacker post-login execution, "
-        "or process-bound C2/exfiltration). Return JSON without a schema wrapper or extra "
+        "or process-bound C2/exfiltration). Reason concisely: weigh the competing explanations "
+        "against the key evidence rows and decide, but do not pre-draft the full "
+        "indicators_and_techniques or scope_and_pivots arrays word-for-word inside your "
+        "reasoning before writing the JSON. Keep indicators_and_techniques to the strongest "
+        "verified items (at most 12) and scope_and_pivots to the 5-8 most material entities, "
+        "relationships, or telemetry gaps. Return JSON without a schema wrapper or extra "
         "prose."
     )
     if pivot_protocol:
