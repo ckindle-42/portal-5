@@ -18,6 +18,7 @@ from .evidence import (
     EvidenceSection,
     QueryResult,
     Window,
+    _cell_items,
     _clean_rows,
     _lead_constraint,
     _quote,
@@ -133,8 +134,8 @@ def _posix_source(value: str) -> bool:
     return "/" in value and ":" not in value
 
 
-def _extract_value(raw_value: Any, filter_term: str) -> str:
-    """Extract a single string from a cell — handles lists/tuples and scalars.
+def _extract_value(raw_value: Any, filter_term: str, *, raw_event: bool = False) -> str:
+    """Extract a scalar from a native or serialized Splunk multivalue cell.
 
     For a Splunk multivalue cell (list/tuple), if *filter_term* matches one item
     (case-insensitive substring) pick that item; otherwise pick the first
@@ -143,15 +144,16 @@ def _extract_value(raw_value: Any, filter_term: str) -> str:
     Returns the **full** string (truncation is applied later by the caller
     once the grounded filter_term check has run).
     """
-    if isinstance(raw_value, (list, tuple)):
-        items = [re.sub(r"[\r\n]+", " ", str(v).strip()) for v in raw_value if str(v).strip()]
-        if not items:
-            return ""
-        if filter_term:
-            matched = [it for it in items if filter_term.lower() in it.lower()]
-            return matched[0] if matched else items[0]
-        return items[0]
-    return re.sub(r"[\r\n]+", " ", str(raw_value or "").strip())
+    if raw_event:
+        return re.sub(r"[\r\n]+", " ", str(raw_value or "").strip())
+    items = _cell_items(list(raw_value) if isinstance(raw_value, tuple) else raw_value)
+    if not items:
+        return ""
+    match = next(
+        (item for item in items if filter_term and filter_term.casefold() in item.casefold()),
+        items[0],
+    )
+    return re.sub(r"[\r\n]+", " ", match)
 
 
 def _slice_clause(key: str, value: str) -> str:
@@ -200,7 +202,7 @@ def parse_requests(
             continue
         raw_value = row.get(key)
         filter_term = _clean_term(item.get("filter_term"))
-        raw_text = _extract_value(raw_value, filter_term)
+        raw_text = _extract_value(raw_value, filter_term, raw_event=key == "_raw")
         value = raw_text[:TERM_CHARS]
         # Grounded filter_term: match against full authoritative raw_text before truncation
         if (

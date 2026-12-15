@@ -234,8 +234,9 @@ def _window(start: str, end: str) -> tuple[float, float]:
 
 
 def _one_index(index: str) -> str:
-    if not _INDEX.fullmatch(index):
-        raise ValueError("index must be one Splunk index name")
+    from portal.modules.security.core.casefile.evidence import require_search_index
+
+    require_search_index(index)
     return index
 
 

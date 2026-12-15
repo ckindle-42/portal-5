@@ -2724,6 +2724,31 @@ def _iso_utc(epoch: float) -> str:
     return datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _index_metadata_response(index: str) -> httpx.Response:
+    source = SplunkEvidence(indexes=(index,))
+    return httpx.get(
+        f"{source.url.rstrip('/')}/services/data/indexes/{index}",
+        params={"output_mode": "json"},
+        auth=(source.user, source.password),
+        verify=source.verify,
+        timeout=10.0,
+    )
+
+
+def require_search_index(index: str) -> None:
+    """Stop on an explicit missing index before starting a casefile search."""
+    if not _INDEX_NAME_RE.fullmatch(index):
+        raise ValueError("index must be one Splunk index name")
+    try:
+        response = _index_metadata_response(index)
+    except httpx.RequestError:
+        return
+    if response.status_code == 404:
+        raise ValueError(
+            f"Splunk could not find index {index}. Verify the index name before retrying."
+        )
+
+
 def _index_time_bounds(
     collector: EvidenceCollector,
     index: str,
@@ -2732,14 +2757,7 @@ def _index_time_bounds(
     if index != collector.index or not _INDEX_NAME_RE.fullmatch(index):
         return None
     try:
-        source = SplunkEvidence(indexes=(index,))
-        url = source.url.rstrip("/")
-        response = httpx.get(
-            f"{url}/services/data/indexes/{index}?output_mode=json",
-            auth=(source.user, source.password),
-            verify=source.verify,
-            timeout=10.0,
-        )
+        response = _index_metadata_response(index)
         response.raise_for_status()
         entries = response.json().get("entry") or []
         content = entries[0].get("content") if entries else None
