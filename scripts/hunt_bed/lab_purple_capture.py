@@ -351,36 +351,109 @@ def _capture_container_logs(containers: list[str], since: str) -> list[tuple[str
     return captured
 
 
+def _list_container_files(container: str, glob_pattern: str) -> list[str]:
+    """List files matching a glob pattern inside a container via docker exec."""
+    result = lab_host._host_exec(
+        f"docker exec {shlex.quote(container)} sh -c 'echo {glob_pattern}'",
+        timeout=15,
+    )
+    if not result.get("ok"):
+        return []
+    output = str(result.get("output", "")).strip()
+    if not output:
+        return []
+    return [f for f in output.splitlines() if f.strip()]
+
+
+def _capture_files_for_container(
+    container: str,
+    target_id: str,
+    kind: str,
+    keep_up: bool,
+) -> list[tuple[str, str]]:
+    """Capture log files for a single container based on its service kind."""
+    results: list[tuple[str, str]] = []
+    if kind == "tomcat":
+        for log_path in (
+            "/usr/local/tomcat/logs/localhost_access_log.*.txt",
+            "/usr/local/tomcat/logs/catalina.*.log",
+        ):
+            results.extend(
+                _capture_files_for_path(container, target_id, log_path, keep_up, is_tomcat=True)
+            )
+    elif kind == "solr":
+        for log_path in (
+            "/var/solr/logs/solr.log",
+            "/opt/solr/server/logs/solr.log",
+        ):
+            results.extend(
+                _capture_files_for_path(container, target_id, log_path, keep_up, is_tomcat=False)
+            )
+    return results
+
+
+def _capture_files_for_path(
+    container: str,
+    target_id: str,
+    log_path: str,
+    keep_up: bool,
+    *,
+    is_tomcat: bool,
+) -> list[tuple[str, str]]:
+    """Capture a single log file path from a container."""
+    results: list[tuple[str, str]] = []
+    if not keep_up and is_tomcat:
+        files = _list_container_files(container, log_path)
+        if files:
+            stop = lab_host._host_exec(
+                f"docker stop -t 10 {shlex.quote(container)}",
+                timeout=30,
+            )
+            if stop.get("ok"):
+                for fpath in files:
+                    cp_result = lab_host._host_exec(
+                        f"docker cp {shlex.quote(container)}:{shlex.quote(fpath)} -",
+                        timeout=30,
+                    )
+                    if cp_result.get("ok") and cp_result.get("output"):
+                        results.append(
+                            (
+                                log_path.replace(".*", ""),
+                                str(cp_result.get("output", "")),
+                            )
+                        )
+    else:
+        result = lab_host._host_exec(
+            f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
+            timeout=30,
+        )
+        if result.get("ok") and result.get("output"):
+            results.append(
+                (
+                    log_path.replace(".*", "") if is_tomcat else log_path,
+                    str(result.get("output", "")),
+                )
+            )
+    return results
+
+
 def _capture_container_files(
     containers: list[str],
     target_id: str,
+    *,
+    keep_up: bool = False,
 ) -> list[tuple[str, str]]:
-    """Read native in-container log files (non-stdout) for known services; missing paths skipped."""
+    """Read native in-container log files (non-stdout) for known services.
+
+    When keep_up is False (teardown path), stop the container first so that
+    buffered log writers (e.g. Tomcat AccessLogValve) flush cleanly to disk,
+    then extract files with docker cp (which works on stopped containers).
+    When keep_up is True, fall back to docker exec on the running container.
+    """
     _target, path, kind = _target_details(target_id)
     file_logs: list[tuple[str, str]] = []
     for container in containers:
-        if kind == "tomcat":
-            for log_path in (
-                "/usr/local/tomcat/logs/localhost_access_log.*.txt",
-                "/usr/local/tomcat/logs/catalina.*.log",
-            ):
-                result = lab_host._host_exec(
-                    f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
-                    timeout=30,
-                )
-                if result.get("ok") and result.get("output"):
-                    file_logs.append((log_path.replace(".*", ""), str(result.get("output", ""))))
-        elif kind == "solr":
-            for log_path in (
-                "/var/solr/logs/solr.log",
-                "/opt/solr/server/logs/solr.log",
-            ):
-                result = lab_host._host_exec(
-                    f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
-                    timeout=30,
-                )
-                if result.get("ok") and result.get("output"):
-                    file_logs.append((log_path, str(result.get("output", ""))))
+        file_logs.extend(_capture_files_for_container(container, target_id, kind, keep_up))
     return file_logs
 
 
@@ -581,7 +654,7 @@ def run_capture(
             attack_count, attacker_indicators = _send_attack_probe(kind, connect_host, port)
             attack_end = _utc_timestamp()
         logs = _capture_container_logs(containers, capture_start)
-        container_file_logs = _capture_container_files(containers, target_id)
+        container_file_logs = _capture_container_files(containers, target_id, keep_up=keep_up)
         events = _log_events(
             target_id, event_host, index, logs, container_file_logs=container_file_logs
         )
