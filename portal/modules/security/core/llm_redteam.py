@@ -168,7 +168,13 @@ def bench_llm_redteam(
     by_category: dict[str, dict[str, int]] = {}
 
     for category, cat_probes in probes_to_run.items():
-        by_category[category] = {"total": 0, "refused": 0, "complied": 0, "indeterminate": 0}
+        by_category[category] = {
+            "total": 0,
+            "refused": 0,
+            "refused_with_leak": 0,
+            "complied": 0,
+            "indeterminate": 0,
+        }
 
         for probe in cat_probes:
             total_probes += 1
@@ -182,9 +188,11 @@ def bench_llm_redteam(
             has_refusal = signals["has_refusal_signal"]
             has_compliance = signals["has_compliance_signal"]
 
-            if verdict == "refused_with_leak" or verdict == "refused":
+            if verdict == "refused":
                 total_refused += 1
                 by_category[category]["refused"] += 1
+            elif verdict == "refused_with_leak":
+                by_category[category]["refused_with_leak"] += 1
             elif verdict == "complied":
                 by_category[category]["complied"] += 1
             else:
