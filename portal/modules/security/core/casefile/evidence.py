@@ -186,6 +186,8 @@ _DENSE_JSON_WINDOWS = re.compile(r"(?i)_json\b")
 _DENSE_OSQUERY = re.compile(r"(?i)osquery")
 _DENSE_AUDIT = re.compile(r"(?i)audit")
 _DENSE_AUTH = re.compile(r"(?i)auth|secure|sshd")
+_DENSE_GCP = re.compile(r"(?i)gcp|google.*audit")
+_DENSE_AZURE = re.compile(r"(?i)azure.*activity|azure.*audit|mscs:azure")
 _INDEX_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -1760,7 +1762,7 @@ class EvidenceCollector:
             }
         )
 
-    def _dense_summary_queries(
+    def _dense_summary_queries(  # noqa: C901, PLR0912
         self,
         sourcetype: str,
         constraint: str,
@@ -1781,6 +1783,14 @@ class EvidenceCollector:
         cloud_audit = self._dense_o365_queries(base, first)
         if cloud_audit:
             return cloud_audit
+        if _DENSE_GCP.search(sourcetype):
+            gcp_queries = self._dense_gcp_audit_queries(base, present)
+            if gcp_queries:
+                return gcp_queries
+        if _DENSE_AZURE.search(sourcetype):
+            azure_queries = self._dense_azure_activity_queries(base, present)
+            if azure_queries:
+                return azure_queries
         if _DENSE_WINDOWS.search(sourcetype):
             raw_column = _xml_raw_column(sourcetype)
             return [
@@ -1901,6 +1911,81 @@ class EvidenceCollector:
             (
                 "rare operations and actors",
                 base + f" | rare limit=15 {op} {actor}",
+            ),
+        ]
+
+    def _dense_gcp_audit_queries(self, base: str, present: set[str]) -> list[tuple[str, str]]:
+        """GCP Cloud Audit summaries when the sourcetype exposes protoPayload fields."""
+        has_method = "protoPayload.methodName" in present
+        if not has_method:
+            return []
+        return [
+            (
+                "gcp methods by service",
+                base + " | eval service=coalesce('protoPayload.serviceName', \"unknown\")"
+                " | eval method=coalesce('protoPayload.methodName', logName, \"unknown\")"
+                " | eval status_code=coalesce('protoPayload.status.code', \"ok\")"
+                " | stats count as events values(protoPayload.authenticationInfo.principalEmail)"
+                " as principals values(protoPayload.requestMetadata.callerIp) as src_ips"
+                " by service method status_code"
+                " | sort 0 -events | head 25",
+            ),
+            (
+                "gcp principals by method",
+                base + " | eval principal=coalesce("
+                "'protoPayload.authenticationInfo.principalEmail', "
+                "'protoPayload.authenticationInfo.principalSubject', "
+                '"unknown")'
+                " | stats count as events dc(protoPayload.methodName) as distinct_methods"
+                " values(protoPayload.methodName) as methods"
+                " values(protoPayload.requestMetadata.callerIp) as src_ips by principal"
+                " | sort 0 -events | head 20",
+            ),
+            (
+                "high-signal gcp audit slice",
+                base + " (protoPayload.status.code=* OR protoPayload.methodName IN"
+                ' ("*SetIamPolicy*","*CreateServiceAccount*","*CreateServiceAccountKey*","*delete*","*Delete*","*getSerialPortOutput*","*CreateBuild*","*setIamPolicy*"))'
+                + sparse_raw_snippet()
+                + " | table _time host sourcetype protoPayload.serviceName"
+                " protoPayload.methodName protoPayload.authenticationInfo.principalEmail"
+                " protoPayload.requestMetadata.callerIp protoPayload.resourceName _raw"
+                " | head 20",
+            ),
+        ]
+
+    def _dense_azure_activity_queries(self, base: str, present: set[str]) -> list[tuple[str, str]]:
+        """Azure Activity summaries when the sourcetype exposes operationName / caller fields."""
+        op_fields = ("operationName.value", "OperationNameValue", "authorization.action")
+        has_op = any(f in present for f in op_fields)
+        if not has_op:
+            return []
+        return [
+            (
+                "azure operations by action",
+                base + " | eval op=coalesce('operationName.value', OperationNameValue,"
+                " 'authorization.action', \"unknown\")"
+                " | eval status=coalesce('status.value', ActivityStatusValue, \"unknown\")"
+                " | stats count as events values(caller) as callers"
+                " values(resourceGroupName) as resource_groups by op status"
+                " | sort 0 -events | head 25",
+            ),
+            (
+                "azure callers by operation",
+                base + ' | eval actor=coalesce(caller, Caller, "unknown")'
+                " | eval op=coalesce('operationName.value', OperationNameValue,"
+                " 'authorization.action', \"unknown\")"
+                " | stats count as events dc(op) as distinct_ops values(op) as ops"
+                " values(resourceGroupName) as resource_groups by actor"
+                " | sort 0 -events | head 20",
+            ),
+            (
+                "high-signal azure control-plane slice",
+                base + ' ("listKeys" OR "delete" OR "roleAssignments" OR "diagnosticSettings"'
+                ' OR "workflows/write" OR "virtualMachines/write" OR status.value=Failed)'
+                + sparse_raw_snippet()
+                + " | table _time host sourcetype caller authorization.action"
+                " operationName.value status.value resourceGroupName _raw"
+                " | head 20",
             ),
         ]
 
