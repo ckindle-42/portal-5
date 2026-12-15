@@ -35,6 +35,7 @@ _port = int(os.environ.get("REVIEW_MCP_PORT") or os.environ.get("MCP_PORT", "894
 _READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
 _INDEX = re.compile(r"^[A-Za-z0-9_.-]+$")
 _RELATIVE = re.compile(r"^-(\d+)([smhdw])$")
+_ROW_REF = re.compile(r"\b[RP]\d+(?:\.dec)?\b")
 _RELATIVE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 mcp = MCPServer(
     "Portal Security Review",
@@ -342,6 +343,80 @@ def investigation_hold(run_id: str, holding: bool = True) -> dict[str, Any]:
     return _guard("investigation_hold", lambda: investigations.hold(run_id, holding))
 
 
+def _pack_rows_and_coverage(
+    packs: list[Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Index pack rows by id and summarize each section for the MCP wire."""
+    rows_by_id: dict[str, Any] = {}
+    coverage: list[dict[str, Any]] = []
+    for pack in packs:
+        if not isinstance(pack, dict):
+            continue
+        for section in pack.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            raw_rows = section.get("rows")
+            rows: list[Any] = raw_rows if isinstance(raw_rows, list) else []
+            raw_ids = section.get("row_ids")
+            row_ids: list[Any] = raw_ids if isinstance(raw_ids, list) else []
+            for row_id, row in zip(row_ids, rows, strict=False):
+                if isinstance(row, dict) and row.get("_casefile_summary"):
+                    continue
+                rows_by_id.setdefault(str(row_id), row)
+            error = section.get("error")
+            if not rows and section.get("status") == "ok" and not error:
+                continue
+            entry: dict[str, Any] = {
+                "name": section.get("name"),
+                "status": section.get("status"),
+                "rows": len(rows),
+                "truncated": bool(section.get("truncated")),
+            }
+            if error:
+                entry["error"] = error
+            coverage.append(entry)
+    return rows_by_id, coverage
+
+
+def _referenced_row_ids(result: dict[str, Any], rows_by_id: dict[str, Any]) -> set[str]:
+    """Collect cited row ids from every non-pack field, recursively."""
+    referenced: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str):
+            referenced.update(_ROW_REF.findall(value))
+            if value in rows_by_id:
+                referenced.add(value)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                collect(key)
+                collect(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                collect(item)
+
+    for key, value in result.items():
+        if key != "evidence_packs":
+            collect(value)
+    return referenced
+
+
+def _compact_casefile_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep only cited rows verbatim on the MCP wire and summarize every section."""
+    packs = result.get("evidence_packs")
+    if not isinstance(packs, list):
+        return result
+    rows_by_id, coverage = _pack_rows_and_coverage(packs)
+    compact = {key: value for key, value in result.items() if key != "evidence_packs"}
+    compact["cited_evidence"] = {
+        row_id: rows_by_id[row_id]
+        for row_id in sorted(_referenced_row_ids(result, rows_by_id))
+        if row_id in rows_by_id
+    }
+    compact["evidence_coverage"] = coverage
+    return compact
+
+
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_investigate(
     index: str,
@@ -363,7 +438,9 @@ def casefile_investigate(
         if not entity or len(entity) > 160:
             raise ValueError("entity must contain 1 to 160 characters")
         start_epoch, end_epoch = _window(start, end)
-        return investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)
+        return _compact_casefile_for_mcp(
+            investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)
+        )
 
     return _guard("casefile_investigate", run)
 
