@@ -535,6 +535,8 @@ def _host_aliases(entity: str, seed: dict[str, Any] | None) -> tuple[str, ...]:
 
 def _lead_constraint(entity_type: str, entity: str, seed: dict[str, Any] | None) -> str:
     if not _host_indexed(entity_type, seed):
+        if entity_type == "ip":
+            return f"(host={_quote(entity)} OR {_quote(entity)})"
         return _quote(entity)
     terms = [f"host={_quote(name)}" for name in _host_aliases(entity, seed)]
     if len(terms) == 1:
@@ -1848,7 +1850,27 @@ class EvidenceCollector:
                     f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
                 )
             ]
-        return self._dense_network_queries(base, first)
+        network = self._dense_network_queries(base, first)
+        if network:
+            return network
+        return self._dense_app_fallback_queries(base)
+
+    def _dense_app_fallback_queries(self, base: str) -> list[tuple[str, str]]:
+        """Generic application/container summaries when no specialized schema matched."""
+        return [
+            (
+                "high-signal application slice",
+                base + ' (ERROR OR WARN OR Exception OR Traceback OR "POST " OR "PUT "'
+                ' OR "DELETE " OR "GET " OR " 40" OR " 50" OR "login" OR "auth"'
+                ' OR "denied" OR "failed")'
+                + sparse_raw_snippet()
+                + f" | table {sparse_table_columns()} | head 20",
+            ),
+            (
+                "recent application sample",
+                base + sparse_raw_snippet() + f" | table {sparse_table_columns()} | head 15",
+            ),
+        ]
 
     def _dense_cloudtrail_queries(self, base: str, present: set[str]) -> list[tuple[str, str]]:
         """CloudTrail summaries carrying identity/attribution, keeping successful (no errorCode) calls."""
