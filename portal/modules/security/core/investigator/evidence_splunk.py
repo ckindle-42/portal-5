@@ -877,6 +877,7 @@ class SplunkEvidence(EvidenceSource):
         max_rows: int = 100,
         max_chars: int = 80_000,
         max_cell_chars: int | None = None,
+        preserve_projected_fields: bool = False,
         transport: httpx.BaseTransport | None = None,
         verify: bool | None = None,
     ) -> None:
@@ -904,6 +905,7 @@ class SplunkEvidence(EvidenceSource):
         self.max_seconds, self.max_rows, self.max_chars = max_seconds, max_rows, max_chars
         self.max_cell_chars, self.transport = max_cell_chars, transport
         self.verify = splunk_verify() if verify is None else bool(verify)
+        self.preserve_projected_fields = preserve_projected_fields
         self.guide = _GUIDE.format(
             seconds=f"{max_seconds:g}",
             rows=max_rows,
@@ -1779,7 +1781,10 @@ class SplunkEvidence(EvidenceSource):
     def _shape(self, text: str, answer: _Answer, began: float) -> QueryResult:
         kept, unread, trimmed, more = self._fit(answer.rows)
         columns = list(dict.fromkeys(key for cells in kept for key in cells))
-        if "_raw" in columns:
+        if "_raw" in columns and not (
+            self.preserve_projected_fields
+            and re.search(r"\|\s*table\b", spl_guard.visible(text), re.IGNORECASE)
+        ):
             columns = [column for column in RAW_COLUMNS if column in columns]
         table = tuple(tuple(cells.get(column, "") for column in columns) for cells in kept)
         blank = [column for column in columns if all(cells.get(column) == "" for cells in kept)]

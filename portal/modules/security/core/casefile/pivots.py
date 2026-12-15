@@ -348,25 +348,34 @@ class PivotRunner:
 
     def _field_then_raw(self, request: PivotRequest, field_spl: str, raw_spl: str) -> str | None:
         name = f"Pivot {request.tool}: {request.value}"
-        field = self._add_section(
-            name, self._run(field_spl, PIVOT_ROW_CAP), PIVOT_ROW_CAP, field_spl
-        )
+        field_result = self._run(field_spl, PIVOT_ROW_CAP)
+        field = self._add_section(name, field_result, PIVOT_ROW_CAP, field_spl)
         if field.rows:
             return None
-        control = self._add_section(name, self._run(raw_spl, PIVOT_ROW_CAP), PIVOT_ROW_CAP, raw_spl)
-        reason = "FIELD_NOT_EXTRACTED" if control.rows else "NO_ROWS"
+        raw_result = self._run(raw_spl, PIVOT_ROW_CAP)
+        control = self._add_section(name, raw_result, PIVOT_ROW_CAP, raw_spl)
+        if control.rows and field_result.absent:
+            reason = "FIELD_NOT_EXTRACTED"
+        elif field_result.truncated or raw_result.truncated:
+            reason = "TRUNCATED"
+        elif field_result.absent and raw_result.absent:
+            reason = "NO_ROWS"
+        else:
+            reason = "QUERY_ERROR"
         self.pack.record_zero_control(
             {
                 "tool": request.tool,
                 "reason": reason,
                 "detail": (
-                    f"field pivot {request.key}={request.value!r} matched 0 rows; "
+                    f"field pivot {request.key}={request.value!r} returned 0 rows; "
                     + (
                         "raw-term control returned rows"
                         if control.rows
-                        else "raw-term control also returned 0 rows"
+                        else "raw-term control returned 0 rows"
                     )
                 ),
+                "field_note": field_result.error or "",
+                "raw_note": raw_result.error or "",
             }
         )
         return reason
@@ -407,8 +416,14 @@ class PivotRunner:
                 f"proctitle={_wildcard(request.value)}",
             )
         )
-        field_spl = self._base(self._constraint()) + f"({variants})" + _rows_tail(PIVOT_ROW_CAP)
-        raw_spl = self._base(self._constraint()) + _quote(request.value) + _rows_tail(PIVOT_ROW_CAP)
+        lineage_first = (
+            " | eval casefile_lineage=if(isnotnull(ParentImage) OR "
+            "isnotnull(ParentProcessGuid) OR isnotnull(ppid), 1, 0)"
+            f" | sort {PIVOT_ROW_CAP} -casefile_lineage -_time"
+        )
+        tail = lineage_first + _rows_tail(PIVOT_ROW_CAP)
+        field_spl = self._base(self._constraint()) + f"({variants})" + tail
+        raw_spl = self._base(self._constraint()) + _quote(request.value) + tail
         return self._field_then_raw(request, field_spl, raw_spl)
 
     def _user_session(self, request: PivotRequest) -> str | None:

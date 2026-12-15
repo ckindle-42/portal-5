@@ -44,12 +44,17 @@ PRESERVE_FIELDS = (
     "host",
     "source",
     "EventCode",
+    "EventID",
     "EventType",
     "Image",
     "OriginalFileName",
     "ParentImage",
     "CommandLine",
     "ParentCommandLine",
+    "ProcessGuid",
+    "ParentProcessGuid",
+    "LogonId",
+    "LogonGuid",
     "ScriptBlockText",
     "DestinationIp",
     "DestinationPort",
@@ -952,6 +957,7 @@ class EvidenceCollector:
                 max_rows=row_limit,
                 max_chars=max(24_000, row_limit * 512),
                 max_cell_chars=PACK_CELL_LIMIT,
+                preserve_projected_fields=True,
             )
         return self._sources[cache_key]
 
