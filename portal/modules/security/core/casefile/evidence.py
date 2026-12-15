@@ -1777,13 +1777,7 @@ class EvidenceCollector:
             return next((name for name in names if name in present), None)
 
         if _DENSE_CLOUD.search(sourcetype):
-            return [
-                (
-                    "api events by name",
-                    base + " | stats count as events values(sourceIPAddress) as src_ips"
-                    " by eventName errorCode | sort 0 -events | head 25",
-                )
-            ]
+            return self._dense_cloudtrail_queries(base, present)
         cloud_audit = self._dense_o365_queries(base, first)
         if cloud_audit:
             return cloud_audit
@@ -1845,6 +1839,46 @@ class EvidenceCollector:
                 )
             ]
         return self._dense_network_queries(base, first)
+
+    def _dense_cloudtrail_queries(self, base: str, present: set[str]) -> list[tuple[str, str]]:
+        """CloudTrail summaries carrying identity/attribution, keeping successful (no errorCode) calls."""
+        del present  # values() of an absent field is empty in SPL, so no field gating is needed
+        high_signal = (
+            " (userIdentity.type=Root OR errorCode=* OR eventSource IN"
+            ' ("iam.amazonaws.com","sts.amazonaws.com","secretsmanager.amazonaws.com")'
+            ' OR eventName IN ("CreateUser","CreateAccessKey","AttachUserPolicy",'
+            '"AttachRolePolicy","PutRolePolicy","CreateLoginProfile","AssumeRole",'
+            '"PutBucketPolicy","PutBucketNotification","GetSecretValue","CreateFunction",'
+            '"CreateFunction20150331","StopLogging","DeleteTrail"))'
+        )
+        return [
+            (
+                "api events by name",
+                base + ' | eval error_code=coalesce(errorCode, "none")'
+                " | stats count as events values(sourceIPAddress) as src_ips"
+                " values(userIdentity.type) as id_types values(userIdentity.arn) as arns"
+                " values(userAgent) as user_agents by eventSource eventName error_code"
+                " | sort 0 -events | head 25",
+            ),
+            (
+                "principals by api activity",
+                base + " | eval principal=coalesce('userIdentity.arn', 'userIdentity.userName',"
+                " 'userIdentity.invokedBy', 'userIdentity.type', \"unknown\")"
+                " | eval id_type=coalesce('userIdentity.type', \"unknown\")"
+                " | stats count as events dc(eventName) as distinct_apis values(eventName) as apis"
+                " values(sourceIPAddress) as src_ips values(errorCode) as errors"
+                " by id_type principal | sort 0 -events | head 20",
+            ),
+            (
+                "high-signal cloud api slice",
+                base
+                + high_signal
+                + sparse_raw_snippet()
+                + " | table _time host sourcetype eventSource eventName userIdentity.type"
+                " userIdentity.arn userIdentity.userName sourceIPAddress userAgent errorCode"
+                " _raw | head 20",
+            ),
+        ]
 
     def _dense_o365_queries(
         self, base: str, first: Callable[[tuple[str, ...]], str | None]
