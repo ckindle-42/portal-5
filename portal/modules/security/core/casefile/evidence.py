@@ -42,6 +42,7 @@ PRESERVE_FIELDS = (
     "_time",
     "sourcetype",
     "host",
+    "source",
     "EventCode",
     "EventType",
     "Image",
@@ -76,6 +77,7 @@ PRESERVE_FIELDS = (
     "TargetFilename",
     "TargetObject",
     "Details",
+    "_raw",
 )
 PACK_CELL_LIMIT = 2_000
 PACK_ROW_LIMIT = 150
@@ -1727,7 +1729,7 @@ class EvidenceCollector:
         query = (
             f"index={_quote(self.index)} {_time(self.start, self.end)} {constraint} "
             f"sourcetype={_quote(sourcetype)}{sparse_raw_snippet()} "
-            f"| table {sparse_table_columns()} _raw | head {sample_limit}"
+            f"| table {sparse_table_columns()} | head {sample_limit}"
         )
         window = Window(self.start, self.end)
         result = self.query(query, row_limit=sample_limit)
@@ -1794,7 +1796,6 @@ class EvidenceCollector:
             if azure_queries:
                 return azure_queries
         if _DENSE_WINDOWS.search(sourcetype):
-            raw_column = _xml_raw_column(sourcetype)
             return [
                 (
                     "events by code and image",
@@ -1809,7 +1810,7 @@ class EvidenceCollector:
                 (
                     "high-signal code slice",
                     base + " (EventCode IN (19,20,21,4104,4688,4697,4698,4720,4722,4732,4781,7045))"
-                    f"{sparse_raw_snippet()} | table {sparse_table_columns()}{raw_column} | head 15",
+                    f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
                 ),
             ]
         if _DENSE_JSON_WINDOWS.search(sourcetype):
