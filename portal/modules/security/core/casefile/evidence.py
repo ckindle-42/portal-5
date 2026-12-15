@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import yaml
 
 from portal.modules.security.core.investigator import render, spl_guard
@@ -185,6 +186,7 @@ _DENSE_JSON_WINDOWS = re.compile(r"(?i)_json\b")
 _DENSE_OSQUERY = re.compile(r"(?i)osquery")
 _DENSE_AUDIT = re.compile(r"(?i)audit")
 _DENSE_AUTH = re.compile(r"(?i)auth|secure|sshd")
+_INDEX_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 @lru_cache(maxsize=1)
@@ -2584,36 +2586,54 @@ def _index_time_bounds(
     collector: EvidenceCollector,
     index: str,
 ) -> dict[str, Any] | None:
-    """Return index time bounds from a single metadata read (zero-lead only)."""
-    query = (
-        f"| metadata type=sourcetypes index={_quote(index)} "
-        "| stats min(firstTime) as earliest max(lastTime) as latest sum(totalCount) as count"
-    )
+    """Return index time bounds from Splunk's index metadata REST endpoint."""
+    if index != collector.index or not _INDEX_NAME_RE.fullmatch(index):
+        return None
     try:
-        result = collector.query(query)
+        source = SplunkEvidence(indexes=(index,))
+        url = source.url.rstrip("/")
+        response = httpx.get(
+            f"{url}/services/data/indexes/{index}?output_mode=json",
+            auth=(source.user, source.password),
+            verify=source.verify,
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        entries = response.json().get("entry") or []
+        content = entries[0].get("content") if entries else None
+        if not content:
+            return None
+        total = _safe_int(content.get("totalEventCount"))
+        if total <= 0:
+            return None
+
+        def _epoch(value: Any) -> float | None:
+            if not value:
+                return None
+            try:
+                text = str(value)
+                if text.endswith("Z"):
+                    text = text[:-1] + "+00:00"
+                return datetime.datetime.fromisoformat(text).timestamp()
+            except (ValueError, TypeError):
+                try:
+                    return float(value)
+                except (ValueError, TypeError):
+                    return None
+
+        earliest_f = _epoch(content.get("minTime"))
+        latest_f = _epoch(content.get("maxTime"))
+        if earliest_f is None or latest_f is None:
+            return None
+        return {
+            "earliest": earliest_f,
+            "latest": latest_f,
+            "earliest_utc": _iso_utc(earliest_f),
+            "latest_utc": _iso_utc(latest_f),
+            "total_events": total,
+        }
     except Exception:
         return None
-    if not result.rows or result.error:
-        return None
-    columns = result.columns
-    row = dict(zip(columns, result.rows[0], strict=False))
-    total = _safe_int(row.get("count", "0"))
-    if total <= 0:
-        return None
-    earliest = row.get("earliest", "")
-    latest = row.get("latest", "")
-    try:
-        earliest_f = float(earliest)
-        latest_f = float(latest)
-    except (ValueError, TypeError):
-        return None
-    return {
-        "earliest": earliest_f,
-        "latest": latest_f,
-        "earliest_utc": _iso_utc(earliest_f),
-        "latest_utc": _iso_utc(latest_f),
-        "total_events": total,
-    }
 
 
 def _run_hunt_queries(

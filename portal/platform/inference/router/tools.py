@@ -441,6 +441,19 @@ def cad_session_companions(names: list[str], effective_tools: set[str]) -> list[
     return ["cad_build", *names]
 
 
+_CASEFILE_WORKFLOW_TOOLS = frozenset({"casefile_hunt", "casefile_investigate", "casefile_scope"})
+
+
+def casefile_workflow_companions(names: list[str], effective_tools: set[str]) -> list[str]:
+    """Offer all Casefile tools present in effective_tools alongside a named one."""
+    if not _CASEFILE_WORKFLOW_TOOLS.intersection(names):
+        return names
+    missing = [
+        tool for tool in _CASEFILE_WORKFLOW_TOOLS if tool in effective_tools and tool not in names
+    ]
+    return list(dict.fromkeys([*names, *missing]))
+
+
 def _select_explicit_required_tools(
     messages: list[dict[str, Any]], effective_tools: set[str]
 ) -> list[str] | None:
@@ -464,6 +477,7 @@ def _select_explicit_required_tools(
             name for name in ("sandbox_status", "list_sessions") if name in effective_tools
         )
     selected_names = cad_session_companions(list(dict.fromkeys(names)), effective_tools)
+    selected_names = casefile_workflow_companions(selected_names, effective_tools)
     return selected_names if len(selected_names) <= _MAX_EXPLICIT_REQUIRED_TOOLS else None
 
 
