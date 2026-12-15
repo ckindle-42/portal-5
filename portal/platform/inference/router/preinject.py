@@ -754,6 +754,19 @@ def _apply_client_tools_only(workspace_id: str, body: dict[str, Any]) -> dict[st
     return body
 
 
+def _inject_workspace_default_prompt(workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Prepend the workspace's owui_system_prompt when no system message exists."""
+    if body.get("portal_client_tools_only"):
+        return body
+    prompt = WORKSPACES.get(workspace_id, {}).get("owui_system_prompt", "")
+    if not prompt:
+        return body
+    messages = body.get("messages", [])
+    if any(m.get("role") == "system" for m in messages):
+        return body
+    return {**body, "messages": [{"role": "system", "content": prompt}, *messages]}
+
+
 def _inject_system_prompt_append(workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Append workspace-level system_prompt_append to the system message.
 

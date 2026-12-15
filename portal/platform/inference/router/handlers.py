@@ -84,6 +84,7 @@ from portal.platform.inference.router.preinject import (
     _inject_requested_prompts,
     _inject_system_prompt_append,
     _inject_temporal_context,
+    _inject_workspace_default_prompt,
     _resolve_auto_routing,
     _resolve_model_override,
     _resolve_persona_workspace,
@@ -1395,6 +1396,7 @@ async def _prepare_request_context(
         body = _apply_client_tools_only(workspace_id, body)
         body = _inject_requested_prompts(original_model_id, body)
         body = _inject_temporal_context(workspace_id, body)
+        body = _inject_workspace_default_prompt(workspace_id, body)
         body = _inject_system_prompt_append(workspace_id, body)
         body = _inject_attached_files(body)
     bind_eval_scope(body)

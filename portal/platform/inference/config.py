@@ -687,9 +687,7 @@ TASK_MODEL_WORKSPACE = "task-router"
 
 # Fields that exist only in portal.yaml and must NOT appear in the runtime
 # WORKSPACES dict that the rest of the pipeline imports.
-_OWUI_ONLY_FIELDS = frozenset(
-    {"expose_to_owui", "enable_web_search", "owui_system_prompt", "engine", "engine_reason"}
-)
+_OWUI_ONLY_FIELDS = frozenset({"expose_to_owui", "enable_web_search", "engine", "engine_reason"})
 
 # Schema-only fields consulted by resolve_workspace_variant() via
 # load_portal_config() directly — never surfaced in the runtime dict itself.
