@@ -7,11 +7,16 @@ a verdict. This server has no attack, emulation, or target-execution tools.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import secrets
+import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from mcp.server import MCPServer
@@ -45,6 +50,143 @@ mcp = MCPServer(
     ),
 )
 _runtime: ReviewRuntime | None = None
+_PROGRESS_CAP = 50
+_progress_lock = threading.Lock()
+
+
+def _state_dir() -> str:
+    return os.environ.get("REVIEW_STATE_DIR") or os.path.expanduser("~/.portal5/review_state")
+
+
+def _write_json_atomic(path: str, payload: Any) -> None:
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, default=str)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _read_progress() -> list[dict[str, Any]]:
+    try:
+        with open(os.path.join(_state_dir(), "casefile_progress.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+
+
+def _progress_start(tool: str, index: str, window: dict[str, str], extra: dict[str, Any]) -> str:
+    now = datetime.now(UTC)
+    run_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(4)}"
+    entry: dict[str, Any] = {
+        "run_id": run_id,
+        "tool": tool,
+        "index": index,
+        **extra,
+        "window": window,
+        "status": "running",
+        "started_at": now.isoformat(),
+        "completed_at": None,
+        "wall_s": None,
+    }
+    try:
+        with _progress_lock:
+            rows = [*_read_progress(), entry][-_PROGRESS_CAP:]
+            _write_json_atomic(os.path.join(_state_dir(), "casefile_progress.json"), rows)
+    except Exception:  # noqa: BLE001 -- progress persistence must never fail a tool call
+        logger.warning("casefile progress start not persisted for %s", tool, exc_info=True)
+    return run_id
+
+
+def _prune_casefiles(directory: str) -> None:
+    files = [
+        os.path.join(directory, name) for name in os.listdir(directory) if name.endswith(".json")
+    ]
+    files.sort(key=lambda path: (os.path.getmtime(path), path), reverse=True)
+    for stale in files[_PROGRESS_CAP:]:
+        os.unlink(stale)
+
+
+def _progress_finish(
+    run_id: str, started: float, update: dict[str, Any], result: dict[str, Any] | None = None
+) -> None:
+    update = {
+        **update,
+        "completed_at": datetime.now(UTC).isoformat(),
+        "wall_s": round(time.monotonic() - started, 1),
+    }
+    try:
+        with _progress_lock:
+            if result is not None:
+                directory = os.path.join(_state_dir(), "casefiles")
+                path = os.path.join(directory, f"{run_id}.json")
+                _write_json_atomic(path, result)
+                update["result_path"] = path
+                _prune_casefiles(directory)
+            rows = _read_progress()
+            for row in rows:
+                if row.get("run_id") == run_id:
+                    row.update(update)
+            _write_json_atomic(os.path.join(_state_dir(), "casefile_progress.json"), rows)
+    except Exception:  # noqa: BLE001 -- progress persistence must never fail a tool call
+        logger.warning("casefile progress finish not persisted for %s", run_id, exc_info=True)
+
+
+def _summarize_hunt(result: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {"hypotheses_count": len(result.get("hypotheses") or [])}
+    if result.get("index_time_bounds") is not None:
+        out["index_time_bounds"] = result["index_time_bounds"]
+    return out
+
+
+def _summarize_investigate(result: dict[str, Any]) -> dict[str, Any]:
+    gate = result.get("citation_gate")
+    gate = gate if isinstance(gate, dict) else {}
+    indicators = result.get("indicators_and_techniques")
+    return {
+        "activity_assessment": result.get("activity_assessment"),
+        "compromise_assessment": result.get("compromise_assessment"),
+        "indicators_count": len(indicators) if isinstance(indicators, list) else 0,
+        "citation_passed": gate.get("passed"),
+        "conclusion_grounded": gate.get("conclusion_grounded"),
+    }
+
+
+def _summarize_scope(result: dict[str, Any]) -> dict[str, Any]:
+    affected = result.get("affected_entities")
+    return {"matched_count": len(affected) if isinstance(affected, (list, dict)) else 0}
+
+
+def _tracked(
+    tool: str,
+    index: str,
+    start: str,
+    end: str,
+    extra: dict[str, Any],
+    fn: Callable[[], dict[str, Any]],
+    summarize: Callable[[dict[str, Any]], dict[str, Any]],
+    persist_result: bool = False,
+) -> dict[str, Any]:
+    """Run a casefile tool under _guard, recording running/complete/error progress."""
+    run_id = _progress_start(tool, index, {"start": start, "end": end}, extra)
+    started = time.monotonic()
+    result = _guard(tool, fn)
+    if "error" in result and len(result) == 1:
+        _progress_finish(run_id, started, {"status": "error", "error": str(result["error"])[:300]})
+        return result
+    try:
+        update = {"status": "complete", **summarize(result)}
+    except Exception:  # noqa: BLE001 -- summary is best effort
+        logger.warning("casefile progress summary failed for %s", tool, exc_info=True)
+        update = {"status": "complete"}
+    _progress_finish(run_id, started, update, result if persist_result else None)
+    return result
 
 
 def _get_runtime() -> ReviewRuntime:
@@ -442,7 +584,16 @@ def casefile_investigate(
             investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)
         )
 
-    return _guard("casefile_investigate", run)
+    return _tracked(
+        "casefile_investigate",
+        index,
+        start,
+        end,
+        {"entity_type": entity_type, "entity": entity[:160]},
+        run,
+        _summarize_investigate,
+        persist_result=True,
+    )
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -470,7 +621,15 @@ def casefile_scope(
             on_demand=_indicator_pairs(indicators),
         )
 
-    return _guard("casefile_scope", run)
+    return _tracked(
+        "casefile_scope",
+        index,
+        start,
+        end,
+        {"indicators_count": len(indicators)},
+        run,
+        _summarize_scope,
+    )
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -483,7 +642,7 @@ def casefile_hunt(index: str, start: str = "-24h", end: str = "now") -> dict[str
         start_epoch, end_epoch = _window(start, end)
         return hunt(_one_index(index), start_epoch, end_epoch)
 
-    return _guard("casefile_hunt", run)
+    return _tracked("casefile_hunt", index, start, end, {}, run, _summarize_hunt)
 
 
 def _route(
@@ -506,6 +665,35 @@ async def ready(_request: Request) -> JSONResponse:
 @_route("/health", methods=["GET"])
 async def health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "review-mcp", "port": _port})
+
+
+@_route("/casefile/progress", methods=["GET"])
+async def casefile_progress(request: Request) -> JSONResponse:
+    rows = _read_progress()
+    index = request.query_params.get("index")
+    if index:
+        rows = [row for row in rows if row.get("index") == index]
+    return JSONResponse(
+        {
+            "status": "ok",
+            "active": [row for row in rows if row.get("status") == "running"],
+            "recent": rows[::-1][:25],
+        }
+    )
+
+
+@_route("/casefile/progress/{run_id}", methods=["GET"])
+async def casefile_progress_result(request: Request) -> JSONResponse:
+    run_id = str(request.path_params.get("run_id", ""))
+    if not _INDEX.fullmatch(run_id):
+        return JSONResponse({"error": "invalid run_id"}, status_code=400)
+    try:
+        with open(
+            os.path.join(_state_dir(), "casefiles", f"{run_id}.json"), encoding="utf-8"
+        ) as handle:
+            return JSONResponse(json.load(handle))
+    except (OSError, ValueError):
+        return JSONResponse({"error": "casefile not found"}, status_code=404)
 
 
 bind_native_context(mcp)
