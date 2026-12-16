@@ -50,9 +50,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     baseline = actions.add_parser("hunt", help="rank leads without requiring an alert")
     baseline.add_argument("--index", required=True)
-    baseline.add_argument("--start", required=True, help="UTC date, ISO timestamp or epoch seconds")
     baseline.add_argument(
-        "--end", required=True, help="exclusive UTC date, ISO timestamp or epoch seconds"
+        "--start",
+        help="UTC date, ISO timestamp or epoch seconds; omit with --end to hunt the index's active span",
+    )
+    baseline.add_argument(
+        "--end",
+        help="exclusive UTC date, ISO timestamp or epoch seconds; omit with --start to hunt the index's active span",
     )
     scope = actions.add_parser("scope", help="sweep grounded indicators across an estate")
     scope.add_argument("--case", type=Path, help="malicious investigate JSON receipt")
@@ -118,11 +122,17 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         return _run_scope(args)
     if not _INDEX.fullmatch(args.index):
         raise ValueError("--index must be one Splunk index name")
+    if args.action == "hunt":
+        if (args.start is None) != (args.end is None):
+            raise ValueError("--start and --end must be given together or omitted together")
+        start = _instant(args.start) if args.start else None
+        end = _instant(args.end) if args.end else None
+        if start is not None and end is not None and end <= start:
+            raise ValueError("--end must be after --start")
+        return hunt(args.index, start, end)
     start, end = _instant(args.start), _instant(args.end)
     if end <= start:
         raise ValueError("--end must be after --start")
-    if args.action == "hunt":
-        return hunt(args.index, start, end)
     if args.action == "pivot-guard":
         require_investigation_entity(args.entity)
         if bool(args.lead_entity_type) != bool(args.lead_entity):

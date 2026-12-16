@@ -144,6 +144,8 @@ def _summarize_hunt(result: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"hypotheses_count": len(result.get("hypotheses") or [])}
     if result.get("index_time_bounds") is not None:
         out["index_time_bounds"] = result["index_time_bounds"]
+    if result.get("window_selection") is not None:
+        out["window_selection"] = result["window_selection"]
     return out
 
 
@@ -640,16 +642,26 @@ def casefile_scope(
 
 
 @mcp.tool(annotations=_READ_ONLY)
-def casefile_hunt(index: str, start: str = "-24h", end: str = "now") -> dict[str, Any]:
-    """Read-only estate-wide baseline hunt for one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. Times match casefile_investigate."""
+def casefile_hunt(index: str, start: str | None = None, end: str | None = None) -> dict[str, Any]:
+    """Read-only estate-wide baseline hunt for one index. Pass the analyst's environment or index name as index. Omit start and end to hunt the index's actual active span — the right choice whenever the analyst did not name a window; give both to hunt an explicit window. Times match casefile_investigate."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import hunt
 
-        start_epoch, end_epoch = _window(start, end)
+        if start is None and end is None:
+            return hunt(_one_index(index))
+        start_epoch, end_epoch = _window(start or "-24h", end or "now")
         return hunt(_one_index(index), start_epoch, end_epoch)
 
-    return _tracked("casefile_hunt", index, start, end, {}, run, _summarize_hunt)
+    return _tracked(
+        "casefile_hunt",
+        index,
+        start or "auto",
+        end or "auto",
+        {},
+        run,
+        _summarize_hunt,
+    )
 
 
 def _route(

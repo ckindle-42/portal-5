@@ -151,6 +151,8 @@ HUNT_QUERY_IDS = {
 NONCIM_SPARSE_HYPOTHESES = 3
 #: Estate-rare external destination: at most this many distinct internal sources.
 RARE_DESTINATION_SOURCE_CAP = 2
+#: A trailing day holding less than this share of the median dense day is a straggler tail.
+HUNT_TAIL_FRACTION = 0.01
 _NONCIM_SECURITY_SOURCETYPES = (
     "XmlWinEventLog*",
     "audit.log",
@@ -3017,9 +3019,103 @@ def _index_time_bounds(
         return None
 
 
+def _clip_cause(text: str, limit: int = 220) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _result_cause(result: QueryResult, label: str) -> str | None:
+    """The concrete failure behind an incomplete query result."""
+    if not _incomplete(result):
+        return None
+    return f"{label}: {_clip_cause(result.error or 'result truncated')}"
+
+
+def _hunt_query_causes(now: QueryResult, then: QueryResult) -> list[str]:
+    """Concrete causes for a current-versus-prior query pair."""
+    return [
+        note
+        for note in (
+            _result_cause(now, "current window query"),
+            _result_cause(then, "prior-7d query"),
+        )
+        if note
+    ]
+
+
+def _dense_day_counts(
+    collector: EvidenceCollector, index: str, start: float, end: float
+) -> list[tuple[float, float]]:
+    """One (day_start, events) row per active day, newest first; empty when unavailable."""
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    query = (
+        f"| tstats summariesonly=false count as events where index={_quote(index)} "
+        f"{_time(start, end)} by _time span=1d | sort 0 -_time"
+    )
+    result = collector.query(query, Window(start, end), row_limit=row_limit)
+    if result.error and not result.rows:
+        return []
+    days: list[tuple[float, float]] = []
+    for row in rows_from(result):
+        try:
+            day = float(row.get("_time", ""))
+        except ValueError:
+            continue
+        if day > 0:
+            days.append((day, _count(row)))
+    return days
+
+
+def _active_hunt_span(
+    collector: EvidenceCollector, index: str
+) -> tuple[float | None, float | None, dict[str, str]]:
+    """Resolve the no-window hunt span from index bounds; None bounds keep the default."""
+    bounds = _index_time_bounds(collector, index)
+    if bounds is None:
+        return (
+            None,
+            None,
+            {
+                "mode": "default_window",
+                "reason": "no window was given and index metadata did not report an active span",
+            },
+        )
+    start, end = bounds["earliest"], bounds["latest"]
+    if start <= 0 or start >= end:
+        return (
+            None,
+            None,
+            {
+                "mode": "default_window",
+                "reason": "no window was given and the index's reported active span is empty or epoch-0",
+            },
+        )
+    days = _dense_day_counts(collector, index, start, end)
+    trim = ""
+    if len(days) >= 2:
+        counts = sorted(count for _day, count in days[1:])
+        median = counts[len(counts) // 2]
+        if median > 0 and days[0][1] < median * HUNT_TAIL_FRACTION:
+            end = min(end, days[0][0])
+            trim = (
+                f"; ended at the dense span because the latest day held {int(days[0][1])} events, "
+                f"under {HUNT_TAIL_FRACTION:.0%} of the {int(median)}-event median day"
+            )
+    if end <= start:
+        end = bounds["latest"]
+        trim = ""
+    return (
+        start,
+        end,
+        {
+            "mode": "active_span",
+            "reason": "no window was given, so the hunt ran over the index's active span" + trim,
+        },
+    )
+
+
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
-) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window]:
+) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], dict[str, str], Window, Window]:
     prior = Window(start - 7 * 86_400, start)
     current = Window(start, end)
     definitions = (
@@ -3030,9 +3126,11 @@ def _run_hunt_queries(
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
     no_coverage: list[str] = []
+    causes: dict[str, str] = {}
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
+        coverage_note = f"missing CIM coverage: the {model} datamodel returned no rows"
         coverage_now = _tstats(
             model, "count as events", "sourcetype", index, start, end, summaries_only=True
         )
@@ -3077,9 +3175,35 @@ def _run_hunt_queries(
             incomplete.append(key)
         if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
             incomplete.append(key)
+        side_causes = [
+            note
+            for note in (
+                _hunt_side_cause("current window", coverage_now_result, now_result, coverage_note),
+                _hunt_side_cause("prior 7d", coverage_prior_result, prior_result, coverage_note),
+            )
+            if note
+        ]
+        if side_causes:
+            causes[key] = "; ".join(side_causes)
         output[key] = rows_from(now_result)
         output[f"{key}_prior"] = rows_from(prior_result)
-    return output, incomplete, no_coverage, current, prior
+    return output, incomplete, no_coverage, causes, current, prior
+
+
+def _hunt_side_cause(
+    side: str, coverage: QueryResult, main: QueryResult, coverage_note: str
+) -> str | None:
+    """One concrete cause for a hunt component's empty or failed window side."""
+    pieces: list[str] = []
+    if not main.rows:
+        if not coverage.rows and not coverage.error:
+            pieces.append(f"{side}: {coverage_note}")
+        if coverage.error:
+            pieces.append(f"{side}: CIM coverage unknown: {_clip_cause(coverage.error)}")
+    failure = _result_cause(main, f"{side} query")
+    if failure:
+        pieces.append(failure)
+    return "; ".join(pieces) or None
 
 
 def _incomplete(result: QueryResult) -> bool:
@@ -3231,6 +3355,7 @@ def _host_fallback(
     current: Window,
     prior: Window,
     incomplete: list[str],
+    causes: dict[str, str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
@@ -3245,6 +3370,7 @@ def _host_fallback(
     )
     if _incomplete(now) or _incomplete(then):
         incomplete.append("index_host_fallback")
+        causes["index_host_fallback"] = "; ".join(_hunt_query_causes(now, then))
     previous = {row.get("host", "") for row in rows_from(then)}
     if "index_host_fallback" in incomplete:
         return
@@ -3296,6 +3422,7 @@ def _rare_destination_rows(
     index: str,
     current: Window,
     incomplete: list[str],
+    causes: dict[str, str],
 ) -> list[dict[str, str]]:
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     query = (
@@ -3313,6 +3440,9 @@ def _rare_destination_rows(
     result = collector.query(query, current, row_limit=row_limit)
     if _incomplete(result):
         incomplete.append("network_rare_destination")
+        cause = _result_cause(result, "rare-destination query")
+        if cause:
+            causes["network_rare_destination"] = cause
     return rows_from(result)
 
 
@@ -3372,6 +3502,7 @@ def _noncim_security_leads(
     current: Window,
     prior: Window,
     incomplete: list[str],
+    causes: dict[str, str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
@@ -3395,6 +3526,7 @@ def _noncim_security_leads(
     )
     if _incomplete(now) or _incomplete(then):
         incomplete.append("noncim_security")
+        causes["noncim_security"] = "; ".join(_hunt_query_causes(now, then))
         return
     now_rows = rows_from(now)
     previous = {row.get("host", ""): _count(row) for row in rows_from(then)}
@@ -3490,20 +3622,42 @@ def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     return ranked
 
 
-def hunt(index: str, start: float, end: float) -> dict[str, Any]:
+def _hunt_entry(
+    index: str, start: float | None, end: float | None, budget: QueryBudget
+) -> tuple[EvidenceCollector, float, float, dict[str, str]]:
+    """One collector plus the resolved hunt window and why it was chosen."""
+    if start is None or end is None:
+        if start is not None or end is not None:
+            raise ValueError("start and end must be given together or omitted together")
+        collector = EvidenceCollector(index, time.time() - 86_400.0, time.time(), budget)
+        resolved_start, resolved_end, window_selection = _active_hunt_span(collector, index)
+        if resolved_start is None or resolved_end is None:
+            resolved_start, resolved_end = collector.start, collector.end
+        return collector, resolved_start, resolved_end, window_selection
+    return (
+        EvidenceCollector(index, start, end, budget),
+        start,
+        end,
+        {"mode": "caller", "reason": "the caller gave both window bounds"},
+    )
+
+
+def hunt(index: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
-    collector = EvidenceCollector(index, start, end, budget)
-    rows, incomplete, no_coverage, current, prior = _run_hunt_queries(collector, index, start, end)
+    collector, start, end, window_selection = _hunt_entry(index, start, end, budget)
+    rows, incomplete, no_coverage, causes, current, prior = _run_hunt_queries(
+        collector, index, start, end
+    )
     leads: dict[tuple[str, str], dict[str, Any]] = {}
     if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
-        _host_fallback(collector, index, start, end, current, prior, incomplete, leads)
+        _host_fallback(collector, index, start, end, current, prior, incomplete, causes, leads)
     _process_leads(rows, current, prior, incomplete, leads)
     _network_leads(rows, current, prior, incomplete, leads)
     _account_leads(rows, current, prior, incomplete, leads)
     if "network_traffic" not in incomplete and "network_traffic:prior_7d" not in no_coverage:
         _rare_destination_leads(
-            _rare_destination_rows(collector, index, current, incomplete),
+            _rare_destination_rows(collector, index, current, incomplete, causes),
             rows,
             current,
             prior,
@@ -3511,7 +3665,7 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
             leads,
         )
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
-        _noncim_security_leads(collector, index, current, prior, incomplete, leads)
+        _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
     ranked = _rank(leads)
     index_time_bounds: dict[str, Any] | None = None
@@ -3533,10 +3687,12 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
         "status": "complete",
         "index": index,
         "window": {"start": start, "end": end},
+        "window_selection": window_selection,
         "hypotheses": hypotheses,
         "index_time_bounds": index_time_bounds,
         "hypothesis_cap": 50,
         "incomplete_components": incomplete,
+        "incomplete_causes": causes,
         "no_coverage_components": no_coverage,
         "query_limits": {
             "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
