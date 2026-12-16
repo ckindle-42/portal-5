@@ -2843,7 +2843,7 @@ async def _stream_from_backend_guarded_impl(
             yield b"data: [DONE]\n\n"
         clear_stream_engine()
     except _StatusRefusalError as refusal:
-        if not _CASCADE_ERRORS.get() and not _capacity_retried:
+        if not _capacity_retried:
             action = await _stream_refusal_action(
                 url,
                 model,
