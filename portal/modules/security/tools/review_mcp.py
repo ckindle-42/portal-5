@@ -428,8 +428,9 @@ def investigation_start(
 
     start, end: the period, as dates ("2026-12-02") or epoch seconds; end is exclusive, so one day
     is start="2026-12-02", end="2026-12-03".
-    indexes: the Splunk index or indexes to look in, for example ["web", "database"]. Always pass
-    the ones the user names. Leave out only when the user wants everything.
+    indexes: the Splunk index or indexes to look in. A named Splunk environment or estate is that
+    index; pass it, and do not ask the analyst to pick a generic index. Indexed history is start 0
+    and end now. Leave indexes out only when the user named no index and wants every index.
     parts: how many investigators share the estate; parallel: how many work at once.
     budget: queries for each investigator; lead_budget: queries for the lead who connects them.
     temperature, top_p, top_k, min_p: optional per-run sampling overrides for the investigator.
@@ -571,7 +572,7 @@ def casefile_investigate(
     end: str = "now",
     max_queries: int = 60,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity; times are now, -24h, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -610,7 +611,7 @@ def casefile_scope(
     end: str = "now",
     max_queries: int = 60,
 ) -> dict[str, Any]:
-    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index; times match casefile_investigate, and max_queries must equal the configured scope budget."""
+    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now. Times match casefile_investigate, and max_queries must equal the configured scope budget."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import casefile_config
@@ -640,7 +641,7 @@ def casefile_scope(
 
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_hunt(index: str, start: str = "-24h", end: str = "now") -> dict[str, Any]:
-    """Read-only estate-wide baseline hunt for one index; times match casefile_investigate."""
+    """Read-only estate-wide baseline hunt for one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. Times match casefile_investigate."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import hunt
