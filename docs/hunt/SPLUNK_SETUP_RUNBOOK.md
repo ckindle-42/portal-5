@@ -234,6 +234,31 @@ mis-route the first shape and would need the CIM `web` tag, an eventtype, and th
 duplicated for it; one sourcetype keeps every `sourcetype=access_combined` hunt and the Web model
 whole.
 
+**Host attribution and config files (AIT family).** Splunk's defaults `[syslog] TRANSFORMS =
+syslog-host` and `[postfix_syslog] TRANSFORMS-host = syslog-host` rewrite `MetaData:Host`
+from the token after the timestamp, so the envelope host (the gather-directory name) was
+replaced by the hyphen syslog header (`intranet-server`, `taylorcruz-mail`), an exim queue id,
+or `Start`/`End`. `ingest_canonical.py`'s `syslog*` name match also shipped `configs/` files
+(`syslog.conf`, `syslog.service`) as `syslog` events with ingest time. The app now carries
+these scoped stanzas (all rendered from `plan.py`/`conf.py`):
+
+| stanza | key | effect | scope |
+|---|---|---|---|
+| `[syslog]` | `TRANSFORMS =` (empty) | default `syslog-host` transform off: the envelope host survives | index-time; needs reindex |
+| `[syslog]` | `EVAL-host = case(host=="...", "...", …, true(), host)` | hyphen header host maps to the canonical gather-directory host | search-time; existing indexes |
+| `[postfix_syslog]` | `TRANSFORMS-host =` (empty) | no queue-id / `Start` / `End` host on new events | index-time; needs reindex |
+| `[postfix_syslog]` | `EVAL-host = case(...)` | hyphen header host maps to canonical host | search-time; existing indexes |
+| `[source::/configs/...]` | `EVAL-sourcetype = "ph_config"` | already-indexed config files leave `sourcetype=syslog` | search-time; existing indexes |
+
+`plan.HOST_ALIASES` is the header-to-canonical map. `tstats … by host`/`by sourcetype` reads
+the tsidx metadata written at index time: canonical host and clean sourcetype there need a
+reindex (`DELETE` the `_v2` index, `apply`, `reindex --ship`) or a re-ingest of the five zip AIT
+indexes; queue-id/`Start`/`End` hosts cannot be repaired at search time. `ingest_canonical.py`
+drops `/configs/` trees (reason `config`) so future ingests add no config-file events. Apply
+with `apply` (restarts Splunk) or REST `POST` to
+`/servicesNS/nobody/portal5_hunt_setup/configs/conf-props/<stanza>`; rollback deletes those
+`configs/conf-props` rows (`DELETE`, URL-encoded stanza name) or removes the app and restarts.
+
 The 2026-11-21 hotfix lives in the box's `local/transforms.conf`. `local/` wins over `default/`,
 so once the regenerated app is installed that copy is redundant and would silently override any
 later change to the default. Remove it, then re-install:

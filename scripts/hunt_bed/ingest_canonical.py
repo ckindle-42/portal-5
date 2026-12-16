@@ -102,6 +102,7 @@ _DUP = (
     "*-system.auth.log*",
     "system.journal.txt",
 )
+_CONFIG = re.compile(r"(?:^|/)configs/", re.IGNORECASE)
 
 
 def _is_label(rel_path: str) -> bool:
@@ -117,9 +118,11 @@ def _is_label(rel_path: str) -> bool:
 
 
 def should_drop_path(rel_path: str) -> str | None:
-    """Exclusion reason for a corpus path: label | metrics_noise | filebeat_dup, else None."""
+    """Exclusion reason: label | config | metrics_noise | filebeat_dup, else None."""
     if _is_label(rel_path):
         return "label"
+    if _CONFIG.search(rel_path):
+        return "config"
     name = rel_path.rsplit("/", 1)[-1]
     if any(fnmatch.fnmatchcase(name, g) for g in _NOISE):
         return "metrics_noise"

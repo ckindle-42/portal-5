@@ -109,6 +109,40 @@ TARGETS: dict[str, Target] = {
 #: Measurement sources: dropped from the tuned index unless --keep-metrics routes them in.
 MEASUREMENT = frozenset({"suricata:stats", "metricbeat:system"})
 
+#: AIT syslog header host (hyphen) -> canonical gather-directory host (underscore).
+HOST_ALIASES: dict[str, str] = {
+    "acme-mail": "acme_mail",
+    "butcherrowe-mail": "butcherrowe_mail",
+    "cloud-share": "cloud_share",
+    "collinsbecker-mail": "collinsbecker_mail",
+    "davey-mail": "davey_mail",
+    "fischer-mail": "fischer_mail",
+    "hayes-mail": "hayes_mail",
+    "internal-share": "internal_share",
+    "intranet-server": "intranet_server",
+    "jonesmorgan-mail": "jonesmorgan_mail",
+    "khanwood-mail": "khanwood_mail",
+    "lane-mail": "lane_mail",
+    "miller-mail": "miller_mail",
+    "morris-mail": "morris_mail",
+    "rogersturnbull-mail": "rogersturnbull_mail",
+    "sanchez-mail": "sanchez_mail",
+    "smith-mail": "smith_mail",
+    "taylor-mail": "taylor_mail",
+    "taylorcruz-mail": "taylorcruz_mail",
+    "umbrella-mail": "umbrella_mail",
+    "walker-mail": "walker_mail",
+    "watkins-mail": "watkins_mail",
+    "whittaker-mail": "whittaker_mail",
+    "williams-mail": "williams_mail",
+    "wilsonahmed-mail": "wilsonahmed_mail",
+    "xyz-mail": "xyz_mail",
+}
+
+#: Non-event config trees the canonical ingest must drop; already indexed copies are renamed.
+CONFIG_SOURCE_PREFIX = "/configs/"
+CONFIG_SOURCETYPE = "ph_config"
+
 
 @dataclass(frozen=True)
 class Route:

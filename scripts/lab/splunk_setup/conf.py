@@ -144,6 +144,13 @@ def _slug(sourcetype: str) -> str:
     return "".join(ch if ch.isalnum() else "_" for ch in sourcetype)
 
 
+def _canonical_host_eval() -> str:
+    pairs = ", ".join(
+        f'host=="{alias}", "{canonical}"' for alias, canonical in sorted(plan.HOST_ALIASES.items())
+    )
+    return f"case({pairs}, true(), host)"
+
+
 def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
     body: dict[str, str] = {}
     if tgt.index_time:
@@ -155,6 +162,13 @@ def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
     if st in INDEX_FIELDS:
         names = [f"ph_ix_{_slug(st)}_{field}" for field in INDEX_FIELDS[st]]
         body[f"TRANSFORMS-ph_ix_{_slug(st)}"] = ", ".join(names)
+    if st == "syslog":
+        # Clear the default syslog-host transform; canonicalise indexed header hosts at search.
+        body["TRANSFORMS"] = ""
+        body["EVAL-host"] = _canonical_host_eval()
+    if st == "postfix_syslog":
+        body["TRANSFORMS-host"] = ""
+        body["EVAL-host"] = _canonical_host_eval()
     for name, expression in EXTRACTS.get(st, {}).items():
         body[f"EXTRACT-{name}"] = expression
     for field, expression in EVALS.get(st, {}).items():
@@ -165,11 +179,15 @@ def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
 def props_conf() -> str:
     out = [HEADER]
     for st, tgt in plan.TARGETS.items():
-        if tgt.index_time == "" and st not in EVALS:
+        body = _props_stanza(st, tgt)
+        if tgt.index_time == "" and not body:
             continue
         out.append(f"[{st}]")
-        out.extend(f"{k} = {v}" for k, v in _props_stanza(st, tgt).items())
+        out.extend(f"{k} = {v}".rstrip() for k, v in body.items())
         out.append("")
+    out.append(f"[source::{plan.CONFIG_SOURCE_PREFIX}...]")
+    out.append(f'EVAL-sourcetype = "{plan.CONFIG_SOURCETYPE}"')
+    out.append("")
     return "\n".join(out)
 
 
