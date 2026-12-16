@@ -3076,8 +3076,8 @@ def _run_native_fallback(
     key: str,
     sourcetypes: list[str],
     row_limit: int,
-) -> tuple[list[dict[str, str]], list[dict[str, str]], str | None, str | None]:
-    """Run the native-field fallback for both windows. Returns (now_rows, prior_rows, now_err, prior_err)."""
+) -> tuple[list[dict[str, str]], list[dict[str, str]], QueryResult, QueryResult]:
+    """Run the native-field fallback for both windows. Returns (now_rows, prior_rows, now_result, prior_result)."""
     now_query = (
         _native_hunt_query(index, current.start, current.end, key, sourcetypes) + " | sort 0 events"
     )
@@ -3086,9 +3086,7 @@ def _run_native_fallback(
     )
     now_result = collector.query(now_query, current, row_limit=row_limit)
     prior_result = collector.query(prior_query, prior, row_limit=row_limit)
-    now_err = now_result.error if now_result.error else None
-    prior_err = prior_result.error if prior_result.error else None
-    return rows_from(now_result), rows_from(prior_result), now_err, prior_err
+    return rows_from(now_result), rows_from(prior_result), now_result, prior_result
 
 
 def _try_native_fallback(
@@ -3101,30 +3099,67 @@ def _try_native_fallback(
     start: float,
     end: float,
     row_limit: int,
-) -> tuple[str, list[dict[str, str]], list[dict[str, str]], str | None]:
-    """Discover sourcetypes and run the native fallback; returns (basis, now_rows, prior_rows, cause)."""
+) -> tuple[str, list[dict[str, str]], list[dict[str, str]], str | None, bool, bool, bool]:
+    """Discover sourcetypes and run the native fallback; returns (basis, now_rows, prior_rows, cause, sourcetypes_mapped, now_clean, prior_clean)."""
     discovered = [
         row.get("sourcetype", "")
         for row in rows_from(coverage_now_result)
         if row.get("sourcetype", "")
     ]
+    sourcetypes_mapped = bool(discovered)
     if not discovered and coverage_now_result.error:
         disc_result = collector.query(_native_discovery_query(index, start, end), current)
         discovered = [
             row.get("sourcetype", "") for row in rows_from(disc_result) if row.get("sourcetype", "")
         ]
-    fb_now, fb_prior, fb_now_err, fb_prior_err = _run_native_fallback(
+    fb_now, fb_prior, fb_now_result, fb_prior_result = _run_native_fallback(
         collector, index, current, prior, key, discovered, row_limit
     )
+    now_clean = not _incomplete(fb_now_result)
+    prior_clean = not _incomplete(fb_prior_result)
     if fb_now or fb_prior:
-        return "native_fields", fb_now, fb_prior, None
+        return "native_fields", fb_now, fb_prior, None, sourcetypes_mapped, now_clean, prior_clean
     if not discovered:
-        return "native_fields_failed", [], [], "native fallback: no sourcetypes discovered"
+        return (
+            "native_fields_failed",
+            [],
+            [],
+            "native fallback: no sourcetypes discovered",
+            False,
+            now_clean,
+            prior_clean,
+        )
+    fb_now_err = fb_now_result.error if fb_now_result.error else None
+    fb_prior_err = fb_prior_result.error if fb_prior_result.error else None
     if fb_now_err:
-        return "native_fields_failed", [], [], f"native fallback current: {_clip_cause(fb_now_err)}"
+        return (
+            "native_fields_failed",
+            [],
+            [],
+            f"native fallback current: {_clip_cause(fb_now_err)}",
+            sourcetypes_mapped,
+            now_clean,
+            prior_clean,
+        )
     if fb_prior_err:
-        return "native_fields_failed", [], [], f"native fallback prior: {_clip_cause(fb_prior_err)}"
-    return "native_fields_failed", [], [], "native fallback returned no rows"
+        return (
+            "native_fields_failed",
+            [],
+            [],
+            f"native fallback prior: {_clip_cause(fb_prior_err)}",
+            sourcetypes_mapped,
+            now_clean,
+            prior_clean,
+        )
+    return (
+        "native_fields_failed",
+        [],
+        [],
+        "native fallback returned no rows",
+        sourcetypes_mapped,
+        now_clean,
+        prior_clean,
+    )
 
 
 def _dense_day_counts(
@@ -3258,6 +3293,45 @@ def _hunt_coverage_flags(
     return current_no_coverage, prior_no_coverage, current_unknown, prior_unknown, no_cov
 
 
+def _apply_native_fallback(
+    key: str,
+    output: dict[str, list[dict[str, str]]],
+    incomplete: list[str],
+    causes: dict[str, str],
+    basis: dict[str, str],
+    fallback_result: tuple[
+        str, list[dict[str, str]], list[dict[str, str]], str | None, bool, bool, bool
+    ],
+) -> None:
+    """Apply the native fallback result to the hunt output, fail-closed."""
+    fb_basis, fb_now, fb_prior, fb_cause, fb_mapped, fb_now_clean, fb_prior_clean = fallback_result
+    if fb_basis != "native_fields":
+        if fb_cause:
+            causes[key] = fb_cause
+        return
+    if fb_now:
+        output[key] = fb_now
+    if fb_prior:
+        output[f"{key}_prior"] = fb_prior
+    if fb_mapped and fb_now_clean and fb_prior_clean:
+        basis[key] = "native_fields"
+        if key in incomplete:
+            incomplete.remove(key)
+        causes.pop(key, None)
+        return
+    basis[key] = "native_fields (degraded)"
+    degrade_parts: list[str] = []
+    if not fb_mapped:
+        degrade_parts.append("sourcetypes not mapped to this component")
+    if not fb_now_clean:
+        degrade_parts.append("current window query incomplete")
+    if not fb_prior_clean:
+        degrade_parts.append("prior 7d query incomplete")
+    if key not in incomplete:
+        incomplete.append(key)
+    causes[key] = f"native fallback degraded: {'; '.join(degrade_parts)}"
+
+
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
 ) -> tuple[
@@ -3317,7 +3391,7 @@ def _run_hunt_queries(
         output[f"{key}_prior"] = rows_from(prior_result)
         basis[key] = "accelerated_summaries"
         if needs_fallback and not now_result.rows and not prior_result.rows:
-            fb_basis, fb_now, fb_prior, fb_cause = _try_native_fallback(
+            fallback_result = _try_native_fallback(
                 collector,
                 index,
                 current,
@@ -3328,17 +3402,7 @@ def _run_hunt_queries(
                 end,
                 row_limit,
             )
-            if fb_basis == "native_fields":
-                basis[key] = fb_basis
-                if fb_now:
-                    output[key] = fb_now
-                if fb_prior:
-                    output[f"{key}_prior"] = fb_prior
-                if key in incomplete:
-                    incomplete.remove(key)
-                causes.pop(key, None)
-            elif fb_cause:
-                causes[key] = fb_cause
+            _apply_native_fallback(key, output, incomplete, causes, basis, fallback_result)
     return output, incomplete, no_coverage, causes, current, prior, basis
 
 
