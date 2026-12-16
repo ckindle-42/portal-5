@@ -108,7 +108,7 @@ from portal.platform.inference.router.refusal import (
     log_decision,
     wait_engine_idle,
 )
-from portal.platform.inference.router.state import _record_error
+from portal.platform.inference.router.state import _record_error, _record_persona
 from portal.platform.inference.router.text_repeat import LineRepetitionGuard
 from portal.platform.inference.router.text_tool_calls import (
     TextToolCallHoldback,
@@ -3698,6 +3698,13 @@ async def _retry_primary_after_blocked_stream_fallback(
             status=error_status,
         )
         return "try", None
+    route_header = result.headers.get("x-portal-route", ";;")
+    resolved_model = (
+        route_header.split(";")[2] if len(route_header.split(";")) > 2 else target_model
+    )
+    await release_omlx_fallback(primary, workspace_id)
+    _record_response_time(resolved_model, workspace_id, time.monotonic() - start_time)
+    _record_persona(persona, resolved_model)
     return "served", _stream_result_frames(result, workspace_id, body)
 
 
@@ -3949,6 +3956,8 @@ async def _stream_with_fallback(
                 _primary_failure_detail,
                 workspace_id,
             )
+            _primary_error_status = _error_status
+            _primary_error_buffer = _error_buffer
             _blocked_primary_retried = False
             for j, fb in enumerate(remaining):
                 fb_last = j == len(remaining) - 1
@@ -3959,8 +3968,8 @@ async def _stream_with_fallback(
                     workspace_id,
                     body,
                     fallback_body,
-                    _error_status,
-                    _error_buffer,
+                    _primary_error_status,
+                    _primary_error_buffer,
                     start_time,
                     persona,
                     _blocked_primary_retried,

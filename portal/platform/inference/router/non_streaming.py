@@ -2168,6 +2168,7 @@ async def _maybe_retry_omlx_capacity(
         return attempt
     freed_once = False
     waited_without_activity = False
+    drain_wait_done = False
     while True:
         decision = await classify_refusal(
             backend,
@@ -2185,6 +2186,8 @@ async def _maybe_retry_omlx_capacity(
             status=attempt.refusal_status,
         )
         if decision.kind == "transient_contention":
+            if drain_wait_done:
+                return attempt
             waited = await wait_engine_idle(backend, target_model, workspace_id=workspace_id)
             if not waited and waited_without_activity:
                 return attempt
@@ -2196,6 +2199,7 @@ async def _maybe_retry_omlx_capacity(
                 waited,
             )
             attempt = await retry_fn()
+            drain_wait_done = True
             if attempt.response is not None or not _is_capacity_error(attempt.refusal_detail):
                 return attempt
             detail = attempt.refusal_detail

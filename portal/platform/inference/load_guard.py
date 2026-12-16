@@ -111,6 +111,8 @@ from portal.platform.inference.router.metrics import (
 
 logger = logging.getLogger(__name__)
 
+_LOCK_STATE_UNKNOWN_LOGGED = False
+
 _GIB = 1024**3
 #: Weights on disk understate the loaded footprint when the geometry cannot size the
 #: KV cache: the crash's model was ~18 GB on disk and Ollama predicted 22.7 GiB at 32K ctx.
@@ -1241,8 +1243,14 @@ class LoadGuard:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
                 return False
         except OSError as e:
-            logger.warning("load_guard: could not inspect cross-worker activity: %s", e)
-            return True
+            global _LOCK_STATE_UNKNOWN_LOGGED
+            if not _LOCK_STATE_UNKNOWN_LOGGED:
+                _LOCK_STATE_UNKNOWN_LOGGED = True
+                logger.warning(
+                    "load_guard: could not inspect cross-worker activity; treating as unknown: %s",
+                    e,
+                )
+            return False
 
     def _active_models(self, engine: str) -> int:
         """Models a pipeline worker is serving right now, by held activity locks."""
