@@ -44,6 +44,8 @@ class ServiceLogProfile:
     enable: tuple[Exec | Http, ...]
     streams: tuple[Stream, ...] = ()
     reset: tuple[Exec | Http, ...] = ()
+    env_keys: tuple[str, ...] = ()
+    env_defaults: tuple[tuple[str, str], ...] = ()
 
 
 _REDIS_MONITOR_PID = f"{_WINDOW_DIR}/redis-monitor.pid"
@@ -101,12 +103,16 @@ _MYSQL = ServiceLogProfile(
     kind="mysql",
     images=("mysql",),
     log_sourcetype=None,
+    # vulhub/mysql 5.5.23 bakes the root password into its image build, not compose
+    env_keys=("MYSQL_ROOT_PASSWORD",),
+    env_defaults=(("MYSQL_ROOT_PASSWORD", "123456"),),
     enable=(
         Exec(("sh", "-c", f"mkdir -p -m 1777 {_WINDOW_DIR}")),
         Exec(
             (
                 "mysql",
                 "-uroot",
+                "-p{MYSQL_ROOT_PASSWORD}",
                 "-e",
                 "SET GLOBAL general_log=OFF; "
                 f"SET GLOBAL general_log_file='{_MYSQL_LOG}'; "
@@ -122,7 +128,17 @@ _MYSQL = ServiceLogProfile(
             time_format="%y%m%d %H:%M:%S",
         ),
     ),
-    reset=(Exec(("mysql", "-uroot", "-e", "SET GLOBAL general_log=OFF")),),
+    reset=(
+        Exec(
+            (
+                "mysql",
+                "-uroot",
+                "-p{MYSQL_ROOT_PASSWORD}",
+                "-e",
+                "SET GLOBAL general_log=OFF",
+            )
+        ),
+    ),
 )
 
 _MONGO = ServiceLogProfile(
@@ -157,7 +173,55 @@ _ELASTICSEARCH = ServiceLogProfile(
     ),
 )
 
-PROFILES = {p.kind: p for p in (_REDIS, _POSTGRES, _MYSQL, _MONGO, _ELASTICSEARCH)}
+# rsync --daemon is PID 1 (entrypoint exec); the image's rsyncd.conf already writes this log file.
+_RSYNC = ServiceLogProfile(
+    kind="rsync",
+    images=("rsync",),
+    log_sourcetype=None,
+    enable=(),
+    streams=(
+        Stream(
+            "/var/log/rsyncd.log",
+            "rsyncd:log",
+            time_regex=r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})",
+            time_format="%Y/%m/%d %H:%M:%S",
+        ),
+    ),
+)
+
+# salt-master writes its default log_file; raising its log level needs a master restart.
+_SALT = ServiceLogProfile(
+    kind="saltstack",
+    images=("saltstack",),
+    log_sourcetype=None,
+    enable=(),
+    streams=(
+        Stream(
+            "/var/log/salt/master",
+            "salt:log",
+            time_regex=r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})",
+            time_format="%Y-%m-%d %H:%M:%S",
+        ),
+    ),
+)
+
+# Kinds with no profile: documented logging options are startup-only (restart stops PID 1).
+PROFILE_GAPS = {
+    "openssh": (
+        "no runtime option: sshd is PID 1 and logs via syslog with no collector in the "
+        "image; documented -E/-e/LogLevel need a restart that stops the container"
+    ),
+    "java_rmi": (
+        "no runtime option: RMI call logging (java.rmi.server.logCalls et al.) is a JVM "
+        "startup arg and the JVM is the container's main process"
+    ),
+    "inetutils": (
+        "no runtime option: xinetd/telnetd log via syslog with no collector in the "
+        "image; xinetd -logfile needs a restart of the PID-1 daemon"
+    ),
+}
+
+PROFILES = {p.kind: p for p in (_REDIS, _POSTGRES, _MYSQL, _MONGO, _ELASTICSEARCH, _RSYNC, _SALT)}
 
 
 def sourcetypes() -> frozenset[str]:

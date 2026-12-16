@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import yaml
 
 from scripts import lab_host, lab_targets
 from scripts.hunt_bed import service_log_profiles
@@ -39,6 +40,8 @@ CANONICAL_SOURCETYPES = {
 } | service_log_profiles.sourcetypes()
 _INDEX_RE = re.compile(r"^hb_lab_[A-Za-z0-9_-]{1,100}$")
 _RAW_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+# Salt master req channel (ZeroMQ); HTTP-preferred port picking lands on the salt-api port.
+_PREFERRED_CONTAINER_PORTS = {"saltstack": 4506}
 _COMBINED_RE = re.compile(r'^\S+ \S+ \S+ \[[^]]+\] "[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _DOCKER_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\S+) (.*)$")
 _NGINX_ERROR_RE = re.compile(
@@ -320,6 +323,38 @@ def _rsync_transfer(host: str, port: int) -> int:
         return 0
 
 
+_ZMTP_GREETING = b"\xff" + b"\x00" * 8 + b"\x7f" + b"\x03\x01" + b"\x00" * 52
+
+
+def _salt_master_greeting(host: str, port: int) -> int:
+    """ZMTP 3.0 greeting exchange with a salt master port (ZeroMQ)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(_ZMTP_GREETING)
+            reply = conn.recv(64)
+        if len(reply) >= 10 and reply[0] == 0xFF and reply[9] == 0x7F:
+            return 1
+    except OSError:
+        return 0
+    return 0
+
+
+def _attack_saltstack(host: str, port: int) -> tuple[int, dict[str, object]]:
+    greeting = _salt_master_greeting(host, port)
+    if not greeting:
+        return 0, {
+            "protocol": "ZeroMQ 3.0 greeting handshake",
+            "error": "no ZMTP greeting from the salt master port",
+            "target": f"{host}:{port}",
+        }
+    return 1, {
+        "protocol": "ZeroMQ 3.0 greeting handshake",
+        "target": f"{host}:{port}",
+        "note": "salt master req payload not replayed: salt payload framing not implemented",
+    }
+
+
 def _smb_negotiate(host: str, port: int) -> int:
     """SMB negotiation probe."""
     try:
@@ -489,7 +524,7 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
     }
     profile = service_log_profiles.PROFILES.get(kind)
     if profile:
-        plan["service_log_profile"] = {
+        profile_section = {
             "profile": profile.kind,
             "images": list(profile.images),
             "sourcetypes": sorted(
@@ -501,6 +536,13 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
                 "attack": _probe_name(_attack_handler(kind), "web_attack_probe"),
             },
         }
+        if profile.env_keys:
+            profile_section["env_keys"] = list(profile.env_keys)
+        plan["service_log_profile"] = profile_section
+    else:
+        gap = service_log_profiles.PROFILE_GAPS.get(kind)
+        if gap:
+            plan["service_log_gap"] = gap
     return plan
 
 
@@ -1004,6 +1046,56 @@ def _read_container_stream(container: str, path: str, stream: Stream, since: flo
     return "\n".join(kept)
 
 
+def _compose_service_env(compose_path: str, images: tuple[str, ...]) -> dict[str, str]:
+    """Environment of the compose service matching one of `images` (docker compose config)."""
+    result = lab_host._host_exec(
+        f"docker compose -f {shlex.quote(compose_path)} config", timeout=30
+    )
+    if not result.get("ok"):
+        return {}
+    text = str(result.get("output", ""))
+    marker = text.find("name:")
+    if marker != -1:
+        text = text[marker:]
+    try:
+        config = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return {}
+    for service in (config or {}).get("services", {}).values():
+        image = str(service.get("image") or "")
+        repository = image.split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]
+        if repository not in images:
+            continue
+        env = service.get("environment") or {}
+        if isinstance(env, dict):
+            return {str(key): str(value) for key, value in env.items()}
+        return dict(part.split("=", 1) for part in env if "=" in part)
+    return {}
+
+
+def _resolve_profile_env(profile: ServiceLogProfile, compose_env: dict[str, str]) -> dict[str, str]:
+    """Credentials for {KEY} argv placeholders: compose environment first, profile defaults second."""
+    env = dict(profile.env_defaults)
+    for key in profile.env_keys:
+        if key in compose_env:
+            env[key] = compose_env[key]
+    return env
+
+
+def _substitute_env(argv: tuple[str, ...], env: dict[str, str]) -> tuple[str, ...]:
+    """Fill {KEY} argv placeholders; drop an empty -p and any unresolved placeholder."""
+    unresolved = re.compile(r"\{[A-Z][A-Z0-9_]*\}")
+    parts = []
+    for element in argv:
+        replaced = element
+        for key, value in env.items():
+            replaced = replaced.replace("{" + key + "}", value)
+        if replaced == "-p" or unresolved.search(replaced):
+            continue
+        parts.append(replaced)
+    return tuple(parts)
+
+
 class _TelemetrySession:
     """One target's service-log profile across its capture window."""
 
@@ -1011,8 +1103,17 @@ class _TelemetrySession:
         self.profile: ServiceLogProfile | None = None
         self.containers: list[str] = []
         self._address = ("", 0)
+        self._enable: tuple[Exec | Http, ...] = ()
+        self._reset: tuple[Exec | Http, ...] = ()
 
-    def begin(self, kind: str, containers: list[str], host: str, port: int) -> None:
+    def begin(
+        self,
+        kind: str,
+        containers: list[str],
+        host: str,
+        port: int,
+        compose_path: str | None = None,
+    ) -> None:
         profile = service_log_profiles.PROFILES.get(kind)
         if profile is None:
             return
@@ -1020,7 +1121,21 @@ class _TelemetrySession:
         self._address = (host, port)
         images = _container_images(containers)
         self.containers = [c for c in containers if images[c] in profile.images]
-        self._run(profile.enable)
+        env = _resolve_profile_env(
+            profile,
+            _compose_service_env(compose_path, profile.images)
+            if compose_path and profile.env_keys
+            else {},
+        )
+        self._enable = tuple(
+            Exec(_substitute_env(step.argv, env), step.detach) if isinstance(step, Exec) else step
+            for step in profile.enable
+        )
+        self._reset = tuple(
+            Exec(_substitute_env(step.argv, env), step.detach) if isinstance(step, Exec) else step
+            for step in profile.reset
+        )
+        self._run(self._enable)
 
     def stdout_sourcetype(self, container: str) -> str | None:
         if self.profile and self.profile.log_sourcetype and container in self.containers:
@@ -1044,7 +1159,7 @@ class _TelemetrySession:
         if self.profile is None:
             return
         try:
-            self._run(self.profile.reset)
+            self._run(self._reset)
         except Exception:
             pass
 
@@ -1400,7 +1515,11 @@ def run_capture(
     telemetry = _TelemetrySession()
     try:
         up_attempted = True
-        up_result = lab_targets.cmd_up(target_ref)
+        up_result = lab_targets.cmd_up(
+            target_ref,
+            preferred_container_port=_PREFERRED_CONTAINER_PORTS.get(kind),
+            preferred_http=False,
+        )
         if up_result.get("status") != "running":
             raise RuntimeError(f"target did not start: {up_result}")
         connect_host = str(
@@ -1409,7 +1528,7 @@ def run_capture(
         event_host = host_name or connect_host
         port = int(up_result.get("port") or (target or {}).get("port") or 8080)
         containers = _container_names(target_id, path)
-        telemetry.begin(kind, containers, connect_host, port)
+        telemetry.begin(kind, containers, connect_host, port, lab_targets._host_compose_path(path))
         benign_count = _send_benign_traffic(
             kind, connect_host, port, target_id, index, benign_requests
         )
@@ -1541,6 +1660,7 @@ _BENIGN_HANDLERS.update(
         "samba": _smb_negotiate,
         "rocketmq": _rocketmq_heartbeat,
         "erlang": _erlang_greeting,
+        "saltstack": _salt_master_greeting,
     }
 )
 _ATTACK_HANDLERS.update(
@@ -1562,6 +1682,7 @@ _ATTACK_HANDLERS.update(
         "samba": _attack_samba,
         "rocketmq": _attack_rocketmq,
         "erlang": _attack_erlang,
+        "saltstack": _attack_saltstack,
     }
 )
 _BENIGN_FALLBACKS.update(

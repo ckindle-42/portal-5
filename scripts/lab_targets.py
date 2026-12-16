@@ -66,22 +66,31 @@ class PortMapping:
 
 def _get_used_ports() -> set[int]:
     """Get currently used HOST ports on the lab host via docker ps."""
+    return _docker_port_usage()[0]
+
+
+def _docker_port_usage() -> tuple[set[int], set[tuple[int, str]]]:
+    """Occupied host ports from one `docker ps` read: plain set and per-protocol binds."""
     r = _host_exec("docker ps --format '{{.Ports}}'", timeout=15)
-    if not r.get("ok"):
-        return set()
     ports: set[int] = set()
+    binds: set[tuple[int, str]] = set()
+    if not r.get("ok"):
+        return ports, binds
     for line in r["output"].splitlines():
         for entry in line.split(","):
             entry = entry.strip()
-            if "->" in entry:
-                # Format: 0.0.0.0:8080->80/tcp → extract 8080
-                host_part = entry.split("->")[0]
-                if ":" in host_part:
-                    try:
-                        ports.add(int(host_part.rsplit(":", 1)[-1]))
-                    except ValueError:
-                        pass
-    return ports
+            if "->" not in entry:
+                continue
+            host_part, target_part = (part.strip() for part in entry.split("->", 1))
+            if ":" not in host_part:
+                continue
+            try:
+                port = int(host_part.rsplit(":", 1)[-1])
+            except ValueError:
+                continue
+            ports.add(port)
+            binds.add((port, "udp" if target_part.endswith("/udp") else "tcp"))
+    return ports, binds
 
 
 def _find_free_port(desired: int, used: set[int]) -> int:
@@ -282,7 +291,7 @@ def _wait_reachable(host: str, port: int, timeout_s: float = 30.0) -> bool:
     return False
 
 
-def _remap_conflicting_ports(compose_path: str) -> str | None:
+def _remap_conflicting_ports(compose_path: str, force: bool = False) -> str | None:
     """Generate a docker-compose override remapping any host port this compose file
     wants that's already taken by another container (common — many vulhub CVE PoCs
     default to the same handful of ports, e.g. 8080). Without this, `docker compose
@@ -290,6 +299,10 @@ def _remap_conflicting_ports(compose_path: str) -> str | None:
     starts, regardless of how much memory/retries are available (found live
     2026-07-03: this — not memory pressure — was the real cause of ~20 stable
     vulhub scenario skips across repeated full-coverage runs).
+
+    `force` remaps every published port even when `docker ps` does not show the
+    port taken — a bind failure against a non-docker holder (e.g. a host dnsmasq
+    on udp 53) reports "address already in use" and is invisible to `docker ps`.
 
     Returns the override file path, or None if no remap was needed/possible.
     """
@@ -311,7 +324,7 @@ def _remap_conflicting_ports(compose_path: str) -> str | None:
     if not parsed or not parsed.get("services"):
         return None
 
-    used = _get_used_ports()
+    used, binds = _docker_port_usage()
     override_services: dict = {}
     for svc_name, svc in parsed["services"].items():
         remapped: list[str] = []
@@ -321,11 +334,17 @@ def _remap_conflicting_ports(compose_path: str) -> str | None:
             if published is None or target_port is None:
                 continue
             published = int(published)
-            if published in used:
+            protocol = p.get("protocol") or "tcp"
+            if force or (published, protocol) in binds:
                 published = _find_free_port(published + 1, used)
                 changed = True
             used.add(published)
-            remapped.append(f"{published}:{target_port}")
+            binds.add((published, protocol))
+            remapped.append(
+                f"{published}:{target_port}"
+                if protocol == "tcp"
+                else f"{published}:{target_port}/{protocol}"
+            )
         if changed and remapped:
             override_services[svc_name] = {"ports": remapped}
 
@@ -384,8 +403,10 @@ def cmd_up(
         }
 
     r = _host_exec(f"docker compose -f {compose_path} up -d", timeout=120)
-    if not r.get("ok") and "port is already allocated" in r.get("output", ""):
-        override_path = _remap_conflicting_ports(compose_path)
+    conflict = "port is already allocated" in r.get("output", "")
+    bind_failed = conflict or "address already in use" in r.get("output", "")
+    if not r.get("ok") and bind_failed:
+        override_path = _remap_conflicting_ports(compose_path, force=not conflict)
         if override_path:
             # The failed attempt above already created the container with the
             # original (conflicting) port baked in — compose won't recreate it
@@ -397,9 +418,10 @@ def cmd_up(
                 f"docker compose -f {compose_path} -f {override_path} up -d", timeout=120
             )
     if not r.get("ok"):
+        # The error sits at the end of compose output; the head is warnings/context.
         return {
             "status": "error",
-            "reason": f"docker compose up failed: {r.get('output', '')[:500]}",
+            "reason": f"docker compose up failed: {r.get('output', '')[-400:]}",
         }
 
     host = target.get("host", LAB_VULHUB_HOST) if target else LAB_VULHUB_HOST

@@ -192,12 +192,12 @@ def _invoke_capture(
         env=environment,
     )
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip()[:400]
+        detail = (completed.stderr or completed.stdout or "").strip()[:600]
         raise RuntimeError(f"capture exited {completed.returncode}: {detail}")
     expected_status = "dry_run" if dry_run else "complete"
     payload = _capture_payload(completed.stdout)
     if payload.get("status") != expected_status:
-        detail = (completed.stderr or completed.stdout or "").strip()[:400]
+        detail = (completed.stderr or completed.stdout or "").strip()[:600]
         raise RuntimeError(f"capture status={payload.get('status')}: {detail}")
     return payload
 
@@ -246,7 +246,7 @@ def run_sweep(
                 "answer_key_path": payload.get("answer_key_path", ""),
             }
         except Exception as exc:
-            record = {"status": "failed", "index": index, "error": str(exc)[:500]}
+            record = {"status": "failed", "index": index, "error": str(exc)[:800]}
         rows.append(_summary_row(target, record))
         if not dry_run:
             state["targets"][target.rel_path] = record
