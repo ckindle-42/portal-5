@@ -28,7 +28,6 @@ QUERY_LIMIT = 60
 CENSUS_QUERY_RESERVE = 6
 CENSUS_TIER3_RESERVE = 12
 CENSUS_ROW_CAP = 300
-WALL_LIMIT_SECONDS = 30 * 60
 QUERY_TIMEOUT_SECONDS = 30.0
 ROW_LIMIT = 100
 DISPLAY_LIMIT = 20
@@ -275,7 +274,6 @@ def casefile_config() -> dict[str, Any]:
     fraction = float(pivot.get("distinct_entity_fraction", -1))
     row_cap = int(hunt.get("max_aggregate_rows", 0))
     scope_queries = int(investigation.get("scope_max_queries", 60))
-    scope_seconds = float(investigation.get("scope_max_seconds", 540))
     scope_prior_days = int(investigation.get("scope_prior_days", 7))
     scope_indicators = int(investigation.get("scope_max_indicators", 20))
     scope_hosts = int(investigation.get("scope_max_host_rows", 20))
@@ -288,7 +286,6 @@ def casefile_config() -> dict[str, Any]:
         raise ValueError("casefile hunt aggregate row cap must be positive")
     if (
         scope_queries < 1
-        or scope_seconds <= 0
         or scope_prior_days < 0
         or not 1 <= scope_indicators <= 100
         or not 1 <= scope_hosts <= DISPLAY_LIMIT
@@ -321,7 +318,7 @@ class QueryResult:
 
 
 class BudgetReachedError(RuntimeError):
-    """The run reached its hard query or wall-time limit."""
+    """The run reached its query-count work budget."""
 
 
 @dataclass
@@ -340,15 +337,14 @@ class QueryBudget:
     finish_reason: str | None = None
     parse_error: str | None = None
     query_limit: int = QUERY_LIMIT
-    wall_limit_seconds: float = WALL_LIMIT_SECONDS
 
     @property
     def elapsed(self) -> float:
         return time.monotonic() - self.began
 
     def check(self) -> None:
-        if self.queries >= self.query_limit or self.elapsed >= self.wall_limit_seconds:
-            raise BudgetReachedError("the query or wall-time budget was reached")
+        if self.queries >= self.query_limit:
+            raise BudgetReachedError("the query budget was reached")
 
     def cost(self) -> dict[str, int | float]:
         return {
@@ -362,7 +358,6 @@ class QueryBudget:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "query_limit": self.query_limit,
-            "wall_limit_seconds": self.wall_limit_seconds,
         }
 
 

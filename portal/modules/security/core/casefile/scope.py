@@ -1152,10 +1152,7 @@ def scope_case(
     omitted, indicators = [*suppressed, *eligible[max_indicators:]], eligible[:max_indicators]
     prior_days = int(settings.get("scope_prior_days", 7))
     prior_start = max(0.0, start - prior_days * 86_400)
-    budget = QueryBudget(
-        query_limit=int(settings.get("scope_max_queries", 60)),
-        wall_limit_seconds=float(settings.get("scope_max_seconds", 540)),
-    )
+    budget = QueryBudget(query_limit=int(settings.get("scope_max_queries", 60)))
     collector = EvidenceCollector(index, start, end, budget)
     pack = EvidencePack(index, "case", root or "indicator sweep", start, end)
     host_cap = int(settings.get("scope_max_host_rows", 20))

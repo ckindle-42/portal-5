@@ -16,7 +16,6 @@ casefile:
     max_aggregate_rows: 10000
   investigation:
     scope_max_queries: 60
-    scope_max_seconds: 540
     scope_prior_days: 7
     scope_max_indicators: 20
     scope_max_host_rows: 20
