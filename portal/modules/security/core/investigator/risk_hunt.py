@@ -27,19 +27,22 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from . import jobs as investigations
-from .evidence import QueryResult, Window
+from .evidence import QueryResult, SourceDownError, Window
 from .evidence_splunk import SplunkEvidence
 
 _SIGMA_API = "https://api.github.com/repos/SigmaHQ/sigma/commits/master"
 _SIGMA_ARCHIVE = "https://codeload.github.com/SigmaHQ/sigma/tar.gz/{commit}"
 _LOOKBACK = 7 * 86_400
-_MAX_EXPORT_ROWS = 250_000
+_MAX_EXPORT_ROWS = 1_000_000
+_MAX_SEARCH_ROWS = 250_000
 _MAX_EXPORT_CHARS = 256_000_000
 _MAX_EXPORT_CELL = 256_000
 _MAX_EXPORT_FIELDS = 512
 _MAX_EXPORT_FIELD_CHARS = 32_768
 _MAX_PROGRESS_SECONDS = 15.0
 _MAX_SEARCH_SECONDS = 300.0
+_MAX_EXPORT_WINDOW_SECONDS = 30 * 86_400.0
+_MIN_EXPORT_WINDOW_SECONDS = 3_600.0
 _MAX_EVENTS_PER_DETECTION = 100
 _MAX_MODEL_EVENTS = 25
 _MAX_MODEL_ROW_CHARS = 4_000
@@ -1787,7 +1790,7 @@ def _new_source(record: dict[str, Any], path: Path) -> Any:
         return SplunkEvidence(
             indexes=indices,
             max_seconds=_MAX_SEARCH_SECONDS,
-            max_rows=_MAX_EXPORT_ROWS,
+            max_rows=_MAX_SEARCH_ROWS,
             max_chars=_MAX_EXPORT_CHARS,
             max_cell_chars=_MAX_EXPORT_CELL,
         )
@@ -1863,6 +1866,7 @@ def _export_splunk_events(
     connection: Any,
     path: Path,
     record: dict[str, Any],
+    state: dict[str, Any],
     specs: list[dict[str, Any]],
     window: Window,
     first: float,
@@ -1882,11 +1886,9 @@ def _export_splunk_events(
             "event_raw",
             *_rule_fields(specs),
         ]
-        query = _event_export_query(window, sources, fields)
-        result = source.query_pages(query, window, consume)
-        if result.error or result.truncated:
-            raise ValueError(
-                f"Splunk event export failed: {result.error or 'configured row/time bound was exceeded'}"
+        for chunk in _splunk_export_windows(window):
+            _export_splunk_chunk(
+                source, connection, path, record, state, sources, fields, chunk, consume
             )
     _save_progress(
         path,
@@ -1898,6 +1900,96 @@ def _export_splunk_events(
         cloud_sourcetypes=len(cloud_sources),
     )
     return _splunk_history(source, connection, window, first, network_sources, cloud_sources)
+
+
+def _splunk_export_windows(window: Window) -> list[Window]:
+    chunks = []
+    start = window.start
+    while start < window.end:
+        end = min(start + _MAX_EXPORT_WINDOW_SECONDS, window.end)
+        chunks.append(Window(start=start, end=end))
+        start = end
+    return chunks
+
+
+def _split_export_window(window: Window) -> tuple[Window, Window] | None:
+    if window.end - window.start <= _MIN_EXPORT_WINDOW_SECONDS:
+        return None
+    middle = (window.start + window.end) / 2
+    if middle <= window.start or middle >= window.end:
+        return None
+    return Window(start=window.start, end=middle), Window(start=middle, end=window.end)
+
+
+def _restore_ingest_state(state: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    state.clear()
+    state.update(snapshot)
+
+
+def _export_splunk_chunk(
+    source: Any,
+    connection: Any,
+    path: Path,
+    record: dict[str, Any],
+    state: dict[str, Any],
+    sources: list[str],
+    fields: list[str],
+    window: Window,
+    consume: Any,
+) -> None:
+    snapshot = {
+        **state,
+        "columns": dict(state["columns"]),
+        "populated": set(state["populated"]),
+        "source_counts": Counter(state["source_counts"]),
+    }
+    query = _event_export_query(window, sources, fields)
+    connection.execute("BEGIN TRANSACTION")
+    retry_error: Exception | None = None
+    try:
+        result = source.query_pages(query, window, consume)
+        if result.error or result.truncated:
+            retry_error = ValueError(result.error or "configured row/time bound was exceeded")
+        else:
+            connection.execute("COMMIT")
+    except SourceDownError as exc:
+        retry_error = exc
+    except Exception:
+        connection.execute("ROLLBACK")
+        _restore_ingest_state(state, snapshot)
+        raise
+    if retry_error is None:
+        _save_progress(
+            path,
+            record,
+            "export_events",
+            sources=len(sources),
+            rows=state["rows_seen"],
+            row_limit=_MAX_EXPORT_ROWS,
+            chars=state["chars"],
+            char_limit=_MAX_EXPORT_CHARS,
+        )
+        return
+    connection.execute("ROLLBACK")
+    _restore_ingest_state(state, snapshot)
+    split = _split_export_window(window)
+    if split is None:
+        raise retry_error
+    _save_progress(
+        path,
+        record,
+        "export_events",
+        sources=len(sources),
+        rows=state["rows_seen"],
+        row_limit=_MAX_EXPORT_ROWS,
+        chars=state["chars"],
+        char_limit=_MAX_EXPORT_CHARS,
+        splitting_window=True,
+    )
+    for chunk in split:
+        _export_splunk_chunk(
+            source, connection, path, record, state, sources, fields, chunk, consume
+        )
 
 
 def _export_duckdb_events(
@@ -2053,6 +2145,7 @@ def _export_events(
             connection,
             path,
             record,
+            state,
             specs,
             window,
             first,
@@ -2243,7 +2336,15 @@ def _work(run_id: str) -> None:
     try:
         _engine_run(path, record)
     except Exception as exc:
-        record.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+        record.update(
+            status="failed",
+            error=f"{type(exc).__name__}: {exc}",
+            failure={
+                "exception_type": type(exc).__name__,
+                "message": str(exc),
+                "stage": (record.get("progress") or {}).get("stage", "unknown"),
+            },
+        )
         record["finished_at"] = datetime.now(UTC).isoformat()
     finally:
         _save(path, record)
@@ -2316,7 +2417,7 @@ def status(run_id: str) -> dict[str, Any]:
             progress_state = loaded
     except (OSError, ValueError):
         pass
-    return {
+    result = {
         "run_id": run_id,
         "status": record["status"],
         "source": record["source"],
@@ -2329,6 +2430,9 @@ def status(run_id: str) -> dict[str, Any]:
         "case_count": len(record.get("cases") or []),
         "error": record.get("error"),
     }
+    if record["status"] == "failed":
+        result["failure"] = _failure_details(record)
+    return result
 
 
 def read(
@@ -2340,7 +2444,7 @@ def read(
     if section == "report":
         entities = record.get("entities", [])
         cases = record.get("cases", [])
-        return {
+        result = {
             "run_id": run_id,
             "section": "report",
             "status": record["status"],
@@ -2357,6 +2461,9 @@ def read(
             "cases": cases[offset : offset + limit],
             "case_next_offset": offset + limit if offset + limit < len(cases) else None,
         }
+        if record["status"] == "failed":
+            result["failure"] = _failure_details(record)
+        return result
     if section in {"entities", "cases"}:
         data = record.get(section, [])
     elif section == "events":
@@ -2372,6 +2479,23 @@ def read(
         "offset": offset,
         "items": page,
         "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
+    }
+
+
+def _failure_details(record: dict[str, Any]) -> dict[str, str]:
+    failure = record.get("failure")
+    if isinstance(failure, dict):
+        return {
+            "exception_type": str(failure.get("exception_type") or "Exception"),
+            "message": str(failure.get("message") or ""),
+            "stage": str(failure.get("stage") or "unknown"),
+        }
+    error = str(record.get("error") or "Exception: risk hunt failed without an error detail")
+    exception_type, separator, message = error.partition(": ")
+    return {
+        "exception_type": exception_type or "Exception",
+        "message": message if separator else error,
+        "stage": str((record.get("progress") or {}).get("stage") or "unknown"),
     }
 
 
