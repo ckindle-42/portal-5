@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -205,6 +206,28 @@ _GUID_TOKEN = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 _TIMESTAMP_TOKEN = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
 )
+_ORIGIN_ACTOR_LEAVES = _GROUP_ACTOR_LEAVES | {"arn", "accesskeyid"}
+_ORIGIN_SOURCE_LEAVES = frozenset(
+    {
+        "sourceipaddress",
+        "sourceip",
+        "source_ip",
+        "sourceaddress",
+        "source_address",
+        "sourcenetworkaddress",
+        "clientip",
+        "client_ip",
+        "ipaddress",
+        "callerip",
+        "src",
+        "srcip",
+        "src_ip",
+    }
+)
+_ORIGIN_STATUS_LEAVES = frozenset({"action", "status", "outcome", "response", "res", "result"})
+_ORIGIN_CODE_LEAVES = frozenset({"errorcode", "statuscode", "returncode", "errormessage"})
+_ORIGIN_TYPE_LEAVES = frozenset({"type", "idtype", "identitytype", "principaltype"})
+_ORIGIN_OK_CODES = frozenset({"", "0", "0x0", "none", "null", "ok"})
 
 
 logger = logging.getLogger(__name__)
@@ -595,6 +618,9 @@ def effect_predicate(
         effect = _cited_row_effect(row_id, reference, references, derived_parents, checked)
         if effect:
             return {"passed": True, "effect": effect, "row_ids": sorted(set(checked))}
+    unexpected = _unexpected_origin_effect(answer, references, entity_type, entity)
+    if unexpected:
+        return {"passed": True, "effect": unexpected[0], "row_ids": unexpected[1]}
     return {"passed": False, "effect": None, "row_ids": sorted(set(checked))}
 
 
@@ -635,6 +661,170 @@ def _cited_row_effect(
             decoded = decoded_row[1].get("decoded_text", "")
     process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
     return _row_shows_effect(row, decoded, process_create)
+
+
+def _origin_actors(fields: dict[str, str]) -> set[str]:
+    """Principal identities in a row, splitting provider ARNs into role and session segments."""
+    actors: set[str] = set()
+    for key in sorted(fields):
+        if _leaf_name(key) not in _ORIGIN_ACTOR_LEAVES:
+            continue
+        clean = fields[key].strip().casefold()
+        if not clean:
+            continue
+        actors.add(clean)
+        if "arn:" not in clean or "/" not in clean:
+            continue
+        actors.add(clean.rsplit("/", 1)[-1])
+        _, _, session = clean.partition("assumed-role/")
+        if session:
+            role, _, name = session.partition("/")
+            actors.add(f"assumed-role/{role}")
+            actors.add(role)
+            if name:
+                actors.add(name)
+    return actors
+
+
+def _origin_value(fields: dict[str, str]) -> str:
+    for key in sorted(fields):
+        if _leaf_name(key) in _ORIGIN_SOURCE_LEAVES:
+            value = fields[key].strip()
+            if value:
+                return value
+    return ""
+
+
+def _origin_class(value: str, fields: dict[str, str]) -> str:
+    """Generic origin class: provider service (named or attributed), private network, external IP."""
+    for key in sorted(fields):
+        if _leaf_name(key) == "invokedby" and fields[key].strip():
+            return "provider_service"
+    host = value.strip().casefold()
+    if host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "provider_service"
+    if ip.is_private:
+        return "private_network"
+    return "external_ip"
+
+
+def _binds_role_session(fields: dict[str, str]) -> bool:
+    for key in sorted(fields):
+        leaf = _leaf_name(key)
+        clean = fields[key].strip().casefold()
+        if not clean:
+            continue
+        if leaf in _ORIGIN_ACTOR_LEAVES and "assumed-role" in clean:
+            return True
+        if leaf in _ORIGIN_TYPE_LEAVES and clean.replace("_", "") in {
+            "assumedrole",
+            "assumedrolesession",
+        }:
+            return True
+    return False
+
+
+def _row_outcome_success(text: str, fields: dict[str, str]) -> bool:
+    """True when the row's own outcome cells show success and no failure marker."""
+    audit = _audit_result(text, fields)
+    code = ""
+    outcome = ""
+    for key in sorted(fields):
+        leaf = _leaf_name(key)
+        clean = fields[key].strip().casefold()
+        if leaf in _ORIGIN_CODE_LEAVES:
+            if clean in {"success", "succeeded", "successful"}:
+                code = code or "success"
+            elif clean not in _ORIGIN_OK_CODES:
+                code = "failed"
+        if leaf in _ORIGIN_STATUS_LEAVES and clean in _AUDIT_FAILURE:
+            outcome = "failed"
+        elif leaf in _ORIGIN_STATUS_LEAVES and clean in _AUDIT_SUCCESS:
+            outcome = outcome or "success"
+    return "failed" not in (audit, code, outcome) and "success" in (audit, code, outcome)
+
+
+def _origin_sessions(
+    answer: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    entity_type: str | None,
+    entity: str | None,
+) -> tuple[set[str], dict[str, dict[str, Any]]]:
+    """Cited rows' principal-origin sessions, plus actor values seen on role-binding rows."""
+    role_actors: set[str] = set()
+    sessions: dict[str, dict[str, Any]] = {}
+    for row_id in sorted(_cited_row_ids(answer)):
+        reference = references.get(row_id)
+        if not isinstance(reference, dict):
+            continue
+        if entity_type and reference.get("entity_type") != entity_type:
+            continue
+        if entity and str(reference.get("entity", "")).casefold() != entity.casefold():
+            continue
+        row = reference.get("raw_row")
+        if not isinstance(row, dict):
+            row = reference.get("row")
+        if not isinstance(row, dict) or row.get("derived") or row.get("_casefile_summary"):
+            continue
+        text, fields = _rows_text(row)
+        actors = _origin_actors(fields)
+        if not actors:
+            continue
+        bound = _binds_role_session(fields)
+        if bound:
+            role_actors |= actors
+        origin = _origin_value(fields)
+        if not origin:
+            continue
+        sessions[str(row_id)] = {
+            "row_id": str(row_id),
+            "actors": actors,
+            "origin": origin.casefold(),
+            "origin_class": _origin_class(origin, fields),
+            "success": _row_outcome_success(text, fields),
+            "role_bound": bound,
+        }
+    return role_actors, sessions
+
+
+def _unexpected_origin_effect(
+    answer: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    entity_type: str | None,
+    entity: str | None,
+) -> tuple[str, list[str]] | None:
+    """Cross-row effect: a principal acting successfully from an origin inconsistent with it."""
+    role_actors, sessions = _origin_sessions(answer, references, entity_type, entity)
+    for item in sessions.values():
+        if not item["success"]:
+            continue
+        related = [
+            other
+            for other in sessions.values()
+            if other is not item and other["actors"] & item["actors"]
+        ]
+        successes = [other for other in related if other["success"]]
+        if item["origin"] in {other["origin"] for other in successes}:
+            continue
+        if (item["role_bound"] or item["actors"] & role_actors) and item[
+            "origin_class"
+        ] == "external_ip":
+            return "credential_used_from_unexpected_origin", sorted(
+                {item["row_id"], *(other["row_id"] for other in related)}
+            )
+        if (
+            len(successes) >= 2
+            and len({other["origin_class"] for other in successes}) == 1
+            and successes[0]["origin_class"] != item["origin_class"]
+        ):
+            return "credential_used_from_unexpected_origin", sorted(
+                {item["row_id"], *(other["row_id"] for other in successes)}
+            )
+    return None
 
 
 def _observation_signature(effect: str, row: dict[str, Any], decoded: str) -> str:
