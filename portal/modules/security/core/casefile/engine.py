@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from typing import Any
@@ -119,6 +120,25 @@ logger = logging.getLogger(__name__)
 _INDICATOR_NUMBER = re.compile(r"^indicator (\d+) ")
 
 
+def _redact_credentials(text: str) -> str:
+    for key in ("LAB_SPLUNK_USER", "LAB_SPLUNK_PASSWORD", "SPLUNK_USER", "SPLUNK_PASSWORD"):
+        secret = os.environ.get(key)
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1[redacted]@", text)
+
+
+def _nearest_cells(value: str, row: dict[str, Any]) -> dict[str, str]:
+    """Only the cells sharing a token with the rejected value, truncated and redacted."""
+    tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]{4,}", value)}
+    nearest: dict[str, str] = {}
+    for key, cell in row.items():
+        text = str(cell)
+        if tokens and any(token in text.casefold() for token in tokens):
+            nearest[str(key)] = _redact_credentials(text[:200])
+    return nearest
+
+
 def _log_rejected_indicators(
     answer: dict[str, Any], references: dict[str, dict[str, Any]], failures: list[str]
 ) -> None:
@@ -138,14 +158,17 @@ def _log_rejected_indicators(
         if not isinstance(item, dict):
             continue
         cited = references.get(str(item.get("source_row_id")), {}).get("row")
+        value = str(item.get("value"))
         logger.info(
-            "casefile rejected indicator: %s | kind=%s derived=%s value=%r | cited %s=%s",
+            "casefile rejected indicator: %s | kind=%s derived=%s value=%r | cited %s fields=%s"
+            " nearest=%s",
             failure,
             item.get("kind"),
             item.get("derived"),
-            str(item.get("value"))[:300],
+            _redact_credentials(value[:200]),
             item.get("source_row_id"),
-            json.dumps(cited, default=str)[:1500] if isinstance(cited, dict) else None,
+            sorted(cited) if isinstance(cited, dict) else None,
+            _nearest_cells(value, cited) if isinstance(cited, dict) else None,
         )
 
 
