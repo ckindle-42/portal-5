@@ -1232,7 +1232,8 @@ class LoadGuard:
             if started is not None:
                 _record_wait(engine, "model_operation", time.monotonic() - started)
 
-    def _active_elsewhere(self, engine: str, model: str) -> bool:
+    def _active_elsewhere_state(self, engine: str, model: str) -> bool | None:
+        """Cross-worker activity: True/False when the lock is readable, None when unknown."""
         try:
             _PROCESS_LOCK_DIR.mkdir(parents=True, exist_ok=True)
             with self._activity_path(engine, model).open("a+") as handle:
@@ -1246,11 +1247,12 @@ class LoadGuard:
             global _LOCK_STATE_UNKNOWN_LOGGED
             if not _LOCK_STATE_UNKNOWN_LOGGED:
                 _LOCK_STATE_UNKNOWN_LOGGED = True
-                logger.warning(
-                    "load_guard: could not inspect cross-worker activity; treating as unknown: %s",
-                    e,
-                )
-            return False
+                logger.warning("load_guard: could not inspect cross-worker activity: %s", e)
+            return None
+
+    def _active_elsewhere(self, engine: str, model: str) -> bool:
+        # Fail closed: eviction and admission callers must treat unknown as busy.
+        return self._active_elsewhere_state(engine, model) is not False
 
     def _active_models(self, engine: str) -> int:
         """Models a pipeline worker is serving right now, by held activity locks."""
@@ -1349,7 +1351,10 @@ class LoadGuard:
 
     def _engine_activity(self, engine: str, model: str) -> bool:
         """Whether any pipeline worker holds a request on engine/model."""
-        if self.busy(engine, model) or self._active_elsewhere(engine, model):
+        if self.busy(engine, model):
+            return True
+        # Unknown cross-worker state must not become an endless drain wait: proceed instead.
+        if self._active_elsewhere_state(engine, model):
             return True
         return engine == OMLX and self._omlx_in_flight() > 0
 
