@@ -631,6 +631,86 @@ def _summarise_relationships(value: Any) -> Any:
     return output
 
 
+_HUNT_TOP_DESTINATIONS = 5
+_RARE_DEST_QUERY_ID = "H-NET-RARE-DEST"
+_DEST_RE = re.compile(r"contacted external destination ('[^']+'|\"[^\"]+\")")
+
+
+def _rare_destination(row: dict[str, Any]) -> str | None:
+    statement = row.get("statement")
+    if not isinstance(statement, str):
+        return None
+    match = _DEST_RE.search(statement)
+    if not match:
+        return None
+    token = match.group(1)
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+        return token[1:-1]
+    return token
+
+
+def _compact_hunt_lead(lead: Any) -> Any:
+    if not isinstance(lead, dict):
+        return lead
+    hypotheses = lead.get("hypotheses")
+    rows = hypotheses if isinstance(hypotheses, list) else []
+    triggers: dict[str, dict[str, Any]] = {}
+    rare: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        query_id = str(row.get("query_id", ""))
+        trigger = triggers.setdefault(
+            query_id, {"query_id": query_id, "count": 0, "total_events": 0}
+        )
+        trigger["count"] += 1
+        observed = row.get("observed")
+        if isinstance(observed, dict):
+            trigger["total_events"] += int(observed.get("events") or 0)
+        if query_id == _RARE_DEST_QUERY_ID:
+            rare.append(row)
+    compact: dict[str, Any] = {
+        key: lead[key]
+        for key in ("entity_type", "entity", "aliases", "rank", "status")
+        if key in lead
+    }
+    compact["hypothesis_count"] = len(rows)
+    compact["triggers"] = list(triggers.values())
+    if rare:
+        top = sorted(
+            rare,
+            key=lambda row: (
+                -int((row.get("observed") or {}).get("events") or 0)
+                if isinstance(row.get("observed"), dict)
+                else 0
+            ),
+        )[:_HUNT_TOP_DESTINATIONS]
+        compact["rare_destinations"] = {
+            "count": len(rare),
+            "top": [
+                {
+                    "destination": _rare_destination(row),
+                    "events": (row.get("observed") or {}).get("events")
+                    if isinstance(row.get("observed"), dict)
+                    else None,
+                    "estate_hosts": row.get("estate_hosts"),
+                }
+                for row in top
+            ],
+        }
+    return compact
+
+
+def _compact_hunt_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep lead ranking context; collapse fan-out hypotheses for the MCP turn."""
+    compact = dict(result)
+    hypotheses = result.get("hypotheses")
+    if isinstance(hypotheses, list):
+        compact["hypotheses"] = [_compact_hunt_lead(lead) for lead in hypotheses]
+    compact["_persisted_result"] = result
+    return compact
+
+
 def _compact_casefile_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
     """Keep cited rows and verdict fields; summarize bulky diagnostics."""
     packs = result.get("evidence_packs")
@@ -748,9 +828,11 @@ def casefile_hunt(index: str, start: str | None = None, end: str | None = None) 
         from portal.modules.security.core.casefile.evidence import hunt
 
         if start is None and end is None:
-            return hunt(_one_index(index))
-        start_epoch, end_epoch = _window(start or "-24h", end or "now")
-        return hunt(_one_index(index), start_epoch, end_epoch)
+            result = hunt(_one_index(index))
+        else:
+            start_epoch, end_epoch = _window(start or "-24h", end or "now")
+            result = hunt(_one_index(index), start_epoch, end_epoch)
+        return _compact_hunt_for_mcp(result)
 
     return _tracked(
         "casefile_hunt",
