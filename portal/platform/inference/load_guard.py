@@ -1335,6 +1335,109 @@ class LoadGuard:
             n for (e, name), n in self._busy.items() if e == engine and model_key(name) == key
         )
 
+    def ollama_base(self) -> str:
+        """The configured Ollama base URL, without a trailing slash."""
+        return (self._ollama_url() or "").rstrip("/")
+
+    def _engine_activity(self, engine: str, model: str) -> bool:
+        """Whether any pipeline worker holds a request on engine/model."""
+        if self.busy(engine, model) or self._active_elsewhere(engine, model):
+            return True
+        return engine == OMLX and self._omlx_in_flight() > 0
+
+    async def wait_model_idle(self, engine: str, model: str) -> bool:
+        """Wait on the activity event until in-flight work on engine/model drains."""
+        waited = False
+        while self._engine_activity(engine, model):
+            waited = True
+            event = self._changed
+            if self._busy:
+                await event.wait()
+            else:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(event.wait(), timeout=max(_POLL_S, 0.01))
+        return waited
+
+    async def refusal_state(self, engine: str, model: str) -> dict[str, Any]:
+        """Live residency, in-flight, queue and headroom evidence for one engine/model."""
+        state: dict[str, Any] = {
+            "engine": engine,
+            "model": model,
+            "resident": False,
+            "resident_bytes": None,
+            "resident_total_bytes": None,
+            "model_busy": bool(self.busy(engine, model)),
+            "model_active": self.active(engine, model),
+            "engine_in_flight": self._omlx_in_flight() if engine == OMLX else 0,
+            "active_requests": None,
+            "waiting_requests": None,
+            "current_model_memory": None,
+            "final_ceiling": None,
+            "prefill_limit": None,
+            "headroom": None,
+            "freeable_ollama": None,
+        }
+        try:
+            async with self._client() as client:
+                ollama_resident: dict[str, int] | None = None
+                if engine == OMLX:
+                    status = await self._omlx_status(client)
+                    if isinstance(status, dict):
+                        current = _positive_bytes(status.get("current_model_memory"))
+                        ceiling = _budget_bytes(status)
+                        state["current_model_memory"] = current or None
+                        state["final_ceiling"] = ceiling or None
+                        state["headroom"] = (ceiling - current) if ceiling else None
+                        state["prefill_limit"] = (
+                            ceiling * (_OMLX_PREFILL_ZONE or 1.0) - _MARGIN if ceiling else None
+                        )
+                        loaded = [
+                            m
+                            for m in status.get("models") or []
+                            if isinstance(m, dict) and m.get("loaded")
+                        ]
+                        state["resident_total_bytes"] = float(
+                            sum(_omlx_resident_bytes(m) for m in loaded)
+                        )
+                        entry = _omlx_entry(status, model)
+                        if entry is not None and entry.get("loaded"):
+                            state["resident"] = True
+                            state["resident_bytes"] = _omlx_resident_bytes(entry)
+                    url = (self._omlx_url() or "").rstrip("/")
+                    if url:
+                        try:
+                            response = await client.get(f"{url}/api/status", auth=OmlxKeyAuth())
+                            runtime = response.json() if response.status_code == 200 else {}
+                        except Exception as e:  # noqa: BLE001 — queue state is evidence, not a refusal
+                            logger.debug("load_guard: oMLX queue read failed: %s", e)
+                            runtime = {}
+                        if isinstance(runtime, dict):
+                            state["active_requests"] = int(runtime.get("active_requests") or 0)
+                            state["waiting_requests"] = int(runtime.get("waiting_requests") or 0)
+                base = self.ollama_base()
+                if base:
+                    try:
+                        ollama_resident = await self._resident(client, base)
+                    except Exception as e:  # noqa: BLE001
+                        logger.debug("load_guard: Ollama residency read failed: %s", e)
+                        ollama_resident = {}
+                    if engine == OLLAMA and ollama_resident is not None:
+                        size = lookup_model(ollama_resident, model)
+                        state["resident"] = size is not None
+                        state["resident_bytes"] = float(size) if size is not None else None
+                        state["resident_total_bytes"] = float(sum(ollama_resident.values()))
+                        state["headroom"] = None
+                    if ollama_resident:
+                        state["freeable_ollama"] = [
+                            name
+                            for name, size in ollama_resident.items()
+                            if size > 0
+                            and self._ollama_hold_reason(name, include_protected=True) is None
+                        ]
+        except Exception as e:  # noqa: BLE001 — unreadable state keeps existing free-and-retry
+            logger.warning("load_guard: refusal state read failed for %s:%s: %s", engine, model, e)
+        return state
+
     def _omlx_in_flight(self) -> int:
         """oMLX requests in flight across the pipeline's workers, as a lower bound:
         this worker counts requests, a sibling's show up as its held activity locks."""

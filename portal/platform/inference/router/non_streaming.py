@@ -8,12 +8,14 @@ streaming/non-streaming branch is decided by the request body's
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from fastapi.responses import JSONResponse
@@ -57,6 +59,12 @@ from portal.platform.inference.router.metrics import (
     _toolless_synthesis_retried,
 )
 from portal.platform.inference.router.power import _record_engine_call, _record_usage
+from portal.platform.inference.router.refusal import (
+    classify_refusal,
+    free_idle_residents,
+    log_decision,
+    wait_engine_idle,
+)
 from portal.platform.inference.router.state import _record_error
 from portal.platform.inference.router.text_tool_calls import (
     drop_unparsed_markup,
@@ -150,6 +158,14 @@ class BackendRequestError(Exception):
         self.status_code = status_code
         self.detail = detail
         self.raw_body = raw_body
+
+
+class BackendInBandError(ValueError):
+    """An error object a backend wrote inside an HTTP 200 body instead of a completion."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"backend error instead of a completion: {detail}")
+        self.detail = detail
 
 
 #: Statuses meaning the request itself is malformed. 404 (model not on this
@@ -284,7 +300,7 @@ def _completion_body(resp: httpx.Response, workspace_id: str) -> dict[str, Any]:
             detail,
         )
         _record_error(workspace_id, "backend_in_band_error")
-        raise ValueError(f"backend error instead of a completion: {detail}")
+        raise BackendInBandError(detail)
     return data
 
 
@@ -1085,13 +1101,74 @@ async def _post_fitted(
         engine=_backend_type_for_url(url),
     )
     wire_body = {key: value for key, value in body.items() if key != "_portal_tool_source"}
-    response: httpx.Response = await client.post(
-        url,
-        json=wire_body,
-        timeout=timeout,
-        **workspace_request_kwargs(client, workspace_id),
+    return await _post_with_liveness(client, url, wire_body, timeout, workspace_id)
+
+
+#: Last-resort safeguard for a non-streamed socket the engine still reports active (hung-socket).
+_HUNG_SOCKET_S = 6 * 3600.0
+
+
+class _NonStreamTimeout(httpx.Timeout):
+    """Connect timeout plus the idle window of the non-stream liveness loop."""
+
+    def __init__(self, idle_s: float, connect_s: float = 5.0) -> None:
+        super().__init__(None, connect=connect_s, write=idle_s, pool=idle_s)
+        self.idle_s = idle_s
+
+
+async def _post_with_liveness(
+    client: Any,
+    url: str,
+    body: dict[str, Any],
+    timeout: httpx.Timeout,
+    workspace_id: str,
+) -> httpx.Response:
+    """POST without a fixed read cap; extend while the engine reports the request active."""
+    idle_s = float(getattr(timeout, "idle_s", None) or timeout.read or timeout.write or 300.0)
+    model = str(body.get("model") or "")
+    task = asyncio.ensure_future(
+        client.post(
+            url,
+            json=body,
+            timeout=timeout,
+            **workspace_request_kwargs(client, workspace_id),
+        )
     )
-    return response
+    started = time.monotonic()
+    try:
+        while True:
+            elapsed = time.monotonic() - started
+            remaining = _HUNG_SOCKET_S - elapsed
+            if remaining <= 0:
+                raise httpx.ReadTimeout(
+                    f"non-stream request to {url} still open after {elapsed:.0f}s "
+                    "(hung-socket safeguard)"
+                )
+            done, _ = await asyncio.wait({task}, timeout=min(idle_s, remaining))
+            if task in done:
+                return cast(httpx.Response, task.result())
+            from portal.platform.inference.router.backend_introspect import turn_engine_alive
+
+            alive = await turn_engine_alive(url, model)
+            elapsed = time.monotonic() - started
+            if not alive:
+                raise httpx.ReadTimeout(
+                    f"non-stream request to {url} idle {elapsed:.0f}s; "
+                    "engine reports no active request"
+                )
+            logger.info(
+                "non-stream request to %s still held by engine after %.0fs "
+                "(model=%s workspace=%s); extending liveness window",
+                url,
+                elapsed,
+                model,
+                workspace_id,
+            )
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 async def _first_answer(
@@ -1216,13 +1293,11 @@ async def _final_toolless_answer(
 
 
 def _request_timeout_for(backend: Any, workspace_config: dict[str, Any]) -> float:
+    """Idle window before a non-streamed engine request's liveness is probed again."""
     timeout = getattr(registry, "request_timeout", 300.0)
     if workspace_config.get("emits_reasoning") or backend.type == "omlx":
         timeout = max(timeout, 600.0)
-    # stream:false does not expose token chunks while the backend generates, so
-    # its read-idle timeout is also the only available external safety ceiling.
-    # Keep it aligned with the router's streaming ceiling and log it if reached.
-    return max(timeout, 900.0)
+    return timeout
 
 
 @dataclass
@@ -1231,6 +1306,8 @@ class _NonStreamAttemptResult:
     prefill_refusal: str | None = None
     local_refusal: bool = False
     last_request_body: dict[str, Any] = field(default_factory=dict)
+    refusal_status: int | None = None
+    refusal_detail: str = ""
 
 
 @dataclass
@@ -1780,10 +1857,28 @@ def _record_ns_attempt_failure(
     last_request_body: dict[str, Any],
 ) -> _NonStreamAttemptResult:
     """Record a failed non-streaming attempt, surfacing in-band capacity refusals."""
-    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-    raw_body = exc.response.content if isinstance(exc, httpx.HTTPStatusError) else b""
-    detail = backend_error_detail(raw_body) if status is not None else str(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        status: int | None = exc.response.status_code
+        raw_body = exc.response.content
+        detail = backend_error_detail(raw_body)
+    elif isinstance(exc, BackendInBandError):
+        detail = exc.detail
+        status = (
+            400 if getattr(backend, "type", "") == "omlx" and _is_capacity_error(detail) else None
+        )
+        raw_body = b""
+    else:
+        status = None
+        raw_body = b""
+        detail = str(exc)
     prefill_refusal = _omlx_prefill_refusal_detail(backend, exc)
+    if (
+        prefill_refusal is None
+        and getattr(backend, "type", "") == "omlx"
+        and status == 400
+        and is_omlx_prefill_refusal(400, detail)
+    ):
+        prefill_refusal = detail
     if tried is not None:
         tried[(backend.chat_url, target_model)] = f"{target_model}: {detail[:300]}"
     logger.warning(
@@ -1804,7 +1899,11 @@ def _record_ns_attempt_failure(
     if status is None and _is_capacity_error(detail):
         raise BackendRequestError(400, detail) from None
     return _NonStreamAttemptResult(
-        response=None, prefill_refusal=prefill_refusal, last_request_body=last_request_body
+        response=None,
+        prefill_refusal=prefill_refusal,
+        last_request_body=last_request_body,
+        refusal_status=status,
+        refusal_detail=detail,
     )
 
 
@@ -2008,7 +2107,8 @@ async def _retry_ns_on_timeout(
 ) -> JSONResponse | None:
     """Probe engine state after a timeout; retry once if the model is still running."""
     logger.warning(
-        "Backend %s timed out [%s] for workspace=%s (%.0fs; non-stream external safety/read-idle limit) — probing engine state",
+        "Backend %s timed out [%s] for workspace=%s (%.0fs idle window; "
+        "engine reports no active request) — probing engine state",
         backend.id,
         type(timeout_exc).__name__,
         workspace_id,
@@ -2060,23 +2160,60 @@ async def _maybe_retry_omlx_capacity(
     tried: dict[tuple[str, str], str] | None,
     retry_fn: Callable[[], Awaitable[_NonStreamAttemptResult]],
 ) -> _NonStreamAttemptResult:
-    """Free idle Ollama models and retry oMLX once after a capacity refusal."""
-    if (
-        attempt.response is not None
-        or getattr(backend, "type", "") != "omlx"
-        or not _is_capacity_error((tried or {}).get((backend.chat_url, target_model), ""))
-    ):
+    """Classify an oMLX refusal, then wait/retry contention or free idle memory and retry."""
+    if attempt.response is not None or getattr(backend, "type", "") != "omlx":
         return attempt
-    from portal.platform.inference.router.backend_introspect import free_ollama_for_omlx
-
-    if freed := await free_ollama_for_omlx():
-        logger.info(
-            "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
-            workspace_id,
-            freed,
+    detail = attempt.refusal_detail or (tried or {}).get((backend.chat_url, target_model), "")
+    if not detail or not _is_capacity_error(detail):
+        return attempt
+    freed_once = False
+    waited_without_activity = False
+    while True:
+        decision = await classify_refusal(
+            backend,
+            target_model,
+            attempt.refusal_status,
+            detail,
+            workspace_id=workspace_id,
         )
-        return await retry_fn()
-    return attempt
+        log_decision(
+            decision.kind,
+            decision.evidence,
+            workspace_id=workspace_id,
+            engine=getattr(backend, "type", ""),
+            model=target_model,
+            status=attempt.refusal_status,
+        )
+        if decision.kind == "transient_contention":
+            waited = await wait_engine_idle(backend, target_model, workspace_id=workspace_id)
+            if not waited and waited_without_activity:
+                return attempt
+            waited_without_activity = not waited
+            logger.info(
+                "oMLX contention for workspace=%s model=%s (waited=%s); retrying primary",
+                workspace_id,
+                target_model,
+                waited,
+            )
+            attempt = await retry_fn()
+            if attempt.response is not None or not _is_capacity_error(attempt.refusal_detail):
+                return attempt
+            detail = attempt.refusal_detail
+            continue
+        if decision.kind == "capacity_freeable" and not freed_once:
+            freed_once = True
+            if freed := await free_idle_residents():
+                logger.info(
+                    "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
+                    workspace_id,
+                    freed,
+                )
+                attempt = await retry_fn()
+                if attempt.response is not None or not _is_capacity_error(attempt.refusal_detail):
+                    return attempt
+                detail = attempt.refusal_detail
+                continue
+        return attempt
 
 
 async def _try_non_streaming(
@@ -2100,7 +2237,7 @@ async def _try_non_streaming(
         return None
 
     req_timeout = _request_timeout_for(backend, ws_cfg)
-    timeout_obj = httpx.Timeout(req_timeout, connect=5.0)
+    timeout_obj = _NonStreamTimeout(req_timeout, connect_s=5.0)
     req_body, ns_tools, client_tools_only, thinking_allowed = await _prepare_ns_request_body(
         body, backend, target_model, workspace_id, persona
     )

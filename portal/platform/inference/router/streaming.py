@@ -101,6 +101,14 @@ from portal.platform.inference.router.non_streaming import (
     resolve_hop_target,
 )
 from portal.platform.inference.router.parallel_seat import release_omlx_fallback
+from portal.platform.inference.router.refusal import (
+    candidate_model,
+    classify_refusal,
+    fallback_blocked_by_primary,
+    free_idle_residents,
+    log_decision,
+    wait_engine_idle,
+)
 from portal.platform.inference.router.state import _record_error
 from portal.platform.inference.router.text_repeat import LineRepetitionGuard
 from portal.platform.inference.router.text_tool_calls import (
@@ -1387,6 +1395,7 @@ class _StreamHopState:
     retry_hop: bool = False
     hop_output: bool = False
     freed_for_hop: bool = False
+    wait_for_idle: bool = False
     connect_retried: bool = False
 
 
@@ -1501,20 +1510,40 @@ def _preamble_frames(turn: _StreamToolLoopState) -> list[bytes]:
 async def _handle_hop_http_error(
     status_code: int, err: bytes, turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> tuple[bool, list[bytes]]:
-    """Retry once after freeing Ollama on oMLX capacity refusal; else return terminal frames."""
-    if not hop_state.freed_for_hop and (
-        freed := await _free_ollama_for_capacity_retry(
-            _backend_type_for_url(turn.backend_url), status_code, err
+    """Classify a hop HTTP refusal: wait/retry contention, free idle memory, or end."""
+    if not hop_state.freed_for_hop:
+        engine = _backend_type_for_url(turn.backend_url)
+        model = str(turn.current_body.get("model") or turn.model)
+        decision = await classify_refusal(
+            None,
+            model,
+            status_code,
+            backend_error_detail(err),
+            workspace_id=turn.workspace_id,
+            engine=engine,
         )
-    ):
-        hop_state.freed_for_hop = True
-        logger.info(
-            "oMLX capacity refusal (workspace=%s, hop=%d); freed Ollama %s, retrying oMLX",
-            turn.workspace_id,
-            turn.hop,
-            freed,
+        log_decision(
+            decision.kind,
+            decision.evidence,
+            workspace_id=turn.workspace_id,
+            engine=engine,
+            model=model,
+            status=status_code,
         )
-        return True, []
+        if decision.kind == "transient_contention":
+            hop_state.freed_for_hop = True
+            hop_state.wait_for_idle = True
+            return True, []
+        if decision.kind == "capacity_freeable":
+            if freed := await free_idle_residents():
+                hop_state.freed_for_hop = True
+                logger.info(
+                    "oMLX capacity refusal (workspace=%s, hop=%d); freed Ollama %s, retrying oMLX",
+                    turn.workspace_id,
+                    turn.hop,
+                    freed,
+                )
+                return True, []
     logger.error("Tool-loop backend returned HTTP %d: %s", status_code, err[:200])
     _record_error(turn.workspace_id, f"backend_http_{status_code}")
     detail = _format_omlx_prefill_detail(
@@ -1530,7 +1559,7 @@ async def _handle_hop_http_error(
 async def _handle_in_band_error_line(
     line: str, in_band: str, turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> tuple[bool, list[bytes]]:
-    """Handle an in-band SSE error: fall through for tool parse errors, retry oMLX, or abort."""
+    """Handle an in-band SSE error: tool parse fallthrough, classified retry, or abort."""
     if not hop_state.hop_output and (tool_err := _in_band_tool_call_error(line)):
         logger.warning(
             "Tool loop hop %d: backend reported %s before output; "
@@ -1542,16 +1571,36 @@ async def _handle_in_band_error_line(
         )
         _record_error(turn.workspace_id, "unparsed_tool_call")
         return True, []
-    if await _retry_after_omlx_abort(
-        turn.backend_url,
-        in_band,
-        already_freed=hop_state.freed_for_hop,
-        output_seen=hop_state.hop_output,
-        where=f"workspace={turn.workspace_id}, hop={turn.hop}",
-    ):
-        hop_state.freed_for_hop = True
-        hop_state.retry_hop = True
-        return True, []
+    if not hop_state.hop_output and not hop_state.freed_for_hop:
+        engine = _backend_type_for_url(turn.backend_url)
+        model = str(turn.current_body.get("model") or turn.model)
+        decision = await classify_refusal(
+            None, model, None, in_band, workspace_id=turn.workspace_id, engine=engine
+        )
+        log_decision(
+            decision.kind,
+            decision.evidence,
+            workspace_id=turn.workspace_id,
+            engine=engine,
+            model=model,
+            status=None,
+        )
+        if decision.kind == "transient_contention":
+            hop_state.freed_for_hop = True
+            hop_state.wait_for_idle = True
+            hop_state.retry_hop = True
+            return True, []
+        if decision.kind == "capacity_freeable":
+            if freed := await free_idle_residents():
+                hop_state.freed_for_hop = True
+                hop_state.retry_hop = True
+                logger.info(
+                    "oMLX in-band capacity refusal (workspace=%s, hop=%d); freed Ollama %s, retrying",
+                    turn.workspace_id,
+                    turn.hop,
+                    freed,
+                )
+                return True, []
     return False, _in_band_error_frames(
         turn.request_id,
         turn.workspace_id,
@@ -1835,6 +1884,13 @@ async def _stream_hop_from_backend(
             if hop_state.terminated:
                 return
             if hop_state.retry_hop:
+                if hop_state.wait_for_idle:
+                    hop_state.wait_for_idle = False
+                    await wait_engine_idle(
+                        turn.engine,
+                        str(turn.current_body.get("model") or turn.model),
+                        workspace_id=turn.workspace_id,
+                    )
                 continue
             break
         except httpx.TimeoutException as timeout_exc:
@@ -2469,6 +2525,61 @@ async def _with_stream_heartbeats(
             await asyncio.create_task(close(), context=ctx)
 
 
+class _StatusRefusalError(Exception):
+    """A non-200 engine response raised out of the stream context so its lease is released."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        super().__init__(status)
+        self.status = status
+        self.body = body
+
+
+class _InBandRefusalError(Exception):
+    """An error object written in a 200 stream, raised out so its lease is released."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+async def _stream_refusal_action(
+    url: str, model: str, status: int | None, detail: str, workspace_id: str
+) -> str | None:
+    """Classify a stream refusal and wait/free when that can cure it."""
+    engine = _backend_type_for_url(url)
+    decision = await classify_refusal(
+        None, model, status, detail, workspace_id=workspace_id, engine=engine
+    )
+    log_decision(
+        decision.kind,
+        decision.evidence,
+        workspace_id=workspace_id,
+        engine=engine,
+        model=model,
+        status=status,
+    )
+    if decision.kind == "transient_contention":
+        waited = await wait_engine_idle(engine, model, workspace_id=workspace_id)
+        logger.info(
+            "stream refusal contention on %s (workspace=%s model=%s waited=%s); retrying primary",
+            url,
+            workspace_id,
+            model,
+            waited,
+        )
+        return "retry"
+    if decision.kind == "capacity_freeable":
+        if freed := await free_idle_residents():
+            logger.info(
+                "oMLX capacity refusal on %s (workspace=%s); freed Ollama %s, retrying",
+                url,
+                workspace_id,
+                freed,
+            )
+            return "retry"
+    return None
+
+
 async def _stream_from_backend_guarded_impl(
     url: str,
     body: dict[str, Any],
@@ -2546,79 +2657,13 @@ async def _stream_from_backend_guarded_impl(
             **workspace_request_kwargs(_http_client, workspace_id),
         ) as resp:
             if resp.status_code != 200:
-                err = await resp.aread()
-                if (
-                    not _CASCADE_ERRORS.get()
-                    and not _capacity_retried
-                    and (
-                        _freed := await _free_ollama_for_capacity_retry(
-                            _backend_type_for_url(url), resp.status_code, err
-                        )
-                    )
-                ):
-                    # oMLX refused for memory idle Ollama holds. Nothing has reached the
-                    # client yet: free it and re-issue this exact request once, as every
-                    # other dispatch (non-streamed, tool loop, chain hop) does.
-                    logger.info(
-                        "oMLX capacity refusal on %s (workspace=%s); freed Ollama %s, retrying",
-                        url,
-                        workspace_id,
-                        _freed,
-                    )
-                    async for _f in _stream_from_backend_guarded(
-                        url,
-                        body,
-                        workspace_id=workspace_id,
-                        model=model,
-                        start_time=None,
-                        _capacity_retried=True,
-                    ):
-                        yield _f
-                    return
-                logger.error(
-                    "Backend %s returned HTTP %d: %s",
-                    url,
-                    resp.status_code,
-                    err[:200].decode(errors="replace"),
-                )
-                _record_error(
-                    workspace_id,
-                    f"backend_http_{resp.status_code}",
-                )
-                for _f in await _backend_error_ending(
-                    resp.status_code, err, f"chatcmpl-{workspace_id}", workspace_id, body
-                ):
-                    yield _f
-                return
+                raise _StatusRefusalError(resp.status_code, await resp.aread())
             async for line in _require_backend_done(resp.aiter_lines()):
                 if not line:
                     continue
                 _in_band = _in_band_backend_error(line)
                 if _in_band is not None:
-                    if await _retry_after_omlx_abort(
-                        url,
-                        _in_band,
-                        already_freed=_capacity_retried,
-                        output_seen=bool(_answer_emitted or _tool_calls_emitted or _reasoning_seen),
-                        where=f"workspace={workspace_id}",
-                    ):
-                        # Nothing reached the client: free what oMLX cannot reclaim and
-                        # re-issue this exact request once, as the prefill guard's 400 does.
-                        async for _f in _stream_from_backend_guarded(
-                            url,
-                            body,
-                            workspace_id=workspace_id,
-                            model=model,
-                            start_time=None,
-                            _capacity_retried=True,
-                        ):
-                            yield _f
-                        return
-                    for _frame in _in_band_error_frames(
-                        f"chatcmpl-{workspace_id}", workspace_id, model, _in_band
-                    ):
-                        yield _frame
-                    return
+                    raise _InBandRefusalError(_in_band)
                 if line.startswith("data:") and line[5:].strip() == "[DONE]":
                     # The router owns the terminal sequence so it can classify
                     # an empty/reasoning-only turn before finish and [DONE].
@@ -2775,6 +2820,56 @@ async def _stream_from_backend_guarded_impl(
                 yield _usage_chunk
             yield b"data: [DONE]\n\n"
         clear_stream_engine()
+    except _StatusRefusalError as refusal:
+        if not _CASCADE_ERRORS.get() and not _capacity_retried:
+            action = await _stream_refusal_action(
+                url,
+                model,
+                refusal.status,
+                backend_error_detail(refusal.body),
+                workspace_id,
+            )
+            if action == "retry":
+                async for _f in _stream_from_backend_guarded(
+                    url,
+                    body,
+                    workspace_id=workspace_id,
+                    model=model,
+                    start_time=None,
+                    _capacity_retried=True,
+                ):
+                    yield _f
+                return
+        logger.error(
+            "Backend %s returned HTTP %d: %s",
+            url,
+            refusal.status,
+            refusal.body[:200].decode(errors="replace"),
+        )
+        _record_error(workspace_id, f"backend_http_{refusal.status}")
+        for _f in await _backend_error_ending(
+            refusal.status, refusal.body, f"chatcmpl-{workspace_id}", workspace_id, body
+        ):
+            yield _f
+    except _InBandRefusalError as refusal:
+        _output_seen = bool(_answer_emitted or _tool_calls_emitted or _reasoning_seen)
+        if not _output_seen and not _capacity_retried:
+            action = await _stream_refusal_action(url, model, None, refusal.detail, workspace_id)
+            if action == "retry":
+                async for _f in _stream_from_backend_guarded(
+                    url,
+                    body,
+                    workspace_id=workspace_id,
+                    model=model,
+                    start_time=None,
+                    _capacity_retried=True,
+                ):
+                    yield _f
+                return
+        for _frame in _in_band_error_frames(
+            f"chatcmpl-{workspace_id}", workspace_id, model, refusal.detail
+        ):
+            yield _frame
     except httpx.TimeoutException as _timeout:
         logger.warning(
             "Backend %s timed out during stream [%s] (workspace=%s) — probing engine state",
@@ -3515,6 +3610,126 @@ def _stream_failure_swallows(exc: BaseException) -> bool:
     return True
 
 
+def _stream_result_frames(result: Any, workspace_id: str, body: dict[str, Any]) -> list[bytes]:
+    """Convert a non-streaming JSONResponse into SSE frames for a streamed fallback."""
+    data = json.loads(_as_bytes(result.body))
+    return list(
+        _json_completion_to_sse(
+            data,
+            workspace_id,
+            thinking_enabled=_thinking_enabled(body),
+            include_usage=stream_usage_requested(body),
+        )
+    )
+
+
+async def _stream_refusal_retry(
+    backend: Any,
+    target_model: str,
+    error_buffer: bytes,
+    workspace_id: str,
+    waited_without_activity: bool,
+) -> tuple[bool, bool]:
+    """Classify a failed stream refusal; wait/retry contention or free idle memory once."""
+    error_status = _stream_error(error_buffer)
+    _detail = _stream_error_detail(error_buffer)
+    _decision = await classify_refusal(
+        backend,
+        target_model,
+        error_status,
+        _detail,
+        workspace_id=workspace_id,
+    )
+    log_decision(
+        _decision.kind,
+        _decision.evidence,
+        workspace_id=workspace_id,
+        engine=getattr(backend, "type", ""),
+        model=target_model,
+        status=error_status,
+    )
+    if _decision.kind == "transient_contention":
+        _waited = await wait_engine_idle(backend, target_model, workspace_id=workspace_id)
+        if not _waited and waited_without_activity:
+            return False, waited_without_activity
+        logger.info(
+            "oMLX contention for workspace=%s model=%s (waited=%s); retrying primary",
+            workspace_id,
+            target_model,
+            _waited,
+        )
+        return True, not _waited
+    if _decision.kind == "capacity_freeable":
+        if _freed := await free_idle_residents():
+            logger.info(
+                "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
+                workspace_id,
+                _freed,
+            )
+            return True, waited_without_activity
+    return False, waited_without_activity
+
+
+async def _blocked_stream_fallback_retry(
+    primary: Any,
+    target_model: str,
+    fb: Any,
+    workspace_id: str,
+    body: dict[str, Any],
+    fallback_body: dict[str, Any],
+    error_status: int | None,
+    error_buffer: bytes | None,
+    start_time: float,
+    persona: str,
+    primary_retried: bool,
+) -> tuple[str, list[bytes] | None, bool]:
+    """Skip a fallback that cannot fit beside the primary seat; retry primary once."""
+    primary_detail = _stream_error_detail(error_buffer) if error_buffer else ""
+    if not _is_capacity_error(primary_detail):
+        return "try", None, primary_retried
+    fb_model = candidate_model(fb, workspace_id)
+    blocked, evidence = await fallback_blocked_by_primary(
+        primary, target_model, fb, fb_model, workspace_id=workspace_id
+    )
+    if not blocked:
+        return "try", None, primary_retried
+    log_decision(
+        "fallback_blocked",
+        evidence,
+        workspace_id=workspace_id,
+        engine=getattr(fb, "type", ""),
+        model=fb_model,
+        status=error_status,
+    )
+    if primary_retried:
+        return "skip", None, primary_retried
+    primary_retried = True
+    await wait_engine_idle(primary, target_model, workspace_id=workspace_id)
+    logger.info(
+        "fallback %s:%s cannot fit beside primary %s; retrying primary instead (workspace=%s)",
+        getattr(fb, "type", ""),
+        fb_model,
+        target_model,
+        workspace_id,
+    )
+    try:
+        result = await _try_non_streaming(
+            primary,
+            fallback_body,
+            workspace_id,
+            start_time,
+            enforce_hint=True,
+            persona=persona,
+            tried=None,
+            max_hops=_tool_hop_limit(workspace_id, MAX_TOOL_HOPS),
+        )
+    except BackendRequestError:
+        result = None
+    if result is None:
+        return "skip", None, primary_retried
+    return "served", _stream_result_frames(result, workspace_id, body), primary_retried
+
+
 async def _stream_with_fallback(
     backend: Any,
     body: dict[str, Any],
@@ -3595,7 +3810,7 @@ async def _stream_with_fallback(
 
     _output_sent = False  # any content/reasoning/tool call reached the client
     _error_status: int | None = None
-    _freed_ollama = False
+    _freed_ollama = _waited_without_activity = False
     await make_room_for_omlx(backend, backend_body)
     while True:
         try:
@@ -3643,21 +3858,13 @@ async def _stream_with_fallback(
             if _closing or not _stream_failure_swallows(exc):
                 raise
             stream_failed = True
-        # oMLX rejected the prompt for memory it cannot reclaim from Ollama:
-        # free Ollama's idle models and retry oMLX once before cascading to the
-        # slower engine. The first attempt has already released the slot, and
-        # release is idempotent, so the retry runs unslotted for those moments.
+        # Memory refusal: wait/retry contention or free idle residents, once, before fallback.
         if stream_failed and not _output_sent and not _freed_ollama and _error_buffer:
-            _freed = await _free_ollama_for_capacity_retry(
-                getattr(backend, "type", ""), _error_status or 0, _error_buffer
+            _retry, _waited_without_activity = await _stream_refusal_retry(
+                backend, target_model, _error_buffer, workspace_id, _waited_without_activity
             )
-            if _freed:
+            if _retry:
                 _freed_ollama = True
-                logger.info(
-                    "oMLX capacity rejection for workspace=%s; freed Ollama %s, retrying oMLX",
-                    workspace_id,
-                    _freed,
-                )
                 stream_failed = False
                 _error_buffer = None
                 _error_status = None
@@ -3707,8 +3914,29 @@ async def _stream_with_fallback(
                 _primary_failure_detail,
                 workspace_id,
             )
+            _blocked_primary_retried = False
             for j, fb in enumerate(remaining):
                 fb_last = j == len(remaining) - 1
+                _action, _frames, _blocked_primary_retried = await _blocked_stream_fallback_retry(
+                    backend,
+                    target_model,
+                    fb,
+                    workspace_id,
+                    body,
+                    fallback_body,
+                    _error_status,
+                    _error_buffer,
+                    start_time,
+                    persona,
+                    _blocked_primary_retried,
+                )
+                if _action == "served":
+                    for frame in _frames or []:
+                        yield frame
+                    finalize_trace()
+                    return
+                if _action == "skip":
+                    continue
                 try:
                     result = await _try_non_streaming(
                         fb,
@@ -3733,13 +3961,7 @@ async def _stream_with_fallback(
                     break
                 if result is not None:
                     _record_fallback_route(result, fb)
-                    data = json.loads(_as_bytes(result.body))
-                    for frame in _json_completion_to_sse(
-                        data,
-                        workspace_id,
-                        thinking_enabled=_thinking_enabled(body),
-                        include_usage=stream_usage_requested(body),
-                    ):
+                    for frame in _stream_result_frames(result, workspace_id, body):
                         yield frame
                     finalize_trace()
                     return

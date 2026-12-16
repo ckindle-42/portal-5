@@ -18,7 +18,7 @@ import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from fastapi import Header, HTTPException, Request
@@ -70,6 +70,7 @@ from portal.platform.inference.router.metrics import (
 )
 from portal.platform.inference.router.non_streaming import (
     BackendRequestError,
+    _is_capacity_error,
     _run_non_streaming_chain,
     _try_non_streaming,
     is_omlx_capacity_refusal,
@@ -95,6 +96,12 @@ from portal.platform.inference.router.preinject import (
     _selected_variant_name,
     _unpack_synthetic_workspace,
     take_handoff_notice,
+)
+from portal.platform.inference.router.refusal import (
+    candidate_model,
+    fallback_blocked_by_primary,
+    log_decision,
+    wait_engine_idle,
 )
 from portal.platform.inference.router.state import (
     _record_daily_request,
@@ -1504,6 +1511,136 @@ async def _give_up(
     )
 
 
+def _memory_failure_seen(
+    capacity_exc: BackendRequestError | None, tried: dict[tuple[str, str], str]
+) -> bool:
+    """Whether the primary attempt failed on engine memory rather than request shape."""
+    if capacity_exc is not None and _is_capacity_error(capacity_exc.detail):
+        return True
+    return any(_is_capacity_error(value or "") for value in tried.values())
+
+
+async def _ns_dispatch_success(
+    backend: Any,
+    result: Any,
+    workspace_id: str,
+    persona: str,
+    start_time: float,
+    body: dict[str, Any],
+    ns_chain: list[dict[str, Any]],
+) -> JSONResponse:
+    """Record a successful non-streaming candidate and apply a configured chain."""
+    await release_omlx_fallback(backend, workspace_id)
+    route_header = result.headers.get("x-portal-route", ";;")
+    resolved_model = route_header.split(";")[2] if len(route_header.split(";")) > 2 else "unknown"
+    trace_note(backend=backend.id, model=resolved_model, outcome="ok")
+    trace_span("backend.selected", backend=backend.id, model=resolved_model)
+    _record_response_time(
+        resolved_model,
+        workspace_id,
+        time.monotonic() - start_time,
+    )
+    _record_persona(persona, resolved_model)
+    if ns_chain:
+        primary_data = result.body
+        if isinstance(primary_data, bytes):
+            import json as _json
+
+            primary_data = _json.loads(primary_data)
+        elif isinstance(primary_data, memoryview):
+            import json as _json
+
+            primary_data = _json.loads(primary_data.tobytes())
+        primary_text = str(
+            primary_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        )
+        return await _run_non_streaming_chain(
+            primary_text=primary_text,
+            chain=ns_chain,
+            backend=backend,
+            body=body,
+            workspace_id=workspace_id,
+            primary_data=primary_data,
+            primary_model=resolved_model,
+        )
+    return cast(JSONResponse, result)
+
+
+async def _handle_blocked_ns_fallback(
+    *,
+    primary: Any,
+    primary_model: str,
+    backend: Any,
+    capacity_exc: BackendRequestError | None,
+    primary_retried: bool,
+    workspace_id: str,
+    body: dict[str, Any],
+    persona: str,
+    start_time: float,
+    configured_hops: int | None,
+    ns_chain: list[dict[str, Any]],
+) -> tuple[bool, JSONResponse | None, BackendRequestError | None, bool]:
+    """Skip a fallback that cannot fit beside the resident primary; retry primary instead."""
+    fb_model = candidate_model(backend, workspace_id)
+    blocked, evidence = await fallback_blocked_by_primary(
+        primary,
+        primary_model,
+        backend,
+        fb_model,
+        workspace_id=workspace_id,
+    )
+    if not blocked:
+        return False, None, capacity_exc, primary_retried
+    log_decision(
+        "fallback_blocked",
+        evidence,
+        workspace_id=workspace_id,
+        engine=getattr(backend, "type", ""),
+        model=fb_model,
+        status=capacity_exc.status_code if capacity_exc is not None else None,
+    )
+    if not primary_retried:
+        primary_retried = True
+        await wait_engine_idle(primary, primary_model, workspace_id=workspace_id)
+        logger.info(
+            "fallback %s:%s cannot fit beside primary %s; retrying primary instead (workspace=%s)",
+            getattr(backend, "type", ""),
+            fb_model,
+            primary_model,
+            workspace_id,
+        )
+        try:
+            result = await _try_non_streaming(
+                primary,
+                body,
+                workspace_id,
+                start_time,
+                enforce_hint=True,
+                persona=persona,
+                tried=None,
+                **({"max_hops": configured_hops} if configured_hops is not None else {}),
+            )
+        except BackendRequestError as retry_exc:
+            if is_omlx_capacity_refusal(retry_exc.status_code, retry_exc.detail):
+                capacity_exc = retry_exc
+                result = None
+            else:
+                raise
+        if result is not None:
+            response = await _ns_dispatch_success(
+                primary,
+                result,
+                workspace_id,
+                persona,
+                start_time,
+                body,
+                ns_chain,
+            )
+            return True, response, capacity_exc, primary_retried
+    trace_span("backend.attempt", backend=backend.id, outcome="fallback_blocked")
+    return True, None, capacity_exc, primary_retried
+
+
 async def _dispatch_non_streaming(
     candidates: list[Any],
     body: dict[str, Any],
@@ -1544,8 +1681,29 @@ async def _dispatch_non_streaming(
     configured_hops = _configured_tool_hops(workspace_id)
     tried: dict[tuple[str, str], str] = {}
     capacity_exc: BackendRequestError | None = None
+    primary = candidates[0] if candidates else None
+    primary_model = candidate_model(primary, workspace_id) if primary is not None else ""
+    primary_retried = False
     for i, backend in enumerate(candidates):
         is_last = i == len(candidates) - 1
+        if i > 0 and primary is not None and _memory_failure_seen(capacity_exc, tried):
+            blocked, response, capacity_exc, primary_retried = await _handle_blocked_ns_fallback(
+                primary=primary,
+                primary_model=primary_model,
+                backend=backend,
+                capacity_exc=capacity_exc,
+                primary_retried=primary_retried,
+                workspace_id=workspace_id,
+                body=body,
+                persona=persona,
+                start_time=start_time,
+                configured_hops=configured_hops,
+                ns_chain=_ns_chain,
+            )
+            if blocked:
+                if response is not None:
+                    return response
+                continue
         try:
             result = await _try_non_streaming(
                 backend,
@@ -1569,42 +1727,15 @@ async def _dispatch_non_streaming(
             trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
         if result is not None:
-            await release_omlx_fallback(backend, workspace_id)
-            route_header = result.headers.get("x-portal-route", ";;")
-            resolved_model = (
-                route_header.split(";")[2] if len(route_header.split(";")) > 2 else "unknown"
-            )
-            trace_note(backend=backend.id, model=resolved_model, outcome="ok")
-            trace_span("backend.selected", backend=backend.id, model=resolved_model)
-            _record_response_time(
-                resolved_model,
+            return await _ns_dispatch_success(
+                backend,
+                result,
                 workspace_id,
-                time.monotonic() - start_time,
+                persona,
+                start_time,
+                body,
+                _ns_chain,
             )
-            _record_persona(persona, resolved_model)
-            if _ns_chain:
-                primary_data = result.body
-                if isinstance(primary_data, bytes):
-                    import json as _json
-
-                    primary_data = _json.loads(primary_data)
-                elif isinstance(primary_data, memoryview):
-                    import json as _json
-
-                    primary_data = _json.loads(primary_data.tobytes())
-                primary_text = str(
-                    primary_data.get("choices", [{}])[0].get("message", {}).get("content", "")
-                )
-                return await _run_non_streaming_chain(
-                    primary_text=primary_text,
-                    chain=_ns_chain,
-                    backend=backend,
-                    body=body,
-                    workspace_id=workspace_id,
-                    primary_data=primary_data,
-                    primary_model=resolved_model,
-                )
-            return result
         trace_span("backend.attempt", backend=backend.id, outcome="failed")
     # All backends failed
     if capacity_exc is not None:
