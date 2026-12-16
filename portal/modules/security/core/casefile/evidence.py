@@ -160,7 +160,7 @@ WITHIN_BURST_FACTOR = 4.0
 WITHIN_BURST_MIN_EVENTS = 5
 #: Within-window late first appearance: the entity first appears after this share of the window.
 WITHIN_LATE_FRACTION = 0.5
-#: A within-window contrast firing on this share of a component's entities or more describes the estate.
+#: A within-window contrast on this share of a component's entities or more describes the estate.
 WITHIN_PREVALENCE_SHARE = 0.5
 #: Within-window bucket reads span the window with at most this many buckets.
 WITHIN_MAX_BUCKETS = 48
