@@ -225,6 +225,15 @@ def tags_conf() -> str:
     return "\n".join(out)
 
 
+def macros_conf() -> str:
+    out = [HEADER]
+    for macro in plan.cim_macros():
+        out.append(f"[{macro}]")
+        out.append(f"definition = {plan.cim_macro_definition()}")
+        out.append("")
+    return "\n".join(out)
+
+
 def summary_search(spec: plan.IndexSpec) -> str:
     return (
         f'index={spec.target_index} sourcetype="linux_audit" '
@@ -258,7 +267,7 @@ def app_conf() -> str:
 
 
 def conf_files(with_change: bool = False) -> dict[str, str]:
-    """filename -> text for every conf file the app ships (CIM owns macros and acceleration)."""
+    """filename -> text for every conf file the app ships (acceleration lives in Splunk_SA_CIM)."""
     return {
         "app.conf": app_conf(),
         "props.conf": props_conf(),
@@ -266,6 +275,7 @@ def conf_files(with_change: bool = False) -> dict[str, str]:
         "fields.conf": fields_conf(),
         "eventtypes.conf": eventtypes_conf(),
         "tags.conf": tags_conf(),
+        "macros.conf": macros_conf(),
         "savedsearches.conf": savedsearches_conf(),
     }
 

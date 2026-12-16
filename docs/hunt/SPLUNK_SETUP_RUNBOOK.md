@@ -7,7 +7,7 @@ the next starts. The order is forced by the measurement in that document:
 **sourcetype → TA/CIM → reindex → acceleration → summaries**.
 
 Everything is generated from one source of truth, `scripts/lab/splunk_setup/plan.py`, so the
-reindex mapping and the `props`/`transforms`/`tags`/`savedsearches` conf files cannot
+reindex mapping and the `props`/`transforms`/`tags`/`macros`/`savedsearches` conf files cannot
 disagree:
 
 ```bash
@@ -62,19 +62,26 @@ are never written, never cleaned and never deleted by any stage; rollback of sta
    events answer to `WinEventLog` on the raw path and `wineventlog:security` on the tsidx path
    (§4.2 of the realism doc). Keeping it untuned keeps that trap live.
 3. It is 23.5 GB / 226 M events / 451 days — ≈6× the three families' bytes together (3.7 GB)
-   and ≈3× their events. Keeping it out of the acceleration window also keeps the build cost
-   small (stage 3).
+   and ≈3× their events.
 
-To make that structural rather than incidental, the CIM index allowlist macros for the six
-accelerated models (`cim_*_indexes`) are scoped to the three `_v2` indexes, so data-model
-acceleration physically cannot build summaries over `botsv2`. The scope is written into
-**Splunk_SA_CIM's own local config** by stage 1, because that app ships those macros with an empty
-`()` default that wins over a copy in any other app — measured live 2026-11-21: the search parser
-normalised the invocation to `litsearch ()`. No other model's macro is touched.
-Side effect, deliberate and visible: on `botsv2` those six models stop populating (today they
-populate as a ~200 s scan). The `tags` from `botsv2_data_set` are untouched, so
-`tag=authentication` still works there; only `tstats from datamodel=` is gone. Stage 5's control
-probes assert exactly this.
+The scope of every accelerated model is one macro definition carried in two places — rendered
+into this app's `default/macros.conf` and written into **Splunk_SA_CIM's local config** by stage
+1/3 over REST — because, measured live 2026-12-16, **the app's copy wins**: the app exports
+everything (`metadata/default.meta`, `export = system`), and its `cim_*_indexes` macros outrank
+Splunk_SA_CIM's own. The 2026-11-21 reading that a copy here "loses and is inert" was wrong: an
+older install's app copy (`(index=hb_* OR index=botsv*)`) was still on the box and still scoped
+every model, which is how the `est_*` evaluation indexes stayed outside every data model until
+the six app macros were overridden over REST. The definition is `plan.cim_macro_definition()` —
+the three evaluation index families, not a curated list, so a new `hb_*`/`botsv*`/`est_*` index
+is in scope the moment it exists:
+
+```spl
+(index=hb_* OR index=botsv* OR index=est_*)
+```
+
+`index=botsv*` also matches `botsv2`, so the scope no longer excludes the control by index;
+whether the control's events actually reach the models is what stage 5's `control_model_scope`
+row probe asserts. Stage 5's macro checks assert the parser expansion carries all three families.
 
 **Measured volumes** (from the three ingest receipts, `<corpus>_ingest/receipt.json`;
 regenerate with `uv run python -m scripts.lab.splunk_setup inventory`; the full table is
@@ -126,12 +133,12 @@ and the acceleration state of the seven models (via `| rest /services/data/model
 
 ## Stage 1 — app, TAs, CIM bindings, new indexes (~3–5 min, <10 MB)
 
-**What it does** (`apply`): renders the app from `plan.py`, streams it into
-`/opt/splunk/etc/apps/portal5_hunt_setup`, enables the TAs, writes the six `cim_*_indexes`
-overrides into `Splunk_SA_CIM`'s local `macros.conf` (REST), creates the three `_v2` indexes,
+**What it does** (`apply`): renders the app from `plan.py` — its `default/macros.conf` now
+carries the six `cim_*_indexes` scopes — streams it into
+`/opt/splunk/etc/apps/portal5_hunt_setup`, enables the TAs, writes the same definitions into
+`Splunk_SA_CIM`'s local `macros.conf` (REST), creates the three `_v2` indexes,
 extends the HEC token's index allowlist, and restarts Splunk. Each step reads state first and
-writes only on a difference, so re-running it is a no-op (proved by
-`tests/unit/test_splunk_setup.py::test_stage_one_apply_is_idempotent`).
+writes only on a difference, so re-running it is a no-op.
 
 **Command** (from the repo root, on the orchestrator host):
 
@@ -154,19 +161,20 @@ at every stage; `app --check` proves it.
 | `transforms.conf` | one regex per index-time field (auditd `acct`/`exe`/`addr`/`terminal`/`uid`/`auid`; auth `user`/`src`; access-log `c_ip`/`c_user`/`vhost`/`cs_method`/`cs_uri_stem`/`sc_status`; fast-log `signature`/`src`/`dest`; dnsmasq `dns_query`/`src`) — one `[ph_ix_*]` stanza per field, each with `WRITE_META = true` |
 | `fields.conf` | `INDEXED = true` for every index-time field, incl. the JSON keys the doc names (`alert.signature`, `dns.rrname`, `http.url`, …) |
 | `eventtypes.conf` + `tags.conf` | the CIM tag constraints: `authentication`, `web`, `ids`+`attack`, `network`+`communicate`, `network`+`resolution`+`dns`, `endpoint`+`process`+`report` |
+| `macros.conf` | the six `cim_*_indexes` scopes — one family definition for all six, the same text stage 1 writes into Splunk_SA_CIM (the app's copy wins: see §1) |
 | `metadata/default.meta` | `export = system`: the accelerator runs in `Splunk_SA_CIM`, so app-scoped tags would be invisible (see below) |
 | `datamodels.conf` | **not shipped** — the model object belongs to Splunk_SA_CIM, and a copy here loses to it; stage 3 writes the acceleration into the CIM app over REST |
 | `savedsearches.conf` | one `collect` per tuned index (stage 4) |
 
-The `cim_*_indexes` macros are **not** in this app: `apply` POSTs them to
-`/servicesNS/nobody/Splunk_SA_CIM/configs/conf-macros/<macro>` with one definition for all six:
-`(index=hb_kyoushi_s1_v2 OR index=hb_ait_santos_v2 OR index=hb_ait_russellmitchell_v2 OR index=hb_ait_fox OR index=hb_ait_harrison OR index=hb_ait_shaw OR index=hb_ait_wardbeck OR index=hb_ait_wilson OR index=hb_flaws_aws OR index=hb_uwf_zeek24 OR index=hb_lmd_2023 OR index=hb_ics_pcap)`.
-`botsv2` is not in that list. The nine names after the `_v2` indexes are corpora ingested outside
-stage 2; `cim` (stage 3) is what writes this definition and rebuilds acceleration without reshipping.
-A copy under `portal5_hunt_setup` was rendered until 2026-11-21; it loses to Splunk_SA_CIM's
-empty `()` default in every app context, so it was dropped. An app install left on the box by an
-earlier run may still hold it — it is inert (it loses too) and `rollback`'s app removal takes it
-out with the rest of the app.
+The `cim_*_indexes` macros are rendered into this app (`default/macros.conf`) **and** POSTed by
+`apply` to `/servicesNS/nobody/Splunk_SA_CIM/configs/conf-macros/<macro>` — one definition for
+all six, `plan.cim_macro_definition()`: `(index=hb_* OR index=botsv* OR index=est_*)`. The
+families, not a curated list, are the point: measured live 2026-12-16, the box still carried an
+older install's app copy (`(index=hb_* OR index=botsv*)`) and it **won** over Splunk_SA_CIM's
+REST-written list, so every `est_*` evaluation index was silently outside every data model —
+the 2026-11-21 claim that an app copy "loses and is inert" was wrong. Both copies now carry the
+same definition from one source, so whichever wins, the scope is the same; `cim` (stage 3)
+rewrites Splunk_SA_CIM's copy and rebuilds acceleration without reshipping.
 
 **The app's eventtypes and tags must be global, not app-scoped.** Knowledge objects default to
 `sharing = app`, which makes them visible only when a search runs in that app's context. Data-model
@@ -250,6 +258,14 @@ these scoped stanzas (all rendered from `plan.py`/`conf.py`):
 | `[postfix_syslog]` | `EVAL-host = case(...)` | hyphen header host maps to canonical host | search-time; existing indexes |
 | `[source::/configs/...]` | `EVAL-sourcetype = "ph_config"` | already-indexed config files leave `sourcetype=syslog` | search-time; existing indexes |
 
+Measured 2026-12-16: the app-level empty `TRANSFORMS` keys did **not** stop the rewrite on the
+box — `Splunk_TA_nix`'s `syslog-host` transform outranks app-level overrides for these stanzas —
+so the clearing was applied at `etc/system/local/props.conf`, the one layer above every app:
+`[syslog] TRANSFORMS =` (empty) and `[postfix_syslog] TRANSFORMS-host =` (empty). Why it matters:
+HEC sets an explicit host on every shipped event, so the `syslog-host` rewrite would clobber the
+canonical host with the hyphen header, an exim queue id, or `Start`/`End`. The app's own stanzas
+stay in the render; `system/local` is the layer that wins.
+
 `plan.HOST_ALIASES` is the header-to-canonical map. `tstats … by host`/`by sourcetype` reads
 the tsidx metadata written at index time: canonical host and clean sourcetype there need a
 reindex (`DELETE` the `_v2` index, `apply`, `reindex --ship`) or a re-ingest of the five zip AIT
@@ -304,10 +320,10 @@ paragraph above. This is still a conf check; the property itself is stage 5's `e
 ```spl
 | rest /servicesNS/nobody/Splunk_SA_CIM/configs/conf-macros | search title=cim_Web_indexes | table title definition
 ```
-→ one row whose `definition` is the twelve-index allowlist in the stage 1 paragraph above
-(`hb_kyoushi_s1_v2`, `hb_ait_santos_v2`, `hb_ait_russellmitchell_v2`, then `hb_ait_fox`,
-`hb_ait_harrison`, `hb_ait_shaw`, `hb_ait_wardbeck`, `hb_ait_wilson`, `hb_flaws_aws`,
-`hb_uwf_zeek24`, `hb_lmd_2023`, `hb_ics_pcap`). `botsv2` must not appear.
+→ one row whose `definition` is the stage 1 family scope, `(index=hb_* OR index=botsv* OR
+index=est_*)`; the app's own `default/macros.conf` carries the same text. (`index=botsv*` also
+matches `botsv2`, the control — what the models actually answer there is stage 5's
+`control_model_scope` row probe, not this scope.)
 
 **The conf row is not the proof.** Splunk_SA_CIM's `()` default still exists behind that row and
 still wins if the local override is not the one being resolved. The property is the **parser
@@ -319,9 +335,9 @@ expansion**, and `verify` reads it from the parser endpoint
 uv run python -m scripts.lab.splunk_setup verify | tee coding_task/scratch/splunk_setup/verify.json
 ```
 → one row per check, `{"name", "ok", "detail"}`. The first six rows are
-`"name": "cim_macro:cim_<Model>_indexes"`, each `"ok": true` with a `"detail"` that names the
-three `_v2` indexes and the nine extended hunt-bed indexes. **Fail if** an expansion is
-`litsearch ()`, omits one of those indexes, or names `botsv2` — an empty `()` is the 2026-11-21
+`"name": "cim_macro:cim_<Model>_indexes"`, each `"ok": true` with a `"detail"` that carries all
+three families (`index=hb_*`, `index=botsv*`, `index=est_*`). **Fail if** an expansion is
+`litsearch ()` or omits a family — an empty `()` is the 2026-11-21
 finding (the override did not land in Splunk_SA_CIM's local config).
 A check that errors is one `"ok": false` row; the run still reports every other check and exits 1.
 `rollback` restores the seven defaults (`definition = ()`).
@@ -514,8 +530,8 @@ uv run python -m scripts.lab.splunk_setup cim
 ```
 
 Worked: the first run's model actions say `rebuilt over -10y`, and the second run's actions are
-all `changed: false`. Did not work: `verify` reports `expansion does not name` for an extended
-index, or `control_model_scope` returns rows (the allowlist let `botsv2` in).
+all `changed: false`. Did not work: `verify` reports `expansion does not name` a family, or
+`control_model_scope` returns rows.
 
 `--accelerate` refuses to run until every `_v2` index holds events (it reads `eventcount` for
 each), so the "accelerate an empty index" mistake cannot happen silently. It also enables the
@@ -555,10 +571,11 @@ and should be non-zero after the rebuild — completeness, not size, is the prop
 | tstats summariesonly=false count from datamodel=Authentication by Authentication.user
   earliest=2017-08-01 latest=2018-10-30
 ```
-→ **0 rows** (and `scanCount` 0): `botsv2` is outside the CIM macro allowlist, so the model does
-not even look at it. `summariesonly=false` is the point — with `true` the probe would return 0
-rows whether or not the macro worked. If this returns the 2.59 M events the realism doc measured,
-the macro precedence went the wrong way (stage 1's `verify` would already have failed) — fix before continuing.
+→ **0 rows** (and `scanCount` 0). The family scope no longer excludes `botsv2` by index
+(`index=botsv*` matches), so this row probe is what asserts the control stayed out of the models.
+`summariesonly=false` is the point — with `true` the probe would return 0
+rows whether or not the control is covered. If this returns the 2.59 M events the realism doc
+measured, botsv2's events are reaching the models and the control is broken — fix before continuing.
 Second check: `| rest /services/admin/summarization by_tstats=t | table summary.id summary.earliest_time summary.latest_time`
 must show no entry covering 2017-08..2018-10.
 
@@ -634,7 +651,7 @@ row; it never aborts the pass. What "worked" looks like, in one place:
 
 | check | expected | what a failure means |
 |---|---|---|
-| `cim_macro:cim_<Model>_indexes` ×6 | the expansion names the three `_v2` indexes and the nine extended hunt-bed indexes, and does not name `botsv2` | the override is not in Splunk_SA_CIM's local conf — re-run `cim` |
+| `cim_macro:cim_<Model>_indexes` ×6 | the expansion carries all three families (`index=hb_*`, `index=botsv*`, `index=est_*`) | the definition is not what the parser resolves — re-run `cim`, and check the app's own `default/macros.conf` (the app copy wins: §1) |
 | `acceleration:<Model>` ×6 (`--accelerate`) | the model endpoint reports `enabled` over `-10y` | the row is not in Splunk_SA_CIM's local conf — re-run `apply --accelerate`; a row in the hunt app reports `enabled: False` |
 | `acceleration_window` | all six models at `-10y` | `datamodels.conf` did not land — re-run `apply --accelerate` |
 | `summaries_complete` | six `DM_Splunk_SA_CIM_<Model>` ids, `summary.complete = 1` | the build has not finished (or never started) — `/services/admin/summarization`; a `summary.last_error` names the cause |
@@ -668,7 +685,7 @@ accepted against.
 | `_v2` disk use | **estimate** (104 B/event proxy, +40–100 % extraction) until `dbinspect` after stage 2 |
 | acceleration build time | **estimate** from the doc's measured scan rates; `cron */10` adds up to 10 min of waiting |
 | summary size | **assumption** (doc's 5–15 %); replaced by `summary.size` after stage 3 |
-| macro precedence over the CIM defaults | **measured live 2026-11-21** — the app copy loses to Splunk_SA_CIM's `()` defaults in every app context, so `apply` now writes the override into Splunk_SA_CIM's local conf and `verify` asserts the parser expansion |
+| macro precedence over the CIM defaults | **measured live 2026-12-16** — the app copy **wins**: the 2026-11-21 "loses" reading was wrong (an older install's app copy was still scoping every model and silently excluded `est_*` until the six app macros were overridden over REST), so the app render ships the same `cim_*_indexes` definitions stage 1/3 write into Splunk_SA_CIM's local conf, and `verify` asserts the parser expansion |
 | acceleration precedence over the CIM defaults | **measured live 2026-11-21** — the four keys in `portal5_hunt_setup/default/datamodels.conf` left the model endpoint at `enabled: False` / `-1y`; the same keys in Splunk_SA_CIM's local conf report `enabled: True` / `-10y`, so stage 3 writes them there and `verify --accelerate` asserts the endpoint |
 | that an index-time field reaches the tsidx | **measured live 2026-11-21** by the orchestrator — without `WRITE_META` the `santos_v2` `tstats … by acct` answered 0 rows; with it, one HEC probe event answered `by acct exe`. Not yet re-measured on a full re-shipped index |
 | that the live Splunk accepts this conf | **unproven** — no stage was run |

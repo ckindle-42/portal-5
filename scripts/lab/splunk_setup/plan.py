@@ -233,80 +233,12 @@ EVENTTYPES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("ph_web_suricata_http", 'sourcetype="suricata" event_type=http', ("web",)),
 )
 
-#: CIM index allowlist macros and the acceleration of every CIM model live in Splunk_SA_CIM,
-#: whose own defaults win over any other app's copy, so both are written there.
+#: Measured 2026-12-16: the app's macro copy outranks Splunk_SA_CIM's own — the two must match.
 CIM_APP = "Splunk_SA_CIM"
 CIM_DEFAULT_DEFINITION = "()"
 
-#: Hunt-bed indexes ingested outside stage 2. On the CIM allowlist, never created or reshipped here.
-CIM_EXTRA_INDEXES = (
-    "hb_ait_fox",
-    "hb_ait_harrison",
-    "hb_ait_shaw",
-    "hb_ait_wardbeck",
-    "hb_ait_wilson",
-    "est_k7",
-    "est_m3",
-    "hb_flaws_aws",
-    "hb_uwf_zeek24",
-    "hb_lmd_2023",
-    "hb_lmd_2023_v2",
-    "hb_ics_pcap",
-    "hb_otrf_apt3",
-    "hb_cyber4ot",
-    "hb_iec104",
-    "hb_sherlock_grid",
-    "hb_icssim",
-    "hb_pdmfc_ot",
-    "hb_robotdog_audit",
-    "hb_otrf_caldera",
-    "hb_otrf_apt29",
-    "hb_k8s_audit",
-    "hb_hai_scada",
-    "hb_o365_bec",
-    "hb_goldensaml",
-    "hb_batadal_water",
-    "hb_morris_gas",
-    "hb_kit_s7comm",
-    "hb_cado_eks",
-    "hb_adsc_iec61850",
-    "hb_lab_purple_httpd",
-    "hb_lab_purple_nginx",
-    "hb_lab_purple_solr",
-    "hb_lab_purple_struts2",
-    "hb_lab_purple_tomcat",
-    "hb_lab_1panel_cve_2024_39907",
-    "hb_lab_activemq_cve_2015_5254",
-    "hb_lab_adminer_cve_2021_21311",
-    "hb_lab_airflow_cve_2020_11978",
-    "hb_lab_aj_report_cnvd_2024_15077",
-    "hb_lab_apache_cxf_cve_2024_28752",
-    "hb_lab_apache_druid_cve_2021_25646",
-    "hb_lab_apereo_cas_4_1_rce",
-    "hb_lab_apisix_cve_2020_13945",
-    "hb_lab_appweb_cve_2018_8715",
-    "hb_lab_aria2_rce",
-    "hb_lab_bash_cve_2014_6271",
-    "hb_lab_cacti_cve_2022_46169",
-    "hb_lab_celery_celery3_redis_unauth",
-    "hb_lab_cgi_cve_2016_5385",
-    "hb_lab_chartbrew_cve_2026_25887",
-    "hb_lab_cmsms_cve_2019_9053",
-    "hb_lab_coldfusion_cve_2010_2861",
-    "hb_lab_comfyui_cve_2025_67303",
-    "hb_lab_couchdb_cve_2017_12635",
-    "hb_lab_craftcms_cve_2023_41892",
-    "hb_lab_cups_browsed_cve_2024_47177",
-    "hb_lab_discuz_wooyun_2010_080723",
-    "hb_lab_django_cve_2017_12794",
-    "hb_lab_docker_unauthorized_rce",
-    "hb_lab_drupal_cve_2014_3704",
-    "hb_lab_dubbo_cve_2019_17564",
-    "hb_lab_ecshop_collection_list_sqli",
-    "hb_lab_elasticsearch_cve_2014_3120",
-    "hb_lab_electron_cve_2018_1000006",
-    "hb_lab_elfinder_cve_2021_32682",
-)
+#: Index families, not a curated list — the stale list left est_* out of every model (2026-12-16).
+CIM_INDEX_FAMILIES = ("hb_*", "botsv*", "est_*")
 
 #: Files an earlier release shipped and this one does not; a tar install overwrites but never
 #: deletes, so the installer removes them by name.
@@ -347,17 +279,9 @@ def cim_macros(with_change: bool = False) -> tuple[str, ...]:
     return tuple(f"cim_{model}_indexes" for model in accelerated_models(with_change))
 
 
-def cim_allowlist_indexes() -> tuple[str, ...]:
-    """Tuned `_v2` indexes plus the extended hunt-bed indexes. Never the control index."""
-    names = tuple(spec.target_index for spec in TUNED) + CIM_EXTRA_INDEXES
-    if CONTROL_INDEX in names or len(names) != len(set(names)):
-        raise ValueError(f"CIM allowlist must be unique and exclude {CONTROL_INDEX}")
-    return names
-
-
 def cim_macro_definition() -> str:
-    """Scope every accelerated model to the allowlist and keep botsv2 out of it."""
-    return "(" + " OR ".join(f"index={name}" for name in cim_allowlist_indexes()) + ")"
+    """Scope every accelerated model to the evaluation index families."""
+    return "(" + " OR ".join(f"index={family}" for family in CIM_INDEX_FAMILIES) + ")"
 
 
 @dataclass(frozen=True)

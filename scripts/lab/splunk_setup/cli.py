@@ -344,7 +344,7 @@ def _macro_check(svc: rest.SplunkREST, macro: str) -> tuple[bool, str]:
     expansion = svc.macro_expansion(macro)
     if plan.CONTROL_INDEX in expansion:
         return False, f"expansion names the control index {plan.CONTROL_INDEX}: {expansion}"
-    missing = [name for name in plan.cim_allowlist_indexes() if name not in expansion]
+    missing = [fam for fam in plan.CIM_INDEX_FAMILIES if f"index={fam}" not in expansion]
     if missing:
         return False, f"expansion does not name {missing}: {expansion}"
     return True, expansion
