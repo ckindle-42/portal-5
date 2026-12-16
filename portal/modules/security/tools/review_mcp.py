@@ -576,13 +576,16 @@ def casefile_investigate(
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
-        from portal.modules.security.core.casefile.evidence import ENTITY_TYPES, QUERY_LIMIT
+        from portal.modules.security.core.casefile.evidence import (
+            ENTITY_TYPES,
+            QUERY_LIMIT,
+            require_investigation_entity,
+        )
 
         _require_budget(max_queries, QUERY_LIMIT, "casefile investigate")
         if entity_type not in ENTITY_TYPES:
             raise ValueError(f"entity_type must be one of {', '.join(ENTITY_TYPES)}")
-        if not entity or len(entity) > 160:
-            raise ValueError("entity must contain 1 to 160 characters")
+        require_investigation_entity(entity)
         start_epoch, end_epoch = _window(start, end)
         return _compact_casefile_for_mcp(
             investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)

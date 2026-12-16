@@ -2917,6 +2917,11 @@ def require_search_index(index: str) -> None:
         )
 
 
+def require_investigation_entity(entity: str) -> None:
+    if not entity.strip() or entity.strip() == "*" or len(entity) > 160:
+        raise ValueError("entity must be one concrete value of 1 to 160 characters")
+
+
 def _dense_span(
     collector: EvidenceCollector,
     index: str,

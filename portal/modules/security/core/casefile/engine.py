@@ -11,7 +11,13 @@ import time
 from typing import Any
 
 from .decoder import decode_row
-from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
+from .evidence import (
+    BudgetReachedError,
+    EvidenceCollector,
+    EvidencePack,
+    QueryBudget,
+    require_investigation_entity,
+)
 from .pivots import QUERY_RESERVE, PivotCeiling, PivotRequest, execute_pivots, parse_requests
 from .reader import (
     citation_failures,
@@ -1187,6 +1193,7 @@ def investigate(
     seed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Triage pass, observation-addressed iterative pivot rounds, then a final judgement."""
+    require_investigation_entity(entity)
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
     packs: list[EvidencePack] = []

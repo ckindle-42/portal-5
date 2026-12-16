@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import investigate
-from .evidence import ENTITY_TYPES, hunt, pivot_guard
+from .evidence import ENTITY_TYPES, hunt, pivot_guard, require_investigation_entity
 from .scope import scope_case
 
 _INDEX = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -124,10 +124,11 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.action == "hunt":
         return hunt(args.index, start, end)
     if args.action == "pivot-guard":
-        if not args.entity or len(args.entity) > 160:
-            raise ValueError("--entity must contain 1 to 160 characters")
+        require_investigation_entity(args.entity)
         if bool(args.lead_entity_type) != bool(args.lead_entity):
             raise ValueError("--lead-entity-type and --lead-entity must be supplied together")
+        if args.lead_entity:
+            require_investigation_entity(args.lead_entity)
         return pivot_guard(
             args.index,
             args.entity_type,
@@ -137,8 +138,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             args.lead_entity_type,
             args.lead_entity,
         )
-    if not args.entity or len(args.entity) > 160:
-        raise ValueError("--entity must contain 1 to 160 characters")
+    require_investigation_entity(args.entity)
     return investigate(
         args.index,
         args.entity_type,
