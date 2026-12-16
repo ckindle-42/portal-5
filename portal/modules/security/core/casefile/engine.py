@@ -12,6 +12,7 @@ from typing import Any
 
 from .decoder import decode_row
 from .evidence import (
+    PLAN_SUMMARY_NAME,
     BudgetReachedError,
     EvidenceCollector,
     EvidencePack,
@@ -144,6 +145,62 @@ _OBSERVATION_VOLATILE = frozenset(
         "recordnumber",
     }
 )
+_GROUP_ACTOR_LEAVES = frozenset(
+    {
+        "user",
+        "username",
+        "account",
+        "accountname",
+        "authenticationusername",
+        "targetusername",
+        "subjectusername",
+        "src_user",
+        "srcuser",
+        "sourceusername",
+        "principal",
+        "principalid",
+        "userid",
+        "uid",
+        "auid",
+        "euid",
+        "actor",
+    }
+)
+_GROUP_OBJECT_LEAVES = frozenset(
+    {
+        "image",
+        "processname",
+        "newprocessname",
+        "commandline",
+        "destinationip",
+        "dest_ip",
+        "destip",
+        "dest",
+        "destinationhostname",
+        "dest_host",
+        "query",
+        "uri",
+        "url",
+        "cs_uri_stem",
+        "uri_path",
+        "uri_query",
+        "c_uri",
+        "path",
+        "targetfilename",
+        "objectname",
+        "objectdn",
+        "servicename",
+        "taskname",
+        "consumername",
+        "consumer",
+        "bindingname",
+        "binding",
+        "eventname",
+        "bucket",
+        "bucketname",
+        "resourcename",
+    }
+)
 _GUID_TOKEN = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _TIMESTAMP_TOKEN = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
@@ -206,7 +263,7 @@ def _log_rejected_indicators(
         )
 
 
-_SUMMARY_SECTION = "Casefile section result counts"
+_SUMMARY_SECTION = PLAN_SUMMARY_NAME
 _CONTROL_SPL = re.compile(
     r"(?P<head>state=\S+(?: control=\d+)?) control_spl=\S[^\n]*?\.(?=\s|$|[\"'\\])"
 )
@@ -239,6 +296,10 @@ def _redact_model_line(line: str, summary_ids: set[str]) -> str:
     return _redact_summary_line(line, summary_ids)
 
 
+def _redact_pack_lines(text: str, summary_ids: set[str]) -> str:
+    return "\n".join(_redact_model_line(line, summary_ids) for line in text.split("\n"))
+
+
 def _pack_text(packs: list[EvidencePack]) -> str:
     texts = []
     for pack in packs:
@@ -252,8 +313,7 @@ def _pack_text(packs: list[EvidencePack]) -> str:
             if section.name == _SUMMARY_SECTION
             for row_id in section.row_ids
         }
-        lines = [_redact_model_line(line, summary_ids) for line in text.split("\n")]
-        texts.append("\n".join(lines))
+        texts.append(_redact_pack_lines(text, summary_ids))
     return "\n\n".join(texts)
 
 
@@ -599,12 +659,118 @@ def _ledger_row_ids(entry: dict[str, Any]) -> list[str]:
     return [row_id, *extra] if row_id else extra
 
 
+def _observation_group_key(effect: str, row: dict[str, Any]) -> tuple[str, str, str]:
+    """Group key (effect class on the same actor and object) plus its actor and object."""
+    actor = object_ = ""
+    for key in sorted(row):
+        leaf = _leaf_name(key)
+        value = str(row.get(key, "")).strip()
+        if not value or leaf in _OBSERVATION_VOLATILE:
+            continue
+        if not actor and leaf in _GROUP_ACTOR_LEAVES:
+            actor = value.casefold()[:120]
+        elif not object_ and leaf in _GROUP_OBJECT_LEAVES:
+            object_ = value.casefold()[:120]
+        if actor and object_:
+            break
+    if not actor and not object_:
+        return "", "", ""
+    return f"{effect}|actor={actor}|object={object_}", actor, object_
+
+
+def _ledger_group_ids(ledger: list[dict[str, Any]]) -> dict[str, str]:
+    ids: dict[str, str] = {}
+    for entry in ledger:
+        key = str(entry.get("_group_key") or f"\0{entry.get('row_id')}")
+        ids.setdefault(key, str(entry.get("group") or f"G{len(ids) + 1}"))
+    return ids
+
+
+def _group_entries(ledger: list[dict[str, Any]], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Ledger entries sharing the entry's observation group."""
+    key = str(entry.get("_group_key") or "")
+    if not key:
+        return [entry]
+    return [item for item in ledger if item.get("_group_key") == key]
+
+
+def _observation_buckets(ledger: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for entry in ledger:
+        key = str(entry.get("_group_key") or f"\0{entry.get('row_id')}")
+        buckets.setdefault(key, []).append(entry)
+    return list(buckets.items())
+
+
+def _open_observation_groups(
+    ledger: list[dict[str, Any]],
+    hypotheses: list[str] | None = None,
+    new_ids: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Open observation groups, rarest first; resolved groups are not re-presented."""
+    context_text = "\n".join(hypotheses or []).casefold()
+    fresh = new_ids or set()
+    buckets = _observation_buckets(ledger)
+    shares: dict[str, int] = {}
+    for key, entries in buckets:
+        actor = str(entries[0].get("actor") or "")
+        object_ = str(entries[0].get("object") or "")
+        shares[key] = sum(
+            1
+            for other_key, other in buckets
+            if other_key != key
+            and (
+                (bool(actor) and str(other[0].get("actor") or "") == actor)
+                or (bool(object_) and str(other[0].get("object") or "") == object_)
+            )
+        )
+    ranked: list[tuple[tuple[int, int, int, int], dict[str, Any], bool, bool]] = []
+    for index, (key, entries) in enumerate(buckets):
+        first = entries[0]
+        seen: set[str] = set()
+        row_ids: list[str] = []
+        for entry in entries:
+            for row_id in _ledger_row_ids(entry):
+                if row_id not in seen:
+                    seen.add(row_id)
+                    row_ids.append(row_id)
+        effect_class = str(first.get("effect_class") or "")
+        actor = str(first.get("actor") or "")
+        object_ = str(first.get("object") or "")
+        item = {
+            "group": str(first.get("group") or f"G{index + 1}"),
+            "effect_class": effect_class,
+            "actor": actor,
+            "object": object_,
+            "row_ids": row_ids,
+        }
+        named_hit = bool(
+            (bool(effect_class) and effect_class in context_text)
+            or (bool(actor) and actor in context_text)
+            or (bool(object_) and object_ in context_text)
+        )
+        open_group = any(entry.get("disposition") == "unaddressed" for entry in entries)
+        ranked.append(
+            (
+                (len(row_ids), 0 if named_hit else 1, -shares[key], index),
+                item,
+                open_group,
+                bool(fresh & set(row_ids)),
+            )
+        )
+    order = sorted(ranked, key=lambda item: item[0])
+    open_groups = [item for _key, item, open_group, _new in order if open_group]
+    new_groups = [item for _key, item, open_group, new in order if open_group and new]
+    return open_groups, new_groups
+
+
 def _discover_observations(
     pack: EvidencePack, ledger: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Add code-classified consequential rows to the ledger; return new distinct entries."""
     known = {str(entry.get("_signature")): entry for entry in ledger}
     known_ids = {row_id for entry in ledger for row_id in _ledger_row_ids(entry)}
+    group_ids = _ledger_group_ids(ledger)
     added: list[dict[str, Any]] = []
     references = pack.references
     for row_id, reference in references.items():
@@ -628,12 +794,17 @@ def _discover_observations(
             existing.setdefault("duplicate_row_ids", []).append(str(row_id))
             known_ids.add(str(row_id))
             continue
+        group_key, actor, object_ = _observation_group_key(effect, source)
         entry: dict[str, Any] = {
             "row_id": str(row_id),
             "effect_class": effect,
             "duplicate_row_ids": [],
             "disposition": "unaddressed",
             "_signature": signature,
+            "_group_key": group_key,
+            "group": group_ids.setdefault(group_key or f"\0{row_id}", f"G{len(group_ids) + 1}"),
+            "actor": actor,
+            "object": object_,
         }
         ledger.append(entry)
         known[signature] = entry
@@ -671,9 +842,12 @@ def _mark_pivoted(
     for entry in ledger:
         if entry.get("disposition") != "unaddressed":
             continue
-        if set(_ledger_row_ids(entry)) & pivoted:
-            entry["disposition"] = "pivoted"
-            entry["round"] = round_number
+        if not (set(_ledger_row_ids(entry)) & pivoted):
+            continue
+        for member in _group_entries(ledger, entry):
+            if member.get("disposition") == "unaddressed":
+                member["disposition"] = "pivoted"
+                member["round"] = round_number
 
 
 def _apply_observation_response(
@@ -715,7 +889,9 @@ def _apply_observation_responses(
         entry = by_row.get(str(item.get("row_id", "")))
         if entry is None or entry.get("disposition") != "unaddressed":
             continue
-        _apply_observation_response(entry, item, references, round_number)
+        for member in _group_entries(ledger, entry):
+            if member.get("disposition") == "unaddressed":
+                _apply_observation_response(member, item, references, round_number)
 
 
 def _public_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -941,6 +1117,7 @@ def _report(
     pivot_rounds: list[dict[str, Any]] | None = None,
     observation_ledger: list[dict[str, Any]] | None = None,
     planning_stop: str = "",
+    planner_view: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     references = _references(packs)
     indicators, indicator_failures = verify_indicators(answer, references)
@@ -983,6 +1160,7 @@ def _report(
         "pivot_rounds": list(pivot_rounds or ()),
         "observation_ledger": _public_ledger(observation_ledger),
         "planning_stop": planning_stop,
+        "planner_view": planner_view or {},
         "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
@@ -1041,6 +1219,47 @@ def _empty_round_stop(action: str, raw_requests: list[PivotRequest]) -> str:
     return "concluded" if action != "pivot" else "no_valid_pivot"
 
 
+def _planner_view(prefix: str, blocks: list[str], pack: EvidencePack) -> dict[str, Any]:
+    """Hashes and row coverage of the append-only planner input, for receipts."""
+    return {
+        "prefix_sha256": hashlib.sha256(prefix.encode()).hexdigest(),
+        "blocks": [
+            {"sha256": hashlib.sha256(block.encode()).hexdigest(), "rows": len(rows)}
+            for block, rows in zip(blocks, pack.plan_block_rows, strict=False)
+        ],
+        "coverage": pack.plan_coverage(),
+    }
+
+
+def _plan_round_input(
+    prefix: str,
+    blocks: list[str],
+    seed: dict[str, Any] | None,
+    budget: QueryBudget,
+    ledger: list[dict[str, Any]],
+    round_new: list[dict[str, Any]],
+    hypotheses: list[str],
+    discriminating_question: str,
+    pivots_executed: list[dict[str, Any]],
+    number: int,
+) -> dict[str, Any]:
+    """Render one round's append-only planner input and ask for the pivot plan."""
+    new_ids = {str(entry.get("row_id")) for entry in round_new}
+    groups, new_groups = _open_observation_groups(ledger, hypotheses, new_ids)
+    return plan_pivots(
+        prefix,
+        seed,
+        budget,
+        plan_blocks=blocks,
+        round_number=number,
+        hypotheses=hypotheses,
+        discriminating_question=discriminating_question,
+        pivots_executed=pivots_executed,
+        observation_groups=groups,
+        new_observation_groups=new_groups,
+    )
+
+
 def _execute_fresh_pivots(
     collector: EvidenceCollector,
     pack: EvidencePack,
@@ -1049,12 +1268,56 @@ def _execute_fresh_pivots(
     fresh: list[PivotRequest],
     number: int,
     ceiling: PivotCeiling,
-) -> list[dict[str, Any]]:
+    executed: set[tuple[str, str, str]],
+    pivots_executed: list[dict[str, Any]],
+    blocks: list[str],
+) -> tuple[list[dict[str, Any]], int, int]:
     before = _phase_usage(budget)
     began = time.monotonic()
     receipts = execute_pivots(collector, pack, seed, fresh, ceiling)
     _log_phase("pivots" if number == 1 else f"pivots_round_{number}", began, budget, before)
-    return receipts
+    executed.update((item.tool, item.row_id, item.key) for item in fresh)
+    pivots_executed.extend(receipts)
+    blocks.extend(_redact_pack_lines(block, set()) for block in pack.extend_plan_view())
+    return receipts, len(pack.references), budget.queries
+
+
+def _round_stop(
+    budget: QueryBudget,
+    ledger: list[dict[str, Any]],
+    round_new: list[dict[str, Any]],
+    pack: EvidencePack,
+    rows_before: int,
+    queries_before: int,
+) -> str:
+    """Stop condition after a round executed pivots and discovery."""
+    if not _pivot_budget_left(budget):
+        return "query_budget"
+    if not any(entry.get("disposition") == "unaddressed" for entry in ledger) and not round_new:
+        return "resolved"
+    # Repeated unsuccessful actions: no query spent and no row kept, so planning cannot progress.
+    if len(pack.references) == rows_before and budget.queries == queries_before:
+        return "no_progress"
+    return ""
+
+
+def _round_receipt(
+    number: int,
+    action: str,
+    requested: int,
+    receipts: list[dict[str, Any]],
+    budget: QueryBudget,
+    pack: EvidencePack,
+) -> dict[str, Any]:
+    """One pivot_rounds receipt entry with the round's planner input coverage."""
+    return {
+        "round": number,
+        "action": action,
+        "requested": requested,
+        "executed": len(receipts),
+        "input_sha256": budget.prompt_sha256,
+        "planner_coverage": pack.plan_coverage(),
+    }
 
 
 def _plan_rounds(
@@ -1063,8 +1326,10 @@ def _plan_rounds(
     seed: dict[str, Any] | None,
     budget: QueryBudget,
     ledger: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str, dict[str, Any], str]:
-    """Plan pivots, execute them, feed outcomes and the ledger back until a stop condition."""
+) -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], list[str], str, dict[str, Any], str, dict[str, Any]
+]:
+    """Plan pivots over an append-only view, feeding outcomes and open groups back."""
     pivots_executed: list[dict[str, Any]] = []
     rounds: list[dict[str, Any]] = []
     executed: set[tuple[str, str, str]] = set()
@@ -1075,20 +1340,24 @@ def _plan_rounds(
     round_new: list[dict[str, Any]] = []
     number = 0
     ceiling = PivotCeiling.capture(pack)
+    prefix = _pack_text([pack])
+    blocks: list[str] = []
+    pack.freeze_plan_view()
     while True:
         number += 1
         before = _phase_usage(budget)
         began = time.monotonic()
-        plan = plan_pivots(
-            _pack_text([pack]),
+        plan = _plan_round_input(
+            prefix,
+            blocks,
             seed,
             budget,
-            round_number=number,
-            hypotheses=hypotheses,
-            discriminating_question=discriminating_question,
-            pivots_executed=pivots_executed,
-            observations=ledger,
-            new_observations=round_new,
+            ledger,
+            round_new,
+            hypotheses,
+            discriminating_question,
+            pivots_executed,
+            number,
         )
         _log_phase("plan" if number == 1 else f"plan_round_{number}", began, budget, before)
         hypotheses = _hypotheses(plan) or hypotheses
@@ -1101,27 +1370,25 @@ def _plan_rounds(
             if action == "pivot" or _requests_pivots(plan)
             else []
         )
-        fresh = [
-            request
-            for request in raw_requests
-            if (request.tool, request.row_id, request.key) not in executed
-        ]
+        fresh = [r for r in raw_requests if (r.tool, r.row_id, r.key) not in executed]
         receipts: list[dict[str, Any]] = []
+        rows_before = len(pack.references)
+        queries_before = budget.queries
         if fresh:
-            rows_before = len(pack.references)
-            queries_before = budget.queries
-            receipts = _execute_fresh_pivots(collector, pack, seed, budget, fresh, number, ceiling)
-            executed.update((item.tool, item.row_id, item.key) for item in fresh)
-            pivots_executed.extend(receipts)
+            receipts, rows_before, queries_before = _execute_fresh_pivots(
+                collector,
+                pack,
+                seed,
+                budget,
+                fresh,
+                number,
+                ceiling,
+                executed,
+                pivots_executed,
+                blocks,
+            )
         _apply_observation_responses(ledger, plan, pack.references, fresh, receipts, number)
-        rounds.append(
-            {
-                "round": number,
-                "action": action,
-                "requested": len(raw_requests),
-                "executed": len(receipts),
-            }
-        )
+        rounds.append(_round_receipt(number, action, len(raw_requests), receipts, budget, pack))
         if not pivot_plan:
             pivot_plan = {
                 "action": action,
@@ -1132,17 +1399,11 @@ def _plan_rounds(
             stop = _empty_round_stop(action, raw_requests)
             break
         round_new = _discover_observations(pack, ledger)
-        if not _pivot_budget_left(budget):
-            stop = "query_budget"
+        stop = _round_stop(budget, ledger, round_new, pack, rows_before, queries_before)
+        if stop:
             break
-        if not any(entry.get("disposition") == "unaddressed" for entry in ledger) and not round_new:
-            stop = "resolved"
-            break
-        # Repeated unsuccessful actions: no query spent and no row kept, so planning cannot progress.
-        if len(pack.references) == rows_before and budget.queries == queries_before:
-            stop = "no_progress"
-            break
-    return pivots_executed, rounds, hypotheses, discriminating_question, pivot_plan, stop
+    view = _planner_view(prefix, blocks, pack)
+    return pivots_executed, rounds, hypotheses, discriminating_question, pivot_plan, stop, view
 
 
 def _read_final(
@@ -1204,6 +1465,7 @@ def investigate(
     pivot_plan: dict[str, Any] = {}
     planning_stop = ""
     discriminating_question = ""
+    planner_view: dict[str, Any] = {}
     try:
         pack = collector.build_pack(entity_type, entity, seed)
         packs.append(pack)
@@ -1215,6 +1477,7 @@ def investigate(
             discriminating_question,
             pivot_plan,
             planning_stop,
+            planner_view,
         ) = _plan_rounds(collector, pack, seed, budget, observation_ledger)
         answer = _read_final(
             packs,
@@ -1249,4 +1512,5 @@ def investigate(
         pivot_rounds,
         _public_ledger(observation_ledger),
         planning_stop,
+        planner_view,
     )

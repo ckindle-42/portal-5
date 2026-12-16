@@ -12,6 +12,7 @@ from portal.modules.security.core.investigator import spl_guard
 from .evidence import (
     PACK_ROW_LIMIT,
     PACK_TOKEN_LIMIT,
+    PLAN_TIMELINE_NAME,
     BudgetReachedError,
     EvidenceCollector,
     EvidencePack,
@@ -321,9 +322,18 @@ class PivotRunner:
         return tokens > token_limit or len(self.pack.references) > row_limit
 
     def _trim_to_ceilings(self) -> None:
-        """Drop the newest pivot rows first; Stage-1 rows cited by Pass 1 are never removed."""
-        while any(section.rows for section in self.sections) and self._over_ceilings():
-            section = next(item for item in reversed(self.sections) if item.rows)
+        """Drop the newest pivot rows first; sections already rendered to the planner never change."""
+        while True:
+            section = next(
+                (
+                    item
+                    for item in reversed(self.sections)
+                    if item.rows and not self.pack.section_baked(item)
+                ),
+                None,
+            )
+            if section is None or not self._over_ceilings():
+                break
             row_id = section.row_ids.pop()
             section.rows.pop()
             self.pack.references.pop(row_id, None)
@@ -596,7 +606,7 @@ def merge_timeline(pack: EvidencePack) -> None:
         )
     entries.sort(key=lambda item: (item["time"], item["row_id"]))
     if entries:
-        name = "Chronological timeline (row_id to epoch time)"
+        name = PLAN_TIMELINE_NAME
         pack.sections = [section for section in pack.sections if section.name != name]
         pack.add_context(name, {"entries": entries[:TIMELINE_CAP]})
 
