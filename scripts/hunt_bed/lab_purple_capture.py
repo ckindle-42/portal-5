@@ -21,7 +21,9 @@ from typing import Any
 import httpx
 
 from scripts import lab_host, lab_targets
+from scripts.hunt_bed import service_log_profiles
 from scripts.hunt_bed.ingest_native import parse_time
+from scripts.hunt_bed.service_log_profiles import Exec, Http, ServiceLogProfile, Stream
 
 KEYS_DIR = Path("/Volumes/data01/hunt_keys")
 ATTACKER_IP = "198.51.100.77"
@@ -34,7 +36,7 @@ CANONICAL_SOURCETYPES = {
     "solr:log",
     "nginx:error",
     "tomcat:catalina",
-}
+} | service_log_profiles.sourcetypes()
 _INDEX_RE = re.compile(r"^hb_lab_[A-Za-z0-9_-]{1,100}$")
 _RAW_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _COMBINED_RE = re.compile(r'^\S+ \S+ \S+ \[[^]]+\] "[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
@@ -99,6 +101,7 @@ def _target_kind(target_id: str, path: str) -> str:
         ("java", "java_rmi"),
         ("libssh", "libssh"),
         ("mysql", "mysql"),
+        ("mongo-express", "mongo"),
         ("openssh", "openssh"),
         ("rsync", "rsync"),
         ("samba", "samba"),
@@ -473,7 +476,7 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
             else [{"redis": "redis:log", "solr": "solr:log"}.get(kind, "container:stdout")]
         )
     )
-    return {
+    plan = {
         "status": "dry_run",
         "target_id": target_id,
         "target_host": host,
@@ -484,6 +487,21 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
         "sourcetypes": sourcetypes,
         "key_path": str(KEYS_DIR / f"{index}_key.json"),
     }
+    profile = service_log_profiles.PROFILES.get(kind)
+    if profile:
+        plan["service_log_profile"] = {
+            "profile": profile.kind,
+            "images": list(profile.images),
+            "sourcetypes": sorted(
+                {stream.sourcetype for stream in profile.streams}
+                | ({profile.log_sourcetype} if profile.log_sourcetype else set())
+            ),
+            "probes": {
+                "benign": _probe_name(_benign_handler(kind), "http_get"),
+                "attack": _probe_name(_attack_handler(kind), "web_attack_probe"),
+            },
+        }
+    return plan
 
 
 def _validate_request(index: str, benign_requests: int) -> None:
@@ -548,7 +566,7 @@ _BENIGN_HANDLERS: dict[str, Any] = {}
 
 def _benign_dispatch(kind: str, host: str, port: int, number: int) -> None:
     """Route a benign probe to the correct protocol handler."""
-    handler = _BENIGN_HANDLERS.get(kind)
+    handler = _benign_handler(kind)
     if handler:
         if kind == "redis":
             command = _BENIGN_DISPATCH.get("redis", ("PING",))[number % 4]
@@ -561,10 +579,6 @@ def _benign_dispatch(kind: str, host: str, port: int, number: int) -> None:
             handler(host, port, f"benign_{number}")
         else:
             handler(host, port)
-    elif kind in ("libssh", "openssh"):
-        _ssh_handshake(host, port)
-    elif kind == "inetutils":
-        _telnet_connect(host, port)
     else:
         _http_request("GET", f"http://{host}:{port}/", _benign_headers())
 
@@ -616,19 +630,29 @@ def _send_web_attack_probe(kind: str, host: str, port: int) -> tuple[int, dict[s
 
 
 def _send_attack_probe(kind: str, host: str, port: int) -> tuple[int, dict[str, object]]:
-    handler = _ATTACK_HANDLERS.get(kind)
-    if handler is not None:
-        return handler(host, port)  # type: ignore[no-any-return]
-    if kind in ("libssh", "openssh"):
-        return _attack_ssh(host, port)
-    if kind == "inetutils":
-        return _attack_telnet(host, port)
-    # HTTP catch-all for web-service families.
-    return _attack_http_generic(host, port)
+    handler = _attack_handler(kind)
+    return handler(host, port)  # type: ignore[no-any-return]
 
 
 # Lazy dispatch tables — populated after all handler functions are defined.
 _ATTACK_HANDLERS: dict[str, Any] = {}
+_BENIGN_FALLBACKS: dict[str, Any] = {}
+_ATTACK_FALLBACKS: dict[str, Any] = {}
+
+
+def _benign_handler(kind: str) -> Any:
+    """Protocol handler for a benign probe; None means the plain HTTP GET."""
+    return _BENIGN_HANDLERS.get(kind) or _BENIGN_FALLBACKS.get(kind)
+
+
+def _attack_handler(kind: str) -> Any:
+    return _ATTACK_HANDLERS.get(kind) or _ATTACK_FALLBACKS.get(kind) or _attack_http_generic
+
+
+def _probe_name(handler: Any, fallback: str) -> str:
+    """Handler name for the dry-run plan; lambdas and the HTTP GET show the fallback."""
+    name = getattr(handler, "__name__", "")
+    return name.removeprefix("_") if name and name != "<lambda>" else fallback
 
 
 def _attack_redis(host: str, port: int) -> tuple[int, dict[str, object]]:
@@ -751,6 +775,16 @@ def _attack_http_generic(host: str, port: int) -> tuple[int, dict[str, object]]:
         return 1, {"headers": headers, "method": "GET", "path": "/"}
     except OSError:
         return 0, {"error": "HTTP probe failed", "target": f"{host}:{port}"}
+
+
+def _attack_phase(
+    kind: str, host: str, port: int, no_attack: bool
+) -> tuple[str | None, str | None, int, dict[str, object]]:
+    if no_attack:
+        return None, None, 0, {}
+    attack_start = _utc_timestamp()
+    attack_count, attacker_indicators = _send_attack_probe(kind, host, port)
+    return attack_start, _utc_timestamp(), attack_count, attacker_indicators
 
 
 def _container_names(target_id: str, path: str) -> list[str]:
@@ -897,6 +931,157 @@ def _safe_timestamp(text: str, year: int) -> float | None:
     return ts
 
 
+def _container_images(containers: list[str]) -> dict[str, str]:
+    """Container name -> image repository name (last path component, no tag or digest)."""
+    names = " ".join(shlex.quote(container) for container in containers)
+    result = lab_host._host_exec(f"docker inspect -f '{{{{.Config.Image}}}}' {names}", timeout=30)
+    if not result.get("ok"):
+        raise RuntimeError(f"could not read container images: {result.get('output', '')[:300]}")
+    images = str(result.get("output", "")).split()
+    if len(images) != len(containers):
+        raise RuntimeError("docker inspect did not return one image per container")
+    repositories = (image.split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1] for image in images)
+    return dict(zip(containers, repositories, strict=True))
+
+
+def _run_profile_exec(container: str, step: Exec) -> None:
+    detach = " -d" if step.detach else ""
+    argv = " ".join(shlex.quote(part) for part in step.argv)
+    result = lab_host._host_exec(f"docker exec{detach} {shlex.quote(container)} {argv}", timeout=60)
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"service log step failed on {container}: {str(result.get('output', ''))[:400]}"
+        )
+
+
+def _run_profile_http(step: Http, host: str, port: int) -> None:
+    try:
+        response = httpx.request(
+            step.method,
+            f"http://{host}:{port}{step.path}",
+            content=step.body,
+            headers={"Content-Type": "application/json"},
+            timeout=15.0,
+            verify=False,
+        )
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"service log step {step.method} {step.path} did not reach {host}:{port}: {exc}"
+        ) from exc
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"service log step {step.method} {step.path} failed with HTTP {response.status_code}: "
+            f"{response.text[:300]}"
+        )
+
+
+def _stream_time(line: str, stream: Stream, year: int) -> float | None:
+    match = re.match(stream.time_regex, line) if stream.time_regex else None
+    if not match:
+        return _safe_timestamp(line, year)
+    try:
+        parsed = datetime.strptime(match.group(1), stream.time_format)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC).timestamp()
+
+
+def _read_container_stream(container: str, path: str, stream: Stream, since: float) -> str:
+    """Whole window file, minus lines timestamped before the capture started."""
+    result = lab_host._host_exec(
+        f"docker exec {shlex.quote(container)} cat {shlex.quote(path)}", timeout=30
+    )
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"could not read {path} from {container}: {result.get('output', '')[:200]}"
+        )
+    year = datetime.now(UTC).year
+    kept = []
+    for line in str(result.get("output", "")).splitlines():
+        timestamp = _stream_time(line, stream, year)
+        if timestamp is None or timestamp >= since:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+class _TelemetrySession:
+    """One target's service-log profile across its capture window."""
+
+    def __init__(self) -> None:
+        self.profile: ServiceLogProfile | None = None
+        self.containers: list[str] = []
+        self._address = ("", 0)
+
+    def begin(self, kind: str, containers: list[str], host: str, port: int) -> None:
+        profile = service_log_profiles.PROFILES.get(kind)
+        if profile is None:
+            return
+        self.profile = profile
+        self._address = (host, port)
+        images = _container_images(containers)
+        self.containers = [c for c in containers if images[c] in profile.images]
+        self._run(profile.enable)
+
+    def stdout_sourcetype(self, container: str) -> str | None:
+        if self.profile and self.profile.log_sourcetype and container in self.containers:
+            return self.profile.log_sourcetype
+        return None
+
+    def collect(self, since: float) -> list[tuple[str, Stream, str]]:
+        if self.profile is None:
+            return []
+        collected = []
+        for container in self.containers:
+            for stream in self.profile.streams:
+                for path in _list_container_files(container, stream.glob):
+                    collected.append(
+                        (path, stream, _read_container_stream(container, path, stream, since))
+                    )
+        return collected
+
+    def end(self) -> None:
+        """Best effort: the container is disposable, and a failed reset must not fail a capture."""
+        if self.profile is None:
+            return
+        try:
+            self._run(self.profile.reset)
+        except Exception:
+            pass
+
+    def _run(self, steps: tuple[Exec | Http, ...]) -> None:
+        host, port = self._address
+        for step in steps:
+            if isinstance(step, Http):
+                _run_profile_http(step, host, port)
+            else:
+                for container in self.containers:
+                    _run_profile_exec(container, step)
+
+
+def _stream_events(
+    target_host: str, index: str, streams: list[tuple[str, Stream, str]]
+) -> list[dict[str, Any]]:
+    year = datetime.now(UTC).year
+    events: list[dict[str, Any]] = []
+    for path, stream, output in streams:
+        for line in output.splitlines():
+            line = line.replace("\x00", "")
+            if not line.strip():
+                continue
+            event: dict[str, Any] = {
+                "host": target_host,
+                "index": index,
+                "source": path,
+                "sourcetype": stream.sourcetype,
+                "event": line,
+            }
+            timestamp = _stream_time(line, stream, year)
+            if timestamp is not None:
+                event["time"] = timestamp
+            events.append(event)
+    return events
+
+
 def _log_events(
     target_id: str,
     target_host: str,
@@ -904,11 +1089,12 @@ def _log_events(
     logs: list[tuple[str, str]],
     *,
     container_file_logs: list[tuple[str, str]] | None = None,
+    telemetry: _TelemetrySession,
 ) -> list[dict[str, Any]]:
     _target, _path, kind = _target_details(target_id)
     events: list[dict[str, Any]] = []
     year = datetime.now(UTC).year
-    for _container, output in logs:
+    for container, output in logs:
         for line in output.splitlines():
             line = line.replace("\x00", "")
             if not line.strip():
@@ -922,7 +1108,8 @@ def _log_events(
                 "host": target_host,
                 "index": index,
                 "source": f"/var/log/{kind}/stdout.log",
-                "sourcetype": canonical_sourcetype(target_id, raw),
+                "sourcetype": telemetry.stdout_sourcetype(container)
+                or canonical_sourcetype(target_id, raw),
                 "event": raw,
             }
             if timestamp is not None:
@@ -1210,6 +1397,7 @@ def run_capture(
     up_attempted = False
     primary_error = False
     capture_start = _utc_timestamp()
+    telemetry = _TelemetrySession()
     try:
         up_attempted = True
         up_result = lab_targets.cmd_up(target_ref)
@@ -1221,22 +1409,29 @@ def run_capture(
         event_host = host_name or connect_host
         port = int(up_result.get("port") or (target or {}).get("port") or 8080)
         containers = _container_names(target_id, path)
+        telemetry.begin(kind, containers, connect_host, port)
         benign_count = _send_benign_traffic(
             kind, connect_host, port, target_id, index, benign_requests
         )
-        if no_attack:
-            attack_start = None
-            attack_end = None
-            attack_count = 0
-            attacker_indicators: dict[str, object] = {}
-        else:
-            attack_start = _utc_timestamp()
-            attack_count, attacker_indicators = _send_attack_probe(kind, connect_host, port)
-            attack_end = _utc_timestamp()
+        attack_start, attack_end, attack_count, attacker_indicators = _attack_phase(
+            kind, connect_host, port, no_attack
+        )
         logs = _capture_container_logs(containers, capture_start)
         container_file_logs = _capture_container_files(containers, target_id, keep_up=keep_up)
         events = _log_events(
-            target_id, event_host, index, logs, container_file_logs=container_file_logs
+            target_id,
+            event_host,
+            index,
+            logs,
+            container_file_logs=container_file_logs,
+            telemetry=telemetry,
+        )
+        events.extend(
+            _stream_events(
+                event_host,
+                index,
+                telemetry.collect(datetime.fromisoformat(capture_start).timestamp()),
+            )
         )
         _ensure_splunk_index(index)
         _ship_events(index, events)
@@ -1266,6 +1461,7 @@ def run_capture(
             "clock_drift_s": clock_drift_s,
             "events_captured": len(events),
             "hec_events_accepted": len(events),
+            "service_log_profile": telemetry.profile.kind if telemetry.profile else None,
             "answer_key_path": str(key_path),
             "answer_key": answer,
             "accuracy_gate": accuracy_gate,
@@ -1274,6 +1470,7 @@ def run_capture(
         primary_error = True
         raise
     finally:
+        telemetry.end()
         if up_attempted and not keep_up:
             try:
                 result = lab_targets.cmd_down(target_ref)
@@ -1366,6 +1563,12 @@ _ATTACK_HANDLERS.update(
         "rocketmq": _attack_rocketmq,
         "erlang": _attack_erlang,
     }
+)
+_BENIGN_FALLBACKS.update(
+    {"libssh": _ssh_handshake, "openssh": _ssh_handshake, "inetutils": _telnet_connect}
+)
+_ATTACK_FALLBACKS.update(
+    {"libssh": _attack_ssh, "openssh": _attack_ssh, "inetutils": _attack_telnet}
 )
 
 
