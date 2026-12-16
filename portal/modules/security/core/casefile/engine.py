@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -117,12 +118,54 @@ _ROOT_TARGET = re.compile(
 logger = logging.getLogger(__name__)
 
 
+_SUMMARY_SECTION = "Casefile section result counts"
+_CONTROL_SPL = re.compile(
+    r"(?P<head>state=\S+(?: control=\d+)?) control_spl=\S[^\n]*?\.(?=\s|$|[\"'\\])"
+)
+_ROW_LINE = re.compile(r"^(\| \[([^\]]+)\] )(\{.*\})$")
+
+
+def _strip_control_spl(text: str) -> str:
+    return _CONTROL_SPL.sub(r"\g<head>.", text)
+
+
+def _redact_summary_line(line: str, summary_ids: set[str]) -> str:
+    match = _ROW_LINE.match(line)
+    if not match or match.group(2) not in summary_ids:
+        return line
+    try:
+        row = json.loads(match.group(3))
+    except json.JSONDecodeError:
+        return line
+    if not isinstance(row, dict) or not row.get("_casefile_summary"):
+        return line
+    row.pop("index", None)
+    if isinstance(row.get("query_error"), str):
+        row["query_error"] = _strip_control_spl(row["query_error"])
+    return match.group(1) + json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+
+
+def _redact_model_line(line: str, summary_ids: set[str]) -> str:
+    if line.startswith(("| Query note:", "| {")):
+        return _strip_control_spl(line)
+    return _redact_summary_line(line, summary_ids)
+
+
 def _pack_text(packs: list[EvidencePack]) -> str:
     texts = []
     for pack in packs:
         text = pack.prompt_text()
         prefix = f"index={pack.index}; "
-        texts.append(text[len(prefix) :] if text.startswith(prefix) else text)
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+        summary_ids = {
+            row_id
+            for section in pack.sections
+            if section.name == _SUMMARY_SECTION
+            for row_id in section.row_ids
+        }
+        lines = [_redact_model_line(line, summary_ids) for line in text.split("\n")]
+        texts.append("\n".join(lines))
     return "\n\n".join(texts)
 
 
