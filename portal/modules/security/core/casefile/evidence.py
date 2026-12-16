@@ -361,6 +361,7 @@ class QueryBudget:
     first_token_seconds: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    model_cached_prompt_tokens: int = 0
     finish_reason: str | None = None
     parse_error: str | None = None
     prompt_sha256: str | None = None
@@ -385,6 +386,7 @@ class QueryBudget:
             "model_first_token_seconds": round(self.first_token_seconds, 3),
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
+            "model_cached_prompt_tokens": self.model_cached_prompt_tokens,
             "query_limit": self.query_limit,
         }
 

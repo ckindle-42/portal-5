@@ -185,6 +185,17 @@ def _stream_completion(url: str, headers: dict[str, str], body: dict[str, Any]) 
     }
 
 
+def _cached_prompt_tokens(usage: dict[str, Any]) -> int:
+    """Prefix tokens the engine says this call reused. Missing or non-int is zero."""
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        return 0
+    raw = details.get("cached_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 0
+    return max(0, raw)
+
+
 def _completion(system: str, user: str, name: str, budget: QueryBudget) -> dict[str, Any]:
     body = {
         "model": _workspace(),
@@ -215,6 +226,7 @@ def _completion(system: str, user: str, name: str, budget: QueryBudget) -> dict[
             usage = streamed["usage"]
             budget.prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             budget.completion_tokens += int(usage.get("completion_tokens", 0) or 0)
+            budget.model_cached_prompt_tokens += _cached_prompt_tokens(usage)
             answer = _json_object(streamed["content"], name)
             budget.parse_error = None
             return answer
