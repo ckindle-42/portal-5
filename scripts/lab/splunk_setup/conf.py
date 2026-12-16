@@ -126,10 +126,11 @@ EVALS: dict[str, dict[str, str]] = {
     },
 }
 
-#: Search-time extraction for container stdout: only PostgreSQL's authenticated line matches.
+#: Search-time extraction for container stdout: only PostgreSQL's native authenticated line matches.
 EXTRACTS: dict[str, dict[str, str]] = {
     "container:stdout": {
         "ph_pg_auth": (
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \S+ \[\d+\] LOG:\s+"
             r'connection authenticated: user="(?<ph_pg_auth_user>[^"]+)" '
             r"method=(?<ph_pg_auth_method>[^\s(]+)"
         ),
@@ -144,7 +145,9 @@ def _slug(sourcetype: str) -> str:
 
 
 def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
-    body: dict[str, str] = {"SHOULD_LINEMERGE": "false"}
+    body: dict[str, str] = {}
+    if tgt.index_time:
+        body["SHOULD_LINEMERGE"] = "false"
     if tgt.index_time == "json":
         body["INDEXED_EXTRACTIONS"] = "json"
         body["KV_MODE"] = "none"

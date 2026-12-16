@@ -174,7 +174,7 @@ EVENTTYPES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("ph_auth_linux_audit", 'sourcetype="linux_audit" type=USER_*', ("authentication",)),
     (
         "ph_auth_postgres_container",
-        'sourcetype="container:stdout" "connection authenticated:"',
+        'sourcetype="container:stdout" ph_pg_auth_user=*',
         ("authentication",),
     ),
     (
