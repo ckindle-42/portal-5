@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 import secrets
@@ -229,7 +228,7 @@ def _epoch(value: str) -> float:
 
 def _window(start: str, end: str) -> tuple[float, float]:
     start_epoch, end_epoch = _epoch(start), _epoch(end)
-    if not math.isfinite(start_epoch) or not math.isfinite(end_epoch) or end_epoch <= start_epoch:
+    if end_epoch <= start_epoch:
         raise ValueError("end must be after start")
     return start_epoch, end_epoch
 

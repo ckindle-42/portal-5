@@ -6,7 +6,6 @@ import datetime
 import html
 import ipaddress
 import json
-import math
 import os
 import re
 import time
@@ -2929,14 +2928,12 @@ def _dense_span(
     latest: float,
 ) -> dict[str, float] | None:
     """Split the index's daily histogram into a dense active span and stragglers."""
-    if latest < earliest:
-        return None
     query = (
         f"| tstats summariesonly=false count as events where index={_quote(index)} "
         "by _time span=1d | sort 0 _time"
     )
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    result = collector.query(query, Window(earliest, latest + 1), row_limit=row_limit)
+    result = collector.query(query, Window(earliest, latest + 86_400), row_limit=row_limit)
     if _incomplete(result) or result.error:
         return None
     buckets = sorted(
@@ -2955,10 +2952,10 @@ def _dense_span(
         return None
     return {
         "earliest": min(time for time, _ in dense),
-        "latest": max(time for time, _ in dense) + 86_400,
+        "latest": max(time for time, _ in dense) + 86_399,
         "straggler_events": float(sum(count for _, count in stray)),
         "straggler_earliest": min(time for time, _ in stray),
-        "straggler_latest": max(time for time, _ in stray) + 86_400,
+        "straggler_latest": max(time for time, _ in stray) + 86_399,
     }
 
 
@@ -2996,15 +2993,14 @@ def _index_time_bounds(
 
         earliest_f = _epoch(content.get("minTime"))
         latest_f = _epoch(content.get("maxTime"))
-        if earliest_f is None or latest_f is None or latest_f < earliest_f:
+        if earliest_f is None or latest_f is None:
             return None
         dense = _dense_span(collector, index, earliest_f, latest_f)
-        metadata_end = latest_f + 1
         bounds = {
             "earliest": earliest_f,
-            "latest": metadata_end,
+            "latest": latest_f,
             "earliest_utc": _iso_utc(earliest_f),
-            "latest_utc": _iso_utc(metadata_end),
+            "latest_utc": _iso_utc(latest_f),
             "total_events": total,
             "span_basis": "index_metadata",
             "stragglers": None,
@@ -3810,11 +3806,6 @@ def _collapse_host_leads(leads: dict[tuple[str, str], dict[str, Any]]) -> None:
                 _merge_lead(leads[canonical], leads.pop(key))
 
 
-def _named_lead(lead: dict[str, Any]) -> bool:
-    entity = str(lead.get("entity", "")).strip()
-    return bool(str(lead.get("entity_type", "")).strip()) and entity not in {"", "*"}
-
-
 def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
     cim = (
         frozenset(HUNT_QUERY_IDS.values()) - {HUNT_QUERY_IDS["noncim_security"]}
@@ -3822,7 +3813,6 @@ def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
     return sum(
         1
         for lead in leads.values()
-        if _named_lead(lead)
         for hypothesis in lead["hypotheses"]
         if hypothesis["query_id"] in cim
     )
@@ -3830,7 +3820,7 @@ def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
 
 def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     ranked = sorted(
-        (lead for lead in leads.values() if _named_lead(lead)),
+        leads.values(),
         key=lambda lead: (
             -lead["rank_signals"][0],
             -lead["rank_signals"][1],
@@ -3845,8 +3835,6 @@ def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
 
 def hunt(index: str, start: float, end: float) -> dict[str, Any]:
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
-    if not math.isfinite(start) or not math.isfinite(end) or end <= start:
-        raise ValueError("end must be after start")
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
     rows, incomplete, no_coverage, current, prior, estate = _run_hunt_queries(
