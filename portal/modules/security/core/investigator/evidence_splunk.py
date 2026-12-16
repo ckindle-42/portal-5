@@ -535,7 +535,25 @@ def _control_spl(text: str, spans: list[tuple[int, int]], exact: list[_Term]) ->
             if start <= term.start <= term.end <= end
         ],
     )
-    return " ".join(part for part in (body, quoted, "| stats count") if part)
+    return " ".join(part for part in (_drop_orphan_or(body), quoted, "| stats count") if part)
+
+
+_EMPTY_GROUP = re.compile(r"\(\s*(?:OR\s*)*\)")
+_LEADING_OR = re.compile(r"\(\s*OR\s+")
+_TRAILING_OR = re.compile(r"\s+OR\s*\)")
+_DOUBLE_OR = re.compile(r"\bOR\s+(?=OR\b)")
+
+
+def _drop_orphan_or(body: str) -> str:
+    """Remove the OR operators and empty groups left after exact terms are excised."""
+    previous = None
+    while previous != body:
+        previous = body
+        body = _EMPTY_GROUP.sub(" ", body)
+        body = _LEADING_OR.sub("(", body)
+        body = _TRAILING_OR.sub(")", body)
+        body = _DOUBLE_OR.sub("", body)
+    return body
 
 
 def _search_base(text: str) -> tuple[int, int] | None:

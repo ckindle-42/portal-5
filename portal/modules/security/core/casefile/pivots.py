@@ -484,11 +484,12 @@ class PivotRunner:
         return self._field_then_raw(request, field_spl, raw_spl)
 
     def _sourcetype_slice(self, request: PivotRequest) -> str | None:
-        # Skip the filter_term clause when it is the sourcetype name itself —
-        # the sourcetype filter already covers it; appending a redundant term
-        # produces malformed SPL for hyphenated/dotted sourcetype strings.
+        # Skip the filter_term clause when it is part of the slice name itself:
+        # the source/sourcetype filter already covers it, and a name such as a
+        # source path's basename lives in metadata, not _raw, so as a raw term it
+        # removes every row.
         ft = request.filter_term
-        term = f" {_quote(ft)}" if ft and ft != request.value else ""
+        term = f" {_quote(ft)}" if ft and ft.casefold() not in request.value.casefold() else ""
         spl = self._base(self._constraint()) + _slice_clause(request.key, request.value) + term
         spl += _rows_tail(PIVOT_ROW_CAP)
         if spl_guard.check(spl):
