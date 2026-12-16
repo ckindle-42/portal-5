@@ -1614,11 +1614,10 @@ async def _retry_primary_for_blocked_ns_fallback(
             **({"max_hops": configured_hops} if configured_hops is not None else {}),
         )
     except BackendRequestError as retry_exc:
+        # Non-capacity failures still allow the fallback (see report: raw raise escapes dispatch).
         if is_omlx_capacity_refusal(retry_exc.status_code, retry_exc.detail):
             capacity_exc = retry_exc
-            result = None
-        else:
-            raise
+        result = None
     if result is not None:
         response = await _ns_dispatch_success(
             primary,
