@@ -181,15 +181,25 @@ def _tracked(
     run_id = _progress_start(tool, index, {"start": start, "end": end}, extra)
     started = time.monotonic()
     result = _guard(tool, fn)
+    persisted: Any = None
+    if isinstance(result, dict) and "_persisted_result" in result:
+        persisted = result.pop("_persisted_result")
+        if isinstance(persisted, dict) and "run_id" not in persisted:
+            persisted["run_id"] = run_id
     if "error" in result and len(result) == 1:
         _progress_finish(run_id, started, {"status": "error", "error": str(result["error"])[:300]})
+        if isinstance(result, dict):
+            result["run_id"] = run_id
         return result
     try:
         update = {"status": "complete", **summarize(result)}
     except Exception:  # noqa: BLE001 -- summary is best effort
         logger.warning("casefile progress summary failed for %s", tool, exc_info=True)
         update = {"status": "complete"}
-    _progress_finish(run_id, started, update, result if persist_result else None)
+    to_persist = persisted if persisted is not None else (result if persist_result else None)
+    _progress_finish(run_id, started, update, to_persist)
+    if isinstance(result, dict):
+        result["run_id"] = run_id
     return result
 
 
@@ -521,7 +531,7 @@ def _pack_rows_and_coverage(
                 "truncated": bool(section.get("truncated")),
             }
             if error:
-                entry["error"] = error
+                entry["error"] = str(error)[:160]
             coverage.append(entry)
     return rows_by_id, coverage
 
@@ -544,24 +554,111 @@ def _referenced_row_ids(result: dict[str, Any], rows_by_id: dict[str, Any]) -> s
                 collect(item)
 
     for key, value in result.items():
-        if key != "evidence_packs":
+        if key not in ("evidence_packs", "evidence_pack"):
             collect(value)
     return referenced
 
 
-def _compact_casefile_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
-    """Keep only cited rows verbatim on the MCP wire and summarize every section."""
-    packs = result.get("evidence_packs")
-    if not isinstance(packs, list):
-        return result
-    rows_by_id, coverage = _pack_rows_and_coverage(packs)
-    compact = {key: value for key, value in result.items() if key != "evidence_packs"}
-    compact["cited_evidence"] = {
-        row_id: rows_by_id[row_id]
-        for row_id in sorted(_referenced_row_ids(result, rows_by_id))
-        if row_id in rows_by_id
+_CELL_LIMIT = 280
+
+
+def _truncate_cell(value: Any) -> Any:
+    if isinstance(value, str):
+        if len(value) <= _CELL_LIMIT:
+            return value
+        return value[:_CELL_LIMIT] + f"...[{len(value) - _CELL_LIMIT} chars]"
+    if isinstance(value, dict):
+        return {key: _truncate_cell(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_truncate_cell(item) for item in value]
+    return value
+
+
+def _truncate_row(row: Any) -> Any:
+    if isinstance(row, dict):
+        return {key: _truncate_cell(value) for key, value in row.items()}
+    return row
+
+
+def _summarise_coverage(value: Any) -> Any:
+    if isinstance(value, list):
+        return len(value)
+    if isinstance(value, dict):
+        return {key: _summarise_coverage(item) for key, item in value.items()}
+    return value
+
+
+def _summarise_planner_view(view: Any) -> Any:
+    if not isinstance(view, dict):
+        return view
+    blocks = view.get("blocks")
+    block_rows = 0
+    if isinstance(blocks, list):
+        block_rows = sum(int(item.get("rows", 0)) for item in blocks if isinstance(item, dict))
+    coverage = view.get("coverage")
+    coverage_summary: dict[str, Any] = {}
+    if isinstance(coverage, dict):
+        coverage_summary = {key: _summarise_coverage(item) for key, item in coverage.items()}
+    return {
+        "prefix_sha256": view.get("prefix_sha256"),
+        "blocks": len(blocks) if isinstance(blocks, list) else 0,
+        "block_rows": block_rows,
+        "coverage": coverage_summary,
     }
-    compact["evidence_coverage"] = coverage
+
+
+def _summarise_pivot_round(round_item: Any) -> Any:
+    if not isinstance(round_item, dict):
+        return round_item
+    return {
+        "round": round_item.get("round"),
+        "action": round_item.get("action"),
+        "requested": round_item.get("requested"),
+        "executed": round_item.get("executed"),
+        "planner_coverage": _summarise_coverage(round_item.get("planner_coverage")),
+    }
+
+
+def _summarise_relationships(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    output: dict[str, Any] = {}
+    for key, rows in value.items():
+        if isinstance(rows, list):
+            output[key] = [_truncate_row(row) for row in rows]
+        else:
+            output[key] = rows
+    return output
+
+
+def _compact_casefile_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep cited rows and verdict fields; summarize bulky diagnostics."""
+    packs = result.get("evidence_packs")
+    pack_key = "evidence_packs"
+    if not isinstance(packs, list):
+        single = result.get("evidence_pack")
+        if isinstance(single, dict):
+            packs = [single]
+            pack_key = "evidence_pack"
+    if isinstance(packs, list):
+        rows_by_id, coverage = _pack_rows_and_coverage(packs)
+        excluded = {pack_key}
+        compact = {key: value for key, value in result.items() if key not in excluded}
+        compact["cited_evidence"] = {
+            row_id: _truncate_row(rows_by_id[row_id])
+            for row_id in sorted(_referenced_row_ids(result, rows_by_id))
+            if row_id in rows_by_id
+        }
+        compact["evidence_coverage"] = coverage
+    else:
+        compact = dict(result)
+    if "planner_view" in compact:
+        compact["planner_view"] = _summarise_planner_view(compact.get("planner_view"))
+    if isinstance(compact.get("pivot_rounds"), list):
+        compact["pivot_rounds"] = [_summarise_pivot_round(item) for item in compact["pivot_rounds"]]
+    if isinstance(compact.get("relationships"), dict):
+        compact["relationships"] = _summarise_relationships(compact.get("relationships"))
+    compact["_persisted_result"] = result
     return compact
 
 
@@ -623,11 +720,13 @@ def casefile_scope(
         limit = int(settings.get("scope_max_queries", 60))
         _require_budget(max_queries, limit, "casefile scope")
         start_epoch, end_epoch = _window(start, end)
-        return scope_case(
-            index=_one_index(index),
-            start=start_epoch,
-            end=end_epoch,
-            on_demand=_indicator_pairs(indicators),
+        return _compact_casefile_for_mcp(
+            scope_case(
+                index=_one_index(index),
+                start=start_epoch,
+                end=end_epoch,
+                on_demand=_indicator_pairs(indicators),
+            )
         )
 
     return _tracked(
