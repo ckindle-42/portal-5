@@ -39,6 +39,7 @@ PIVOT_ROW_HEADROOM = 90
 PIVOT_TOKEN_HEADROOM = 12_000
 TIMELINE_CAP = 80
 _SPLUNK_TIME = "%m/%d/%Y %H:%M:%S.%f"
+_PIVOT_ROW_ID = re.compile(r"^P(\d+)$")
 
 PIVOT_TOOLS = {
     "pivot_process_tree": (
@@ -239,7 +240,14 @@ class PivotRunner:
         seed: dict[str, Any] | None,
     ) -> None:
         self.collector, self.pack, self.seed = collector, pack, seed
-        self._next = 1
+        self._next = 1 + max(
+            (
+                int(match.group(1))
+                for row_id in pack.references
+                if (match := _PIVOT_ROW_ID.match(str(row_id)))
+            ),
+            default=0,
+        )
         self._rows_added = 0
         self._stage1_rows = len(pack.references)
         self._stage1_tokens = max(1, (len(pack.prompt_text()) + 3) // 4)
@@ -571,9 +579,9 @@ def merge_timeline(pack: EvidencePack) -> None:
         )
     entries.sort(key=lambda item: (item["time"], item["row_id"]))
     if entries:
-        pack.add_context(
-            "Chronological timeline (row_id to epoch time)", {"entries": entries[:TIMELINE_CAP]}
-        )
+        name = "Chronological timeline (row_id to epoch time)"
+        pack.sections = [section for section in pack.sections if section.name != name]
+        pack.add_context(name, {"entries": entries[:TIMELINE_CAP]})
 
 
 def execute_pivots(

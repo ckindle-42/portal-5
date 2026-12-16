@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -11,7 +12,7 @@ from typing import Any
 
 from .decoder import decode_row
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
-from .pivots import PivotRequest, execute_pivots, parse_requests
+from .pivots import QUERY_RESERVE, PivotRequest, execute_pivots, parse_requests
 from .reader import (
     citation_failures,
     plan_pivots,
@@ -113,6 +114,33 @@ _DEST_FIELD = re.compile(r"(?i)destinationip|dest_ip|destip|destinationhostname|
 _SUDO_MARK = re.compile(r"(?i)\b(?:sudo|su)(?:\[\d+\])?\b")
 _ROOT_TARGET = re.compile(
     r"(?i)(?:USER=root|session opened for user\s+(?:root|\d+)\b|for user root\b)"
+)
+_OBSERVATION_VOLATILE = frozenset(
+    {
+        "_time",
+        "_bkt",
+        "_cd",
+        "_indextime",
+        "_serial",
+        "_si",
+        "_kv",
+        "linecount",
+        "index",
+        "_sourcetype",
+        "utctime",
+        "timecreated",
+        "timestamp",
+        "@timestamp",
+        "processguid",
+        "parentprocessguid",
+        "logonguid",
+        "eventrecordid",
+        "recordnumber",
+    }
+)
+_GUID_TOKEN = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+_TIMESTAMP_TOKEN = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
 )
 
 
@@ -543,6 +571,155 @@ def _cited_row_effect(
     return _row_shows_effect(row, decoded, process_create)
 
 
+def _observation_signature(effect: str, row: dict[str, Any], decoded: str) -> str:
+    """Canonical text of one effect, ignoring per-event time and GUID noise."""
+    parts: list[str] = []
+    for key, value in row.items():
+        leaf = _leaf_name(str(key))
+        if leaf in _OBSERVATION_VOLATILE:
+            continue
+        text = str(value)
+        if leaf == "_raw":
+            text = _TIMESTAMP_TOKEN.sub("<time>", _GUID_TOKEN.sub("<guid>", text))
+        parts.append(f"{leaf}={text}")
+    parts.append(f"decoded={decoded}")
+    return effect + "\n" + "\n".join(sorted(parts))
+
+
+def _ledger_row_ids(entry: dict[str, Any]) -> list[str]:
+    row_id = str(entry.get("row_id", ""))
+    duplicates = entry.get("duplicate_row_ids")
+    extra = [str(item) for item in duplicates] if isinstance(duplicates, list) else []
+    return [row_id, *extra] if row_id else extra
+
+
+def _discover_observations(
+    pack: EvidencePack, ledger: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Add code-classified consequential rows to the ledger; return new distinct entries."""
+    known = {str(entry.get("_signature")): entry for entry in ledger}
+    known_ids = {row_id for entry in ledger for row_id in _ledger_row_ids(entry)}
+    added: list[dict[str, Any]] = []
+    references = pack.references
+    for row_id, reference in references.items():
+        if str(row_id) in known_ids or not isinstance(reference, dict):
+            continue
+        row = reference.get("row")
+        if not isinstance(row, dict) or row.get("derived") or row.get("_casefile_summary"):
+            continue
+        effect = _cited_row_effect(str(row_id), reference, references, set(), [])
+        if not effect:
+            continue
+        source = reference.get("raw_row")
+        source = source if isinstance(source, dict) else row
+        decoded_row = decode_row(source)
+        decoded = str(decoded_row[1].get("decoded_text", "")) if decoded_row else ""
+        signature = hashlib.sha256(
+            _observation_signature(effect, source, decoded).encode("utf-8", "replace")
+        ).hexdigest()
+        existing = known.get(signature)
+        if existing is not None:
+            existing.setdefault("duplicate_row_ids", []).append(str(row_id))
+            known_ids.add(str(row_id))
+            continue
+        entry: dict[str, Any] = {
+            "row_id": str(row_id),
+            "effect_class": effect,
+            "duplicate_row_ids": [],
+            "disposition": "unaddressed",
+            "_signature": signature,
+        }
+        ledger.append(entry)
+        known[signature] = entry
+        known_ids.add(str(row_id))
+        added.append(entry)
+    return added
+
+
+def _explains_row(row_id: str, references: dict[str, dict[str, Any]], own_ids: set[str]) -> bool:
+    if not row_id or row_id in own_ids:
+        return False
+    reference = references.get(row_id)
+    if not isinstance(reference, dict):
+        return False
+    row = reference.get("row")
+    return isinstance(row, dict) and not row.get("_casefile_summary")
+
+
+def _receipt_skipped(receipt: dict[str, Any]) -> bool:
+    args = receipt.get("args")
+    return isinstance(args, dict) and bool(args.get("skipped"))
+
+
+def _mark_pivoted(
+    ledger: list[dict[str, Any]],
+    requests: list[PivotRequest],
+    receipts: list[dict[str, Any]],
+    round_number: int,
+) -> None:
+    pivoted = {
+        request.row_id
+        for request, receipt in zip(requests, receipts, strict=False)
+        if not _receipt_skipped(receipt)
+    }
+    for entry in ledger:
+        if entry.get("disposition") != "unaddressed":
+            continue
+        if set(_ledger_row_ids(entry)) & pivoted:
+            entry["disposition"] = "pivoted"
+            entry["round"] = round_number
+
+
+def _apply_observation_response(
+    entry: dict[str, Any],
+    item: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    round_number: int,
+) -> None:
+    disposition = str(item.get("disposition", "")).casefold()
+    if disposition == "explained":
+        explained_by = str(item.get("explained_by_row_id") or "").strip()
+        if _explains_row(explained_by, references, set(_ledger_row_ids(entry))):
+            entry["disposition"] = "explained"
+            entry["explained_by_row_id"] = explained_by
+            entry["round"] = round_number
+    elif disposition == "unresolved":
+        reason = str(item.get("reason") or "").strip()[:400]
+        if reason:
+            entry["disposition"] = "unresolved"
+            entry["reason"] = reason
+            entry["round"] = round_number
+
+
+def _apply_observation_responses(
+    ledger: list[dict[str, Any]],
+    plan: dict[str, Any],
+    references: dict[str, dict[str, Any]],
+    requests: list[PivotRequest],
+    receipts: list[dict[str, Any]],
+    round_number: int,
+) -> None:
+    """Record how the planner addressed ledger observations this round."""
+    _mark_pivoted(ledger, requests, receipts, round_number)
+    by_row = {row_id: entry for entry in ledger for row_id in _ledger_row_ids(entry)}
+    raw = plan.get("observation_responses")
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        entry = by_row.get(str(item.get("row_id", "")))
+        if entry is None or entry.get("disposition") != "unaddressed":
+            continue
+        _apply_observation_response(entry, item, references, round_number)
+
+
+def _public_ledger(ledger: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    return [
+        {key: value for key, value in entry.items() if not str(key).startswith("_")}
+        for entry in ledger or []
+        if isinstance(entry, dict)
+    ]
+
+
 def _section_telemetry_class(section_name: Any) -> str | None:
     """Infer a telemetry class from a dense/aggregate section name that carries no sourcetype cell."""
     name = str(section_name or "")
@@ -755,6 +932,9 @@ def _report(
     hypotheses: list[str] | None = None,
     discriminating_question: str = "",
     pivot_plan: dict[str, Any] | None = None,
+    pivot_rounds: list[dict[str, Any]] | None = None,
+    observation_ledger: list[dict[str, Any]] | None = None,
+    planning_stop: str = "",
 ) -> dict[str, Any]:
     references = _references(packs)
     indicators, indicator_failures = verify_indicators(answer, references)
@@ -794,6 +974,9 @@ def _report(
         "hypotheses": list(hypotheses or ()),
         "discriminating_question": discriminating_question,
         "pivot_plan": pivot_plan or {"action": "", "requested": 0, "executed": 0},
+        "pivot_rounds": list(pivot_rounds or ()),
+        "observation_ledger": _public_ledger(observation_ledger),
+        "planning_stop": planning_stop,
         "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
@@ -842,6 +1025,112 @@ def _hypotheses(answer: dict[str, Any]) -> list[str]:
     return collected
 
 
+def _pivot_budget_left(budget: QueryBudget) -> bool:
+    return budget.query_limit - budget.queries > QUERY_RESERVE
+
+
+def _empty_round_stop(action: str, raw_requests: list[PivotRequest]) -> str:
+    if raw_requests:
+        return "repeated_pivot"
+    return "concluded" if action != "pivot" else "no_valid_pivot"
+
+
+def _execute_fresh_pivots(
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    seed: dict[str, Any] | None,
+    budget: QueryBudget,
+    fresh: list[PivotRequest],
+    number: int,
+) -> list[dict[str, Any]]:
+    before = _phase_usage(budget)
+    began = time.monotonic()
+    receipts = execute_pivots(collector, pack, seed, fresh)
+    _log_phase("pivots" if number == 1 else f"pivots_round_{number}", began, budget, before)
+    return receipts
+
+
+def _plan_rounds(
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    seed: dict[str, Any] | None,
+    budget: QueryBudget,
+    ledger: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str, dict[str, Any], str]:
+    """Plan pivots, execute them, feed outcomes and the ledger back until a stop condition."""
+    pivots_executed: list[dict[str, Any]] = []
+    rounds: list[dict[str, Any]] = []
+    executed: set[tuple[str, str, str]] = set()
+    hypotheses: list[str] = []
+    discriminating_question = ""
+    pivot_plan: dict[str, Any] = {}
+    stop = ""
+    round_new: list[dict[str, Any]] = []
+    number = 0
+    while True:
+        number += 1
+        before = _phase_usage(budget)
+        began = time.monotonic()
+        plan = plan_pivots(
+            _pack_text([pack]),
+            seed,
+            budget,
+            round_number=number,
+            hypotheses=hypotheses,
+            discriminating_question=discriminating_question,
+            pivots_executed=pivots_executed,
+            observations=ledger,
+            new_observations=round_new,
+        )
+        _log_phase("plan" if number == 1 else f"plan_round_{number}", began, budget, before)
+        hypotheses = _hypotheses(plan) or hypotheses
+        discriminating_question = (
+            str(plan.get("discriminating_question") or "").strip()[:400] or discriminating_question
+        )
+        action = str(plan.get("action", "")).casefold()
+        raw_requests = (
+            parse_requests(plan, pack.references)
+            if action == "pivot" or _requests_pivots(plan)
+            else []
+        )
+        fresh = [
+            request
+            for request in raw_requests
+            if (request.tool, request.row_id, request.key) not in executed
+        ]
+        receipts: list[dict[str, Any]] = []
+        if fresh:
+            receipts = _execute_fresh_pivots(collector, pack, seed, budget, fresh, number)
+            executed.update((item.tool, item.row_id, item.key) for item in fresh)
+            pivots_executed.extend(receipts)
+        _apply_observation_responses(ledger, plan, pack.references, fresh, receipts, number)
+        rounds.append(
+            {
+                "round": number,
+                "action": action,
+                "requested": len(raw_requests),
+                "executed": len(receipts),
+            }
+        )
+        if not pivot_plan:
+            pivot_plan = {
+                "action": action,
+                "requested": len(raw_requests),
+                "executed": len(receipts),
+            }
+        if not fresh:
+            stop = _empty_round_stop(action, raw_requests)
+            break
+        round_new = _discover_observations(pack, ledger)
+        if not _pivot_budget_left(budget):
+            stop = "query_budget"
+            break
+        if not any(entry.get("disposition") == "unaddressed" for entry in ledger) and not round_new:
+            stop = "resolved"
+            break
+    return pivots_executed, rounds, hypotheses, discriminating_question, pivot_plan, stop
+
+
 def _read_final(
     packs: list[EvidencePack],
     seed: dict[str, Any] | None,
@@ -849,6 +1138,7 @@ def _read_final(
     hypotheses: list[str],
     discriminating_question: str,
     pivots_executed: list[dict[str, Any]],
+    observation_ledger: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run the final reader read, retrying once when the four-axis shape is invalid."""
     before = _phase_usage(budget)
@@ -860,6 +1150,7 @@ def _read_final(
         hypotheses=hypotheses,
         discriminating_question=discriminating_question,
         pivots_executed=pivots_executed,
+        observation_ledger=observation_ledger,
     )
     _log_phase("read", began, budget, before)
     if _has_valid_axes(answer):
@@ -873,6 +1164,7 @@ def _read_final(
         hypotheses=hypotheses,
         discriminating_question=discriminating_question,
         pivots_executed=pivots_executed,
+        observation_ledger=observation_ledger,
     )
     _log_phase("read_retry", began, budget, before)
     return answer
@@ -886,29 +1178,29 @@ def investigate(
     end: float,
     seed: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Triage pass, at most one bounded pivot round, then a final multi-axis judgement."""
+    """Triage pass, observation-addressed iterative pivot rounds, then a final judgement."""
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
     packs: list[EvidencePack] = []
     pivots_executed: list[dict[str, Any]] = []
     hypotheses: list[str] = []
+    observation_ledger: list[dict[str, Any]] = []
+    pivot_rounds: list[dict[str, Any]] = []
+    pivot_plan: dict[str, Any] = {}
+    planning_stop = ""
+    discriminating_question = ""
     try:
         pack = collector.build_pack(entity_type, entity, seed)
         packs.append(pack)
-        before = _phase_usage(budget)
-        began = time.monotonic()
-        plan = plan_pivots(_pack_text(packs), seed, budget)
-        _log_phase("plan", began, budget, before)
-        hypotheses = _hypotheses(plan)
-        discriminating_question = str(plan.get("discriminating_question") or "").strip()[:400]
-        action = str(plan.get("action", "")).casefold()
-        raw_requests: list[PivotRequest] = []
-        if action == "pivot" or _requests_pivots(plan):
-            raw_requests = parse_requests(plan, pack.references)
-            before = _phase_usage(budget)
-            began = time.monotonic()
-            pivots_executed = execute_pivots(collector, pack, seed, raw_requests)
-            _log_phase("pivots", began, budget, before)
+        _discover_observations(pack, observation_ledger)
+        (
+            pivots_executed,
+            pivot_rounds,
+            hypotheses,
+            discriminating_question,
+            pivot_plan,
+            planning_stop,
+        ) = _plan_rounds(collector, pack, seed, budget, observation_ledger)
         answer = _read_final(
             packs,
             seed,
@@ -916,12 +1208,8 @@ def investigate(
             hypotheses,
             discriminating_question,
             pivots_executed,
+            _public_ledger(observation_ledger),
         )
-        pivot_plan = {
-            "action": action,
-            "requested": len(raw_requests),
-            "executed": len(pivots_executed),
-        }
     except BudgetReachedError as exc:
         return _error_result(
             "partial", index, entity_type, entity, exc, packs, budget, pivots_executed
@@ -943,4 +1231,7 @@ def investigate(
         hypotheses,
         discriminating_question,
         pivot_plan,
+        pivot_rounds,
+        _public_ledger(observation_ledger),
+        planning_stop,
     )
