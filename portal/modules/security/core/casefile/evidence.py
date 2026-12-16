@@ -146,11 +146,25 @@ HUNT_QUERY_IDS = {
     "network_traffic": "H-NET-FIRST-SEEN-IN-7D",
     "network_rare": "H-NET-RARE-DEST",
     "noncim_security": "H-NONCIM-SECURITY",
+    "within_processes": "H-PROC-WINDOW-CONTRAST",
+    "within_authentication": "H-AUTH-WINDOW-CONTRAST",
+    "within_network": "H-NET-WINDOW-CONTRAST",
 }
 #: Hunt runs the Tier-1 security-sourcetype fallback only while CIM triggers stay this sparse.
 NONCIM_SPARSE_HYPOTHESES = 3
 #: Estate-rare external destination: at most this many distinct internal sources.
 RARE_DESTINATION_SOURCE_CAP = 2
+#: Within-window burst: the peak bucket holds this multiple of the entity's mean in-window bucket.
+WITHIN_BURST_FACTOR = 4.0
+#: Within-window burst: at least this many window events.
+WITHIN_BURST_MIN_EVENTS = 5
+#: Within-window late first appearance: the entity first appears after this share of the window.
+WITHIN_LATE_FRACTION = 0.5
+#: A within-window contrast firing on this share of a component's entities or more describes the estate.
+WITHIN_PREVALENCE_SHARE = 0.5
+#: Within-window bucket reads span the window with at most this many buckets.
+WITHIN_MAX_BUCKETS = 48
+_WITHIN_BUCKET_SPANS = (3_600, 7_200, 10_800, 21_600, 43_200, 86_400, 172_800, 604_800)
 #: A trailing day holding less than this share of the median dense day is a straggler tail.
 HUNT_TAIL_FRACTION = 0.01
 _NONCIM_SECURITY_SOURCETYPES = (
@@ -3342,6 +3356,7 @@ def _run_hunt_queries(
     Window,
     Window,
     dict[str, str],
+    frozenset[str],
 ]:
     prior = Window(start - 7 * 86_400, start)
     current = Window(start, end)
@@ -3355,6 +3370,7 @@ def _run_hunt_queries(
     no_coverage: list[str] = []
     causes: dict[str, str] = {}
     basis: dict[str, str] = {}
+    within: set[str] = set()
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
@@ -3403,7 +3419,33 @@ def _run_hunt_queries(
                 row_limit,
             )
             _apply_native_fallback(key, output, incomplete, causes, basis, fallback_result)
-    return output, incomplete, no_coverage, causes, current, prior, basis
+        if _within_eligible(key, output, basis, now_result, cur_no_cov, cur_unk, prior_result):
+            within.add(key)
+    return output, incomplete, no_coverage, causes, current, prior, basis, frozenset(within)
+
+
+def _within_eligible(
+    key: str,
+    output: dict[str, list[dict[str, str]]],
+    basis: dict[str, str],
+    now_result: QueryResult,
+    current_no_coverage: bool,
+    current_unknown: bool,
+    prior_result: QueryResult,
+) -> bool:
+    """A component whose prior window is trusted-empty and whose current window is complete."""
+    if not output[key] or output[f"{key}_prior"]:
+        return False
+    if basis[key] == "native_fields":
+        return True
+    if basis[key] != "accelerated_summaries":
+        return False
+    return (
+        not current_no_coverage
+        and not current_unknown
+        and not _incomplete(now_result)
+        and prior_result.absent
+    )
 
 
 def _hunt_side_cause(
@@ -3712,6 +3754,427 @@ def _rare_destination_leads(
             lead["rank_signals"][2] += _count(row)
 
 
+def _within_span(window: Window) -> int:
+    """Bucket seconds that keep the hunt window within the bucket ceiling."""
+    for span in _WITHIN_BUCKET_SPANS:
+        if (window.end - window.start) / span <= WITHIN_MAX_BUCKETS:
+            return span
+    return _WITHIN_BUCKET_SPANS[-1]
+
+
+def _cell_epoch(value: Any) -> float | None:
+    """Epoch seconds from a bucket `_time` cell, which the client renders as ISO-8601."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    text = str(value or "").strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def _within_bucket_rows(
+    collector: EvidenceCollector,
+    index: str,
+    key: str,
+    entity_field: str,
+    current: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
+) -> list[dict[str, str]]:
+    """Per-entity per-bucket counts over the hunt window; a failed read is recorded and yields nothing."""
+    query = _tstats(
+        MODEL_ROOTS[key],
+        "count as events",
+        f"{entity_field}, _time span={_within_span(current)}s",
+        index,
+        current.start,
+        current.end,
+    )
+    result = collector.query(
+        query, current, row_limit=int(casefile_config()["hunt"]["max_aggregate_rows"])
+    )
+    if not _incomplete(result):
+        return rows_from(result)
+    label = f"{key}:within_window"
+    incomplete.append(label)
+    causes[label] = _result_cause(result, "within-window bucket query") or "bucket query incomplete"
+    return []
+
+
+def _within_temporal(
+    bucket_rows: list[dict[str, str]], entity_field: str, current: Window
+) -> tuple[int, int, dict[str, dict[str, float]]]:
+    """Bucket seconds, bucket slots, and per entity its window events, peak-to-mean ratio and first-appearance share."""
+    span = _within_span(current)
+    slots = int((current.end - 1) // span) - int(current.start // span) + 1
+    cells: dict[str, list[tuple[float, int]]] = {}
+    for row in bucket_rows:
+        entity, moment = row.get(entity_field, ""), _cell_epoch(row.get("_time"))
+        if entity and moment is not None:
+            cells.setdefault(entity, []).append((moment, _count(row)))
+    facts: dict[str, dict[str, float]] = {}
+    for entity, items in cells.items():
+        total = sum(count for _, count in items)
+        peak = max(count for _, count in items)
+        first = min(moment for moment, _ in items)
+        facts[entity] = {
+            "events": float(total),
+            "peak": float(peak),
+            "peak_ratio": peak * slots / total,
+            "first_seen": first,
+            "late_fraction": max(
+                0.0, (first - current.start) / max(1.0, current.end - current.start)
+            ),
+        }
+    return span, slots, facts
+
+
+def _within_hypothesis(
+    query_id: str,
+    statement: str,
+    contrast: str,
+    current: Window,
+    prior_window: Window,
+    events: int,
+    denominator: dict[str, Any],
+    facts: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "query_id": query_id,
+        "statement": statement,
+        "observed": _hunt_result(query_id + ":current", current, events),
+        "baseline": _hunt_result(query_id + ":prior", prior_window, 0),
+        "denominator": denominator,
+        "contrast": contrast,
+        "status": "unconfirmed_trigger",
+        **facts,
+    }
+
+
+def _within_down_weight(hypotheses: list[dict[str, Any]], entities: int, unit: str) -> None:
+    """A contrast firing on most of the component's entities describes the estate: named, but no rank credit."""
+    if entities and len(hypotheses) > WITHIN_PREVALENCE_SHARE * entities:
+        for hypothesis in hypotheses:
+            hypothesis["down_weighted"] = (
+                f"fires on {len(hypotheses)} of {entities} {unit} in this window"
+            )
+
+
+def _within_timing_hypotheses(
+    query_id: str,
+    label: str,
+    facts: dict[str, float],
+    span: int,
+    slots: int,
+    current: Window,
+    prior_window: Window,
+) -> list[dict[str, Any]]:
+    """Burst and late first-appearance hypotheses for one entity, each naming the counts behind it."""
+    events = int(facts["events"])
+    hypotheses: list[dict[str, Any]] = []
+    if events >= WITHIN_BURST_MIN_EVENTS and facts["peak_ratio"] >= WITHIN_BURST_FACTOR:
+        hypotheses.append(
+            _within_hypothesis(
+                query_id,
+                f"{label} peaked at {int(facts['peak'])} events in one {span // 3_600}h bucket, "
+                f"{facts['peak_ratio']:.1f}x its in-window rate (temporal burst)",
+                "temporal_burst",
+                current,
+                prior_window,
+                events,
+                {"unit": "buckets", "window": slots, "baseline": 0},
+                {
+                    "peak_events": int(facts["peak"]),
+                    "window_events": events,
+                    "bucket_seconds": span,
+                    "peak_ratio": round(facts["peak_ratio"], 2),
+                },
+            )
+        )
+    if _window_days(current) >= 2 and facts["late_fraction"] >= WITHIN_LATE_FRACTION:
+        hypotheses.append(
+            _within_hypothesis(
+                query_id,
+                f"{label} first appears at {_iso_utc(facts['first_seen'])}, "
+                f"{facts['late_fraction']:.0%} into the window (late first appearance)",
+                "late_first_appearance",
+                current,
+                prior_window,
+                events,
+                {"unit": "days", "window": _window_days(current), "baseline": 0},
+                {
+                    "first_seen": facts["first_seen"],
+                    "first_seen_utc": _iso_utc(facts["first_seen"]),
+                    "late_fraction": round(facts["late_fraction"], 3),
+                },
+            )
+        )
+    return hypotheses
+
+
+def _within_timing_leads(
+    query_id: str,
+    bucket_rows: list[dict[str, str]],
+    entity_field: str,
+    unit: str,
+    target: Callable[[str], tuple[str, str, str]],
+    current: Window,
+    prior_window: Window,
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> int:
+    """Attach each entity's timing hypotheses, down-weighting contrasts most entities share; returns the entity count."""
+    if not bucket_rows:
+        return 0
+    span, slots, temporal = _within_temporal(bucket_rows, entity_field, current)
+    fired: dict[str, list[dict[str, Any]]] = {}
+    for entity, facts in temporal.items():
+        kind, value, label = target(entity)
+        for hypothesis in _within_timing_hypotheses(
+            query_id, label, facts, span, slots, current, prior_window
+        ):
+            _lead(leads, kind, value)["hypotheses"].append(hypothesis)
+            fired.setdefault(hypothesis["contrast"], []).append(hypothesis)
+    for hypotheses in fired.values():
+        _within_down_weight(hypotheses, len(temporal), unit)
+    return len(temporal)
+
+
+def _within_host_target(value: str) -> tuple[str, str, str]:
+    kind, name = _host_key(value)
+    return kind, name, f"{kind} {name!r}"
+
+
+def _within_user_target(user: str) -> tuple[str, str, str]:
+    return "user", user, f"account {user!r}"
+
+
+def _within_process_leads(
+    rows: list[dict[str, str]],
+    bucket_rows: list[dict[str, str]],
+    current: Window,
+    prior_window: Window,
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Host leads from processes only one host runs, plus each host's own window timing."""
+    query_id = HUNT_QUERY_IDS["within_processes"]
+    hosts_of: dict[str, dict[str, int]] = {}
+    for row in rows:
+        host, process = row.get("Processes.dest", ""), row.get("Processes.process_name", "")
+        if host and process:
+            on = hosts_of.setdefault(process, {})
+            on[host] = on.get(host, 0) + _count(row)
+    estate_hosts = {row.get("Processes.dest", "") for row in rows} - {""}
+    unique: dict[str, list[tuple[str, int]]] = {}
+    for process, on in hosts_of.items():
+        if len(on) == 1:
+            host = next(iter(on))
+            unique.setdefault(host, []).append((process, on[host]))
+    rarity: list[dict[str, Any]] = []
+    for host, items in unique.items():
+        kind, value, label = _within_host_target(host)
+        examples = sorted(items, key=lambda item: (-item[1], item[0]))[:3]
+        hypothesis = _within_hypothesis(
+            query_id,
+            f"{label} runs {len(items)} process(es) no other host runs: "
+            f"{', '.join(repr(process) for process, _ in examples)} (estate rarity)",
+            "estate_rarity",
+            current,
+            prior_window,
+            sum(count for _, count in items),
+            {"unit": "hosts", "window": len(estate_hosts), "baseline": 0},
+            {
+                "entities_sharing": 1,
+                "estate_entities": len(estate_hosts),
+                "unique_processes": len(items),
+                "examples": [{"process": process, "events": count} for process, count in examples],
+            },
+        )
+        _lead(leads, kind, value)["hypotheses"].append(hypothesis)
+        rarity.append(hypothesis)
+    _within_down_weight(rarity, len(estate_hosts), "hosts")
+    _within_timing_leads(
+        query_id,
+        bucket_rows,
+        "Processes.dest",
+        "hosts",
+        _within_host_target,
+        current,
+        prior_window,
+        leads,
+    )
+
+
+def _within_account_leads(
+    rows: list[dict[str, str]],
+    bucket_rows: list[dict[str, str]],
+    current: Window,
+    prior_window: Window,
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Account leads from one-destination accounts, plus each account's own window timing."""
+    query_id = HUNT_QUERY_IDS["within_authentication"]
+    dests_of: dict[str, dict[str, int]] = {}
+    for row in rows:
+        user, dest = row.get("Authentication.user", ""), row.get("Authentication.dest", "")
+        if user:
+            on = dests_of.setdefault(user, {})
+            on[dest] = on.get(dest, 0) + _count(row)
+    estate_dests = {row.get("Authentication.dest", "") for row in rows} - {""}
+    rarity: list[dict[str, Any]] = []
+    for user, on in dests_of.items():
+        if len(on) != 1:
+            continue
+        dest = next(iter(on))
+        hypothesis = _within_hypothesis(
+            query_id,
+            f"account {user!r} authenticated only to {dest or 'an unknown destination'!r}; "
+            f"1 of {len(estate_dests)} destinations in this window (estate rarity)",
+            "estate_rarity",
+            current,
+            prior_window,
+            sum(on.values()),
+            {"unit": "destinations", "window": len(estate_dests), "baseline": 0},
+            {"entities_sharing": 1, "estate_entities": len(estate_dests), "destination": dest},
+        )
+        _lead(leads, "user", user)["hypotheses"].append(hypothesis)
+        rarity.append(hypothesis)
+    _within_down_weight(rarity, len(dests_of), "accounts")
+    _within_timing_leads(
+        query_id,
+        bucket_rows,
+        "Authentication.user",
+        "accounts",
+        _within_user_target,
+        current,
+        prior_window,
+        leads,
+    )
+
+
+def _within_network_leads(
+    bucket_rows: list[dict[str, str]],
+    rare_rows: list[dict[str, str]],
+    current: Window,
+    prior_window: Window,
+    incomplete: list[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Source leads from estate-rare external destinations, plus each source's own window timing."""
+    query_id = HUNT_QUERY_IDS["within_network"]
+    sources = _within_timing_leads(
+        query_id,
+        bucket_rows,
+        "All_Traffic.src",
+        "sources",
+        _within_host_target,
+        current,
+        prior_window,
+        leads,
+    )
+    if "network_rare_destination" in incomplete:
+        return
+    per_source: dict[str, list[tuple[str, int, int]]] = {}
+    for row in rare_rows:
+        dest = row.get("All_Traffic.dest", "")
+        if dest and _external_destination(dest):
+            for source in _cell_items(row.get("srcs")):
+                per_source.setdefault(source, []).append(
+                    (dest, _count(row), _safe_int(row.get("estate_hosts")))
+                )
+    rarity: list[dict[str, Any]] = []
+    for source, items in per_source.items():
+        kind, value, label = _within_host_target(source)
+        examples = sorted(items, key=lambda item: (-item[1], item[0]))[:3]
+        widest = max(hosts for _, _, hosts in items)
+        hypothesis = _within_hypothesis(
+            query_id,
+            f"{label} contacted {len(items)} external destination(s) seen from at most {widest} of "
+            f"{sources or 'an unknown number of'} estate source(s): "
+            f"{', '.join(repr(dest) for dest, _, _ in examples)} (estate rarity)",
+            "estate_rarity",
+            current,
+            prior_window,
+            sum(events for _, events, _ in items),
+            {"unit": "sources", "window": sources, "baseline": 0},
+            {
+                "entities_sharing": min(hosts for _, _, hosts in items),
+                "estate_entities": sources,
+                "rare_destinations": len(items),
+                "examples": [
+                    {"destination": dest, "events": events, "estate_hosts": hosts}
+                    for dest, events, hosts in examples
+                ],
+            },
+        )
+        _lead(leads, kind, value)["hypotheses"].append(hypothesis)
+        rarity.append(hypothesis)
+    _within_down_weight(rarity, sources, "sources")
+
+
+def _baseline_leads(
+    rows: dict[str, list[dict[str, str]]],
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    within: frozenset[str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Current-versus-prior leads for the components that still have a prior baseline."""
+    if "processes" not in within:
+        _process_leads(rows, current, prior, incomplete, leads)
+    if "network_traffic" not in within:
+        _network_leads(rows, current, prior, incomplete, leads)
+    if "authentication" not in within:
+        _account_leads(rows, current, prior, incomplete, leads)
+
+
+def _within_window_leads(
+    collector: EvidenceCollector,
+    index: str,
+    rows: dict[str, list[dict[str, str]]],
+    within: frozenset[str],
+    component_basis: dict[str, str],
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Contrast leads for every component whose prior window is empty; timing reads need the datamodel basis."""
+
+    def buckets(key: str, field: str) -> list[dict[str, str]]:
+        if component_basis[key] != "accelerated_summaries":
+            return []
+        return _within_bucket_rows(collector, index, key, field, current, incomplete, causes)
+
+    if "network_traffic" in within:
+        _within_network_leads(
+            buckets("network_traffic", "All_Traffic.src"),
+            _rare_destination_rows(collector, index, current, incomplete, causes),
+            current,
+            prior,
+            incomplete,
+            leads,
+        )
+    if "processes" in within:
+        _within_process_leads(
+            rows["processes"], buckets("processes", "Processes.dest"), current, prior, leads
+        )
+    if "authentication" in within:
+        _within_account_leads(
+            rows["authentication"],
+            buckets("authentication", "Authentication.user"),
+            current,
+            prior,
+            leads,
+        )
+
+
 def _noncim_security_leads(
     collector: EvidenceCollector,
     index: str,
@@ -3823,10 +4286,41 @@ def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
     )
 
 
+def _contrast_key(lead: dict[str, Any]) -> tuple[float, ...]:
+    """Rank credit from within-window contrasts: how many fired, then the rarest, latest and burstiest among them."""
+    contrasted = [
+        hypothesis
+        for hypothesis in lead["hypotheses"]
+        if hypothesis.get("contrast") and not hypothesis.get("down_weighted")
+    ]
+    shares = [
+        hypothesis["entities_sharing"] / hypothesis["estate_entities"]
+        for hypothesis in contrasted
+        if hypothesis["contrast"] == "estate_rarity" and hypothesis.get("estate_entities")
+    ]
+    ratios = [
+        hypothesis["peak_ratio"]
+        for hypothesis in contrasted
+        if hypothesis["contrast"] == "temporal_burst"
+    ]
+    lates = [
+        hypothesis["late_fraction"]
+        for hypothesis in contrasted
+        if hypothesis["contrast"] == "late_first_appearance"
+    ]
+    return (
+        -len({hypothesis["contrast"] for hypothesis in contrasted}),
+        min(shares, default=1.0),
+        -max(lates, default=0.0),
+        -max(ratios, default=0.0),
+    )
+
+
 def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     ranked = sorted(
         leads.values(),
         key=lambda lead: (
+            *_contrast_key(lead),
             -lead["rank_signals"][0],
             -lead["rank_signals"][1],
             lead["rank_signals"][2],
@@ -3862,16 +4356,18 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector, start, end, window_selection = _hunt_entry(index, start, end, budget)
-    rows, incomplete, no_coverage, causes, current, prior, component_basis = _run_hunt_queries(
-        collector, index, start, end
+    rows, incomplete, no_coverage, causes, current, prior, component_basis, within = (
+        _run_hunt_queries(collector, index, start, end)
     )
     leads: dict[tuple[str, str], dict[str, Any]] = {}
     if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
         _host_fallback(collector, index, start, end, current, prior, incomplete, causes, leads)
-    _process_leads(rows, current, prior, incomplete, leads)
-    _network_leads(rows, current, prior, incomplete, leads)
-    _account_leads(rows, current, prior, incomplete, leads)
-    if "network_traffic" not in incomplete and "network_traffic:prior_7d" not in no_coverage:
+    _baseline_leads(rows, current, prior, incomplete, within, leads)
+    if (
+        "network_traffic" not in within
+        and "network_traffic" not in incomplete
+        and "network_traffic:prior_7d" not in no_coverage
+    ):
         _rare_destination_leads(
             _rare_destination_rows(collector, index, current, incomplete, causes),
             rows,
@@ -3880,6 +4376,9 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
             incomplete,
             leads,
         )
+    _within_window_leads(
+        collector, index, rows, within, component_basis, current, prior, incomplete, causes, leads
+    )
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
         _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
@@ -3911,6 +4410,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "incomplete_causes": causes,
         "no_coverage_components": no_coverage,
         "component_basis": component_basis,
+        "within_window_components": sorted(within),
         "query_limits": {
             "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
             "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
