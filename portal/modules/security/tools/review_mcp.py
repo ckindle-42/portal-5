@@ -704,30 +704,10 @@ def _compact_hunt_lead(lead: Any) -> Any:
             trigger["total_events"] += int(observed.get("events") or 0)
         contrast = row.get("contrast")
         if isinstance(contrast, str) and contrast:
-            names = trigger.setdefault("contrasts", [])
-            if contrast not in names:
-                names.append(contrast)
             reasons = trigger.setdefault("contrast_reasons", {})
             reasons.setdefault(contrast, _contrast_reason(row))
-            alias_names = trigger.setdefault("contrast_names", [])
-            if contrast not in alias_names:
-                alias_names.append(contrast)
-            alias_reasons = trigger.setdefault("reasons", {})
-            alias_reasons.setdefault(contrast, reasons[contrast])
-            details = trigger.setdefault("contrast_details", [])
-            if not any(
-                isinstance(item, dict) and item.get("contrast") == contrast for item in details
-            ):
-                details.append({"contrast": contrast, "reason": reasons[contrast]})
         if query_id == _RARE_DEST_QUERY_ID:
             rare.append(row)
-    for trigger in triggers.values():
-        if "contrasts" in trigger:
-            trigger["contrasts"] = list(trigger["contrasts"])
-            trigger["contrast_names"] = list(trigger["contrast_names"])
-            trigger["contrast_reasons"] = dict(trigger["contrast_reasons"])
-            trigger["reasons"] = dict(trigger["reasons"])
-            trigger["contrast_details"] = list(trigger["contrast_details"])
     compact: dict[str, Any] = {
         key: lead[key]
         for key in ("entity_type", "entity", "aliases", "rank", "status")
