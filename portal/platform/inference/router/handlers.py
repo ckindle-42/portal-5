@@ -99,6 +99,7 @@ from portal.platform.inference.router.preinject import (
 )
 from portal.platform.inference.router.refusal import (
     candidate_model,
+    classify_refusal,
     fallback_blocked_by_primary,
     log_decision,
     wait_engine_idle,
@@ -1520,6 +1521,16 @@ def _memory_failure_seen(
     return any(_is_capacity_error(value or "") for value in tried.values())
 
 
+def _memory_refusal_detail(
+    capacity_exc: BackendRequestError | None, tried: dict[tuple[str, str], str]
+) -> tuple[int | None, str]:
+    """The status and detail of the primary's engine memory refusal."""
+    if capacity_exc is not None:
+        return capacity_exc.status_code, capacity_exc.detail
+    detail = next((value for value in tried.values() if _is_capacity_error(value or "")), "")
+    return None, detail
+
+
 async def _ns_dispatch_success(
     backend: Any,
     result: Any,
@@ -1566,12 +1577,79 @@ async def _ns_dispatch_success(
     return cast(JSONResponse, result)
 
 
+async def _retry_primary_for_blocked_ns_fallback(
+    *,
+    primary: Any,
+    primary_model: str,
+    backend: Any,
+    fb_model: str,
+    evidence: str,
+    capacity_exc: BackendRequestError | None,
+    refusal_status: int | None,
+    workspace_id: str,
+    body: dict[str, Any],
+    persona: str,
+    start_time: float,
+    configured_hops: int | None,
+    ns_chain: list[dict[str, Any]],
+) -> tuple[bool, JSONResponse | None, BackendRequestError | None, bool]:
+    """Retry primary after a transient drain; if it still refuses, allow fallback."""
+    await wait_engine_idle(primary, primary_model, workspace_id=workspace_id)
+    logger.info(
+        "fallback %s:%s cannot fit beside primary %s; retrying primary instead (workspace=%s)",
+        getattr(backend, "type", ""),
+        fb_model,
+        primary_model,
+        workspace_id,
+    )
+    try:
+        result = await _try_non_streaming(
+            primary,
+            body,
+            workspace_id,
+            start_time,
+            enforce_hint=True,
+            persona=persona,
+            tried=None,
+            **({"max_hops": configured_hops} if configured_hops is not None else {}),
+        )
+    except BackendRequestError as retry_exc:
+        if is_omlx_capacity_refusal(retry_exc.status_code, retry_exc.detail):
+            capacity_exc = retry_exc
+            result = None
+        else:
+            raise
+    if result is not None:
+        response = await _ns_dispatch_success(
+            primary,
+            result,
+            workspace_id,
+            persona,
+            start_time,
+            body,
+            ns_chain,
+        )
+        return True, response, capacity_exc, True
+    log_decision(
+        "fallback_allowed",
+        f"primary retry refused after drain: {evidence}",
+        workspace_id=workspace_id,
+        engine=getattr(backend, "type", ""),
+        model=fb_model,
+        status=refusal_status,
+    )
+    trace_span("backend.attempt", backend=backend.id, outcome="fallback_allowed")
+    return False, None, capacity_exc, True
+
+
 async def _handle_blocked_ns_fallback(
     *,
     primary: Any,
     primary_model: str,
     backend: Any,
     capacity_exc: BackendRequestError | None,
+    refusal_status: int | None,
+    refusal_detail: str,
     primary_retried: bool,
     workspace_id: str,
     body: dict[str, Any],
@@ -1580,14 +1658,23 @@ async def _handle_blocked_ns_fallback(
     configured_hops: int | None,
     ns_chain: list[dict[str, Any]],
 ) -> tuple[bool, JSONResponse | None, BackendRequestError | None, bool]:
-    """Skip a fallback that cannot fit beside the resident primary; retry primary instead."""
+    """Block a fallback only for unretried transient contention; retry primary first."""
+    decision = await classify_refusal(
+        primary, primary_model, refusal_status, refusal_detail, workspace_id=workspace_id
+    )
+    log_decision(
+        "fallback_gate",
+        f"{decision.kind} {decision.evidence}",
+        workspace_id=workspace_id,
+        engine=getattr(primary, "type", ""),
+        model=primary_model,
+        status=refusal_status,
+    )
+    if decision.kind != "transient_contention" or primary_retried:
+        return False, None, capacity_exc, primary_retried
     fb_model = candidate_model(backend, workspace_id)
     blocked, evidence = await fallback_blocked_by_primary(
-        primary,
-        primary_model,
-        backend,
-        fb_model,
-        workspace_id=workspace_id,
+        primary, primary_model, backend, fb_model, workspace_id=workspace_id
     )
     if not blocked:
         return False, None, capacity_exc, primary_retried
@@ -1597,48 +1684,23 @@ async def _handle_blocked_ns_fallback(
         workspace_id=workspace_id,
         engine=getattr(backend, "type", ""),
         model=fb_model,
-        status=capacity_exc.status_code if capacity_exc is not None else None,
+        status=refusal_status,
     )
-    if not primary_retried:
-        primary_retried = True
-        await wait_engine_idle(primary, primary_model, workspace_id=workspace_id)
-        logger.info(
-            "fallback %s:%s cannot fit beside primary %s; retrying primary instead (workspace=%s)",
-            getattr(backend, "type", ""),
-            fb_model,
-            primary_model,
-            workspace_id,
-        )
-        try:
-            result = await _try_non_streaming(
-                primary,
-                body,
-                workspace_id,
-                start_time,
-                enforce_hint=True,
-                persona=persona,
-                tried=None,
-                **({"max_hops": configured_hops} if configured_hops is not None else {}),
-            )
-        except BackendRequestError as retry_exc:
-            if is_omlx_capacity_refusal(retry_exc.status_code, retry_exc.detail):
-                capacity_exc = retry_exc
-                result = None
-            else:
-                raise
-        if result is not None:
-            response = await _ns_dispatch_success(
-                primary,
-                result,
-                workspace_id,
-                persona,
-                start_time,
-                body,
-                ns_chain,
-            )
-            return True, response, capacity_exc, primary_retried
-    trace_span("backend.attempt", backend=backend.id, outcome="fallback_blocked")
-    return True, None, capacity_exc, primary_retried
+    return await _retry_primary_for_blocked_ns_fallback(
+        primary=primary,
+        primary_model=primary_model,
+        backend=backend,
+        fb_model=fb_model,
+        evidence=evidence,
+        capacity_exc=capacity_exc,
+        refusal_status=refusal_status,
+        workspace_id=workspace_id,
+        body=body,
+        persona=persona,
+        start_time=start_time,
+        configured_hops=configured_hops,
+        ns_chain=ns_chain,
+    )
 
 
 async def _dispatch_non_streaming(
@@ -1687,11 +1749,14 @@ async def _dispatch_non_streaming(
     for i, backend in enumerate(candidates):
         is_last = i == len(candidates) - 1
         if i > 0 and primary is not None and _memory_failure_seen(capacity_exc, tried):
+            refusal_status, refusal_detail = _memory_refusal_detail(capacity_exc, tried)
             blocked, response, capacity_exc, primary_retried = await _handle_blocked_ns_fallback(
                 primary=primary,
                 primary_model=primary_model,
                 backend=backend,
                 capacity_exc=capacity_exc,
+                refusal_status=refusal_status,
+                refusal_detail=refusal_detail,
                 primary_retried=primary_retried,
                 workspace_id=workspace_id,
                 body=body,

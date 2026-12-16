@@ -46,7 +46,6 @@ from portal.platform.inference.model_addressing import workspace_context_limit
 from portal.platform.inference.router import no_answer
 from portal.platform.inference.router.backend_introspect import (
     _backend_type_for_url,
-    free_ollama_for_omlx,
     make_room_for_omlx,
 )
 from portal.platform.inference.router.cad_conversion import _recover_cad_conversion
@@ -344,44 +343,6 @@ def _is_local_context_refusal(status: int | None, buffer: bytes | None) -> bool:
         and buffer is not None
         and _stream_error_detail(buffer).startswith(REFUSAL_PREFIX)
     )
-
-
-async def _free_ollama_for_capacity_retry(
-    engine: str, status: int, detail: bytes | str
-) -> list[str] | None:
-    """Idle Ollama models freed for an oMLX capacity refusal, or None when this is not one.
-
-    Every streamed dispatch recovers the same way: free the memory oMLX cannot reclaim
-    from Ollama, then retry the same request once. Return None means "no retry"."""
-    if engine != "omlx" or not is_omlx_capacity_refusal(status, detail):
-        return None
-    freed = await free_ollama_for_omlx()
-    return freed or None
-
-
-async def _free_for_omlx_memory_abort(engine: str, message: str) -> list[str] | None:
-    """Idle Ollama models freed for oMLX's mid-prefill abort, or None when this is not one.
-
-    The engine passed its own prefill guard and then crossed the process-memory
-    watermark inside the stream (2026-11-19): its ceiling is short of what Ollama holds,
-    which a free cures exactly as it cures the pre-dispatch refusal."""
-    if engine != "omlx" or not _is_capacity_error(message):
-        return None
-    freed = await free_ollama_for_omlx()
-    return freed or None
-
-
-async def _retry_after_omlx_abort(
-    backend_url: str, message: str, *, already_freed: bool, output_seen: bool, where: str
-) -> bool:
-    """Whether this mid-prefill abort may be re-issued: once, and only before any output."""
-    if already_freed or output_seen:
-        return False
-    freed = await _free_for_omlx_memory_abort(_backend_type_for_url(backend_url), message)
-    if not freed:
-        return False
-    logger.info("oMLX memory abort (%s); freed Ollama %s, retrying", where, freed)
-    return True
 
 
 def _chunk_has_output(chunk: bytes) -> bool:
@@ -3692,40 +3653,20 @@ async def _stream_refusal_retry(
     return False, waited_without_activity
 
 
-async def _blocked_stream_fallback_retry(
+async def _retry_primary_after_blocked_stream_fallback(
     primary: Any,
     target_model: str,
     fb: Any,
+    fb_model: str,
+    evidence: str,
+    error_status: int | None,
     workspace_id: str,
     body: dict[str, Any],
     fallback_body: dict[str, Any],
-    error_status: int | None,
-    error_buffer: bytes | None,
     start_time: float,
     persona: str,
-    primary_retried: bool,
-) -> tuple[str, list[bytes] | None, bool]:
-    """Skip a fallback that cannot fit beside the primary seat; retry primary once."""
-    primary_detail = _stream_error_detail(error_buffer) if error_buffer else ""
-    if not _is_capacity_error(primary_detail):
-        return "try", None, primary_retried
-    fb_model = candidate_model(fb, workspace_id)
-    blocked, evidence = await fallback_blocked_by_primary(
-        primary, target_model, fb, fb_model, workspace_id=workspace_id
-    )
-    if not blocked:
-        return "try", None, primary_retried
-    log_decision(
-        "fallback_blocked",
-        evidence,
-        workspace_id=workspace_id,
-        engine=getattr(fb, "type", ""),
-        model=fb_model,
-        status=error_status,
-    )
-    if primary_retried:
-        return "skip", None, primary_retried
-    primary_retried = True
+) -> tuple[str, list[bytes] | None]:
+    """Retry primary after a transient drain; if it still refuses, allow fallback."""
     await wait_engine_idle(primary, target_model, workspace_id=workspace_id)
     logger.info(
         "fallback %s:%s cannot fit beside primary %s; retrying primary instead (workspace=%s)",
@@ -3748,8 +3689,80 @@ async def _blocked_stream_fallback_retry(
     except BackendRequestError:
         result = None
     if result is None:
-        return "skip", None, primary_retried
-    return "served", _stream_result_frames(result, workspace_id, body), primary_retried
+        log_decision(
+            "fallback_allowed",
+            f"primary retry refused after drain: {evidence}",
+            workspace_id=workspace_id,
+            engine=getattr(fb, "type", ""),
+            model=fb_model,
+            status=error_status,
+        )
+        return "try", None
+    return "served", _stream_result_frames(result, workspace_id, body)
+
+
+async def _blocked_stream_fallback_retry(
+    primary: Any,
+    target_model: str,
+    fb: Any,
+    workspace_id: str,
+    body: dict[str, Any],
+    fallback_body: dict[str, Any],
+    error_status: int | None,
+    error_buffer: bytes | None,
+    start_time: float,
+    persona: str,
+    primary_retried: bool,
+) -> tuple[str, list[bytes] | None, bool]:
+    """Block a fallback only for unretried transient contention; retry primary first."""
+    primary_detail = _stream_error_detail(error_buffer) if error_buffer else ""
+    if not _is_capacity_error(primary_detail):
+        return "try", None, primary_retried
+    decision = await classify_refusal(
+        primary,
+        target_model,
+        error_status,
+        primary_detail,
+        workspace_id=workspace_id,
+    )
+    log_decision(
+        "fallback_gate",
+        f"{decision.kind} {decision.evidence}",
+        workspace_id=workspace_id,
+        engine=getattr(primary, "type", ""),
+        model=target_model,
+        status=error_status,
+    )
+    if decision.kind != "transient_contention" or primary_retried:
+        return "try", None, primary_retried
+    fb_model = candidate_model(fb, workspace_id)
+    blocked, evidence = await fallback_blocked_by_primary(
+        primary, target_model, fb, fb_model, workspace_id=workspace_id
+    )
+    if not blocked:
+        return "try", None, primary_retried
+    log_decision(
+        "fallback_blocked",
+        evidence,
+        workspace_id=workspace_id,
+        engine=getattr(fb, "type", ""),
+        model=fb_model,
+        status=error_status,
+    )
+    action, frames = await _retry_primary_after_blocked_stream_fallback(
+        primary,
+        target_model,
+        fb,
+        fb_model,
+        evidence,
+        error_status,
+        workspace_id,
+        body,
+        fallback_body,
+        start_time,
+        persona,
+    )
+    return action, frames, True
 
 
 async def _stream_with_fallback(
