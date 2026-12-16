@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from typing import Any
 
 from .decoder import decode_row
@@ -112,8 +114,32 @@ _ROOT_TARGET = re.compile(
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def _pack_text(packs: list[EvidencePack]) -> str:
-    return "\n\n".join(pack.prompt_text() for pack in packs)
+    texts = []
+    for pack in packs:
+        text = pack.prompt_text()
+        prefix = f"index={pack.index}; "
+        texts.append(text[len(prefix) :] if text.startswith(prefix) else text)
+    return "\n\n".join(texts)
+
+
+def _phase_usage(budget: QueryBudget) -> tuple[int, int, int]:
+    return budget.model_calls, budget.prompt_tokens, budget.completion_tokens
+
+
+def _log_phase(phase: str, began: float, budget: QueryBudget, before: tuple[int, int, int]) -> None:
+    """Log per-phase elapsed and token usage without prompt or response contents."""
+    logger.info(
+        "casefile phase=%s elapsed=%.3f model_calls=%d prompt_tokens=%d completion_tokens=%d",
+        phase,
+        time.monotonic() - began,
+        budget.model_calls - before[0],
+        budget.prompt_tokens - before[1],
+        budget.completion_tokens - before[2],
+    )
 
 
 def _references(packs: list[EvidencePack]) -> dict[str, dict[str, Any]]:
@@ -718,6 +744,42 @@ def _hypotheses(answer: dict[str, Any]) -> list[str]:
     return collected
 
 
+def _read_final(
+    packs: list[EvidencePack],
+    seed: dict[str, Any] | None,
+    budget: QueryBudget,
+    hypotheses: list[str],
+    discriminating_question: str,
+    pivots_executed: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Run the final reader read, retrying once when the four-axis shape is invalid."""
+    before = _phase_usage(budget)
+    began = time.monotonic()
+    answer = read_pack(
+        _pack_text(packs),
+        seed,
+        budget,
+        hypotheses=hypotheses,
+        discriminating_question=discriminating_question,
+        pivots_executed=pivots_executed,
+    )
+    _log_phase("read", began, budget, before)
+    if _has_valid_axes(answer):
+        return answer
+    before = _phase_usage(budget)
+    began = time.monotonic()
+    answer = read_pack(
+        _pack_text(packs),
+        seed,
+        budget,
+        hypotheses=hypotheses,
+        discriminating_question=discriminating_question,
+        pivots_executed=pivots_executed,
+    )
+    _log_phase("read_retry", began, budget, before)
+    return answer
+
+
 def investigate(
     index: str,
     entity_type: str,
@@ -735,17 +797,28 @@ def investigate(
     try:
         pack = collector.build_pack(entity_type, entity, seed)
         packs.append(pack)
+        before = _phase_usage(budget)
+        began = time.monotonic()
         plan = plan_pivots(_pack_text(packs), seed, budget)
+        _log_phase("plan", began, budget, before)
         hypotheses = _hypotheses(plan)
         discriminating_question = str(plan.get("discriminating_question") or "").strip()[:400]
         action = str(plan.get("action", "")).casefold()
         raw_requests: list[PivotRequest] = []
         if action == "pivot" or _requests_pivots(plan):
             raw_requests = parse_requests(plan, pack.references)
+            before = _phase_usage(budget)
+            began = time.monotonic()
             pivots_executed = execute_pivots(collector, pack, seed, raw_requests)
-        answer = read_pack(_pack_text(packs), seed, budget)
-        if not _has_valid_axes(answer):
-            answer = read_pack(_pack_text(packs), seed, budget)
+            _log_phase("pivots", began, budget, before)
+        answer = _read_final(
+            packs,
+            seed,
+            budget,
+            hypotheses,
+            discriminating_question,
+            pivots_executed,
+        )
         pivot_plan = {
             "action": action,
             "requested": len(raw_requests),
