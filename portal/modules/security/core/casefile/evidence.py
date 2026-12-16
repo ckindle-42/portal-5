@@ -3810,15 +3810,21 @@ def _within_bucket_rows(
 
 def _within_temporal(
     bucket_rows: list[dict[str, str]], entity_field: str, current: Window
-) -> tuple[int, int, dict[str, dict[str, float]]]:
-    """Bucket seconds, bucket slots, and per entity its window events, peak-to-mean ratio and first-appearance share."""
+) -> tuple[int, int, int, dict[str, dict[str, float]]]:
+    """Bucket seconds, active-span slots/days, and per-entity timing facts over the observed active span."""
     span = _within_span(current)
-    slots = int((current.end - 1) // span) - int(current.start // span) + 1
     cells: dict[str, list[tuple[float, int]]] = {}
     for row in bucket_rows:
         entity, moment = row.get(entity_field, ""), _cell_epoch(row.get("_time"))
         if entity and moment is not None:
             cells.setdefault(entity, []).append((moment, _count(row)))
+    moments = [moment for items in cells.values() for moment, _ in items]
+    if not moments:
+        return span, 0, 0, {}
+    active_start = min(moments)
+    active_end = max(moments) + span
+    slots = max(1, int((active_end - 1) // span) - int(active_start // span) + 1)
+    active_days = max(1, int((active_end - active_start) / 86_400))
     facts: dict[str, dict[str, float]] = {}
     for entity, items in cells.items():
         total = sum(count for _, count in items)
@@ -3829,11 +3835,9 @@ def _within_temporal(
             "peak": float(peak),
             "peak_ratio": peak * slots / total,
             "first_seen": first,
-            "late_fraction": max(
-                0.0, (first - current.start) / max(1.0, current.end - current.start)
-            ),
+            "late_fraction": max(0.0, (first - active_start) / max(1.0, active_end - active_start)),
         }
-    return span, slots, facts
+    return span, slots, active_days, facts
 
 
 def _within_hypothesis(
@@ -3873,6 +3877,7 @@ def _within_timing_hypotheses(
     facts: dict[str, float],
     span: int,
     slots: int,
+    active_days: int,
     current: Window,
     prior_window: Window,
 ) -> list[dict[str, Any]]:
@@ -3898,7 +3903,7 @@ def _within_timing_hypotheses(
                 },
             )
         )
-    if _window_days(current) >= 2 and facts["late_fraction"] >= WITHIN_LATE_FRACTION:
+    if active_days >= 2 and facts["late_fraction"] >= WITHIN_LATE_FRACTION:
         hypotheses.append(
             _within_hypothesis(
                 query_id,
@@ -3908,7 +3913,7 @@ def _within_timing_hypotheses(
                 current,
                 prior_window,
                 events,
-                {"unit": "days", "window": _window_days(current), "baseline": 0},
+                {"unit": "days", "window": active_days, "baseline": 0},
                 {
                     "first_seen": facts["first_seen"],
                     "first_seen_utc": _iso_utc(facts["first_seen"]),
@@ -3932,12 +3937,12 @@ def _within_timing_leads(
     """Attach each entity's timing hypotheses, down-weighting contrasts most entities share; returns the entity count."""
     if not bucket_rows:
         return 0
-    span, slots, temporal = _within_temporal(bucket_rows, entity_field, current)
+    span, slots, active_days, temporal = _within_temporal(bucket_rows, entity_field, current)
     fired: dict[str, list[dict[str, Any]]] = {}
     for entity, facts in temporal.items():
         kind, value, label = target(entity)
         for hypothesis in _within_timing_hypotheses(
-            query_id, label, facts, span, slots, current, prior_window
+            query_id, label, facts, span, slots, active_days, current, prior_window
         ):
             _lead(leads, kind, value)["hypotheses"].append(hypothesis)
             fired.setdefault(hypothesis["contrast"], []).append(hypothesis)
@@ -4289,17 +4294,20 @@ def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
 
 
 def _contrast_key(lead: dict[str, Any]) -> tuple[float, ...]:
-    """Rank credit from within-window contrasts: how many fired, then the rarest, latest and burstiest among them."""
+    """Rank credit from within-window contrasts: count, then strength and breadth, never name."""
     contrasted = [
         hypothesis
         for hypothesis in lead["hypotheses"]
         if hypothesis.get("contrast") and not hypothesis.get("down_weighted")
     ]
-    shares = [
-        hypothesis["entities_sharing"] / hypothesis["estate_entities"]
+    rarity = [
+        hypothesis
         for hypothesis in contrasted
         if hypothesis["contrast"] == "estate_rarity" and hypothesis.get("estate_entities")
     ]
+    shares = [h["entities_sharing"] / h["estate_entities"] for h in rarity]
+    rare_objects = [h.get("rare_destinations") or h.get("unique_processes") or 0 for h in rarity]
+    rarity_events = [int((h.get("observed") or {}).get("events") or 0) for h in rarity]
     ratios = [
         hypothesis["peak_ratio"]
         for hypothesis in contrasted
@@ -4313,6 +4321,8 @@ def _contrast_key(lead: dict[str, Any]) -> tuple[float, ...]:
     return (
         -len({hypothesis["contrast"] for hypothesis in contrasted}),
         min(shares, default=1.0),
+        -max(rare_objects, default=0),
+        -max(rarity_events, default=0),
         -max(lates, default=0.0),
         -max(ratios, default=0.0),
     )
@@ -4326,7 +4336,6 @@ def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
             -lead["rank_signals"][0],
             -lead["rank_signals"][1],
             lead["rank_signals"][2],
-            lead["entity"],
         ),
     )
     for rank, lead in enumerate(ranked, 1):

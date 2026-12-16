@@ -659,9 +659,22 @@ def _contrast_reason(row: dict[str, Any]) -> str:
         if estate is None:
             estate = denominator.get("window")
         unit = denominator.get("unit") or "entities"
-        if sharing is not None and estate is not None:
-            return f"seen on {sharing} of {estate} {unit}"
-        return "estate rarity"
+        parts = [
+            f"seen on {sharing} of {estate} {unit}"
+            if sharing is not None and estate is not None
+            else "estate rarity"
+        ]
+        rare = row.get("rare_destinations")
+        if isinstance(rare, int) and rare > 0:
+            parts.append(f"{rare} rare destinations")
+        unique = row.get("unique_processes")
+        if isinstance(unique, int) and unique > 0:
+            parts.append(f"{unique} unique processes")
+        observed = row.get("observed")
+        events = observed.get("events") if isinstance(observed, dict) else None
+        if isinstance(events, int) and events > 0:
+            parts.append(f"{events} events")
+        return "; ".join(parts)
     if contrast == "temporal_burst":
         peak = row.get("peak_events")
         bucket_seconds = row.get("bucket_seconds")
