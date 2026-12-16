@@ -12,7 +12,7 @@ from typing import Any
 
 from .decoder import decode_row
 from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
-from .pivots import QUERY_RESERVE, PivotRequest, execute_pivots, parse_requests
+from .pivots import QUERY_RESERVE, PivotCeiling, PivotRequest, execute_pivots, parse_requests
 from .reader import (
     citation_failures,
     plan_pivots,
@@ -1042,10 +1042,11 @@ def _execute_fresh_pivots(
     budget: QueryBudget,
     fresh: list[PivotRequest],
     number: int,
+    ceiling: PivotCeiling,
 ) -> list[dict[str, Any]]:
     before = _phase_usage(budget)
     began = time.monotonic()
-    receipts = execute_pivots(collector, pack, seed, fresh)
+    receipts = execute_pivots(collector, pack, seed, fresh, ceiling)
     _log_phase("pivots" if number == 1 else f"pivots_round_{number}", began, budget, before)
     return receipts
 
@@ -1067,6 +1068,7 @@ def _plan_rounds(
     stop = ""
     round_new: list[dict[str, Any]] = []
     number = 0
+    ceiling = PivotCeiling.capture(pack)
     while True:
         number += 1
         before = _phase_usage(budget)
@@ -1100,7 +1102,9 @@ def _plan_rounds(
         ]
         receipts: list[dict[str, Any]] = []
         if fresh:
-            receipts = _execute_fresh_pivots(collector, pack, seed, budget, fresh, number)
+            rows_before = len(pack.references)
+            queries_before = budget.queries
+            receipts = _execute_fresh_pivots(collector, pack, seed, budget, fresh, number, ceiling)
             executed.update((item.tool, item.row_id, item.key) for item in fresh)
             pivots_executed.extend(receipts)
         _apply_observation_responses(ledger, plan, pack.references, fresh, receipts, number)
@@ -1127,6 +1131,10 @@ def _plan_rounds(
             break
         if not any(entry.get("disposition") == "unaddressed" for entry in ledger) and not round_new:
             stop = "resolved"
+            break
+        # Repeated unsuccessful actions: no query spent and no row kept, so planning cannot progress.
+        if len(pack.references) == rows_before and budget.queries == queries_before:
+            stop = "no_progress"
             break
     return pivots_executed, rounds, hypotheses, discriminating_question, pivot_plan, stop
 

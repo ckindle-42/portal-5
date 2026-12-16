@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -86,6 +86,23 @@ class PivotRequest:
     filter_term: str = ""
     minutes_before: int = 5
     minutes_after: int = 10
+
+
+@dataclass
+class PivotCeiling:
+    """One pivot-evidence allowance shared by every pivot round of an investigation."""
+
+    rows: int
+    tokens: int
+    sections: list[EvidenceSection] = field(default_factory=list)
+
+    @classmethod
+    def capture(cls, pack: EvidencePack) -> PivotCeiling:
+        """Baseline taken once before an investigation's first pivot round."""
+        return cls(
+            rows=len(pack.references),
+            tokens=max(1, (len(pack.prompt_text()) + 3) // 4),
+        )
 
 
 def _clean_term(value: Any) -> str:
@@ -238,8 +255,10 @@ class PivotRunner:
         collector: EvidenceCollector,
         pack: EvidencePack,
         seed: dict[str, Any] | None,
+        ceiling: PivotCeiling | None = None,
     ) -> None:
         self.collector, self.pack, self.seed = collector, pack, seed
+        self._ceiling = ceiling if ceiling is not None else PivotCeiling.capture(pack)
         self._next = 1 + max(
             (
                 int(match.group(1))
@@ -249,9 +268,7 @@ class PivotRunner:
             default=0,
         )
         self._rows_added = 0
-        self._stage1_rows = len(pack.references)
-        self._stage1_tokens = max(1, (len(pack.prompt_text()) + 3) // 4)
-        self.sections: list[EvidenceSection] = []
+        self.sections = self._ceiling.sections
 
     def execute(self, requests: list[PivotRequest]) -> list[dict[str, Any]]:
         return [self._execute_one(request) for request in requests]
@@ -299,8 +316,8 @@ class PivotRunner:
 
     def _over_ceilings(self) -> bool:
         tokens = max(1, (len(self.pack.prompt_text()) + 3) // 4)
-        row_limit = max(PACK_ROW_LIMIT, self._stage1_rows + PIVOT_ROW_HEADROOM)
-        token_limit = max(PACK_TOKEN_LIMIT, self._stage1_tokens + PIVOT_TOKEN_HEADROOM)
+        row_limit = max(PACK_ROW_LIMIT, self._ceiling.rows + PIVOT_ROW_HEADROOM)
+        token_limit = max(PACK_TOKEN_LIMIT, self._ceiling.tokens + PIVOT_TOKEN_HEADROOM)
         return tokens > token_limit or len(self.pack.references) > row_limit
 
     def _trim_to_ceilings(self) -> None:
@@ -589,11 +606,12 @@ def execute_pivots(
     pack: EvidencePack,
     seed: dict[str, Any] | None,
     requests: list[PivotRequest],
+    ceiling: PivotCeiling | None = None,
 ) -> list[dict[str, Any]]:
     """Run validated pivots, decode payloads, refresh summaries and merge the timeline."""
     if not requests:
         return []
-    runner = PivotRunner(collector, pack, seed)
+    runner = PivotRunner(collector, pack, seed, ceiling)
     receipts = runner.execute(requests)
     enrich_derived_rows(pack, "Decoded pivot payloads")
     collector.refresh_result_summaries(pack)
