@@ -103,6 +103,7 @@ TARGETS: dict[str, Target] = {
     "redis": Target("redis", "", (), "redis server log"),
     "logstash": Target("logstash", "", (), "logstash server log"),
     "metricbeat:system": Target("metricbeat:system", "json", (), "system metrics (measurement)"),
+    "container:stdout": Target("container:stdout", "", (), "PostgreSQL native stdout auth only"),
 }
 
 #: Measurement sources: dropped from the tuned index unless --keep-metrics routes them in.
@@ -171,6 +172,11 @@ def target_index(spec: IndexSpec) -> str:
 EVENTTYPES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("ph_auth_linux_secure", 'sourcetype="linux_secure"', ("authentication",)),
     ("ph_auth_linux_audit", 'sourcetype="linux_audit" type=USER_*', ("authentication",)),
+    (
+        "ph_auth_postgres_container",
+        'sourcetype="container:stdout" ph_pg_auth_user=*',
+        ("authentication",),
+    ),
     (
         "ph_process_linux_audit",
         'sourcetype="linux_audit" type=SYSCALL',

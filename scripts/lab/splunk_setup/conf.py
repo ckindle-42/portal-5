@@ -90,6 +90,15 @@ EVALS: dict[str, dict[str, str]] = {
         "dest": "host",
         "vendor_product": '"dnsmasq"',
     },
+    "container:stdout": {
+        "user": "if(isnotnull(ph_pg_auth_user), ph_pg_auth_user, user)",
+        "authentication_method": (
+            "if(isnotnull(ph_pg_auth_user), ph_pg_auth_method, authentication_method)"
+        ),
+        "dest": "if(isnotnull(ph_pg_auth_user), host, dest)",
+        "action": 'if(isnotnull(ph_pg_auth_user), "success", action)',
+        "vendor_product": 'if(isnotnull(ph_pg_auth_user), "PostgreSQL", vendor_product)',
+    },
     "access_combined": {
         "src": "c_ip",
         "user": 'if(c_user="-", null(), c_user)',
@@ -117,6 +126,17 @@ EVALS: dict[str, dict[str, str]] = {
     },
 }
 
+#: Search-time extraction for container stdout: only PostgreSQL's native authenticated line matches.
+EXTRACTS: dict[str, dict[str, str]] = {
+    "container:stdout": {
+        "ph_pg_auth": (
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \S+ \[\d+\] LOG:\s+"
+            r'connection authenticated: user="(?<ph_pg_auth_user>[^"]+)" '
+            r"method=(?<ph_pg_auth_method>[^\s(]+)"
+        ),
+    },
+}
+
 SAVEDSEARCH_CRON = "25 3 * * *"
 
 
@@ -125,7 +145,9 @@ def _slug(sourcetype: str) -> str:
 
 
 def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
-    body: dict[str, str] = {"SHOULD_LINEMERGE": "false"}
+    body: dict[str, str] = {}
+    if tgt.index_time:
+        body["SHOULD_LINEMERGE"] = "false"
     if tgt.index_time == "json":
         body["INDEXED_EXTRACTIONS"] = "json"
         body["KV_MODE"] = "none"
@@ -133,6 +155,8 @@ def _props_stanza(st: str, tgt: plan.Target) -> dict[str, str]:
     if st in INDEX_FIELDS:
         names = [f"ph_ix_{_slug(st)}_{field}" for field in INDEX_FIELDS[st]]
         body[f"TRANSFORMS-ph_ix_{_slug(st)}"] = ", ".join(names)
+    for name, expression in EXTRACTS.get(st, {}).items():
+        body[f"EXTRACT-{name}"] = expression
     for field, expression in EVALS.get(st, {}).items():
         body[f"EVAL-{field}"] = expression
     return body
