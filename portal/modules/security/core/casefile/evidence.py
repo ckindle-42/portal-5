@@ -162,6 +162,12 @@ _NONCIM_SECURITY_SOURCETYPES = (
     "aws:cloudtrail",
 )
 _LINUX_CENSUS = re.compile(r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)")
+#: Native indexed fields per hunt component for the unaccelerated fallback.
+_NATIVE_HUNT_FIELDS = {
+    "processes": {"by": "dest"},
+    "authentication": {"by": "user, dest"},
+    "network_traffic": {"by": "dest"},
+}
 _TIER3_MARKERS = (
     "perfmon:",
     "perfmon",
@@ -3042,6 +3048,85 @@ def _hunt_query_causes(now: QueryResult, then: QueryResult) -> list[str]:
     ]
 
 
+def _native_discovery_query(index: str, start: float, end: float) -> str:
+    """Sourcetype discovery for the native hunt fallback."""
+    return (
+        f"| tstats summariesonly=false count as events "
+        f"where index={_quote(index)} {_time(start, end)} by sourcetype"
+    )
+
+
+def _native_hunt_query(
+    index: str, start: float, end: float, key: str, sourcetypes: list[str]
+) -> str:
+    """Native-field aggregate for one hunt component using INDEXED fields."""
+    by = _NATIVE_HUNT_FIELDS[key]["by"]
+    st_filter = ""
+    if sourcetypes:
+        terms = " OR ".join(f"sourcetype={_quote(st)}" for st in sourcetypes)
+        st_filter = f"({terms}) "
+    return f"index={_quote(index)} {st_filter}{_time(start, end)} | stats count as events by {by}"
+
+
+def _run_native_fallback(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    key: str,
+    sourcetypes: list[str],
+    row_limit: int,
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str | None, str | None]:
+    """Run the native-field fallback for both windows. Returns (now_rows, prior_rows, now_err, prior_err)."""
+    now_query = (
+        _native_hunt_query(index, current.start, current.end, key, sourcetypes) + " | sort 0 events"
+    )
+    prior_query = (
+        _native_hunt_query(index, prior.start, prior.end, key, sourcetypes) + " | sort 0 events"
+    )
+    now_result = collector.query(now_query, current, row_limit=row_limit)
+    prior_result = collector.query(prior_query, prior, row_limit=row_limit)
+    now_err = now_result.error if now_result.error else None
+    prior_err = prior_result.error if prior_result.error else None
+    return rows_from(now_result), rows_from(prior_result), now_err, prior_err
+
+
+def _try_native_fallback(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    key: str,
+    coverage_now_result: QueryResult,
+    start: float,
+    end: float,
+    row_limit: int,
+) -> tuple[str, list[dict[str, str]], list[dict[str, str]], str | None]:
+    """Discover sourcetypes and run the native fallback; returns (basis, now_rows, prior_rows, cause)."""
+    discovered = [
+        row.get("sourcetype", "")
+        for row in rows_from(coverage_now_result)
+        if row.get("sourcetype", "")
+    ]
+    if not discovered and coverage_now_result.error:
+        disc_result = collector.query(_native_discovery_query(index, start, end), current)
+        discovered = [
+            row.get("sourcetype", "") for row in rows_from(disc_result) if row.get("sourcetype", "")
+        ]
+    fb_now, fb_prior, fb_now_err, fb_prior_err = _run_native_fallback(
+        collector, index, current, prior, key, discovered, row_limit
+    )
+    if fb_now or fb_prior:
+        return "native_fields", fb_now, fb_prior, None
+    if not discovered:
+        return "native_fields_failed", [], [], "native fallback: no sourcetypes discovered"
+    if fb_now_err:
+        return "native_fields_failed", [], [], f"native fallback current: {_clip_cause(fb_now_err)}"
+    if fb_prior_err:
+        return "native_fields_failed", [], [], f"native fallback prior: {_clip_cause(fb_prior_err)}"
+    return "native_fields_failed", [], [], "native fallback returned no rows"
+
+
 def _dense_day_counts(
     collector: EvidenceCollector, index: str, start: float, end: float
 ) -> list[tuple[float, float]]:
@@ -3113,9 +3198,77 @@ def _active_hunt_span(
     )
 
 
+def _run_component_queries(
+    collector: EvidenceCollector,
+    index: str,
+    model: str,
+    by: str,
+    current: Window,
+    prior: Window,
+    row_limit: int,
+) -> tuple[QueryResult, QueryResult, QueryResult, QueryResult]:
+    """Run coverage probes and main aggregate queries for one hunt component."""
+    coverage_now = _tstats(
+        model,
+        "count as events",
+        "sourcetype",
+        index,
+        current.start,
+        current.end,
+        summaries_only=True,
+    )
+    coverage_prior = _tstats(
+        model, "count as events", "sourcetype", index, prior.start, prior.end, summaries_only=True
+    )
+    coverage_now_result = collector.query(coverage_now, current)
+    coverage_prior_result = collector.query(coverage_prior, prior)
+    query_now = (
+        _tstats(model, "count as events", by, index, current.start, current.end)
+        + " | sort 0 events"
+    )
+    query_prior = (
+        _tstats(model, "count as events", by, index, prior.start, prior.end) + " | sort 0 events"
+    )
+    now_result = collector.query(query_now, current, row_limit=row_limit)
+    prior_result = collector.query(query_prior, prior, row_limit=row_limit)
+    return coverage_now_result, coverage_prior_result, now_result, prior_result
+
+
+def _hunt_coverage_flags(
+    key: str,
+    coverage_now_result: QueryResult,
+    coverage_prior_result: QueryResult,
+    now_result: QueryResult,
+    prior_result: QueryResult,
+) -> tuple[bool, bool, bool, bool, list[str]]:
+    """Compute coverage flags and no_coverage entries for one hunt component."""
+    current_no_coverage = (
+        not coverage_now_result.rows and not coverage_now_result.error and not now_result.rows
+    )
+    prior_no_coverage = (
+        not coverage_prior_result.rows and not coverage_prior_result.error and not prior_result.rows
+    )
+    current_unknown = bool(coverage_now_result.error and not now_result.rows)
+    prior_unknown = bool(coverage_prior_result.error and not prior_result.rows)
+    no_cov: list[str] = []
+    if current_no_coverage:
+        no_cov.append(f"{key}:current_window")
+    if prior_no_coverage:
+        no_cov.append(f"{key}:prior_7d")
+    return current_no_coverage, prior_no_coverage, current_unknown, prior_unknown, no_cov
+
+
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
-) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], dict[str, str], Window, Window]:
+) -> tuple[
+    dict[str, list[dict[str, str]]],
+    list[str],
+    list[str],
+    dict[str, str],
+    Window,
+    Window,
+    dict[str, str],
+]:
     prior = Window(start - 7 * 86_400, start)
     current = Window(start, end)
     definitions = (
@@ -3127,67 +3280,66 @@ def _run_hunt_queries(
     incomplete: list[str] = []
     no_coverage: list[str] = []
     causes: dict[str, str] = {}
+    basis: dict[str, str] = {}
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
         coverage_note = f"missing CIM coverage: the {model} datamodel returned no rows"
-        coverage_now = _tstats(
-            model, "count as events", "sourcetype", index, start, end, summaries_only=True
+        coverage_now_result, coverage_prior_result, now_result, prior_result = (
+            _run_component_queries(collector, index, model, by, current, prior, row_limit)
         )
-        coverage_prior = _tstats(
-            model,
-            "count as events",
-            "sourcetype",
-            index,
-            prior.start,
-            prior.end,
-            summaries_only=True,
+        cur_no_cov, pri_no_cov, cur_unk, pri_unk, cov_entries = _hunt_coverage_flags(
+            key, coverage_now_result, coverage_prior_result, now_result, prior_result
         )
-        coverage_now_result = collector.query(coverage_now, current)
-        coverage_prior_result = collector.query(coverage_prior, prior)
-        query_now = _tstats(model, "count as events", by, index, start, end) + " | sort 0 events"
-        query_prior = (
-            _tstats(model, "count as events", by, index, prior.start, prior.end)
-            + " | sort 0 events"
-        )
-        now_result = collector.query(query_now, current, row_limit=row_limit)
-        prior_result = collector.query(query_prior, prior, row_limit=row_limit)
-        current_no_coverage = (
-            not coverage_now_result.rows and not coverage_now_result.error and not now_result.rows
-        )
-        prior_no_coverage = (
-            not coverage_prior_result.rows
-            and not coverage_prior_result.error
-            and not prior_result.rows
-        )
-        current_coverage_unknown = bool(coverage_now_result.error and not now_result.rows)
-        prior_coverage_unknown = bool(coverage_prior_result.error and not prior_result.rows)
-        if current_no_coverage:
-            no_coverage.append(f"{key}:current_window")
-        if prior_no_coverage:
-            no_coverage.append(f"{key}:prior_7d")
-        if (
-            current_no_coverage
-            or prior_no_coverage
-            or current_coverage_unknown
-            or prior_coverage_unknown
-        ):
+        no_coverage.extend(cov_entries)
+        needs_fallback = cur_no_cov or pri_no_cov or cur_unk or pri_unk
+        if needs_fallback:
             incomplete.append(key)
         if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
             incomplete.append(key)
-        side_causes = [
-            note
-            for note in (
-                _hunt_side_cause("current window", coverage_now_result, now_result, coverage_note),
-                _hunt_side_cause("prior 7d", coverage_prior_result, prior_result, coverage_note),
-            )
-            if note
-        ]
+        side_causes: list[str] = []
+        if not needs_fallback:
+            side_causes = [
+                note
+                for note in (
+                    _hunt_side_cause(
+                        "current window", coverage_now_result, now_result, coverage_note
+                    ),
+                    _hunt_side_cause(
+                        "prior 7d", coverage_prior_result, prior_result, coverage_note
+                    ),
+                )
+                if note
+            ]
         if side_causes:
             causes[key] = "; ".join(side_causes)
         output[key] = rows_from(now_result)
         output[f"{key}_prior"] = rows_from(prior_result)
-    return output, incomplete, no_coverage, causes, current, prior
+        basis[key] = "accelerated_summaries"
+        if needs_fallback and not now_result.rows and not prior_result.rows:
+            fb_basis, fb_now, fb_prior, fb_cause = _try_native_fallback(
+                collector,
+                index,
+                current,
+                prior,
+                key,
+                coverage_now_result,
+                start,
+                end,
+                row_limit,
+            )
+            if fb_basis == "native_fields":
+                basis[key] = fb_basis
+                if fb_now:
+                    output[key] = fb_now
+                if fb_prior:
+                    output[f"{key}_prior"] = fb_prior
+                if key in incomplete:
+                    incomplete.remove(key)
+                causes.pop(key, None)
+            elif fb_cause:
+                causes[key] = fb_cause
+    return output, incomplete, no_coverage, causes, current, prior, basis
 
 
 def _hunt_side_cause(
@@ -3646,7 +3798,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector, start, end, window_selection = _hunt_entry(index, start, end, budget)
-    rows, incomplete, no_coverage, causes, current, prior = _run_hunt_queries(
+    rows, incomplete, no_coverage, causes, current, prior, component_basis = _run_hunt_queries(
         collector, index, start, end
     )
     leads: dict[tuple[str, str], dict[str, Any]] = {}
@@ -3694,6 +3846,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "incomplete_components": incomplete,
         "incomplete_causes": causes,
         "no_coverage_components": no_coverage,
+        "component_basis": component_basis,
         "query_limits": {
             "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
             "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
