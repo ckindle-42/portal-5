@@ -649,6 +649,41 @@ def _rare_destination(row: dict[str, Any]) -> str | None:
     return token
 
 
+def _contrast_reason(row: dict[str, Any]) -> str:
+    contrast = str(row.get("contrast") or "")
+    denominator = row.get("denominator")
+    denominator = denominator if isinstance(denominator, dict) else {}
+    if contrast == "estate_rarity":
+        sharing = row.get("entities_sharing")
+        estate = row.get("estate_entities")
+        if estate is None:
+            estate = denominator.get("window")
+        unit = denominator.get("unit") or "entities"
+        if sharing is not None and estate is not None:
+            return f"seen on {sharing} of {estate} {unit}"
+        return "estate rarity"
+    if contrast == "temporal_burst":
+        peak = row.get("peak_events")
+        bucket_seconds = row.get("bucket_seconds")
+        ratio = row.get("peak_ratio")
+        minutes = int(bucket_seconds) // 60 if isinstance(bucket_seconds, (int, float)) else None
+        burst = (
+            f"{peak} events in a {minutes}-minute burst"
+            if peak is not None and minutes
+            else "temporal burst"
+        )
+        if isinstance(ratio, (int, float)):
+            return f"{burst}, {ratio:.1f}x in-window rate"
+        return burst
+    if contrast == "late_first_appearance":
+        fraction = row.get("late_fraction")
+        if isinstance(fraction, (int, float)):
+            return f"first appears {fraction:.0%} into the window"
+        return "late first appearance"
+    statement = row.get("statement")
+    return str(statement)[:120] if isinstance(statement, str) else contrast or "contrast"
+
+
 def _compact_hunt_lead(lead: Any) -> Any:
     if not isinstance(lead, dict):
         return lead
@@ -667,8 +702,32 @@ def _compact_hunt_lead(lead: Any) -> Any:
         observed = row.get("observed")
         if isinstance(observed, dict):
             trigger["total_events"] += int(observed.get("events") or 0)
+        contrast = row.get("contrast")
+        if isinstance(contrast, str) and contrast:
+            names = trigger.setdefault("contrasts", [])
+            if contrast not in names:
+                names.append(contrast)
+            reasons = trigger.setdefault("contrast_reasons", {})
+            reasons.setdefault(contrast, _contrast_reason(row))
+            alias_names = trigger.setdefault("contrast_names", [])
+            if contrast not in alias_names:
+                alias_names.append(contrast)
+            alias_reasons = trigger.setdefault("reasons", {})
+            alias_reasons.setdefault(contrast, reasons[contrast])
+            details = trigger.setdefault("contrast_details", [])
+            if not any(
+                isinstance(item, dict) and item.get("contrast") == contrast for item in details
+            ):
+                details.append({"contrast": contrast, "reason": reasons[contrast]})
         if query_id == _RARE_DEST_QUERY_ID:
             rare.append(row)
+    for trigger in triggers.values():
+        if "contrasts" in trigger:
+            trigger["contrasts"] = list(trigger["contrasts"])
+            trigger["contrast_names"] = list(trigger["contrast_names"])
+            trigger["contrast_reasons"] = dict(trigger["contrast_reasons"])
+            trigger["reasons"] = dict(trigger["reasons"])
+            trigger["contrast_details"] = list(trigger["contrast_details"])
     compact: dict[str, Any] = {
         key: lead[key]
         for key in ("entity_type", "entity", "aliases", "rank", "status")
