@@ -116,6 +116,37 @@ _ROOT_TARGET = re.compile(
 
 
 logger = logging.getLogger(__name__)
+_INDICATOR_NUMBER = re.compile(r"^indicator (\d+) ")
+
+
+def _log_rejected_indicators(
+    answer: dict[str, Any], references: dict[str, dict[str, Any]], failures: list[str]
+) -> None:
+    """Log each rejected indicator beside the row it cited, for diagnosis only.
+
+    Kept out of the receipt: the receipt is model-facing downstream, and an
+    unsupported value must not reappear there as if it were a finding.
+    """
+    raw = answer.get("indicators_and_techniques")
+    if not isinstance(raw, list):
+        return
+    for failure in failures:
+        match = _INDICATOR_NUMBER.match(failure)
+        if not match or not 0 < int(match.group(1)) <= len(raw):
+            continue
+        item = raw[int(match.group(1)) - 1]
+        if not isinstance(item, dict):
+            continue
+        cited = references.get(str(item.get("source_row_id")), {}).get("row")
+        logger.info(
+            "casefile rejected indicator: %s | kind=%s derived=%s value=%r | cited %s=%s",
+            failure,
+            item.get("kind"),
+            item.get("derived"),
+            str(item.get("value"))[:300],
+            item.get("source_row_id"),
+            json.dumps(cited, default=str)[:1500] if isinstance(cited, dict) else None,
+        )
 
 
 _SUMMARY_SECTION = "Casefile section result counts"
@@ -704,6 +735,7 @@ def _report(
 ) -> dict[str, Any]:
     references = _references(packs)
     indicators, indicator_failures = verify_indicators(answer, references)
+    _log_rejected_indicators(answer, references, indicator_failures)
     grounded_answer = dict(answer)
     grounded_answer["indicators_and_techniques"] = indicators
     _apply_census_gaps(grounded_answer, packs)
