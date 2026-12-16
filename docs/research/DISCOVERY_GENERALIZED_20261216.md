@@ -421,3 +421,153 @@ Acceptable — ranked list is better than no discovery.
   `docs/hunt/ORCACYBER_CODE_REVIEW.md`, `docs/hunt/ORCACYBER_HUNT_PLAN.md`,
   `docs/hunt/ORCACYBER_ULTRA_REVIEW_20261202.md`,
   `docs/hunt/ORCACYBER_DEEP_DIVE_2.md`, `docs/hunt/ORCACYBER_DEEP_DIVE_3.md`.
+
+## 8. Independent challenge
+
+Written 2026-12-16 by a second model family against the code at `be82fd25b` and the takeover
+receipts (`coding_task/scratch/security-takeover-20261215/eval-neutral-3/`, `eval-targeted*`, keys
+under `/Volumes/data01/hunt_keys/`). Every anchor below was re-read at HEAD.
+
+### 8.1 Claims that do not match the code or records
+
+1. **The founding record does not support "same estates".** §1 says targeted investigations
+   scored "5/6 on the same estates" as the neutral 0/4. The targeted batch c1–c6 ran on
+   `hb_ait_fox`/`hb_ait_harrison` (`eval-targeted/c1.json`, `c2.json`, `c6.json`); the neutral
+   batch ran on wardbeck/wilson/flaws_aws/kyoushi (`eval-neutral-3/`). Different estates. The
+   cited evidence (`coding_task/scratch/security-takeover-20261215/auto-discovery-design.md`)
+   is not committed in this repo, and no committed doc records either number, so §5.3.8's bar
+   ("top-10 ≥ 5/6") inherits a baseline measured elsewhere. Worse, "0/4 confirmed" is read as
+   failure without ground truth: the neutral keys do contain attacks (`ait_wardbeck_key.json`:
+   dnsteal exfil on inet-firewall), but a run answering "not demonstrated" on a *benign* estate
+   would be correct, and the four neutral verdicts were never adjudicated against keys.
+2. **§3.1's merge-weight record is wrong three ways.** `notables/merge.py:13-19` has
+   `similar_to_known: 31, deviation: 26, misfit: 6, alerts: UNMEASURED_WEIGHT(=1), peer_rare: 0`
+   (alerts 1, not 0, since `be82fd25b`), so the share is 31/64, not "31/57"; no version sums to
+   57 (`d41efa4dc` summed 63). AUC 0.443 is the *santos fold only*
+   (`docs/hunt/GENERATOR_WEIGHTS_REPORT.md:122`: kyoushi 0.904, russell 0.418). And "31/50 head
+   slots" (measured occupancy, `ORCACYBER_DEEP_DIVE_2.md:73-78`) was conflated with the weight
+   ratio. Same class: §3.6's "15,921 entities / 125,016 episodes / 219,230 links / 53,075
+   events without entity", attributed to `ORCACYBER_ULTRA_REVIEW_20261202.md`, appears nowhere
+   in that doc or any repo file — an unciteable number carrying a citation.
+3. **§7.3 invents the S6 failure.** "Prior S6 rung 1 failed on 2-second coverage gap" — the
+   record says rung 1 was *dead in code* because `ACCEL_QUERY` read `datamodel_name`, a field
+   `/services/admin/summarization` does not have (`ORCACYBER_DEEP_DIVE_2.md:76-83`, §3.7 live
+   probe; "2-second coverage gap" exists in no docs/hunt file). The design mitigates clock skew
+   and misses the lesson: probe the endpoint with a control query before trusting a census read.
+4. **§3.1 stitches two different botsv2 measurements into one sentence.** 226.3M events /
+   266,058 read / 0.117% is `PRACTITIONER_REVIEW.md:20-22`; the 21/24-zero-events figure comes
+   from the BOTSV2 diagnosis of 266,560,601 events with a 306,466-event read slice
+   (`OPEN_DESIGN_CARBON_20261208.md:45`). Different denominators.
+5. **Small anchors that miss:** `config/portal.yaml:2987` is a tool-list line — temperature 1.0
+   is `:3008`, context 262144 `:3006`; "3.6× over" does not reconcile (262144/65536 = 4.0×) and
+   the 64K-effective figure traces to Qwen3 notes (`OPEN_DESIGN_ORCACYBER_20261208.md:187`).
+   `challenge.py:329` is `_hostile_majority`; the shown-rows grounding contract is
+   `challenge.py:76-101`, `:439-449`, `:518`. `core/investigator/` is 11,388 lines, not 8,208.
+   casefile_hunt's soft budget is ≤20 queries (`evidence.py:3486`), not "60" — 60 is scope's
+   (`evidence.py:276`). Signal 2's "rarity is `estate_hosts / dc(source_hosts)`" —
+   `evidence.py:3232-3238` computes no ratio; it is `dc(src)` per destination capped at
+   `RARE_DESTINATION_SOURCE_CAP = 2` (`evidence.py:152`). §3.2's "never wired to investigator
+   or hunt" overstates: review is imported by `investigator/jobs.py:22`, `risk_hunt.py:1490,1574`,
+   `hunt/executor.py:18`, `notables/run.py:17`; only the funnel/calibration scoring is unwired.
+   §1's "two attempts … reverted (f43694e2f, 1fed81a10)" lists an attempt and its own revert;
+   a third window mechanism (`b17e35ba3`) was also reverted (`93b413fb9`), with no receipt.
+
+### 8.2 Signals likely to fail on the actual target estates
+
+- **Short estate (kyoushi, 6.1 days: 2021-03-22→28, 2.43M events).** Signal 2 declines below
+  7 days — a typed-in cutoff of exactly the kind §4.6 forbids — yet the only compound lead the
+  neutral run found there came from first-seen versus an *empty prior* (rank 1–3 in
+  `eval-neutral-3/hb_kyoushi_s1_v2-owui.txt`); declining Signal 2 there removes the only signal
+  that produced anything. The deeper bug: `history_days` from index bounds is the wrong
+  predicate — Signal 2 needs "a non-empty prior window exists for the window being hunted",
+  false on kyoushi for every day.
+- **New/benign-noisy estate (wardbeck).** The receipt shows 26/26 hosts first-seen in the
+  single active day (13,503 web events, zero prior-7d). §7.4's prevalence mitigation — a
+  signal firing on >50% of entities is suspect, down-weight or exclude — then excludes
+  Signal 2 exactly when everything genuinely is first-seen. Meanwhile the keyed attack
+  (`ait_wardbeck_key.json`: audit.log/dnsmasq.log on inet-firewall, internal_share) sits in
+  logs the run never read — it investigated the `web` index's cacti hosts. Census-as-designed
+  (per-index, §4.2) does not answer the question that decided this run: *which index and
+  which window*.
+- **Cloud-API-only (flaws_aws, single sourcetype aws:cloudtrail).** Signals 4/6 decline on
+  their prerequisites (≥3 sourcetypes); CIM-based Signal 2 declines (receipt: Endpoint/
+  Network_Traffic/Web/Intrusion_Detection all no_coverage). What remains is §2.3's cloud list
+  — new API operations per principal, first-seen (principal, action) — with no prior art, no
+  slice, and a measured noise floor: 26,220 events / 608 distinct APIs for user `backup`,
+  Scout Suite/aws-cli/Kali user agents. First-seen pairs rank the auditor's tooling, not the
+  threat; whether the keyed 1.86M rows (`flaws_aws_key.jsonl`) hold a confirmable attack is
+  unadjudicated, so "0 confirmed" here may be correct behaviour.
+- **Raw/search-time estate (wilson, 4.6M dnsmasq/syslog).** Census probes entity coverage with
+  `tstats dc(src)/dc(user) by sourcetype` — search-time fields return 0 rows under tstats
+  (`ORCACYBER_CODE_REVIEW.md:183-191`, `:404`), so the census reports fields unpopulated where
+  they are populated, and Signal 2/5 gate off. The estate's actual recorded failure differed
+  again: every hunt component came back *incomplete*, zero hypotheses, and the model fell back
+  to `casefile_scope` on guessed indicators (8.8.8.8). "All signals decline → honest ledger" is
+  precisely the neutral run's output; it confirmed nothing.
+
+### 8.3 Ranking and merge weaknesses
+
+1. **The calibrated p-value path is unavailable blind, so the merge degenerates to
+   DEFAULT_WEIGHTS.** Split-conformal thresholds require ≥ ceil(1/alpha)−1 benign scores
+   (`calibration.py:36-51`), and a channel without calibration raises nothing
+   (`funnel.py:14-16`). A blind estate has no benign null: built from the estate under test it
+   is contaminated by the attack; pooled from other estates it repeats the measured
+   cross-family pooling error (`GENERATOR_WEIGHTS_REPORT.md:116-127`). Step 3 of §4.4 always
+   lands on "measured default weight" — the mechanism that gave 31/50 head slots to an
+   AUC-0.443 generator on santos (`ORCACYBER_DEEP_DIVE_2.md:73-78`).
+2. **"Independent signals" are not independent.** Signals 2/4/5/6 consume the same underlying
+   rows (graph and episodes both build from the same cells); co-flagging is correlation, not
+   corroboration, and counting signals first (§4.4) reintroduces the breadth-sum mistake
+   §4.4 itself names as the prior failure.
+3. **§7.4's prevalence rule and §4.4's multi-signal bonus interact destructively on the four
+   neutral estates** (empty prior | single active day | single sourcetype): the one broad signal
+   gets excluded, the rest decline, and the ranked union is empty — strictly worse than the
+   current hunt, which at least emits leads.
+
+### 8.4 Cheaper alternatives that reach the same falsifiers
+
+1. **Measure Signal 1 before building anything.** `risk_hunt.py` is live, needs no
+   TelemetryShape, and has no proof-index gate. Run it on the four neutral estates plus
+   fox/harrison and diff its ranked entities against current `casefile_hunt` leads: if
+   detections add nothing where ESCU has no coverage (flaws_aws receipt: Intrusion_Detection
+   no_coverage), Slice B's Signal 1 contribution is known for zero new code and falsifiers
+   5.3.7/5.3.8 get their baseline.
+2. **Attack the measured failure first: window selection.** All four neutral runs burned
+   278–1,125 s with the model hand-probing windows ("the default 24-hour window is empty…
+   hunted the last active day"), one window hunt was refused on result budget, and wilson
+   produced zero leads from incomplete components. `_index_time_bounds` already exists
+   (`evidence.py:2901`) but runs only after a hunt returns zero leads (`evidence.py:3446-3447`).
+   Promoting window choice into the hunt entry — densest active span from one per-sourcetype
+   `_time` histogram, empty/epoch-0 guard, window named in the receipt — is tens of lines, no
+   new signals, and its falsifier is the same 5.3.7. Two prior mechanisms in this spot were
+   reverted live (`1fed81a10`: epoch-0 dense spans; `93b413fb9`): any third must ship the
+   empty-window guard.
+3. **Cheapen the census to meet its own budget.** The design prices 10–20 tstats probes at
+   1.0–3.0 s each, citing `ORCACYBER_HUNT_PLAN.md` — whose table prices *unaccelerated CIM
+   probes* at 200–240 s whole-index and notes no lab index has acceleration (`:295-298`). Four
+   CIM probes alone blow the 60 s soft falsifier 5.2.4. Derive cim_models/history from the
+   coverage+rows queries the hunt already runs (`evidence.py:2951-3010`) plus one `tstats
+   min/max(_time) by sourcetype`, probe models windowed, never whole-index, and derive
+   entity-field coverage with `stats` (search-time-capable), not `tstats` (§8.2 wilson).
+
+### 8.5 Recommended order for slices A–B, with changes
+
+- **Slice A first, re-scoped.** A must deliver: (a) window selection with the empty/epoch-0
+  guard (§8.4.2) — without it the census characterises a window no hunt will read; (b) a
+  cross-index census (wardbeck is two indexes; the keyed attack was in the unexamined one);
+  (c) search-time-aware field probes (§8.4.3); (d) acceptance replayed offline against the four
+  stored neutral receipts — "census output would have changed the first hunt's window" — not
+  just "<60 s", with the 1.0–3.0 s cost claim proven on wilson (raw, 4.6M), not one estate.
+- **Reorder inside Slice B:** wire Signal 1 standalone before Signal 2's non-CIM extension.
+  Signal 1 needs nothing from the census that a one-query detection probe can't answer;
+  Signal 2's non-CIM half is the risky build (entity extraction on raw sourcetypes is the
+  measured parser gap — BOTSV2's field-extraction failures, `OPEN_DESIGN_CARBON_20261208.md:45`),
+  and its cloud variant should be cut from B until a cloud estate is named with a keyed outcome.
+- **Change B's decline ledger:** distinguish "declined: prerequisite absent" from "blocked:
+  queries incomplete" (§8.2 wilson). Only the second is actionable, and on the neutral estates
+  it is the commoner disease.
+- **Change B's pass bar:** "≥1 entity from Signal 1 on detection estate" names no estate; none
+  of the four neutral estates is evidenced to carry detections. Name it or drop it.
+- **Before C/D:** commit a receipts note with per-estate keys and adjudication — falsifier 5.3.7
+  needs ground truth, and today the 0/4 vs 5/6 comparison spans different estates with no
+  committed keys (§8.1.1).
