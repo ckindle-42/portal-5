@@ -245,6 +245,8 @@ CIM_EXTRA_INDEXES = (
     "hb_ait_shaw",
     "hb_ait_wardbeck",
     "hb_ait_wilson",
+    "est_k7",
+    "est_m3",
     "hb_flaws_aws",
     "hb_uwf_zeek24",
     "hb_lmd_2023",
