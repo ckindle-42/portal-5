@@ -333,6 +333,8 @@ class QueryBudget:
     splunk_seconds: float = 0.0
     model_calls: int = 0
     model_seconds: float = 0.0
+    queue_seconds: float = 0.0
+    first_token_seconds: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
     finish_reason: str | None = None
@@ -355,6 +357,8 @@ class QueryBudget:
             "splunk_seconds": round(self.splunk_seconds, 3),
             "model_calls": self.model_calls,
             "model_seconds": round(self.model_seconds, 3),
+            "model_queue_seconds": round(self.queue_seconds, 3),
+            "model_first_token_seconds": round(self.first_token_seconds, 3),
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "query_limit": self.query_limit,

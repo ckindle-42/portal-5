@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,8 @@ _PATH = re.compile(r"(?i)(?:\b[A-Z]:[\\/]|(?:HKLM|HKCU|HKCR|HKU|HKCC):\\|\\\\|/)
 _IP_ADDRESS = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _HASH = re.compile(r"\b[0-9a-f]{16,}\b", re.IGNORECASE)
 _CLOSER_TO_OPENER = {")": "(", "]": "[", "}": "{"}
+_SEAT = threading.Lock()
+logger = logging.getLogger(__name__)
 
 
 def _clean_path_marker(value: str) -> str:
@@ -123,16 +127,6 @@ def _json_object(content: str, name: str) -> dict[str, Any]:
     return max(candidates, key=lambda item: (len(expected.intersection(item[1])), item[0]))[1]
 
 
-def _finish_reason(payload: Any) -> str | None:
-    if not isinstance(payload, dict):
-        return None
-    choices = payload.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        return None
-    finish = choices[0].get("finish_reason")
-    return finish if isinstance(finish, str) else None
-
-
 def reader_diagnostics(budget: QueryBudget) -> dict[str, str]:
     """Receipt fields that separate a token cap from malformed reader JSON."""
     noted: dict[str, str] = {}
@@ -146,6 +140,48 @@ def reader_diagnostics(budget: QueryBudget) -> dict[str, str]:
 _LENGTH_NUDGE = " Keep internal reasoning brief and output the complete JSON object immediately."
 
 
+def _stream_completion(url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
+    """Consume the Pipeline's SSE stream until it ends; arriving frames are the liveness signal."""
+    parts: list[str] = []
+    finish: str | None = None
+    usage: dict[str, Any] = {}
+    first_token: float | None = None
+    capacity_waits = 0
+    with httpx.stream("POST", url, headers=headers, json=body, timeout=None) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if line.startswith(":"):
+                capacity_waits += "capacity" in line
+                continue
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            chunk = json.loads(data)
+            if not isinstance(chunk, dict):
+                continue
+            if "error" in chunk and not chunk.get("choices"):
+                raise ValueError(f"Pipeline stream error: {chunk['error']}")
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                if first_token is None and (delta.get("content") or delta.get("reasoning_content")):
+                    first_token = time.monotonic()
+                if isinstance(delta.get("content"), str):
+                    parts.append(delta["content"])
+                if isinstance(choice.get("finish_reason"), str):
+                    finish = choice["finish_reason"]
+    return {
+        "content": "".join(parts),
+        "finish_reason": finish,
+        "usage": usage,
+        "first_token": first_token,
+        "capacity_waits": capacity_waits,
+    }
+
+
 def _completion(system: str, user: str, name: str, budget: QueryBudget) -> dict[str, Any]:
     body = {
         "model": _workspace(),
@@ -153,41 +189,53 @@ def _completion(system: str, user: str, name: str, budget: QueryBudget) -> dict[
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "stream": False,
+        "stream": True,
+        "stream_options": {"include_usage": True},
     }
     url = _setting("PIPELINE_URL", "http://localhost:9099").rstrip("/")
     key = _setting("PIPELINE_API_KEY", "")
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    began = time.monotonic()
     budget.model_calls += 1
-    try:
-        response = httpx.post(
-            f"{url}/v1/chat/completions",
-            headers=headers,
-            json=body,
-            timeout=min(600.0, budget.wall_limit_seconds - budget.elapsed),
-        )
-        response.raise_for_status()
-        payload = response.json()
-        budget.finish_reason = _finish_reason(payload)
-        content = payload["choices"][0]["message"]["content"]
-        if not isinstance(content, str):
-            raise ValueError("Pipeline returned no text content")
-        answer = _json_object(content, name)
-        budget.parse_error = None
-        usage = payload.get("usage", {})
-        if isinstance(usage, dict):
+    queued = time.monotonic()
+    # One reader call at a time: the investigator seat fits the host once, and two
+    # concurrent reads collided in the engine (prefill guard reject, cross-engine fallback).
+    with _SEAT:
+        began = time.monotonic()
+        budget.queue_seconds += began - queued
+        streamed: dict[str, Any] = {}
+        try:
+            streamed = _stream_completion(f"{url}/v1/chat/completions", headers, body)
+            budget.finish_reason = streamed["finish_reason"]
+            usage = streamed["usage"]
             budget.prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
             budget.completion_tokens += int(usage.get("completion_tokens", 0) or 0)
-        return answer
-    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-        if isinstance(exc, ValueError):
-            budget.parse_error = str(exc)
-        raise RuntimeError(f"Pipeline {name} reader failed: {type(exc).__name__}: {exc}") from exc
-    finally:
-        budget.model_seconds += time.monotonic() - began
+            answer = _json_object(streamed["content"], name)
+            budget.parse_error = None
+            return answer
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            if isinstance(exc, ValueError):
+                budget.parse_error = str(exc)
+            raise RuntimeError(
+                f"Pipeline {name} reader failed: {type(exc).__name__}: {exc}"
+            ) from exc
+        finally:
+            ended = time.monotonic()
+            budget.model_seconds += ended - began
+            first = streamed.get("first_token")
+            if isinstance(first, float):
+                budget.first_token_seconds += first - began
+            logger.info(
+                "casefile %s read: queued %.1fs, first token %.1fs, total %.1fs, "
+                "capacity waits %d, finish %s",
+                name,
+                began - queued,
+                (first - began) if isinstance(first, float) else -1.0,
+                ended - began,
+                streamed.get("capacity_waits", 0),
+                streamed.get("finish_reason"),
+            )
 
 
 def _read(
@@ -196,7 +244,7 @@ def _read(
     name: str,
     budget: QueryBudget,
 ) -> dict[str, Any]:
-    budget.check()
+    # No wall-clock gate here: the evidence is already gathered, so the read runs to completion.
     try:
         return _completion(system, user, name, budget)
     except RuntimeError as exc:
@@ -204,7 +252,6 @@ def _read(
             raise
         if str(exc.__cause__) != "reader returned no JSON object":
             raise
-        budget.check()
         return _completion(system + _LENGTH_NUDGE, user, name, budget)
 
 
