@@ -1234,7 +1234,7 @@ class EvidenceCollector:
             history.status == "no_coverage"
             and prior_coverage.status in {"ok", "partial"}
             and history.result_rows == 0
-            and not history.query_error
+            and self._successful_empty(history)
         ):
             history.status = "empty"
             history.error = None
