@@ -1786,15 +1786,7 @@ async def _stream_hop_response_lines(
             continue
         in_band = _in_band_backend_error(line)
         if in_band is not None:
-            should_break, err_frames = await _handle_in_band_error_line(
-                line, in_band, turn, hop_state
-            )
-            if should_break:
-                return
-            for frame in err_frames:
-                yield frame
-            hop_state.terminated = True
-            return
+            raise _InBandRefusalError(in_band, line)
         if not line.startswith("data: "):
             yield (line + "\n\n").encode()
             continue
@@ -1848,21 +1840,47 @@ async def _open_and_stream_hop(
         **workspace_request_kwargs(_http_client, turn.workspace_id),
     ) as resp:
         if resp.status_code != 200:
-            should_retry, err_frames = await _handle_hop_http_error(
-                resp.status_code, await resp.aread(), turn, hop_state
-            )
-            if should_retry:
-                hop_state.retry_hop = True
-                return
-            for frame in err_frames:
-                yield frame
-            hop_state.terminated = True
-            return
+            raise _StatusRefusalError(resp.status_code, await resp.aread())
         async for frame in _stream_hop_response_lines(resp, turn, hop_state):
             yield frame
         if hop_state.terminated:
             return
     clear_stream_engine()
+
+
+async def _recover_hop_stream_refusal(
+    exc: Exception, turn: _StreamToolLoopState, hop_state: _StreamHopState
+) -> tuple[str, list[bytes]]:
+    """Handle a hop refusal after its response context closed: retry, finalize, or end."""
+    if isinstance(exc, _StatusRefusalError):
+        should_retry, frames = await _handle_hop_http_error(exc.status, exc.body, turn, hop_state)
+        if should_retry:
+            if hop_state.wait_for_idle:
+                hop_state.wait_for_idle = False
+                await wait_engine_idle(
+                    turn.engine,
+                    str(turn.current_body.get("model") or turn.model),
+                    workspace_id=turn.workspace_id,
+                )
+            return "retry", []
+        return "terminated", frames
+    if isinstance(exc, _InBandRefusalError):
+        should_break, frames = await _handle_in_band_error_line(
+            exc.line, exc.detail, turn, hop_state
+        )
+        if should_break:
+            if hop_state.retry_hop:
+                if hop_state.wait_for_idle:
+                    hop_state.wait_for_idle = False
+                    await wait_engine_idle(
+                        turn.engine,
+                        str(turn.current_body.get("model") or turn.model),
+                        workspace_id=turn.workspace_id,
+                    )
+                return "retry", frames
+            return "finalize", frames
+        return "terminated", frames
+    raise exc
 
 
 async def _stream_hop_from_backend(
@@ -1884,15 +1902,18 @@ async def _stream_hop_from_backend(
             if hop_state.terminated:
                 return
             if hop_state.retry_hop:
-                if hop_state.wait_for_idle:
-                    hop_state.wait_for_idle = False
-                    await wait_engine_idle(
-                        turn.engine,
-                        str(turn.current_body.get("model") or turn.model),
-                        workspace_id=turn.workspace_id,
-                    )
                 continue
             break
+        except (_StatusRefusalError, _InBandRefusalError) as refusal:
+            action, err_frames = await _recover_hop_stream_refusal(refusal, turn, hop_state)
+            for frame in err_frames:
+                yield frame
+            if action == "retry":
+                continue
+            if action == "finalize":
+                break
+            hop_state.terminated = True
+            return
         except httpx.TimeoutException as timeout_exc:
             if isinstance(timeout_exc, httpx.ConnectTimeout) and not hop_state.connect_retried:
                 hop_state.connect_retried = True
@@ -2537,9 +2558,10 @@ class _StatusRefusalError(Exception):
 class _InBandRefusalError(Exception):
     """An error object written in a 200 stream, raised out so its lease is released."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, line: str = "") -> None:
         super().__init__(detail)
         self.detail = detail
+        self.line = line
 
 
 async def _stream_refusal_action(
