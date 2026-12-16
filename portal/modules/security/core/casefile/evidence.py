@@ -146,21 +146,6 @@ HUNT_QUERY_IDS = {
     "network_rare": "H-NET-RARE-DEST",
     "noncim_security": "H-NONCIM-SECURITY",
 }
-#: Within-data contrast query ids for leads drawn from contrasts inside the estate's own data.
-_ESTATE_CONTRAST_QUERY_IDS = frozenset(
-    {
-        "H-PROC-ESTATE-CONTRAST",
-        "H-AUTH-ESTATE-CONTRAST",
-        "H-NET-ESTATE-CONTRAST",
-        "H-HOST-ESTATE-CONTRAST",
-    }
-)
-#: A temporal burst: the window rate reaches this multiple of the entity's own lifetime rate.
-_BURST_FACTOR = 4.0
-#: Minimum window events before an entity's rate counts as a burst.
-_BURST_MIN_EVENTS = 5
-#: Share of all events the dense active span covers before the rest count as stragglers.
-_DENSE_BUCKET_COVER = 0.99
 #: Hunt runs the Tier-1 security-sourcetype fallback only while CIM triggers stay this sparse.
 NONCIM_SPARSE_HYPOTHESES = 3
 #: Estate-rare external destination: at most this many distinct internal sources.
@@ -330,14 +315,6 @@ class QueryResult:
     seconds: float
     error: str | None = None
     absent: bool = False
-
-
-@dataclass(frozen=True)
-class EstateReadiness:
-    """Which components have a trusted empty prior and a trusted current window."""
-
-    prior_empty: frozenset[str]
-    window_clean: frozenset[str]
 
 
 class BudgetReachedError(RuntimeError):
@@ -2921,44 +2898,6 @@ def require_investigation_entity(entity: str) -> None:
         raise ValueError("entity must be one concrete value of 1 to 160 characters")
 
 
-def _dense_span(
-    collector: EvidenceCollector,
-    index: str,
-    earliest: float,
-    latest: float,
-) -> dict[str, float] | None:
-    """Split the index's daily histogram into a dense active span and stragglers."""
-    query = (
-        f"| tstats summariesonly=false count as events where index={_quote(index)} "
-        "by _time span=1d | sort 0 _time"
-    )
-    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    result = collector.query(query, Window(earliest, latest + 86_400), row_limit=row_limit)
-    if _incomplete(result) or result.error:
-        return None
-    buckets = sorted(
-        (_safe_int(row.get("_time")), _count(row)) for row in rows_from(result) if _count(row) > 0
-    )
-    if not buckets:
-        return None
-    kept, dense = 0.0, []
-    for bucket in sorted(buckets, key=lambda item: -item[1]):
-        if kept >= sum(count for _, count in buckets) * _DENSE_BUCKET_COVER:
-            break
-        dense.append(bucket)
-        kept += bucket[1]
-    stray = [bucket for bucket in buckets if bucket not in dense]
-    if not stray:
-        return None
-    return {
-        "earliest": min(time for time, _ in dense),
-        "latest": max(time for time, _ in dense) + 86_399,
-        "straggler_events": float(sum(count for _, count in stray)),
-        "straggler_earliest": min(time for time, _ in stray),
-        "straggler_latest": max(time for time, _ in stray) + 86_399,
-    }
-
-
 def _index_time_bounds(
     collector: EvidenceCollector,
     index: str,
@@ -2995,41 +2934,20 @@ def _index_time_bounds(
         latest_f = _epoch(content.get("maxTime"))
         if earliest_f is None or latest_f is None:
             return None
-        dense = _dense_span(collector, index, earliest_f, latest_f)
-        bounds = {
+        return {
             "earliest": earliest_f,
             "latest": latest_f,
             "earliest_utc": _iso_utc(earliest_f),
             "latest_utc": _iso_utc(latest_f),
             "total_events": total,
-            "span_basis": "index_metadata",
-            "stragglers": None,
         }
-        if dense:
-            bounds.update(
-                {
-                    "earliest": dense["earliest"],
-                    "latest": dense["latest"],
-                    "earliest_utc": _iso_utc(dense["earliest"]),
-                    "latest_utc": _iso_utc(dense["latest"]),
-                    "span_basis": "dense_active_span",
-                    "stragglers": {
-                        "count": int(dense["straggler_events"]),
-                        "earliest": dense["straggler_earliest"],
-                        "latest": dense["straggler_latest"],
-                        "earliest_utc": _iso_utc(dense["straggler_earliest"]),
-                        "latest_utc": _iso_utc(dense["straggler_latest"]),
-                    },
-                }
-            )
-        return bounds
     except Exception:
         return None
 
 
 def _run_hunt_queries(
     collector: EvidenceCollector, index: str, start: float, end: float
-) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window, EstateReadiness]:
+) -> tuple[dict[str, list[dict[str, str]]], list[str], list[str], Window, Window]:
     prior = Window(start - 7 * 86_400, start)
     current = Window(start, end)
     definitions = (
@@ -3040,8 +2958,6 @@ def _run_hunt_queries(
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
     no_coverage: list[str] = []
-    prior_empty: set[str] = set()
-    window_clean: set[str] = set()
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     for key, tool, by in definitions:
         model = MODEL_ROOTS[tool]
@@ -3080,10 +2996,6 @@ def _run_hunt_queries(
             no_coverage.append(f"{key}:current_window")
         if prior_no_coverage:
             no_coverage.append(f"{key}:prior_7d")
-        if not prior_result.rows and not prior_result.error and not prior_result.truncated:
-            prior_empty.add(key)
-        if not current_no_coverage and not current_coverage_unknown and not _incomplete(now_result):
-            window_clean.add(key)
         if (
             current_no_coverage
             or prior_no_coverage
@@ -3095,8 +3007,7 @@ def _run_hunt_queries(
             incomplete.append(key)
         output[key] = rows_from(now_result)
         output[f"{key}_prior"] = rows_from(prior_result)
-    readiness = EstateReadiness(frozenset(prior_empty), frozenset(window_clean))
-    return output, incomplete, no_coverage, current, prior, readiness
+    return output, incomplete, no_coverage, current, prior
 
 
 def _incomplete(result: QueryResult) -> bool:
@@ -3228,244 +3139,6 @@ def _window_days(window: Window) -> int:
     return max(1, int((window.end - window.start + 86_399) // 86_400))
 
 
-def _span_contrast(
-    window_events: int,
-    window_days: int,
-    events: int,
-    first_seen: int,
-    last_seen: int,
-    window_start: float,
-    estate_start: float,
-) -> tuple[str | None, float, float, float]:
-    """Classify one entity's window activity against its own lifetime rate."""
-    if window_events <= 0 or first_seen <= 0:
-        return None, 0.0, 0.0, 0.0
-    window_rate = window_events / window_days
-    if first_seen >= window_start:
-        if estate_start >= window_start:
-            return None, window_rate, 0.0, 0.0
-        return "first_appearance", window_rate, 0.0, 0.0
-    lifetime_days = max((last_seen - first_seen) / 86_400.0, 1 / 24)
-    lifetime_rate = events / lifetime_days
-    if window_events >= _BURST_MIN_EVENTS and window_rate >= _BURST_FACTOR * lifetime_rate:
-        return "temporal_burst", window_rate, lifetime_rate, lifetime_days
-    return None, window_rate, lifetime_rate, lifetime_days
-
-
-def _span_statement(
-    contrast: str,
-    label: str,
-    window_rate: float,
-    lifetime_rate: float,
-    lifetime_days: float,
-    window_days: int,
-) -> tuple[str, dict[str, Any]]:
-    """Statement and denominator for one span contrast on one entity."""
-    if contrast == "first_appearance":
-        return (
-            f"{label} first appeared in this window (first appearance in the estate's data)",
-            {"unit": "days", "window": window_days, "baseline": 0},
-        )
-    return (
-        f"{label} ran at {window_rate:.1f} events/day in this window versus "
-        f"{lifetime_rate:.1f}/day over its own earlier activity (temporal burst)",
-        {
-            "unit": "days",
-            "window": window_days,
-            "baseline": max(1, round(lifetime_days)),
-        },
-    )
-
-
-def _contrast_hypothesis(
-    query_id: str,
-    statement: str,
-    contrast: str,
-    current: Window,
-    prior_window: Window,
-    events: int,
-    denominator: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "query_id": query_id,
-        "statement": statement,
-        "observed": _hunt_result(query_id + ":current", current, events),
-        "baseline": _hunt_result(query_id + ":prior", prior_window, 0),
-        "denominator": denominator,
-        "contrast": contrast,
-        "status": "unconfirmed_trigger",
-    }
-
-
-def _estate_span_rows(
-    collector: EvidenceCollector,
-    index: str,
-    model: str,
-    by: str,
-    end: float,
-    row_limit: int,
-) -> list[dict[str, str]] | None:
-    """Per-entity lifetime totals over the whole index, or None when untrusted."""
-    aggregations = "count as events min(_time) as first_seen max(_time) as last_seen"
-    if model:
-        query = _tstats(model, aggregations, by, index, 0.0, end) + " | sort 0 -events"
-    else:
-        query = (
-            f"| tstats summariesonly=false {aggregations} where index={_quote(index)} "
-            f"by {by} | sort 0 -events"
-        )
-    result = collector.query(query, Window(0.0, end), row_limit=row_limit)
-    if _incomplete(result) or result.error:
-        return None
-    return rows_from(result)
-
-
-def _estate_lead_target(lead_kind: str, entity: tuple[str, ...]) -> tuple[str, str, str]:
-    """(lead kind, lead value, statement label) for one estate contrast."""
-    if lead_kind == "user":
-        return (
-            "user",
-            entity[0],
-            f"account {entity[0]!r} on {entity[1] or 'an unknown destination'!r}",
-        )
-    if lead_kind == "dest":
-        kind, value = _host_key(entity[0])
-        return kind, value, f"destination {entity[0]!r}"
-    kind, value = _host_key(entity[0])
-    return kind, value, f"{entity[1]!r} on {entity[0]!r}"
-
-
-def _estate_rarity_leads(
-    rows: dict[str, list[dict[str, str]]],
-    current: Window,
-    prior_window: Window,
-    estate: EstateReadiness,
-    leads: dict[tuple[str, str], dict[str, Any]],
-) -> None:
-    """Leads from a pattern seen on one entity only, when no prior baseline exists."""
-    ready = estate.prior_empty & estate.window_clean
-    specs = (
-        (
-            "processes",
-            "Processes.dest",
-            "Processes.process_name",
-            "hosts",
-            "H-PROC-ESTATE-CONTRAST",
-        ),
-        (
-            "authentication",
-            "Authentication.dest",
-            "Authentication.user",
-            "destinations",
-            "H-AUTH-ESTATE-CONTRAST",
-        ),
-    )
-    for key, entity_field, pattern_field, unit, query_id in specs:
-        if key not in ready or not rows[key]:
-            continue
-        seen_on: dict[str, dict[str, int]] = {}
-        entities: set[str] = set()
-        for row in rows[key]:
-            pattern, entity = row.get(pattern_field, ""), row.get(entity_field, "")
-            if pattern and entity:
-                seen_on.setdefault(pattern, {})[entity] = _count(row)
-                entities.add(entity)
-        if len(entities) < 2:
-            continue
-        for pattern, on in seen_on.items():
-            if len(on) != 1:
-                continue
-            entity = next(iter(on))
-            if key == "processes":
-                kind, value = _host_key(entity)
-                label = f"{pattern!r} ran only on {value!r}"
-            else:
-                kind, value = "user", pattern
-                label = f"account {pattern!r} authenticated only to {entity or 'an unknown destination'!r}"
-            lead = _lead(leads, kind, value)
-            lead["hypotheses"].append(
-                _contrast_hypothesis(
-                    query_id,
-                    f"{label} (1 of {len(entities)} {unit} in this window)",
-                    "estate_rarity",
-                    current,
-                    prior_window,
-                    on[entity],
-                    {"unit": unit, "window": len(entities), "baseline": 0},
-                )
-            )
-            lead["rank_signals"][0] += 1
-            lead["rank_signals"][2] += on[entity]
-
-
-def _estate_span_leads(
-    collector: EvidenceCollector,
-    index: str,
-    estate: EstateReadiness,
-    rows: dict[str, list[dict[str, str]]],
-    current: Window,
-    prior_window: Window,
-    leads: dict[tuple[str, str], dict[str, Any]],
-) -> None:
-    """Burst and first-appearance leads from each entity's own lifetime rate."""
-    ready = estate.prior_empty & estate.window_clean
-    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    window_days = _window_days(current)
-    specs = (
-        (
-            "processes",
-            ("Processes.dest", "Processes.process_name"),
-            "host",
-            "H-PROC-ESTATE-CONTRAST",
-        ),
-        (
-            "authentication",
-            ("Authentication.user", "Authentication.dest"),
-            "user",
-            "H-AUTH-ESTATE-CONTRAST",
-        ),
-        ("network_traffic", ("All_Traffic.dest",), "dest", "H-NET-ESTATE-CONTRAST"),
-    )
-    for key, fields, lead_kind, query_id in specs:
-        if key not in ready or not rows[key]:
-            continue
-        span_rows = _estate_span_rows(
-            collector, index, MODEL_ROOTS[key], " ".join(fields), collector.end, row_limit
-        )
-        if not span_rows:
-            continue
-        estate_start = min(_safe_int(row.get("first_seen")) for row in span_rows)
-        window_counts = {
-            tuple(row.get(field, "") for field in fields): _count(row) for row in rows[key]
-        }
-        for row in span_rows:
-            entity = tuple(row.get(field, "") for field in fields)
-            window_events = window_counts.get(entity, 0)
-            contrast, window_rate, lifetime_rate, lifetime_days = _span_contrast(
-                window_events,
-                window_days,
-                _count(row),
-                _safe_int(row.get("first_seen")),
-                _safe_int(row.get("last_seen")),
-                current.start,
-                estate_start,
-            )
-            if contrast is None:
-                continue
-            kind, value, label = _estate_lead_target(lead_kind, entity)
-            statement, denominator = _span_statement(
-                contrast, label, window_rate, lifetime_rate, lifetime_days, window_days
-            )
-            lead = _lead(leads, kind, value)
-            lead["hypotheses"].append(
-                _contrast_hypothesis(
-                    query_id, statement, contrast, current, prior_window, window_events, denominator
-                )
-            )
-            lead["rank_signals"][0 if lead_kind in ("host", "user") else 1] += 1
-            lead["rank_signals"][2] += window_events
-
-
 def _hunt_result(query_id: str, window: Window, events: int) -> dict[str, Any]:
     return {
         "query_id": query_id,
@@ -3489,10 +3162,7 @@ def _host_fallback(
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    base = (
-        f"| tstats summariesonly=false count as events values(sourcetype) as sourcetypes "
-        f"where index={_quote(index)} "
-    )
+    base = f"| tstats summariesonly=false count as events where index={_quote(index)} "
     now = collector.query(
         base + f"{_time(start, end)} by host | sort 0 events", current, row_limit=row_limit
     )
@@ -3507,9 +3177,6 @@ def _host_fallback(
     if "index_host_fallback" in incomplete:
         return
     now_rows = rows_from(now)
-    if not previous:
-        _host_estate_contrasts(collector, index, now_rows, current, prior, leads)
-        return
     current_hosts = {row.get("host", "") for row in now_rows}
     prior_hosts = previous
     for row in now_rows:
@@ -3535,83 +3202,6 @@ def _host_fallback(
             )
             lead["rank_signals"][0] += 1
             lead["rank_signals"][2] += _count(row)
-
-
-def _host_estate_contrasts(
-    collector: EvidenceCollector,
-    index: str,
-    now_rows: list[dict[str, str]],
-    current: Window,
-    prior: Window,
-    leads: dict[tuple[str, str], dict[str, Any]],
-) -> None:
-    """Host leads from within-data contrasts when the raw fallback prior is empty."""
-    if not now_rows:
-        return
-    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    host_counts = {row.get("host", ""): _count(row) for row in now_rows if row.get("host", "")}
-    query_id = "H-HOST-ESTATE-CONTRAST"
-    sourcetype_hosts: dict[str, set[str]] = {}
-    for row in now_rows:
-        for name in _cell_items(row.get("sourcetypes")):
-            sourcetype_hosts.setdefault(name, set()).add(row.get("host", ""))
-    if len(host_counts) > 1:
-        for name, seen_on in sourcetype_hosts.items():
-            if len(seen_on) != 1:
-                continue
-            host = next(iter(seen_on))
-            kind, value = _host_key(host)
-            lead = _lead(leads, kind, value)
-            lead["hypotheses"].append(
-                _contrast_hypothesis(
-                    query_id,
-                    f"sourcetype {name!r} appears only on {value!r} "
-                    f"(1 of {len(host_counts)} hosts reporting in this window)",
-                    "estate_rarity",
-                    current,
-                    prior,
-                    host_counts[host],
-                    {"unit": "hosts", "window": len(host_counts), "baseline": 0},
-                )
-            )
-            lead["rank_signals"][0] += 1
-            lead["rank_signals"][2] += host_counts[host]
-    span_rows = _estate_span_rows(collector, index, "", "host", collector.end, row_limit)
-    if not span_rows:
-        return
-    estate_start = min(_safe_int(row.get("first_seen")) for row in span_rows)
-    window_days = _window_days(current)
-    for row in span_rows:
-        host = row.get("host", "")
-        window_events = host_counts.get(host, 0)
-        contrast, window_rate, lifetime_rate, lifetime_days = _span_contrast(
-            window_events,
-            window_days,
-            _count(row),
-            _safe_int(row.get("first_seen")),
-            _safe_int(row.get("last_seen")),
-            current.start,
-            estate_start,
-        )
-        if contrast is None:
-            continue
-        kind, value = _host_key(host)
-        lead = _lead(leads, kind, value)
-        statement, denominator = _span_statement(
-            contrast,
-            f"host {value!r}",
-            window_rate,
-            lifetime_rate,
-            lifetime_days,
-            window_days,
-        )
-        lead["hypotheses"].append(
-            _contrast_hypothesis(
-                query_id, statement, contrast, current, prior, window_events, denominator
-            )
-        )
-        lead["rank_signals"][0] += 1
-        lead["rank_signals"][2] += window_events
 
 
 def _external_destination(value: str) -> bool:
@@ -3661,7 +3251,6 @@ def _rare_destination_leads(
     prior_window: Window,
     incomplete: list[str],
     leads: dict[tuple[str, str], dict[str, Any]],
-    within_data: bool = False,
 ) -> None:
     if "network_rare_destination" in incomplete:
         return
@@ -3679,30 +3268,28 @@ def _rare_destination_leads(
         for source in _cell_items(row.get("srcs")):
             kind, value = _host_key(source)
             lead = _lead(leads, kind, value)
-            hypothesis = {
-                "query_id": HUNT_QUERY_IDS["network_rare"],
-                "statement": (
-                    f"{source!r} contacted external destination {dest!r}, seen from "
-                    f"{estate_hosts} estate source(s)"
-                    + ("" if within_data else " and new versus the prior 7 days")
-                ),
-                "observed": _hunt_result(
-                    HUNT_QUERY_IDS["network_rare"] + ":current", current, _count(row)
-                ),
-                "baseline": _hunt_result(
-                    HUNT_QUERY_IDS["network_rare"] + ":prior", prior_window, 0
-                ),
-                "denominator": {
-                    "unit": "destinations",
-                    "window": len(current_destinations - {""}),
-                    "baseline": len(prior_destinations - {""}),
-                },
-                "estate_hosts": estate_hosts,
-                "status": "unconfirmed_trigger",
-            }
-            if within_data:
-                hypothesis["contrast"] = "estate_rarity"
-            lead["hypotheses"].append(hypothesis)
+            lead["hypotheses"].append(
+                {
+                    "query_id": HUNT_QUERY_IDS["network_rare"],
+                    "statement": (
+                        f"{source!r} contacted external destination {dest!r}, seen from "
+                        f"{estate_hosts} estate source(s) and new versus the prior 7 days"
+                    ),
+                    "observed": _hunt_result(
+                        HUNT_QUERY_IDS["network_rare"] + ":current", current, _count(row)
+                    ),
+                    "baseline": _hunt_result(
+                        HUNT_QUERY_IDS["network_rare"] + ":prior", prior_window, 0
+                    ),
+                    "denominator": {
+                        "unit": "destinations",
+                        "window": len(current_destinations - {""}),
+                        "baseline": len(prior_destinations - {""}),
+                    },
+                    "estate_hosts": estate_hosts,
+                    "status": "unconfirmed_trigger",
+                }
+            )
             lead["rank_signals"][1] += 1
             lead["rank_signals"][2] += _count(row)
 
@@ -3807,9 +3394,7 @@ def _collapse_host_leads(leads: dict[tuple[str, str], dict[str, Any]]) -> None:
 
 
 def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
-    cim = (
-        frozenset(HUNT_QUERY_IDS.values()) - {HUNT_QUERY_IDS["noncim_security"]}
-    ) | _ESTATE_CONTRAST_QUERY_IDS
+    cim = frozenset(HUNT_QUERY_IDS.values()) - {HUNT_QUERY_IDS["noncim_security"]}
     return sum(
         1
         for lead in leads.values()
@@ -3837,20 +3422,14 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
-    rows, incomplete, no_coverage, current, prior, estate = _run_hunt_queries(
-        collector, index, start, end
-    )
+    rows, incomplete, no_coverage, current, prior = _run_hunt_queries(collector, index, start, end)
     leads: dict[tuple[str, str], dict[str, Any]] = {}
     if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
         _host_fallback(collector, index, start, end, current, prior, incomplete, leads)
     _process_leads(rows, current, prior, incomplete, leads)
     _network_leads(rows, current, prior, incomplete, leads)
     _account_leads(rows, current, prior, incomplete, leads)
-    _estate_rarity_leads(rows, current, prior, estate, leads)
-    _estate_span_leads(collector, index, estate, rows, current, prior, leads)
-    if ("network_traffic" not in incomplete and "network_traffic:prior_7d" not in no_coverage) or (
-        "network_traffic" in estate.prior_empty and "network_traffic" in estate.window_clean
-    ):
+    if "network_traffic" not in incomplete and "network_traffic:prior_7d" not in no_coverage:
         _rare_destination_leads(
             _rare_destination_rows(collector, index, current, incomplete),
             rows,
@@ -3858,7 +3437,6 @@ def hunt(index: str, start: float, end: float) -> dict[str, Any]:
             prior,
             incomplete,
             leads,
-            within_data="network_traffic" in estate.prior_empty,
         )
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
         _noncim_security_leads(collector, index, current, prior, incomplete, leads)
