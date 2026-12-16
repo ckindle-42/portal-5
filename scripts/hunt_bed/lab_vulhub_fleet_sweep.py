@@ -191,11 +191,14 @@ def _invoke_capture(
         cwd=REPO_ROOT,
         env=environment,
     )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()[:400]
+        raise RuntimeError(f"capture exited {completed.returncode}: {detail}")
     expected_status = "dry_run" if dry_run else "complete"
     payload = _capture_payload(completed.stdout)
-    if completed.returncode != 0 or payload.get("status") != expected_status:
-        detail = (completed.stderr or completed.stdout).strip()[:400]
-        raise RuntimeError(f"capture exited {completed.returncode}: {detail}")
+    if payload.get("status") != expected_status:
+        detail = (completed.stderr or completed.stdout or "").strip()[:400]
+        raise RuntimeError(f"capture status={payload.get('status')}: {detail}")
     return payload
 
 

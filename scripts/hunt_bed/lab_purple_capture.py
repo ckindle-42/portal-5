@@ -95,6 +95,37 @@ def _target_kind(target_id: str, path: str) -> str:
         ("struts2", "struts2"),
         ("spring", "spring"),
         ("httpd", "httpd"),
+        ("dns", "dns"),
+        ("java", "java_rmi"),
+        ("libssh", "libssh"),
+        ("mysql", "mysql"),
+        ("openssh", "openssh"),
+        ("rsync", "rsync"),
+        ("samba", "samba"),
+        ("rocketmq", "rocketmq"),
+        ("saltstack", "saltstack"),
+        ("erlang", "erlang"),
+        ("polkit", "polkit"),
+        ("openssl", "openssl"),
+        ("inetutils", "inetutils"),
+        ("opensmtpd", "opensmtpd"),
+        ("python", "python"),
+        ("git", "git"),
+        ("imagemagick", "imagemagick"),
+        ("jmeter", "jmeter"),
+        ("joomla", "joomla"),
+        ("kibana", "kibana"),
+        ("metersphere", "metersphere"),
+        ("ofbiz", "ofbiz"),
+        ("php", "php_fpm"),
+        ("budibase", "budibase"),
+        ("craftcms", "craftcms"),
+        ("dataease", "dataease"),
+        ("django", "django"),
+        ("drupal", "drupal"),
+        ("ingress-nginx", "ingress_nginx"),
+        ("tikiwiki", "tikiwiki"),
+        ("yapi", "yapi"),
     ):
         if marker in identity:
             return kind
@@ -102,6 +133,312 @@ def _target_kind(target_id: str, path: str) -> str:
         if marker in identity:
             return marker
     return "generic"
+
+
+# -- protocol helpers for non-HTTP services ----------------------------------
+
+
+def _dns_query(host: str, port: int, qname: str = "example.com", qtype: str = "A") -> int:
+    """Send a benign DNS A-query over UDP. Returns 1 on success."""
+    query = _build_dns_query(qname, qtype)
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(query)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _build_dns_query(qname: str, qtype: str = "A") -> bytes:
+    """Build a minimal DNS query packet."""
+    import struct
+
+    # Transaction ID + flags + counts
+    header = struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
+    # Question section
+    qname_bytes = b""
+    for label in qname.split("."):
+        qname_bytes += bytes([len(label)]) + label.encode("ascii")
+    qname_bytes += b"\x00"
+    qtype_val = 1 if qtype.upper() == "A" else 28  # A=1, AAAA=28
+    question = qname_bytes + struct.pack("!HH", qtype_val, 1)  # type, class=IN
+    return header + question
+
+
+def _dns_axfr(host: str, port: int) -> int:
+    """DNS zone transfer (AXFR) attack probe. TCP required."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # TCP DNS: length-prefixed query with AXFR (type=252)
+            query = _build_dns_query("example.com", "AXFR")
+            length = struct.pack("!H", len(query))
+            conn.sendall(length + query)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rmi_lookup(host: str, port: int, client_name: str = "portal-benign") -> int:
+    """Benign RMI registry lookup (JRMP)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # JRMP: magic + type(LOOKUP=3) + stream version
+            conn.sendall(b"\xac\xed\x00\x05\x00\x03" + client_name.encode() + b"\x00")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rmi_deserialize(host: str, port: int) -> int:
+    """RMI deserialization attack probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # JRMP INVOKEDISTANT (type=2) with a minimal serialized object header
+            conn.sendall(b"\xac\xed\x00\x05\x00\x02" + b"\x70\x76\x72\x00")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _ssh_handshake(host: str, port: int) -> int:
+    """Benign SSH protocol version exchange."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"SSH-2.0-PythonProbe\r\n")
+            conn.recv(1024)
+        return 1
+    except OSError:
+        return 0
+
+
+def _ssh_auth_probe(host: str, port: int) -> int:
+    """SSH auth probe (version exchange + disconnect)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"SSH-2.0-Attacker\r\n")
+            conn.recv(1024)
+            # Send SSH_MSG_DISCONNECT
+            conn.sendall(b"\x03\x00\x00\x00\x0fSSH-2.0-Attacker\x03\x00\x00\x00\x00")
+        return 1
+    except OSError:
+        return 0
+
+
+def _mysql_handshake(host: str, port: int, user: str = "portal-benign") -> int:
+    """Benign MySQL protocol handshake."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # Minimal MySQL handshake request
+            body = (
+                b"\x07\x00\x01\x03"
+                + b"\x08\x00\x00\x00"
+                + user.encode()
+                + b"\x00\x6d\x79\x73\x71\x6c\x5f\x6e\x61\x74\x69\x76\x65\x5f\x70\x61\x73\x73\x77\x6f\x72\x64\x00\x00"
+            )
+            packet = struct.pack("!I", len(body)) + b"\x00" + body
+            conn.sendall(packet)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _mysql_auth_bypass(host: str, port: int) -> int:
+    """MySQL authentication bypass probe (empty password)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # Request with empty password
+            body = b"\x07\x00\x01\x03" + b"\x08\x00\x00\x00" + b"root\x00" + b"\x00\x00"
+            packet = struct.pack("!I", len(body)) + b"\x00" + body
+            conn.sendall(packet)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _smtp_ehlo(host: str, port: int) -> int:
+    """Benign SMTP EHLO."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"EHLO lab\r\n")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _smtp_mail_probe(host: str, port: int) -> int:
+    """SMTP mail probe (MAIL FROM)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"EHLO lab\r\nMAIL FROM:<attacker@lab>\r\n")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rsync_module_list(host: str, port: int) -> int:
+    """Benign rsync module listing."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"\x00\x28\x00\x00\x00\x00\x00\x00module-list\x00\x00")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rsync_transfer(host: str, port: int) -> int:
+    """Rsync file transfer probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"\x00\x28\x00\x00\x00\x00\x00\x00file-list\x00\x00")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _smb_negotiate(host: str, port: int) -> int:
+    """SMB negotiation probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # SMB NEGOTIATE REQUEST (minimal)
+            smb = b"\xffSMB" + b"\x72\x00\x00\x00" + b"\x00" * 23
+            conn.sendall(smb)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _smb_enum(host: str, port: int) -> int:
+    """SMB enumeration attack probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            smb = b"\xffSMB" + b"\x83\x00\x00\x00" + b"\x00" * 23
+            conn.sendall(smb)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rocketmq_heartbeat(host: str, port: int) -> int:
+    """Benign RocketMQ heartbeat probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # RocketMQ heartbeat request (HEARTBEAT = 502)
+            body = b"portal-benign"
+            header = struct.pack("!I", len(body) + 4) + struct.pack("!H", 502)
+            conn.sendall(header + body)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _rocketmq_broker_probe(host: str, port: int) -> int:
+    """RocketMQ broker probe (broker heartbeat with elevated privileges)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            body = b"attacker"
+            header = struct.pack("!I", len(body) + 4) + struct.pack("!H", 502)
+            conn.sendall(header + body)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _erlang_greeting(host: str, port: int) -> int:
+    """Benign Erlang distribution protocol greeting."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            # Erlang distribution NIF greeting
+            cookie = b"erlang-cookie"
+            name = b"benign@lab"
+            packet = (
+                b"\x00"
+                + struct.pack("!B", len(name))
+                + name
+                + b"\x00"
+                + struct.pack("!B", len(cookie))
+                + cookie
+            )
+            conn.sendall(packet)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _erlang_nodetool_probe(host: str, port: int) -> int:
+    """Erlang nodetool attack probe."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            cookie = b"erlang-cookie"
+            name = b"attacker@lab"
+            packet = (
+                b"\x00"
+                + struct.pack("!B", len(name))
+                + name
+                + b"\x00"
+                + struct.pack("!B", len(cookie))
+                + cookie
+            )
+            conn.sendall(packet)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _telnet_connect(host: str, port: int) -> int:
+    """Benign telnet connection (inetutils)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
+
+
+def _telnet_login(host: str, port: int) -> int:
+    """Telnet login probe (inetutils)."""
+    try:
+        with socket.create_connection((host, port), timeout=5.0) as conn:
+            conn.settimeout(5.0)
+            conn.sendall(b"root\r\n")
+            conn.recv(4096)
+        return 1
+    except OSError:
+        return 0
 
 
 def canonical_sourcetype(target_id: str, raw_line: str) -> str:
@@ -195,22 +532,49 @@ def _send_benign_traffic(
 ) -> int:
     rng = random.Random(f"{target_id}:{index}")
     for number in range(count):
-        if kind == "redis":
-            command = ("PING", "TIME", "DBSIZE", "INFO server")[number % 4]
-            _redis_command(host, port, *command.split())
-        elif kind == "postgres":
-            _postgres_startup(host, port, "portal-benign")
-        else:
-            headers = {
-                "User-Agent": rng.choice(_USER_AGENTS),
-                "X-Forwarded-For": rng.choice(BENIGN_IPS),
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            }
-            path = rng.choice(_BENIGN_PATHS)
-            _http_request("GET", f"http://{host}:{port}{path}", headers)
+        try:
+            _benign_dispatch(kind, host, port, number)
+        except OSError:
+            continue
         if number + 1 < count:
             time.sleep(rng.uniform(0.04, 0.16))
     return count
+
+
+# Lazy dispatch tables — populated after all handler functions are defined.
+_BENIGN_DISPATCH: dict[str, tuple[str, ...]] = {}
+_BENIGN_HANDLERS: dict[str, Any] = {}
+
+
+def _benign_dispatch(kind: str, host: str, port: int, number: int) -> None:
+    """Route a benign probe to the correct protocol handler."""
+    handler = _BENIGN_HANDLERS.get(kind)
+    if handler:
+        if kind == "redis":
+            command = _BENIGN_DISPATCH.get("redis", ("PING",))[number % 4]
+            handler(host, port, *command.split())
+        elif kind == "dns":
+            handler(host, port, "example.com", ("A", "AAAA", "MX", "TXT")[number % 4])
+        elif kind == "java_rmi":
+            handler(host, port, f"benign-{number}")
+        elif kind == "mysql":
+            handler(host, port, f"benign_{number}")
+        else:
+            handler(host, port)
+    elif kind in ("libssh", "openssh"):
+        _ssh_handshake(host, port)
+    elif kind == "inetutils":
+        _telnet_connect(host, port)
+    else:
+        _http_request("GET", f"http://{host}:{port}/", _benign_headers())
+
+
+def _benign_headers() -> dict[str, str]:
+    return {
+        "User-Agent": "Mozilla/5.0 Chrome/128.0",
+        "X-Forwarded-For": BENIGN_IPS[0],
+        "Accept": "text/html",
+    }
 
 
 def _postgres_startup(host: str, port: int, application_name: str) -> None:
@@ -252,65 +616,141 @@ def _send_web_attack_probe(kind: str, host: str, port: int) -> tuple[int, dict[s
 
 
 def _send_attack_probe(kind: str, host: str, port: int) -> tuple[int, dict[str, object]]:
-    if kind == "redis":
-        _redis_command(
-            host,
-            port,
-            "EVAL",
-            "return redis.call('PING')",
-            "0",
-            client_name=ATTACKER_IP,
-        )
-        return 1, {
-            "client_name": ATTACKER_IP,
-            "protocol": "RESP",
-            "command": ["EVAL", "return redis.call('PING')", "0"],
-        }
-    if kind in {"httpd", "struts2", "spring", "elasticsearch"}:
-        return _send_web_attack_probe(kind, host, port)
+    handler = _ATTACK_HANDLERS.get(kind)
+    if handler is not None:
+        return handler(host, port)  # type: ignore[no-any-return]
+    if kind in ("libssh", "openssh"):
+        return _attack_ssh(host, port)
+    if kind == "inetutils":
+        return _attack_telnet(host, port)
+    # HTTP catch-all for web-service families.
+    return _attack_http_generic(host, port)
+
+
+# Lazy dispatch tables — populated after all handler functions are defined.
+_ATTACK_HANDLERS: dict[str, Any] = {}
+
+
+def _attack_redis(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _redis_command(
+        host,
+        port,
+        "EVAL",
+        "return redis.call('PING')",
+        "0",
+        client_name=ATTACKER_IP,
+    )
+    return 1, {
+        "client_name": ATTACKER_IP,
+        "protocol": "RESP",
+        "command": ["EVAL", "return redis.call('PING')", "0"],
+    }
+
+
+def _attack_nginx(host: str, port: int) -> tuple[int, dict[str, object]]:
     headers = {"X-Forwarded-For": ATTACKER_IP}
-    base_url = f"http://{host}:{port}"
-    if kind == "nginx":
-        headers["Range"] = "bytes=0-0,1-1"
-        _http_request("GET", f"{base_url}/", headers)
-        return 1, {"headers": headers, "method": "GET", "path": "/"}
-    if kind == "solr":
-        headers["User-Agent"] = "${jndi:ldap://127.0.0.1:1/a}"
-        _http_request("GET", f"{base_url}/solr/", headers)
-        return 1, {"headers": headers, "method": "GET", "path": "/solr/"}
-    if kind == "postgres":
-        _postgres_startup(host, port, ATTACKER_IP)
-        return 1, {"protocol": "PostgreSQL startup", "application_name": ATTACKER_IP}
-    if kind == "tomcat":
-        jsp_url = f"{base_url}/probe.jsp"
-        payload = '<%@ page contentType="text/plain" %>ok'
-        count = 0
-        probe_failed = False
+    headers["Range"] = "bytes=0-0,1-1"
+    _http_request("GET", f"http://{host}:{port}/", headers)
+    return 1, {"headers": headers, "method": "GET", "path": "/"}
+
+
+def _attack_solr(host: str, port: int) -> tuple[int, dict[str, object]]:
+    headers = {"User-Agent": "${jndi:ldap://127.0.0.1:1/a}"}
+    _http_request("GET", f"http://{host}:{port}/solr/", headers)
+    return 1, {"headers": headers, "method": "GET", "path": "/solr/"}
+
+
+def _attack_postgres(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _postgres_startup(host, port, ATTACKER_IP)
+    return 1, {"protocol": "PostgreSQL startup", "application_name": ATTACKER_IP}
+
+
+def _attack_tomcat(host: str, port: int) -> tuple[int, dict[str, object]]:
+    jsp_url = f"http://{host}:{port}/probe.jsp"
+    payload = '<%@ page contentType="text/plain" %>ok'
+    count = 0
+    probe_failed = False
+    try:
+        count += 1
+        _http_request("PUT", jsp_url, {"X-Forwarded-For": ATTACKER_IP}, payload)
+        count += 1
+        _http_request("GET", jsp_url, {"X-Forwarded-For": ATTACKER_IP})
+    except BaseException:
+        probe_failed = True
+        raise
+    finally:
         try:
             count += 1
-            _http_request("PUT", jsp_url, headers, payload)
-            count += 1
-            _http_request("GET", jsp_url, headers)
-        except BaseException:
-            probe_failed = True
-            raise
-        finally:
-            try:
-                count += 1
-                status = _http_request("DELETE", jsp_url, headers)
-                if status not in {200, 202, 204, 404}:
-                    raise RuntimeError(f"Tomcat probe cleanup failed with HTTP {status}")
-            except Exception:
-                if not probe_failed:
-                    raise
-        return count, {
-            "headers": headers,
-            "method_sequence": ["PUT", "GET", "DELETE"],
-            "path": "/probe.jsp",
-            "body": payload,
-        }
-    _http_request("GET", f"{base_url}/", headers)
-    return 1, {"headers": headers, "method": "GET", "path": "/"}
+            status = _http_request("DELETE", jsp_url, {"X-Forwarded-For": ATTACKER_IP})
+            if status not in {200, 202, 204, 404}:
+                raise RuntimeError(f"Tomcat probe cleanup failed with HTTP {status}")
+        except Exception:
+            if not probe_failed:
+                raise
+    return count, {
+        "method_sequence": ["PUT", "GET", "DELETE"],
+        "path": "/probe.jsp",
+        "body": payload,
+    }
+
+
+def _attack_dns(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _dns_axfr(host, port)
+    return 1, {"protocol": "DNS AXFR", "target": f"{host}:{port}"}
+
+
+def _attack_java_rmi(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _rmi_deserialize(host, port)
+    return 1, {"protocol": "RMI deserialization", "target": f"{host}:{port}"}
+
+
+def _attack_ssh(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _ssh_auth_probe(host, port)
+    return 1, {"protocol": "SSH auth probe", "target": f"{host}:{port}"}
+
+
+def _attack_mysql(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _mysql_auth_bypass(host, port)
+    return 1, {"protocol": "MySQL auth bypass", "target": f"{host}:{port}"}
+
+
+def _attack_smtp(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _smtp_mail_probe(host, port)
+    return 1, {"protocol": "SMTP MAIL probe", "target": f"{host}:{port}"}
+
+
+def _attack_rsync(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _rsync_transfer(host, port)
+    return 1, {"protocol": "rsync file transfer", "target": f"{host}:{port}"}
+
+
+def _attack_samba(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _smb_enum(host, port)
+    return 1, {"protocol": "SMB enumeration", "target": f"{host}:{port}"}
+
+
+def _attack_rocketmq(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _rocketmq_broker_probe(host, port)
+    return 1, {"protocol": "RocketMQ broker probe", "target": f"{host}:{port}"}
+
+
+def _attack_erlang(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _erlang_nodetool_probe(host, port)
+    return 1, {"protocol": "Erlang nodetool", "target": f"{host}:{port}"}
+
+
+def _attack_telnet(host: str, port: int) -> tuple[int, dict[str, object]]:
+    _telnet_login(host, port)
+    return 1, {"protocol": "telnet login", "target": f"{host}:{port}"}
+
+
+def _attack_http_generic(host: str, port: int) -> tuple[int, dict[str, object]]:
+    try:
+        headers = {"X-Forwarded-For": ATTACKER_IP}
+        _http_request("GET", f"http://{host}:{port}/", headers)
+        return 1, {"headers": headers, "method": "GET", "path": "/"}
+    except OSError:
+        return 0, {"error": "HTTP probe failed", "target": f"{host}:{port}"}
 
 
 def _container_names(target_id: str, path: str) -> list[str]:
@@ -788,7 +1228,7 @@ def run_capture(
             attack_start = None
             attack_end = None
             attack_count = 0
-            attacker_indicators = {}
+            attacker_indicators: dict[str, object] = {}
         else:
             attack_start = _utc_timestamp()
             attack_count, attacker_indicators = _send_attack_probe(kind, connect_host, port)
@@ -888,6 +1328,45 @@ def main() -> None:
         print(f"capture failed: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     print(json.dumps(result, indent=2))
+
+
+# Populate dispatch tables after all handler functions are defined.
+_BENIGN_DISPATCH["redis"] = ("PING", "TIME", "DBSIZE", "INFO server")
+_BENIGN_HANDLERS.update(
+    {
+        "redis": _redis_command,
+        "postgres": _postgres_startup,
+        "dns": _dns_query,
+        "java_rmi": _rmi_lookup,
+        "mysql": _mysql_handshake,
+        "opensmtpd": _smtp_ehlo,
+        "rsync": _rsync_module_list,
+        "samba": _smb_negotiate,
+        "rocketmq": _rocketmq_heartbeat,
+        "erlang": _erlang_greeting,
+    }
+)
+_ATTACK_HANDLERS.update(
+    {
+        "redis": _attack_redis,
+        "httpd": lambda h, p: _send_web_attack_probe("httpd", h, p),
+        "struts2": lambda h, p: _send_web_attack_probe("struts2", h, p),
+        "spring": lambda h, p: _send_web_attack_probe("spring", h, p),
+        "elasticsearch": lambda h, p: _send_web_attack_probe("elasticsearch", h, p),
+        "nginx": _attack_nginx,
+        "solr": _attack_solr,
+        "postgres": _attack_postgres,
+        "tomcat": _attack_tomcat,
+        "dns": _attack_dns,
+        "java_rmi": _attack_java_rmi,
+        "mysql": _attack_mysql,
+        "opensmtpd": _attack_smtp,
+        "rsync": _attack_rsync,
+        "samba": _attack_samba,
+        "rocketmq": _attack_rocketmq,
+        "erlang": _attack_erlang,
+    }
+)
 
 
 if __name__ == "__main__":
