@@ -189,12 +189,73 @@ _TIER1_MARKERS = (
 _TIER1_TOKENS = frozenset({"audit", "auth", "secure", "sshd", "sudo", "wmi"})
 _DENSE_CLOUD = re.compile(r"(?i)cloudtrail")
 _DENSE_WINDOWS = re.compile(r"(?i)wineventlog|sysmon|powershell")
-_DENSE_JSON_WINDOWS = re.compile(r"(?i)_json\b")
 _DENSE_OSQUERY = re.compile(r"(?i)osquery")
 _DENSE_AUDIT = re.compile(r"(?i)audit")
 _DENSE_AUTH = re.compile(r"(?i)auth|secure|sshd")
 _DENSE_GCP = re.compile(r"(?i)gcp|google.*audit")
 _DENSE_AZURE = re.compile(r"(?i)azure.*activity|azure.*audit|mscs:azure")
+_WINDOWS_EVENT_ID_FIELDS = ("EventID", "EventCode")
+_WINDOWS_STRONG_FIELDS = (
+    "Channel",
+    "Image",
+    "ParentImage",
+    "CommandLine",
+    "ParentCommandLine",
+    "ProcessGuid",
+    "ParentProcessGuid",
+    "ScriptBlockText",
+    "UtcTime",
+)
+_WINDOWS_ACTIVITY_FIELDS = (
+    "Channel",
+    "Image",
+    "ParentImage",
+    "CommandLine",
+    "ScriptBlockText",
+    "TargetUserName",
+    "User",
+    "Account_Name",
+    "TargetObject",
+    "TargetFilename",
+    "Details",
+    "Name",
+    "Query",
+    "Consumer",
+    "Filter",
+)
+_WINDOWS_EXAMPLE_FIELDS = (
+    "EventID",
+    "EventCode",
+    "Channel",
+    "EventType",
+    "UtcTime",
+    "User",
+    "Account_Name",
+    "TargetUserName",
+    "SubjectUserName",
+    "SourceUserName",
+    "LogonId",
+    "LogonGuid",
+    "ProcessGuid",
+    "ParentProcessGuid",
+    "Image",
+    "ParentImage",
+    "OriginalFileName",
+    "CommandLine",
+    "ParentCommandLine",
+    "ScriptBlockText",
+    "DestinationIp",
+    "DestinationPort",
+    "SourceIp",
+    "TargetFilename",
+    "TargetObject",
+    "Details",
+    "Hashes",
+    "Name",
+    "Query",
+    "Consumer",
+    "Filter",
+)
 _INDEX_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -510,6 +571,29 @@ class EvidencePack:
 
 def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _windows_example_columns(present: set[str]) -> tuple[str, ...]:
+    """Ordered event-level Windows columns that the source actually exposes."""
+    names = ("_time", "host", "sourcetype", *_WINDOWS_EXAMPLE_FIELDS, *PRESERVE_FIELDS)
+    return tuple(
+        dict.fromkeys(
+            name
+            for name in names
+            if name != "_raw" and (name in present or name in {"_time", "host", "sourcetype"})
+        )
+    )
+
+
+def _windows_activity_signature(event_field: str, present: set[str]) -> tuple[str, ...]:
+    """Fields that define one distinct Windows activity without per-instance GUID/time noise."""
+    fields = [event_field, *(name for name in _WINDOWS_ACTIVITY_FIELDS if name in present)]
+    return tuple(dict.fromkeys(fields))[:8]
+
+
+def _windows_signature_eval(signature: tuple[str, ...]) -> str:
+    joined = '."|".'.join(f'coalesce({name}, "")' for name in signature)
+    return f" | eval casefile_activity_signature={joined}"
 
 
 def _host_indexed(entity_type: str, seed: dict[str, Any] | None) -> bool:
@@ -1801,17 +1885,16 @@ class EvidenceCollector:
             azure_queries = self._dense_azure_activity_queries(base, present)
             if azure_queries:
                 return azure_queries
+        windows_queries = self._dense_json_windows_queries(base, first, present)
+        if windows_queries:
+            return windows_queries
         if _DENSE_WINDOWS.search(sourcetype):
             return [
                 (
                     "events by code and image",
-                    base + " | stats count as events dc(DestinationIp) as dest_ips"
-                    " values(DestinationIp) as destinations by EventCode Image OriginalFileName"
-                    " | sort 0 -events | head 25",
-                ),
-                (
-                    "rare network peers",
-                    base + " EventCode=3 | rare limit=15 Image DestinationIp DestinationPort",
+                    base + " | stats count as events min(_time) as first_time"
+                    " max(_time) as last_time dc(DestinationIp) as distinct_destinations"
+                    " by EventCode Image OriginalFileName | sort 0 -events | head 25",
                 ),
                 (
                     "high-signal code slice",
@@ -1819,10 +1902,6 @@ class EvidenceCollector:
                     f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head 15",
                 ),
             ]
-        if _DENSE_JSON_WINDOWS.search(sourcetype):
-            json_queries = self._dense_json_windows_queries(base, first, present)
-            if json_queries:
-                return json_queries
         if _DENSE_OSQUERY.search(sourcetype):
             field = first(("name", "cmd", "command", "query"))
             if not field:
@@ -2079,39 +2158,36 @@ class EvidenceCollector:
         first: Callable[[tuple[str, ...]], str | None],
         present: set[str],
     ) -> list[tuple[str, str]]:
-        """Dense triage for JSON Windows telemetry (EventID + Image/CommandLine/Channel)."""
-        event_id = first(("EventID",))
-        if not event_id:
+        """Dense triage for mixed Windows event records recognized by field combinations."""
+        event_id = first(_WINDOWS_EVENT_ID_FIELDS)
+        if not event_id or not any(name in present for name in _WINDOWS_STRONG_FIELDS):
             return []
-        if not any(
-            f in present
-            for f in ("Image", "CommandLine", "Channel", "ParentImage", "ScriptBlockText")
+        by = event_id + (" Channel" if "Channel" in present else "")
+        aggs = "count as events min(_time) as first_time max(_time) as last_time"
+        for name, alias in (
+            ("Image", "distinct_images"),
+            ("CommandLine", "distinct_command_lines"),
+            ("ProcessGuid", "distinct_processes"),
+            ("DestinationIp", "distinct_destinations"),
+            ("TargetUserName", "distinct_users"),
         ):
-            return []
-        by = "EventID"
-        vals = ""
-        if "Channel" in present:
-            by += " Channel"
-        if "Image" in present:
-            vals += " values(Image) as images"
-        if "DestinationIp" in present:
-            vals += " values(DestinationIp) as dst_ips"
-        rare_fields = [event_id] + [
-            f
-            for f in ("Image", "CommandLine", "DestinationIp", "TargetFilename", "Channel")
-            if f in present
-        ][:2]
+            if name in present:
+                aggs += f" dc({name}) as {alias}"
+        distribution = base + f" | stats {aggs} by {by} | sort 0 -events | head {DISPLAY_LIMIT}"
+        signature = _windows_activity_signature(event_id, present)
+        columns = " ".join(_windows_example_columns(present))
+        examples = (
+            base
+            + _windows_signature_eval(signature)
+            + " | eventstats count as casefile_activity_count by casefile_activity_signature"
+            + " | sort 0 casefile_activity_count _time"
+            + " | dedup casefile_activity_signature"
+            + f" | table {columns}"
+            + f" | head {DISPLAY_LIMIT}"
+        )
         return [
-            (
-                "windows json events by EventID",
-                base + f" | stats count as events{vals} by {by} | sort 0 -events | head 25",
-            ),
-            (
-                "rare high-signal windows json activity",
-                base
-                + " EventID IN (1,3,7,8,10,11,12,13,22,4104,4624,4625,4648,4672,4688,4697,4698,4720,4732,7045)"
-                + f" | rare limit=15 {' '.join(rare_fields)}",
-            ),
+            ("windows events by EventID", distribution),
+            ("rare windows event examples", examples),
         ]
 
     def _dense_k8s_audit_queries(
