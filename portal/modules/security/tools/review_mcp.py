@@ -811,16 +811,120 @@ def _compact_casefile_for_mcp(result: dict[str, Any]) -> dict[str, Any]:
     return compact
 
 
+def _casefile_reference(run_id: str, marker: str) -> dict[str, Any]:
+    """Load one persisted casefile result by run id from the review state dir."""
+    if not _INDEX.fullmatch(run_id):
+        raise ValueError(f"invalid run_id {run_id!r}")
+    try:
+        with open(
+            os.path.join(_state_dir(), "casefiles", f"{run_id}.json"), encoding="utf-8"
+        ) as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"no persisted casefile result for run {run_id!r}") from exc
+    if not isinstance(data, dict) or marker not in data:
+        raise ValueError(f"run {run_id!r} is not a persisted casefile result")
+    return data
+
+
+def _reference_conflicts(
+    result: dict[str, Any],
+    lead: dict[str, Any],
+    index: str | None,
+    entity: str | None,
+    entity_type: str | None,
+    start: str | None,
+    end: str | None,
+    start_epoch: float,
+    end_epoch: float,
+) -> list[str]:
+    """Explicit arguments that disagree with the referenced run; empty means clean inherit."""
+    conflicts: list[str] = []
+    resolved_index = str(result.get("index") or "")
+    resolved_entity = str(lead.get("entity") or "")
+    resolved_entity_type = str(lead.get("entity_type") or "")
+    if index is not None and index != resolved_index:
+        conflicts.append(f"index {index!r} but the referenced run used {resolved_index!r}")
+    if entity is not None and entity.casefold() != resolved_entity.casefold():
+        conflicts.append(f"entity {entity!r} but the referenced lead is {resolved_entity!r}")
+    if entity_type is not None and entity_type != resolved_entity_type:
+        conflicts.append(
+            f"entity_type {entity_type!r} but the referenced lead is {resolved_entity_type!r}"
+        )
+    for label, given, resolved in (("start", start, start_epoch), ("end", end, end_epoch)):
+        if given is None:
+            continue
+        try:
+            given_epoch = _epoch(given)
+        except Exception:  # noqa: BLE001 -- any parse failure is a conflict to report
+            conflicts.append(f"{label} {given!r} is not a parseable time")
+            continue
+        if abs(given_epoch - resolved) > 1e-6:
+            conflicts.append(f"{label} {given!r} but the referenced window is {resolved:.3f}")
+    return conflicts
+
+
+def _resolve_hunt_lead(
+    hunt_run_id: str,
+    hunt_rank: int,
+    index: str | None,
+    entity: str | None,
+    entity_type: str | None,
+    start: str | None,
+    end: str | None,
+) -> tuple[str, str, str, float, float, dict[str, Any]]:
+    """Resolve a persisted hunt lead: index, window, entity and type; explicit args must agree."""
+    if hunt_rank < 1:
+        raise ValueError("hunt_rank must be at least 1")
+    result = _casefile_reference(hunt_run_id, "hypothesis_cap")
+    leads = result.get("hypotheses")
+    lead = next(
+        (item for item in leads or [] if isinstance(item, dict) and item.get("rank") == hunt_rank),
+        None,
+    )
+    if lead is None:
+        raise ValueError(f"hunt {hunt_run_id!r} has no persisted lead ranked {hunt_rank}")
+    window = result.get("window")
+    if not isinstance(window, dict):
+        raise ValueError(f"hunt {hunt_run_id!r} has no persisted window")
+    try:
+        start_epoch, end_epoch = float(window["start"]), float(window["end"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"hunt {hunt_run_id!r} has no numeric persisted window") from exc
+    resolved_index = str(result.get("index") or "")
+    resolved_entity_type = str(lead.get("entity_type") or "")
+    resolved_entity = str(lead.get("entity") or "")
+    conflicts = _reference_conflicts(
+        result, lead, index, entity, entity_type, start, end, start_epoch, end_epoch
+    )
+    if conflicts:
+        raise ValueError(
+            "hunt lead reference conflict: "
+            + "; ".join(conflicts)
+            + "; drop the explicit argument or reference another lead"
+        )
+    lead_ref: dict[str, Any] = {
+        "hunt_run_id": hunt_run_id,
+        "rank": hunt_rank,
+        "entity_type": resolved_entity_type,
+        "entity": resolved_entity,
+        "hypotheses": lead.get("hypotheses") if isinstance(lead.get("hypotheses"), list) else [],
+    }
+    return resolved_index, resolved_entity_type, resolved_entity, start_epoch, end_epoch, lead_ref
+
+
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_investigate(
-    index: str,
-    entity: str,
-    entity_type: str = "host",
-    start: str = "-24h",
-    end: str = "now",
+    index: str | None = None,
+    entity: str | None = None,
+    entity_type: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
     max_queries: int = 60,
+    hunt_run_id: str | None = None,
+    hunt_rank: int = 1,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -831,20 +935,33 @@ def casefile_investigate(
         )
 
         _require_budget(max_queries, QUERY_LIMIT, "casefile investigate")
-        if entity_type not in ENTITY_TYPES:
+        lead_ref: dict[str, Any] | None = None
+        if hunt_run_id is not None:
+            index_name, kind, value, start_epoch, end_epoch, lead_ref = _resolve_hunt_lead(
+                hunt_run_id, hunt_rank, index, entity, entity_type, start, end
+            )
+        else:
+            if not index or not entity:
+                raise ValueError("index and entity are required when no hunt_run_id is given")
+            index_name, kind, value = index, entity_type or "host", entity
+            start_epoch, end_epoch = _window(start or "-24h", end or "now")
+        if kind not in ENTITY_TYPES:
             raise ValueError(f"entity_type must be one of {', '.join(ENTITY_TYPES)}")
-        require_investigation_entity(entity)
-        start_epoch, end_epoch = _window(start, end)
+        require_investigation_entity(value)
         return _compact_casefile_for_mcp(
-            investigate(_one_index(index), entity_type, entity, start_epoch, end_epoch)
+            investigate(_one_index(index_name), kind, value, start_epoch, end_epoch, lead=lead_ref)
         )
 
+    extra: dict[str, Any] = {"entity_type": entity_type or "", "entity": (entity or "")[:160]}
+    if hunt_run_id is not None:
+        extra["hunt_run_id"] = hunt_run_id
+        extra["hunt_rank"] = hunt_rank
     return _tracked(
         "casefile_investigate",
-        index,
-        start,
-        end,
-        {"entity_type": entity_type, "entity": entity[:160]},
+        index or "",
+        start or "auto",
+        end or "auto",
+        extra,
         run,
         _summarize_investigate,
         persist_result=True,
@@ -853,13 +970,14 @@ def casefile_investigate(
 
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_scope(
-    index: str,
-    indicators: list[str],
-    start: str = "-24h",
-    end: str = "now",
+    index: str | None = None,
+    indicators: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
     max_queries: int = 60,
+    casefile_run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times match casefile_investigate, and max_queries must equal the configured scope budget."""
+    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times match casefile_investigate, and max_queries must equal the configured scope budget. To sweep an investigation's own produced indicators, pass casefile_run_id: the index, window and grounded indicators of that stored casefile_investigate receipt are inherited (its receipt carries case_reference), and any indicators given extend them; an explicit index, start or end alongside casefile_run_id is reported as a conflict, never silently resolved."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import casefile_config
@@ -868,22 +986,37 @@ def casefile_scope(
         settings = casefile_config()["investigation"]
         limit = int(settings.get("scope_max_queries", 60))
         _require_budget(max_queries, limit, "casefile scope")
-        start_epoch, end_epoch = _window(start, end)
+        on_demand = _indicator_pairs(indicators) if indicators else None
+        if casefile_run_id is not None:
+            if index is not None or start is not None or end is not None:
+                raise ValueError(
+                    "casefile_run_id supplies the index and time window; drop the explicit "
+                    "index, start and end or sweep without the reference"
+                )
+            report = _casefile_reference(casefile_run_id, "activity_assessment")
+            result = scope_case(case_report=report, on_demand=on_demand)
+            result["case_reference"] = {"casefile_run_id": casefile_run_id}
+            return _compact_casefile_for_mcp(result)
+        if not index:
+            raise ValueError("index is required when no casefile_run_id is given")
+        if not on_demand:
+            raise ValueError("at least one indicator is required when no casefile_run_id is given")
+        start_epoch, end_epoch = _window(start or "-24h", end or "now")
         return _compact_casefile_for_mcp(
             scope_case(
                 index=_one_index(index),
                 start=start_epoch,
                 end=end_epoch,
-                on_demand=_indicator_pairs(indicators),
+                on_demand=on_demand,
             )
         )
 
     return _tracked(
         "casefile_scope",
-        index,
-        start,
-        end,
-        {"indicators_count": len(indicators)},
+        index or "",
+        start or "auto",
+        end or "auto",
+        {"indicators_count": len(indicators or []), "casefile_run_id": casefile_run_id},
         run,
         _summarize_scope,
     )

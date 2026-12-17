@@ -282,6 +282,8 @@ def _compact_observations(entries: list[dict[str, Any]] | None) -> list[dict[str
             "effect_class": entry.get("effect_class"),
             "disposition": entry.get("disposition"),
         }
+        if entry.get("question"):
+            item["question"] = entry.get("question")
         duplicates = entry.get("duplicate_row_ids")
         if isinstance(duplicates, list) and duplicates:
             item["duplicate_row_ids"] = list(duplicates)

@@ -14,10 +14,13 @@ from typing import Any
 from .decoder import decode_row
 from .evidence import (
     PLAN_SUMMARY_NAME,
+    WITHIN_BURST_FACTOR,
+    WITHIN_BURST_MIN_EVENTS,
     BudgetReachedError,
     EvidenceCollector,
     EvidencePack,
     QueryBudget,
+    _cell_items,
     _resolve_requested_window,
     require_investigation_entity,
 )
@@ -1210,6 +1213,12 @@ def _open_observation_groups(
                 if row_id not in seen:
                     seen.add(row_id)
                     row_ids.append(row_id)
+        linked = first.get("evidence_row_ids")
+        if isinstance(linked, list):
+            for row_id in linked:
+                if str(row_id) not in seen:
+                    seen.add(str(row_id))
+                    row_ids.append(str(row_id))
         effect_class = str(first.get("effect_class") or "")
         actor = str(first.get("actor") or "")
         object_ = str(first.get("object") or "")
@@ -1220,6 +1229,8 @@ def _open_observation_groups(
             "object": object_,
             "row_ids": row_ids,
         }
+        if first.get("question"):
+            item["question"] = str(first.get("question"))
         named_hit = bool(
             (bool(effect_class) and effect_class in context_text)
             or (bool(actor) and actor in context_text)
@@ -1289,6 +1300,241 @@ def _discover_observations(
     return added
 
 
+_PEER_SOURCE_LEAVES = _ORIGIN_SOURCE_LEAVES | {"c_ip", "cip", "sourcehostname"}
+_PAIR_SECTION_NAME = "Network destination first-seen comparison"
+_OPEN_QUESTION_CAP = 8
+_PAIR_CONTRAST_CAP = 3
+_PAIR_ROW_CAP = 2
+_COUNTERPART_CAP = 3
+_COUNTERPART_MIN_ROWS = 2
+_COUNTERPART_ROW_CAP = 3
+
+
+def _new_seed_entry(
+    counter: list[int],
+    effect_class: str,
+    question: str,
+    group_key: str,
+    actor: str = "",
+    object_: str = "",
+) -> dict[str, Any]:
+    number = counter[0]
+    counter[0] += 1
+    text = question[:400]
+    return {
+        "row_id": f"Q{number}",
+        "effect_class": effect_class,
+        "question": text,
+        "reason": text,
+        "duplicate_row_ids": [],
+        "disposition": "unaddressed",
+        "group": f"Q{number}",
+        "actor": actor[:120],
+        "object": object_[:120],
+        "_group_key": group_key,
+    }
+
+
+def _seed_lead_questions(
+    lead: dict[str, Any] | None, ledger: list[dict[str, Any]], counter: list[int]
+) -> None:
+    """Carry a hunt lead's hypotheses and contrasts into the ledger as open questions."""
+    for hypothesis in (lead or {}).get("hypotheses", [])[:_OPEN_QUESTION_CAP]:
+        if not isinstance(hypothesis, dict):
+            continue
+        statement = str(hypothesis.get("statement") or "").strip()
+        if not statement:
+            continue
+        contrast = str(hypothesis.get("contrast") or "").strip()
+        entry = _new_seed_entry(
+            counter,
+            "lead_open_question",
+            statement,
+            f"lead_question|{statement[:120]}",
+        )
+        if contrast:
+            entry["contrast"] = contrast
+        ledger.append(entry)
+
+
+def _pair_contrast_text(row: dict[str, Any]) -> str | None:
+    """Pair-level contrast for an estate-common destination row, or None when ordinary."""
+    window_events = int(row.get("window_events") or 0)
+    prior = int(row.get("prior_7d_events") or 0)
+    if row.get("first_seen_in_window"):
+        return f"first seen in this window with {window_events} events"
+    if (
+        prior >= 1
+        and window_events >= WITHIN_BURST_MIN_EVENTS
+        and window_events >= WITHIN_BURST_FACTOR * prior
+    ):
+        return f"{window_events} events in-window vs {prior} in the prior 7 days"
+    if not row.get("history_complete") and window_events >= WITHIN_BURST_MIN_EVENTS:
+        return f"{window_events} events in-window with no completed prior-window pair comparison"
+    return None
+
+
+def _seed_pair_contrasts(
+    pack: EvidencePack, ledger: list[dict[str, Any]], counter: list[int]
+) -> None:
+    """Observation for estate-common destinations whose (entity, destination) pair is bursty or new."""
+    section = next((s for s in pack.sections if s.name == _PAIR_SECTION_NAME), None)
+    if section is None:
+        return
+    picked: list[tuple[int, dict[str, Any], str]] = []
+    for row in section.rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            hosts = int(row.get("estate_hosts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if hosts <= 2:
+            continue
+        text = _pair_contrast_text(row)
+        if text:
+            picked.append((int(row.get("window_events") or 0), row, text))
+    picked.sort(key=lambda item: -item[0])
+    for _events, row, text in picked[:_PAIR_CONTRAST_CAP]:
+        destination = str(row.get("destination", ""))
+        current_rows = row.get("current_rows")
+        entry = _new_seed_entry(
+            counter,
+            "pair_level_contrast",
+            (
+                f"{destination!r} is estate-common (seen from {row.get('estate_hosts')} estate "
+                f"hosts), and the {pack.entity!r} pair shows {text} - pair-level contrast, the "
+                "destination-level baseline does not cover this pair"
+            ),
+            f"pair_contrast|{destination.casefold()[:120]}",
+            actor=pack.entity,
+            object_=destination,
+        )
+        if isinstance(current_rows, list):
+            entry["duplicate_row_ids"] = [str(row_id) for row_id in current_rows[:_PAIR_ROW_CAP]]
+        ledger.append(entry)
+
+
+def _peer_values(cell: Any) -> list[str]:
+    values: list[str] = []
+    for item in _cell_items(cell):
+        for piece in item.split(","):
+            piece = piece.strip().strip("'\"")
+            if piece:
+                values.append(piece)
+    return values
+
+
+def _same_host_name(a: str, b: str) -> bool:
+    """Short-name versus FQDN equality; IPs must match exactly."""
+    if a.casefold() == b.casefold():
+        return True
+    for value in (a, b):
+        try:
+            ipaddress.ip_address(value)
+            return False
+        except ValueError:
+            continue
+    return a.split(".", 1)[0].casefold() == b.split(".", 1)[0].casefold()
+
+
+def _is_seed_identity(value: str, pack: EvidencePack) -> bool:
+    if _same_host_name(value, pack.entity):
+        return True
+    return any(value.casefold() == item.casefold() for item in pack.identity_values)
+
+
+def _seed_counterparts(
+    pack: EvidencePack, ledger: list[dict[str, Any]], counter: list[int]
+) -> None:
+    """Ledger the source-side entities that initiate activity toward the seed, strongest first."""
+    counts: dict[str, dict[str, Any]] = {}
+    for row_id, reference in pack.references.items():
+        row = reference.get("raw_row")
+        row = row if isinstance(row, dict) else reference.get("row")
+        if not isinstance(row, dict) or row.get("derived") or row.get("_casefile_summary"):
+            continue
+        for key, cell in row.items():
+            if _leaf_name(str(key)) not in _PEER_SOURCE_LEAVES:
+                continue
+            for value in _peer_values(cell):
+                folded = value.casefold()
+                if folded in _PLACEHOLDER_ACCOUNTS or _is_seed_identity(value, pack):
+                    continue
+                entry = counts.setdefault(folded, {"value": value, "rows": []})
+                if row_id not in entry["rows"]:
+                    entry["rows"].append(row_id)
+    picked = sorted(
+        (item for item in counts.values() if len(item["rows"]) >= _COUNTERPART_MIN_ROWS),
+        key=lambda item: -len(item["rows"]),
+    )[:_COUNTERPART_CAP]
+    for item in picked:
+        entry = _new_seed_entry(
+            counter,
+            "counterpart_activity_unread",
+            (
+                f"counterpart {item['value']!r} initiated activity seen in {len(item['rows'])} "
+                f"pack rows about {pack.entity!r}; its own in-window activity is unread - pivot "
+                "to it at the hosts and services it touched"
+            ),
+            f"counterpart|{item['value'].casefold()[:120]}",
+            actor=item["value"],
+            object_=pack.entity,
+        )
+        entry["evidence_row_ids"] = [str(row_id) for row_id in item["rows"][:_COUNTERPART_ROW_CAP]]
+        entry["pack_rows"] = len(item["rows"])
+        ledger.append(entry)
+
+
+def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
+    """Counterparts pursued and not pursued, with the reason each stayed unread."""
+    rows = []
+    for entry in ledger or []:
+        if (
+            not isinstance(entry, dict)
+            or entry.get("effect_class") != "counterpart_activity_unread"
+        ):
+            continue
+        disposition = str(entry.get("disposition") or "unaddressed")
+        reason = str(entry.get("reason") or "")
+        if disposition == "pivoted":
+            status = "pursued"
+        elif disposition == "explained":
+            status = "explained"
+        else:
+            status = "not_pursued"
+            reason = reason or "planning ended before this counterpart's activity was read"
+        rows.append(
+            {
+                "entity": entry.get("actor"),
+                "pack_rows": entry.get("pack_rows"),
+                "status": status,
+                "reason": reason[:400],
+            }
+        )
+    return {"counterparts": rows} if rows else {}
+
+
+def _mark_counterparts(
+    ledger: list[dict[str, Any]], receipts: list[dict[str, Any]], round_number: int
+) -> None:
+    """Close a counterpart group only when a pivot pulled that counterpart's own activity."""
+    pursued = {
+        str((receipt.get("args") or {}).get("value", "")).casefold()
+        for receipt in receipts
+        if not _receipt_skipped(receipt)
+    }
+    for entry in ledger:
+        if entry.get("effect_class") != "counterpart_activity_unread":
+            continue
+        if (
+            entry.get("disposition") == "unaddressed"
+            and str(entry.get("actor") or "").casefold() in pursued
+        ):
+            entry["disposition"] = "pivoted"
+            entry["round"] = round_number
+
+
 def _explains_row(row_id: str, references: dict[str, dict[str, Any]], own_ids: set[str]) -> bool:
     if not row_id or row_id in own_ids:
         return False
@@ -1317,6 +1563,8 @@ def _mark_pivoted(
     }
     for entry in ledger:
         if entry.get("disposition") != "unaddressed":
+            continue
+        if entry.get("effect_class") == "counterpart_activity_unread":
             continue
         if not (set(_ledger_row_ids(entry)) & pivoted):
             continue
@@ -1357,6 +1605,7 @@ def _apply_observation_responses(
 ) -> None:
     """Record how the planner addressed ledger observations this round."""
     _mark_pivoted(ledger, requests, receipts, round_number)
+    _mark_counterparts(ledger, receipts, round_number)
     by_row = {row_id: entry for entry in ledger for row_id in _ledger_row_ids(entry)}
     raw = plan.get("observation_responses")
     for item in raw if isinstance(raw, list) else []:
@@ -1637,6 +1886,7 @@ def _report(
         "observation_ledger": _public_ledger(observation_ledger),
         "planning_stop": planning_stop,
         "planner_view": planner_view or {},
+        **_counterpart_receipt(observation_ledger),
         "missing_evidence": grounded_answer.get("missing_evidence", []),
         "evidence_packs": [pack.public() for pack in packs],
         "pack_size": pack_size,
@@ -1921,6 +2171,26 @@ def _read_final(
     return answer
 
 
+def _seed_open_items(
+    pack: EvidencePack, lead: dict[str, Any] | None, ledger: list[dict[str, Any]]
+) -> int:
+    """Seed a hunt lead's questions, pair contrasts and counterparts; returns the count."""
+    counter = [1]
+    _seed_lead_questions(lead, ledger, counter)
+    _seed_pair_contrasts(pack, ledger, counter)
+    _seed_counterparts(pack, ledger, counter)
+    return counter[0] - 1
+
+
+def _lead_provenance(lead: dict[str, Any] | None, questions: int) -> dict[str, Any]:
+    """Receipt provenance for a hunt-lead reference, empty without one."""
+    if not lead:
+        return {}
+    return {key: lead.get(key) for key in ("hunt_run_id", "rank", "entity_type", "entity")} | {
+        "open_questions_seeded": questions
+    }
+
+
 def investigate(
     index: str,
     entity_type: str,
@@ -1928,6 +2198,7 @@ def investigate(
     start: float,
     end: float,
     seed: dict[str, Any] | None = None,
+    lead: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Triage pass, observation-addressed iterative pivot rounds, then a final judgement."""
     require_investigation_entity(entity)
@@ -1944,10 +2215,12 @@ def investigate(
     planning_stop = ""
     discriminating_question = ""
     planner_view: dict[str, Any] = {}
+    questions_seeded = 0
     try:
         pack = collector.build_pack(entity_type, entity, seed)
         packs.append(pack)
         _discover_observations(pack, observation_ledger)
+        questions_seeded = _seed_open_items(pack, lead, observation_ledger)
         (
             pivots_executed,
             pivot_rounds,
@@ -1994,4 +2267,5 @@ def investigate(
         )
     result["window"] = {"start": start, "end": end}
     result["window_selection"] = window_selection
+    result.update(_lead_provenance(lead, questions_seeded))
     return result

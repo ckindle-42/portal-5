@@ -512,7 +512,10 @@ def _indicators_from_case(
         kind, value = _kind(item["kind"]), item["value"]
         if kind not in _KINDS:
             raise ValueError(f"unsupported cited indicator type: {kind}")
-        direct = _direct_indicators([(kind, value)], prefix)[0]
+        try:
+            direct = _direct_indicators([(kind, value)], prefix)[0]
+        except ValueError:
+            continue  # value is unsweepable (e.g. a short command); skip, keep the rest
         row_id = item["source_row_id"]
         source_row = references[row_id]["row"]
         if source_row.get("derived"):

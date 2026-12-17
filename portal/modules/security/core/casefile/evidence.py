@@ -425,6 +425,7 @@ class EvidencePack:
     token_estimate: int = 0
     census_skips: list[dict[str, Any]] = field(default_factory=list)
     zero_controls: list[dict[str, Any]] = field(default_factory=list)
+    identity_values: tuple[str, ...] = ()
     plan_prefix_row_ids: list[str] = field(default_factory=list)
     plan_blocks: list[str] = field(default_factory=list)
     plan_block_rows: list[list[str]] = field(default_factory=list)
@@ -1528,6 +1529,7 @@ class EvidenceCollector:
     ) -> dict[str, dict[str, Any]]:
         row_cap = min(int(casefile_config()["hunt"]["max_aggregate_rows"]), 10_000)
         extras = self._lead_source_identities(pack, seed)
+        pack.identity_values = extras
         query = destination_rarity_query(
             self.index,
             self.start,
