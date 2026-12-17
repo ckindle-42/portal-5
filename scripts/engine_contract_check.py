@@ -193,9 +193,9 @@ def _probe_workspace(cfg: dict[str, Any]) -> None:
     validation.WORKSPACES[_WS] = cfg
 
 
-async def _structured_output(send: Send, model: str) -> Result:
+async def _structured_output(send: Send, model: str, extra: dict[str, Any] | None = None) -> Result:
     """A response_format json_schema request must come back schema-valid JSON."""
-    body = {
+    body: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "user", "content": _STRUCTURED_ASK}],
         "response_format": {
@@ -205,7 +205,7 @@ async def _structured_output(send: Send, model: str) -> Result:
         "temperature": 0,
         "seed": 1,
         "max_tokens": 300,
-    }
+    } | (extra or {})
     try:
         content = _text(await send(body))
     except Exception as e:
@@ -466,7 +466,9 @@ async def check_ollama(models: dict[str, str]) -> list[Result]:
         results = await _delivery(send, build)
         results += await _parity(raw, nat, models)
         results.append(await _gemma4_tool_format(send, models["gemma4_tools"]))
-        results.append(await _structured_output(send, models["thinking_tools"]))
+        # think off: reasoning has its own probe and, on a thinking seat, spends the
+        # token budget before the JSON (live 12-17: 289 of 300 tokens). oMLX rejects `think`.
+        results.append(await _structured_output(send, models["thinking_tools"], {"think": False}))
         # Informational: if Ollama's /v1 ever starts honouring top_k natively the
         # adapter's reason to exist has shrunk — worth knowing, not a failure.
         hot = {
