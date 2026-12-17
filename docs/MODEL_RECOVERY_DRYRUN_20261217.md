@@ -185,3 +185,7 @@ SUMMARY identical=26 same_family=10 skipped=33 create_rows=7 failures=0
 ## Verdict
 
 **SAFE_TO_RUN —** the dry-run exits 0 with `SUMMARY identical=26 same_family=10 skipped=33 create_rows=7 failures=0`. The Foundation-Sec SHA mismatch (now `cd21e8db`, blob present locally), the incomplete OmniCoder artifacts (mmproj `b15ee0d9` plus the full `.orig` pre-loss TEMPLATE/SYSTEM/stops/temperature/num_ctx), and the Tongyi renderer/parser omission (RENDERER/PARSER `qwen3-coder` now in the recovery Modelfiles) are all fixed. Present tags that differ from their original are protected by default `--apply`; `--restore-present` is the explicit path to reseed them (current artifact preserved via `ollama cp <tag> <tag>-reseat-20261217`, then recreate from the original Modelfile and verify with `ollama show --modelfile`). No `ollama rm`, no blob deletion, no change to `config/backends.yaml` or `config/portal.yaml`.
+
+## Orchestrator correction (12-17)
+
+OmniCoder rows reset to the 10-18 `.new` Modelfiles (the last pre-loss state per docs/MODEL_RECOVERY_20261217.md section 3): weight `4043e6d2` only, `TEMPLATE {{ .Prompt }}`, `RENDERER`/`PARSER qwen3.5`, stops, temperature 0.5, num_ctx 16384/8192/262144. The mmproj `b15ee0d9` came in with the 12-17 restore and was not in the original; the `.orig` ChatML TEMPLATE/SYSTEM predate 10-18. Whether SYSTEM survived the 10-18 re-create is unresolved (the `.new` FROM is the blob, which drops it). Dry-run after the correction: `SUMMARY identical=26 same_family=10 skipped=33 create_rows=7 failures=0`.
