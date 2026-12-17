@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from .spl_guard import _UnbalancedError, visible
+
 #: Commands whose own text carries time modifiers: the base search, `search` and `tstats`.
 _LIVE_COMMANDS = frozenset({"", "search", "tstats"})
 _QUOTES = "\"'"
@@ -287,7 +289,12 @@ def split(text: str, now: float) -> tuple[str, Range]:
 
 
 def _grouped(search: str) -> str | None:
-    if not _EMPTY_GROUP.search(search):
+    """Refuse an empty `()` left by a grouped time modifier, not a quoted literal."""
+    try:
+        shown = visible(search)
+    except _UnbalancedError:
+        return None
+    if not _EMPTY_GROUP.search(shown):
         return None
     return (
         "time ranges grouped in parentheses are not supported: this source holds one range, "

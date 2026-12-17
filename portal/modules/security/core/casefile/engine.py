@@ -23,8 +23,19 @@ from .evidence import (
     _cell_items,
     _resolve_requested_window,
     require_investigation_entity,
+    rows_from,
 )
-from .pivots import QUERY_RESERVE, PivotCeiling, PivotRequest, execute_pivots, parse_requests
+from .pivots import (
+    _CENSUS_CAP,
+    PIVOT_ROW_CAP,
+    QUERY_RESERVE,
+    PivotCeiling,
+    PivotRequest,
+    counterpart_census_spl,
+    counterpart_read_spl,
+    execute_pivots,
+    parse_requests,
+)
 from .reader import (
     citation_failures,
     plan_pivots,
@@ -1231,6 +1242,7 @@ def _open_observation_groups(
         }
         if first.get("question"):
             item["question"] = str(first.get("question"))
+        item.update(_counterpart_group_context(first))
         named_hit = bool(
             (bool(effect_class) and effect_class in context_text)
             or (bool(actor) and actor in context_text)
@@ -1301,6 +1313,21 @@ def _discover_observations(
 
 
 _PEER_SOURCE_LEAVES = _ORIGIN_SOURCE_LEAVES | {"c_ip", "cip", "sourcehostname"}
+_ELSEWHERE_LEAVES = frozenset(
+    {
+        "dest",
+        "dest_ip",
+        "destip",
+        "destinationip",
+        "destinationhostname",
+        "dhost",
+        "dest_host",
+        "host",
+        "hostname",
+        "servicename",
+    }
+)
+_FAMILY_RANK = {"web": 0, "auth": 1, "ids": 2, "flow": 3}
 _PAIR_SECTION_NAME = "Network destination first-seen comparison"
 _OPEN_QUESTION_CAP = 8
 _PAIR_CONTRAST_CAP = 3
@@ -1486,8 +1513,87 @@ def _seed_counterparts(
         ledger.append(entry)
 
 
+def _counterpart_group_context(entry: dict[str, Any]) -> dict[str, Any]:
+    """Pursuit notes the planner needs for one counterpart group."""
+    if entry.get("effect_class") != "counterpart_activity_unread":
+        return {}
+    extra: dict[str, Any] = {
+        "second_degree": entry.get("second_degree") or "not_expanded",
+        "second_degree_reason": entry.get("second_degree_reason")
+        or "no unresolved question required a further counterpart",
+    }
+    tried = entry.get("pivots_tried")
+    if isinstance(tried, list) and tried:
+        extra["pivots_tried"] = tried
+    return extra
+
+
+def _values_casefold(cell: Any) -> list[str]:
+    return [item.casefold() for item in _peer_values(cell)]
+
+
+def _row_own_activity(row: dict[str, Any], actor: str, pack: EvidencePack) -> bool:
+    """True when the row shows the actor as the source at a host other than the seed."""
+    source = False
+    elsewhere = False
+    for key, cell in row.items():
+        leaf = _leaf_name(str(key))
+        if leaf in _PEER_SOURCE_LEAVES and actor in _values_casefold(cell):
+            source = True
+        if leaf not in _ELSEWHERE_LEAVES:
+            continue
+        for item in _peer_values(cell):
+            if item and item.casefold() != actor and not _is_seed_identity(item, pack):
+                elsewhere = True
+    return source and elsewhere
+
+
+def _own_activity_ids(pack: EvidencePack, actor: str) -> list[str]:
+    folded = actor.casefold()
+    found: list[str] = []
+    for row_id, reference in pack.references.items():
+        row = reference.get("raw_row") if isinstance(reference, dict) else None
+        row = (
+            row
+            if isinstance(row, dict)
+            else reference.get("row")
+            if isinstance(reference, dict)
+            else None
+        )
+        if not isinstance(row, dict) or row.get("derived") or row.get("_casefile_summary"):
+            continue
+        if _row_own_activity(row, folded, pack):
+            found.append(str(row_id))
+    return found
+
+
+def _record_attempt(entry: dict[str, Any], attempt: dict[str, Any]) -> None:
+    tried = entry.setdefault("pivots_tried", [])
+    if isinstance(tried, list):
+        tried.append(attempt)
+
+
+def _unread_reason(entry: dict[str, Any]) -> str:
+    tried = entry.get("pivots_tried")
+    parts: list[str] = []
+    for item in tried if isinstance(tried, list) else []:
+        if not isinstance(item, dict):
+            continue
+        tool = str(item.get("tool") or "pivot")
+        zero = item.get("zero_reason")
+        detail = str(item.get("detail") or "")
+        if zero:
+            parts.append(f"{tool} {zero}" + (f" ({detail})" if detail else ""))
+        else:
+            parts.append(f"{tool} rows={item.get('rows_returned')}")
+    if parts:
+        return "; ".join(parts)[:400]
+    reason = str(entry.get("reason") or "")
+    return (reason or "planning ended before this counterpart's activity was read")[:400]
+
+
 def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
-    """Counterparts pursued and not pursued, with the reason each stayed unread."""
+    """Pursued only when the counterpart's own rows were read; otherwise unread."""
     rows = []
     for entry in ledger or []:
         if (
@@ -1495,44 +1601,271 @@ def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[
             or entry.get("effect_class") != "counterpart_activity_unread"
         ):
             continue
-        disposition = str(entry.get("disposition") or "unaddressed")
-        reason = str(entry.get("reason") or "")
-        if disposition == "pivoted":
-            status = "pursued"
-        elif disposition == "explained":
-            status = "explained"
-        else:
-            status = "not_pursued"
-            reason = reason or "planning ended before this counterpart's activity was read"
+        own = entry.get("own_row_ids")
+        own_ids = [str(item) for item in own] if isinstance(own, list) else []
+        pursued = entry.get("disposition") == "pivoted" and bool(own_ids)
+        tried = entry.get("pivots_tried")
         rows.append(
             {
                 "entity": entry.get("actor"),
                 "pack_rows": entry.get("pack_rows"),
-                "status": status,
-                "reason": reason[:400],
+                "status": "pursued" if pursued else "unread",
+                "reason": (
+                    f"read {len(own_ids)} "
+                    f"{'row' if len(own_ids) == 1 else 'rows'} where this counterpart is the source "
+                    "at a host or service other than the seed"
+                    if pursued
+                    else _unread_reason(entry)
+                ),
+                "pivots": list(tried) if isinstance(tried, list) else [],
+                "own_row_ids": own_ids,
+                "second_degree": entry.get("second_degree") or "not_expanded",
+                "second_degree_reason": entry.get("second_degree_reason")
+                or "no unresolved question required a further counterpart",
             }
         )
     return {"counterparts": rows} if rows else {}
 
 
-def _mark_counterparts(
-    ledger: list[dict[str, Any]], receipts: list[dict[str, Any]], round_number: int
-) -> None:
-    """Close a counterpart group only when a pivot pulled that counterpart's own activity."""
-    pursued = {
-        str((receipt.get("args") or {}).get("value", "")).casefold()
-        for receipt in receipts
-        if not _receipt_skipped(receipt)
+def _census_places(result: Any, pack: EvidencePack, actor: str) -> list[dict[str, Any]]:
+    places: list[dict[str, Any]] = []
+    for row in rows_from(result):
+        family = str(row.get("casefile_family") or "").strip().casefold()
+        dest = str(row.get("casefile_dest") or "").strip()
+        try:
+            events = int(float(str(row.get("events") or 0)))
+        except ValueError:
+            events = 0
+        if family not in _FAMILY_RANK or not dest or events <= 0:
+            continue
+        places.append(
+            {
+                "family": family,
+                "dest": dest,
+                "events": events,
+                "at_seed": _is_seed_identity(dest, pack) or dest.casefold() == actor.casefold(),
+            }
+        )
+    return places
+
+
+def _choose_place(places: list[dict[str, Any]]) -> dict[str, Any] | None:
+    away = [place for place in places if not place.get("at_seed")]
+    if not away:
+        return None
+    away.sort(key=lambda place: (-int(place["events"]), _FAMILY_RANK.get(str(place["family"]), 9)))
+    return away[0]
+
+
+def _section_attempt(tool: str, section: Any, **extra: Any) -> dict[str, Any]:
+    rows = len(section.rows)
+    if rows:
+        zero = None
+    elif section.status == "budget_stopped":
+        zero = "TRUNCATED"
+    elif section.query_error or section.status == "error":
+        zero = "QUERY_ERROR"
+    else:
+        zero = "NO_ROWS"
+    attempt = {
+        "tool": tool,
+        "rows_returned": rows,
+        "zero_reason": zero,
+        "detail": str(section.query_error or section.error or "")[:160],
     }
+    attempt.update(extra)
+    return attempt
+
+
+def _read_counterpart_place(
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    entry: dict[str, Any],
+    actor: str,
+    place: dict[str, Any],
+) -> None:
+    if not _pivot_budget_left(collector.budget):
+        _record_attempt(
+            entry,
+            {
+                "tool": "counterpart_activity",
+                "family": place["family"],
+                "dest": place["dest"],
+                "rows_returned": 0,
+                "zero_reason": "TRUNCATED",
+                "detail": "pivot budget exhausted after the census",
+            },
+        )
+        return
+    section = collector._section(
+        pack,
+        f"Counterpart activity: {actor} {place['family']} {place['dest']}",
+        counterpart_read_spl(
+            pack.index, pack.start, pack.end, actor, str(place["family"]), str(place["dest"])
+        ),
+        row_cap=PIVOT_ROW_CAP,
+        row_limit=PIVOT_ROW_CAP,
+    )
+    attempt = _section_attempt(
+        "counterpart_activity", section, family=place["family"], dest=place["dest"]
+    )
+    own = _own_activity_ids(pack, actor)
+    if section.rows and not own:
+        attempt["zero_reason"] = "NO_OWN_ACTIVITY"
+        attempt["detail"] = "returned rows do not show this counterpart as the source elsewhere"
+    _record_attempt(entry, attempt)
+    if own:
+        entry["disposition"] = "pivoted"
+        entry["round"] = 0
+        entry["own_row_ids"] = own[:PIVOT_ROW_CAP]
+
+
+def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[str, Any]) -> None:
+    """Census one counterpart, then read the family and host of its own activity."""
+    actor = str(entry.get("actor") or "")
+    entry["second_degree"] = "not_expanded"
+    entry["second_degree_reason"] = "no unresolved question required a further counterpart"
+    own = _own_activity_ids(pack, actor)
+    if own:
+        entry["disposition"] = "pivoted"
+        entry["round"] = 0
+        entry["own_row_ids"] = own[:PIVOT_ROW_CAP]
+        return
+    if not actor or not _pivot_budget_left(collector.budget):
+        _record_attempt(
+            entry,
+            {
+                "tool": "counterpart_census",
+                "rows_returned": 0,
+                "zero_reason": "TRUNCATED",
+                "detail": "pivot budget exhausted before the census",
+            },
+        )
+        return
+    try:
+        result = collector.query(
+            counterpart_census_spl(pack.index, pack.start, pack.end, actor),
+            row_limit=_CENSUS_CAP,
+        )
+    except BudgetReachedError:
+        _record_attempt(
+            entry,
+            {
+                "tool": "counterpart_census",
+                "rows_returned": 0,
+                "zero_reason": "TRUNCATED",
+                "detail": "the query budget was reached",
+            },
+        )
+        return
+    places = _census_places(result, pack, actor)
+    entry["census"] = [
+        {"family": place["family"], "dest": place["dest"], "events": place["events"]}
+        for place in places[:8]
+    ]
+    if result.error and not places:
+        _record_attempt(
+            entry,
+            {
+                "tool": "counterpart_census",
+                "rows_returned": 0,
+                "zero_reason": "QUERY_ERROR",
+                "detail": str(result.error)[:160],
+            },
+        )
+        return
+    chosen = _choose_place(places)
+    if chosen is None:
+        _record_attempt(
+            entry,
+            {
+                "tool": "counterpart_census",
+                "rows_returned": len(places),
+                "zero_reason": "NO_ROWS",
+                "detail": "no actor rows at a host other than the seed"
+                if places
+                else "census returned no actor rows",
+            },
+        )
+        return
+    _record_attempt(
+        entry,
+        {
+            "tool": "counterpart_census",
+            "family": chosen["family"],
+            "dest": chosen["dest"],
+            "rows_returned": chosen["events"],
+            "zero_reason": None,
+        },
+    )
+    _read_counterpart_place(collector, pack, entry, actor, chosen)
+
+
+def _pursue_counterparts(
+    collector: EvidenceCollector,
+    pack: EvidencePack,
+    ledger: list[dict[str, Any]],
+) -> None:
+    """One census and at most one activity read per counterpart, inside the pivot budget."""
+    entries = [
+        entry
+        for entry in ledger
+        if entry.get("effect_class") == "counterpart_activity_unread"
+        and entry.get("disposition") == "unaddressed"
+    ]
+    for entry in entries:
+        _pursue_one(collector, pack, entry)
+    if entries:
+        collector.refresh_result_summaries(pack)
+
+
+def _mark_counterparts(
+    ledger: list[dict[str, Any]],
+    receipts: list[dict[str, Any]],
+    round_number: int,
+    pack: EvidencePack,
+) -> None:
+    """Close a counterpart only when a kept row is its own activity away from the seed."""
     for entry in ledger:
         if entry.get("effect_class") != "counterpart_activity_unread":
             continue
-        if (
-            entry.get("disposition") == "unaddressed"
-            and str(entry.get("actor") or "").casefold() in pursued
-        ):
-            entry["disposition"] = "pivoted"
-            entry["round"] = round_number
+        if entry.get("disposition") != "unaddressed":
+            continue
+        actor = str(entry.get("actor") or "")
+        folded = actor.casefold()
+        for receipt in receipts:
+            if _receipt_skipped(receipt):
+                continue
+            args = receipt.get("args")
+            value = str(args.get("value", "")).casefold() if isinstance(args, dict) else ""
+            if value != folded:
+                continue
+            attempt = {
+                "tool": receipt.get("tool"),
+                "rows_returned": receipt.get("rows_returned") or 0,
+                "zero_reason": receipt.get("zero_reason"),
+                "key": args.get("key") if isinstance(args, dict) else "",
+            }
+            _record_attempt(entry, attempt)
+        own = _own_activity_ids(pack, actor)
+        if not own:
+            tried = entry.get("pivots_tried")
+            if isinstance(tried, list):
+                for attempt in tried:
+                    if (
+                        isinstance(attempt, dict)
+                        and attempt.get("rows_returned")
+                        and not attempt.get("zero_reason")
+                        and attempt.get("tool") != "counterpart_census"
+                    ):
+                        attempt["zero_reason"] = "NO_OWN_ACTIVITY"
+                        attempt["detail"] = (
+                            "returned rows do not show this counterpart as the source elsewhere"
+                        )
+            continue
+        entry["disposition"] = "pivoted"
+        entry["round"] = round_number
+        entry["own_row_ids"] = own[:PIVOT_ROW_CAP]
 
 
 def _explains_row(row_id: str, references: dict[str, dict[str, Any]], own_ids: set[str]) -> bool:
@@ -1602,10 +1935,11 @@ def _apply_observation_responses(
     requests: list[PivotRequest],
     receipts: list[dict[str, Any]],
     round_number: int,
+    pack: EvidencePack,
 ) -> None:
     """Record how the planner addressed ledger observations this round."""
     _mark_pivoted(ledger, requests, receipts, round_number)
-    _mark_counterparts(ledger, receipts, round_number)
+    _mark_counterparts(ledger, receipts, round_number, pack)
     by_row = {row_id: entry for entry in ledger for row_id in _ledger_row_ids(entry)}
     raw = plan.get("observation_responses")
     for item in raw if isinstance(raw, list) else []:
@@ -2113,7 +2447,7 @@ def _plan_rounds(
                 pivots_executed,
                 blocks,
             )
-        _apply_observation_responses(ledger, plan, pack.references, fresh, receipts, number)
+        _apply_observation_responses(ledger, plan, pack.references, fresh, receipts, number, pack)
         rounds.append(_round_receipt(number, action, len(raw_requests), receipts, budget, pack))
         if not pivot_plan:
             pivot_plan = {
@@ -2221,6 +2555,7 @@ def investigate(
         packs.append(pack)
         _discover_observations(pack, observation_ledger)
         questions_seeded = _seed_open_items(pack, lead, observation_ledger)
+        _pursue_counterparts(collector, pack, observation_ledger)
         (
             pivots_executed,
             pivot_rounds,

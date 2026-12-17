@@ -144,8 +144,98 @@ def _wildcard(value: str) -> str:
     return f'"*{inner}*"'
 
 
-def _rows_tail(cap: int) -> str:
-    return f"{sparse_raw_snippet()} | table {sparse_table_columns()} | head {cap}"
+def _rows_tail(cap: int, extra: tuple[str, ...] = ()) -> str:
+    return f"{sparse_raw_snippet()} | table {sparse_table_columns(extra)} | head {cap}"
+
+
+#: Actor/source role, then the fields that say which family an event belongs to.
+_ACTOR_FIELDS = (
+    "clientip",
+    "client_ip",
+    "c_ip",
+    "cip",
+    "src",
+    "src_ip",
+    "srcip",
+    "SourceIp",
+    "source_ip",
+    "sourceIPAddress",
+)
+_DEST_FIELDS = (
+    "dest",
+    "dest_ip",
+    "destip",
+    "DestinationIp",
+    "DestinationHostname",
+    "dhost",
+    "host",
+)
+_FAMILY_MARKERS = {
+    "web": (
+        "clientip",
+        "client_ip",
+        "c_ip",
+        "cip",
+        "uri",
+        "uri_path",
+        "cs_uri_stem",
+        "http_method",
+    ),
+    "ids": ("signature", "signature_id", "ids_type"),
+    "auth": ("user", "src_user", "Account_Name", "TargetUserName", "uid"),
+    "flow": ("bytes", "bytes_in", "bytes_out", "packets", "src_ip", "dest_ip", "dest"),
+}
+_CENSUS_CAP = 40
+
+
+def _or_equals(fields: tuple[str, ...], value: str) -> str:
+    quoted = _quote(value)
+    return "(" + " OR ".join(f"{name}={quoted}" for name in fields) + ")"
+
+
+def _or_present(fields: tuple[str, ...]) -> str:
+    return "(" + " OR ".join(f"isnotnull({name})" for name in fields) + ")"
+
+
+def _family_case() -> str:
+    parts = [
+        f'{_or_present(tuple(_FAMILY_MARKERS[name]))}, "{name}"' for name in ("web", "ids", "auth")
+    ]
+    parts.append('1=1, "flow"')
+    return "case(" + ", ".join(parts) + ")"
+
+
+def counterpart_census_spl(index: str, start: float, end: float, value: str) -> str:
+    """One aggregate: where this value is the actor, by field-role family and dest host."""
+    dest = "coalesce(" + ", ".join(_DEST_FIELDS) + ")"
+    return (
+        f"index={_quote(index)} {_time(start, end)} {_or_equals(_ACTOR_FIELDS, value)} "
+        f"| eval casefile_family={_family_case()} "
+        f"| eval casefile_dest={dest} "
+        f"| stats count as events by casefile_family casefile_dest "
+        f"| sort {_CENSUS_CAP} -events"
+    )
+
+
+def counterpart_read_spl(
+    index: str, start: float, end: float, value: str, family: str, dest: str
+) -> str:
+    """Rows where the value is the actor in one family at one dest host."""
+    markers = _FAMILY_MARKERS.get(family, _FAMILY_MARKERS["flow"])
+    return (
+        f"index={_quote(index)} {_time(start, end)} {_or_equals(_ACTOR_FIELDS, value)} "
+        f"{_or_equals(_DEST_FIELDS, dest)} | where {_or_present(markers)} "
+        f"{_rows_tail(PIVOT_ROW_CAP, (*_ACTOR_FIELDS, *_DEST_FIELDS))}"
+    )
+
+
+def next_pivot_number(references: dict[str, Any]) -> int:
+    highest = 0
+    for row_id in references:
+        match = _PIVOT_ROW_ID.match(str(row_id))
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return highest + 1
 
 
 def _posix_source(value: str) -> bool:

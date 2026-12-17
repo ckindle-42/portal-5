@@ -349,6 +349,8 @@ def plan_pivots(
         "already explained or resolved are not listed again. Address every listed group: request "
         "a pivot on one of its row ids, cite the row id that already explains it, or state why it "
         "cannot be resolved from available telemetry. "
+        "A counterpart_activity_unread group stays open until rows show that actor as the source "
+        "at a host or service other than the seed; a pivot that returns none leaves it unread. "
         "After a pivot round you see its outcomes and any newly surfaced effect rows and may "
         "request another round or conclude; never repeat an already-executed pivot. Pick only "
         "valid typed pivots that would discriminate between the competing hypotheses, keep the "

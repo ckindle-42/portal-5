@@ -3777,6 +3777,8 @@ def _outcome_fields(record: dict[str, Any]) -> dict[str, Any]:
             "evidence": coverage.get("evidence")
             if isinstance(coverage.get("evidence"), dict)
             else None,
+            "executed_no_match_count": no_match_count or executed,
+            "unmappable_by_logsource": unmappable if isinstance(unmappable, dict) else {},
         },
     }
 
@@ -3812,10 +3814,17 @@ def _summary_page(payload: dict[str, Any]) -> dict[str, Any]:
         "skipped_offset",
     )
     kept = {key: payload[key] for key in keys if key in payload}
-    coverage = payload.get("coverage")
-    scoring = coverage.get("scoring") if isinstance(coverage, dict) else None
+    raw_coverage = payload.get("coverage")
+    coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
+    scoring = coverage.get("scoring")
+    summary: dict[str, Any] = {}
     if isinstance(scoring, dict):
-        kept["coverage"] = {"scoring": {str(k): v for k, v in scoring.items() if type(v) is int}}
+        summary["scoring"] = {str(k): v for k, v in scoring.items() if type(v) is int}
+    count = coverage.get("executed_no_match_count", payload.get("executed_no_match_count"))
+    unmappable = coverage.get("unmappable_by_logsource", payload.get("unmappable_by_logsource"))
+    summary["executed_no_match_count"] = _as_int(count)
+    summary["unmappable_by_logsource"] = unmappable if isinstance(unmappable, dict) else {}
+    kept["coverage"] = summary
     kept["truncated_for_sse"] = True
     return kept
 
@@ -4063,10 +4072,23 @@ def status(run_id: str) -> dict[str, Any]:
     return _deliver(result)
 
 
+def _with_progress_coverage(run_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    """Read pages use the coverage status shows, which is the progress snapshot."""
+    try:
+        loaded = json.loads((_directory(run_id) / "progress.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return record
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("coverage"), dict):
+        return record
+    view = dict(record)
+    view["coverage"] = loaded["coverage"]
+    return view
+
+
 def read(
     run_id: str, section: str = "report", *, offset: int = 0, limit: int = 20
 ) -> dict[str, Any]:
-    record = _load(run_id)
+    record = _with_progress_coverage(run_id, _load(run_id))
     if offset < 0 or not 1 <= limit <= 100:
         raise ValueError("offset must be nonnegative and limit must be between 1 and 100")
     if section == "report":
