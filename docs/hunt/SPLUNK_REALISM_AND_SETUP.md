@@ -508,7 +508,18 @@ TAs (`Splunk_TA_windows`, `TA-microsoft-sysmon`, §5.2) regex the native forward
   bitmask in hex, `TimeCreated SystemTime` from the resolved event time, `EventRecordID` from
   `RecordNumber`, `Execution` from `ExecutionProcessID`/`ThreadID`, `Channel`, `Computer` from
   the producer, `Security UserID` from `UserID`) and every remaining JSON field as
-  `<Data Name="key">value</Data>` (including the template text as `Message`).
+  `<Data Name='key'>value</Data>` (including the template text as `Message`).
+  Attributes are single-quoted, the way the UF writes them and the way the installed
+  extractions match: `TA-microsoft-sysmon` 10.6.2 `sysmon-data`
+  (`<Data Name='(.*?)'>(.*?)</Data>`), `sysmon-created`
+  (`<TimeCreated SystemTime='(.*?)'/>`), `sysmon-sid`
+  (`<Security UserID='(S-[0-9a-fA-f-]+)'/>`); `Splunk_TA_windows` 10.1.2
+  `extract_systemtime`, `eventdata_xml_data` (`Name='([^>]*)'`),
+  `process_id_for_windows_security_from_xml__var2` (`ProcessID='…'`), and
+  `process_command_line_for_xml` (`<Data Name='CommandLine'>`). An apostrophe inside an
+  attribute value is `&apos;`. Element text escapes only `&`, `<` and `>`; `"` and `'`
+  stay literal, because those regexes capture the text node raw and a UF CommandLine
+  keeps its double quotes.
 - `WinEventLog:*` → the classic UF form: a UTC timestamp line (`MM/DD/YYYY hh:mm:ss AM/PM`),
   then `LogName=` (canonical channel), `SourceName=`, `EventCode=`, `EventType=`
   (`SeverityValue`), `Type=` (`EventType` text, else `Severity`), `ComputerName=` (producer),

@@ -9,7 +9,8 @@ flattens CloudTrail {"Records": [...]} into one event per record (eventTime as _
 recipientAccountId/awsRegion as host), maps Zeek and Sysmon/Security exports to their
 canonical TA sourcetypes, maps Mordor/OTRF Windows JSON by Channel (producer host,
 event time) and renders the body into the native form the installed TA parses
-(<Event> XML for XmlWinEventLog, classic UF key=value for WinEventLog),
+(<Event> XML with single-quoted attributes for XmlWinEventLog, classic UF
+key=value for WinEventLog),
 strips embedded ground-truth columns from every shipped record,
 and ships to HEC with a receipt + digest manifest.
 
@@ -351,7 +352,10 @@ _WIN_BOOKKEEPING = frozenset(
     }
 )
 _XML_NS = "http://schemas.microsoft.com/win/2004/08/events/event"
-_XML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}
+# Text nodes keep " and ' literal: the TA captures the node raw, and UF XML does too.
+_XML_TEXT_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+# Attribute values are single-quoted, so only the apostrophe is the extra escape.
+_XML_ATTR_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&apos;"}
 _U64 = 0xFFFFFFFFFFFFFFFF
 
 
@@ -365,8 +369,16 @@ def _win_scalar(value: object) -> str:
     return str(value)
 
 
-def _xml_value(value: object) -> str:
-    return "".join(_XML_ESCAPES.get(ch, ch) for ch in _win_scalar(value))
+def _xml_escape(value: object, table: dict[str, str]) -> str:
+    return "".join(table.get(ch, ch) for ch in _win_scalar(value))
+
+
+def _xml_text(value: object) -> str:
+    return _xml_escape(value, _XML_TEXT_ESCAPES)
+
+
+def _xml_attr(value: object) -> str:
+    return _xml_escape(value, _XML_ATTR_ESCAPES)
 
 
 def _win_keywords(value: object) -> str:
@@ -405,7 +417,7 @@ def _mark_used(folded: dict[str, str], used: set[str], *names: str) -> None:
 
 
 def _render_windows_xml(obj: dict, channel: str, producer: str, t: float | None) -> str:
-    """Native <Event> XML: System carries the header, EventData every remaining field."""
+    """Native <Event> XML: single-quoted attributes, System header, EventData for the rest."""
     folded = _folded_keys(obj)
     used: set[str] = set()
     source = _win_take(obj, folded, used, "SourceName")
@@ -424,30 +436,30 @@ def _render_windows_xml(obj: dict, channel: str, producer: str, t: float | None)
     sid = _win_take(obj, folded, used, "UserID")
     _mark_used(folded, used, "Hostname", "Computer", "ComputerName", "Channel")
     system = [
-        f'<Provider Name="{_xml_value(source)}" Guid="{_xml_value(guid)}"/>',
-        f"<EventID>{_xml_value(event_id)}</EventID>",
+        f"<Provider Name='{_xml_attr(source)}' Guid='{_xml_attr(guid)}'/>",
+        f"<EventID>{_xml_text(event_id)}</EventID>",
     ]
     for tag, value in (("Version", version), ("Level", level), ("Task", task), ("Opcode", opcode)):
         if value is not None:
-            system.append(f"<{tag}>{_xml_value(value)}</{tag}>")
+            system.append(f"<{tag}>{_xml_text(value)}</{tag}>")
     if keywords is not None:
         system.append(f"<Keywords>{_win_keywords(keywords)}</Keywords>")
     if t is not None:
-        system.append(f'<TimeCreated SystemTime="{_iso_z(t)}"/>')
+        system.append(f"<TimeCreated SystemTime='{_iso_z(t)}'/>")
     if record is not None:
-        system.append(f"<EventRecordID>{_xml_value(record)}</EventRecordID>")
+        system.append(f"<EventRecordID>{_xml_text(record)}</EventRecordID>")
     system.append("<Correlation/>")
     if exec_pid is not None or thread is not None:
         system.append(
-            f'<Execution ProcessID="{_xml_value(exec_pid)}" ThreadID="{_xml_value(thread)}"/>'
+            f"<Execution ProcessID='{_xml_attr(exec_pid)}' ThreadID='{_xml_attr(thread)}'/>"
         )
-    system.append(f"<Channel>{_xml_value(channel)}</Channel>")
+    system.append(f"<Channel>{_xml_text(channel)}</Channel>")
     if producer:
-        system.append(f"<Computer>{_xml_value(producer)}</Computer>")
+        system.append(f"<Computer>{_xml_text(producer)}</Computer>")
     if sid is not None:
-        system.append(f'<Security UserID="{_xml_value(sid)}"/>')
+        system.append(f"<Security UserID='{_xml_attr(sid)}'/>")
     data = "".join(
-        f'<Data Name="{_xml_value(key)}">{_xml_value(value)}</Data>'
+        f"<Data Name='{_xml_attr(key)}'>{_xml_text(value)}</Data>"
         for key, value in obj.items()
         if key not in used and key not in _WIN_BOOKKEEPING
     )
