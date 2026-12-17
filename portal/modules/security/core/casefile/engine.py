@@ -1643,7 +1643,7 @@ def _plan_rounds(
         rows_before = len(pack.references)
         queries_before = budget.queries
         if fresh:
-            receipts, rows_before, queries_before = _execute_fresh_pivots(
+            receipts, _, _ = _execute_fresh_pivots(
                 collector,
                 pack,
                 seed,

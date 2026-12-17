@@ -16,6 +16,7 @@ from .evidence import (
     Window,
     _cell_items,
     _host_key,
+    _investigation_prior_window,
     _quote,
     _time,
     casefile_config,
@@ -632,21 +633,26 @@ def _url_term(value: str) -> str:
 
 
 def _indicator_queries(
-    index: str, indicator: dict[str, Any], start: float, end: float, cap: int
+    index: str,
+    indicator: dict[str, Any],
+    earliest: float,
+    split: float,
+    end: float,
+    cap: int,
 ) -> tuple[str, str]:
     term = (
         _url_term(indicator["value"]) if indicator["kind"] == "url" else _quote(indicator["value"])
     )
-    base = f"index={_quote(index)} {_time(start, end)} {term}"
+    base = f"index={_quote(index)} {_time(earliest, end)} {term}"
     aggregate = (
         base
-        + f' | eval period=if(_time < {start:.6f}, "prior", "window")'
+        + f' | eval period=if(_time < {split:.6f}, "prior", "window")'
         + " | stats count as events min(_time) as first_seen max(_time) as last_seen "
         + "values(sourcetype) as sourcetypes values(source) as sources by host period"
         + f" | sort 0 first_seen | head {cap}"
     )
     raw = (
-        f"index={_quote(index)} {_time(start, end)} {term}"
+        f"index={_quote(index)} {_time(earliest, end)} {term}"
         + " | sort 0 _time | table "
         + " ".join(_ROW_FIELDS)
         + f" | head {cap}"
@@ -994,12 +1000,15 @@ def _sweep_one(
     start: float,
     end: float,
     prior_start: float,
+    prior_end: float,
     host_cap: int,
     raw_cap: int,
     next_reference: int,
     affected: dict[tuple[str, str], dict[str, Any]],
 ) -> tuple[dict[str, Any], int, list[str], bool]:
-    aggregate_query, raw_query = _indicator_queries(index, indicator, prior_start, end, host_cap)
+    aggregate_query, raw_query = _indicator_queries(
+        index, indicator, prior_start, prior_end, end, host_cap
+    )
     try:
         summary_section, next_reference = _append_result(
             collector,
@@ -1065,6 +1074,7 @@ def _sweep_all(
     start: float,
     end: float,
     prior_start: float,
+    prior_end: float,
     host_cap: int,
     raw_cap: int,
 ) -> tuple[list[dict[str, Any]], dict[tuple[str, str], dict[str, Any]], list[str], int]:
@@ -1081,6 +1091,7 @@ def _sweep_all(
             start,
             end,
             prior_start,
+            prior_end,
             host_cap,
             raw_cap,
             next_reference,
@@ -1151,15 +1162,25 @@ def scope_case(
         item["gap"] = item["scope_gap"]
     omitted, indicators = [*suppressed, *eligible[max_indicators:]], eligible[:max_indicators]
     prior_days = int(settings.get("scope_prior_days", 7))
-    prior_start = max(0.0, start - prior_days * 86_400)
     budget = QueryBudget(query_limit=int(settings.get("scope_max_queries", 60)))
     collector = EvidenceCollector(index, start, end, budget)
+    prior_window, prior_window_note = _investigation_prior_window(collector, start, end, prior_days)
+    prior_start = prior_window.start
     pack = EvidencePack(index, "case", root or "indicator sweep", start, end)
     host_cap = int(settings.get("scope_max_host_rows", 20))
     raw_cap = int(settings.get("scope_raw_rows_per_indicator", 6))
     relation_cap = int(settings.get("scope_relation_rows", 20))
     sweeps, affected, errors, next_reference = _sweep_all(
-        indicators, collector, pack, index, start, end, prior_start, host_cap, raw_cap
+        indicators,
+        collector,
+        pack,
+        index,
+        start,
+        end,
+        prior_start,
+        prior_window.end,
+        host_cap,
+        raw_cap,
     )
     hosts = {item["entity"] for key, item in affected.items() if key[0] == "host"}
     relationships, _, relation_errors = _relationships(
@@ -1174,7 +1195,7 @@ def scope_case(
         f"{indicator['id']} was not swept because {indicator.get('gap', 'scope_max_indicators')}"
         for indicator in omitted
     )
-    return {
+    result = {
         "status": "partial" if errors or omitted else "complete",
         "index": index,
         "window": {"start": start, "end": end},
@@ -1195,3 +1216,6 @@ def scope_case(
         **reader_diagnostics(budget),
         "within_soft_targets": budget.elapsed <= 600,
     }
+    if prior_window_note:
+        result["prior_window_note"] = prior_window_note
+    return result

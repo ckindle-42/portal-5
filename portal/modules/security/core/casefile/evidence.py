@@ -1379,8 +1379,13 @@ class EvidenceCollector:
         model = MODEL_ROOTS["network_traffic"]
         if not _fields_for(model, pack.entity_type, pack.entity):
             return
-        prior_window = Window(self.start - 7 * 86_400, self.start)
+        prior_window, prior_note = _investigation_prior_window(self, self.start, self.end)
         prior_coverage = self._prior_network_coverage(pack, model, prior_window)
+        if prior_note:
+            prior_coverage.context = {
+                **(prior_coverage.context or {}),
+                "prior_window_note": prior_note,
+            }
         query = _tstats(
             model,
             "count as events",
@@ -1402,6 +1407,8 @@ class EvidenceCollector:
             row_limit=row_cap,
             retain_query_rows=True,
         )
+        if prior_note:
+            history.context = {**(history.context or {}), "prior_window_note": prior_note}
         coverage["network_traffic_prior"] = prior_coverage.status
         if prior_coverage.status == "no_coverage":
             history.status = "no_coverage"
@@ -2068,9 +2075,11 @@ class EvidenceCollector:
             (
                 "api events by name",
                 base + ' | eval error_code=coalesce(errorCode, "none")'
+                " | eval principal=coalesce('userIdentity.arn', 'userIdentity.userName',"
+                " 'userIdentity.invokedBy', 'userIdentity.type', \"unknown\")"
                 " | stats count as events values(sourceIPAddress) as src_ips"
-                " values(userIdentity.type) as id_types values(userIdentity.arn) as arns"
-                " values(userAgent) as user_agents by eventSource eventName error_code"
+                " values(userIdentity.type) as id_types values(userAgent) as user_agents"
+                " by eventSource eventName error_code principal"
                 " | sort 0 -events | head 25",
             ),
             (
@@ -2078,9 +2087,10 @@ class EvidenceCollector:
                 base + " | eval principal=coalesce('userIdentity.arn', 'userIdentity.userName',"
                 " 'userIdentity.invokedBy', 'userIdentity.type', \"unknown\")"
                 " | eval id_type=coalesce('userIdentity.type', \"unknown\")"
+                ' | eval error_code=coalesce(errorCode, "none")'
                 " | stats count as events dc(eventName) as distinct_apis values(eventName) as apis"
-                " values(sourceIPAddress) as src_ips values(errorCode) as errors"
-                " by id_type principal | sort 0 -events | head 20",
+                " values(sourceIPAddress) as src_ips"
+                " by id_type principal error_code | sort 0 -events | head 20",
             ),
             (
                 "high-signal cloud api slice",
@@ -3039,6 +3049,36 @@ def _index_time_bounds(
         }
     except Exception:
         return None
+
+
+def _investigation_prior_window(
+    collector: EvidenceCollector, start: float, end: float, prior_days: int = 7
+) -> tuple[Window, str | None]:
+    """Prior comparison window before the investigation, clamped to index data."""
+    span = prior_days * 86_400
+    bounds = _index_time_bounds(collector, collector.index)
+    if bounds is None:
+        if start <= 0:
+            return Window(0.0, 0.0), None
+        return Window(start - span, start), None
+    data_start = float(bounds["earliest"])
+    data_end = float(bounds["latest"])
+    if start > data_start:
+        prior_start = max(start - span, data_start)
+        prior_end = start
+        if prior_start < prior_end:
+            return Window(prior_start, prior_end), None
+    slice_start = data_start
+    slice_end = min(data_start + span, end, data_end)
+    if slice_end <= slice_start:
+        if start <= 0:
+            return Window(0.0, 0.0), None
+        return Window(max(start - span, data_start), start), None
+    note = (
+        "prior window uses an earlier within-span slice because the investigation "
+        "window covers the index's active span"
+    )
+    return Window(slice_start, slice_end), note
 
 
 def _clip_cause(text: str, limit: int = 220) -> str:
