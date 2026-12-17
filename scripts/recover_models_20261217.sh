@@ -353,7 +353,13 @@ while IFS=$'\t' read -r tag mode match weights modelfile flags detail; do
   if ollama show "$tag" --modelfile >"$showf" 2>"$workdir/show.err"; then
     present=1
   else
-    : >"$showf"
+    if grep -Eiq 'not found|does not exist' "$workdir/show.err"; then
+      : >"$showf"
+    else
+      emit "$tag" "$weights" "skip" "SKIPPED" "ollama show failed; refusing to assume tag is absent: $(tr '\n' ' ' <"$workdir/show.err")"
+      N_FAIL+=1
+      continue
+    fi
   fi
 
   fetch_note=""
@@ -407,6 +413,11 @@ while IFS=$'\t' read -r tag mode match weights modelfile flags detail; do
 
   if [[ $mode == verify ]]; then
     emit "$tag" "$weights" "none" "SAME-FAMILY" "$why; $detail"
+    continue
+  fi
+
+  if [[ $present -eq 1 ]]; then
+    emit "$tag" "$weights" "skip" "SKIPPED" "existing tag protected; $why; $detail"
     continue
   fi
 
