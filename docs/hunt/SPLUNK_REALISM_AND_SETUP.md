@@ -493,10 +493,30 @@ Mapping (measured sourcetypes → target):
 | `stats.log` | `cyberrange:stats` **routed to a metrics index or dropped** | 81–90 % of each family; not security telemetry |
 | `WinEventLog` (botsv2) | `WinEventLog:Security` / `:Application` / `:System` / `:Directory-Service` by channel | channel is recoverable from `_raw` |
 | `wineventlog:security` (tsidx) | ditto | requires the reindex to change the tsidx key |
-| Mordor/OTRF JSON `Channel=Security` or `security` | `WinEventLog:Security` | `host` is `Computer`/`Hostname` (the producer), not the WEF collector in `host`; time is `UtcTime`, else `TimeCreated`/`SystemTime`, else `@timestamp` |
-| Mordor/OTRF JSON `Channel=Microsoft-Windows-Sysmon/Operational` | `XmlWinEventLog:Microsoft-Windows-Sysmon/Operational` | same host and time rules; the JSON body is shipped unchanged |
-| other Mordor/OTRF Windows JSON channels | `WinEventLog:<Channel>` | PowerShell, System, WMI, Terminal Services, Firewall, BITS |
+| Mordor/OTRF JSON `Channel=Security` or `security` | `WinEventLog:Security` | `host` is `Computer`/`Hostname` (the producer), not the WEF collector in `host`; time is `UtcTime`, else `TimeCreated`/`SystemTime`, else `@timestamp`; body rendered as the classic UF key=value form (below) |
+| Mordor/OTRF JSON `Channel=Microsoft-Windows-Sysmon/Operational` | `XmlWinEventLog:Microsoft-Windows-Sysmon/Operational` | same host and time rules; body rendered as the native `<Event>` XML (below) so `TA-microsoft-sysmon` extracts fields |
+| other Mordor/OTRF Windows JSON channels | `WinEventLog:<Channel>` | PowerShell, System, WMI, Terminal Services, Firewall, BITS — same classic key=value rendering |
 | `xmlwineventlog:microsoft-windows-sysmon/operational` | keep, enable TA-microsoft-sysmon | its `props` stanza is CamelCase |
+
+**Windows JSON rendering rule** — a TA sourcetype never ships a raw JSON body: the installed
+TAs (`Splunk_TA_windows`, `TA-microsoft-sysmon`, §5.2) regex the native forwarder forms, so
+`ingest_canonical` renders each record losslessly from the JSON fields.
+
+- `XmlWinEventLog:*` → `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>`
+  with the System block (Provider Name/Guid from `SourceName`/`ProviderGuid`, `EventID`,
+  `Version`, `Level` from `SeverityValue`, `Task`, `Opcode` from `OpcodeValue`, `Keywords`
+  bitmask in hex, `TimeCreated SystemTime` from the resolved event time, `EventRecordID` from
+  `RecordNumber`, `Execution` from `ExecutionProcessID`/`ThreadID`, `Channel`, `Computer` from
+  the producer, `Security UserID` from `UserID`) and every remaining JSON field as
+  `<Data Name="key">value</Data>` (including the template text as `Message`).
+- `WinEventLog:*` → the classic UF form: a UTC timestamp line (`MM/DD/YYYY hh:mm:ss AM/PM`),
+  then `LogName=` (canonical channel), `SourceName=`, `EventCode=`, `EventType=`
+  (`SeverityValue`), `Type=` (`EventType` text, else `Severity`), `ComputerName=` (producer),
+  `TaskCategory=` (`Category`), `Opcode=`, `RecordNumber=`, `Keywords=` (hex), spare JSON keys
+  as extra `key=value` lines, and the template text quoted as `Message="…"`.
+- Exporter bookkeeping never ships: `tags` is a dataset label; `host`/`port` name the
+  collector's ship; `@timestamp`/`EventReceivedTime`/`EventTime` carry the instant the form
+  renders; `@version`/`SourceModuleName`/`SourceModuleType` are shipper config.
 
 Cost: reindex = delete + re-ingest of 23.5 GB (botsv2) + 3.7 GB (three families) from the source
 corpora. At the measured raw *read* rate (~30 k events/s) a from-scratch reindex of botsv2 is

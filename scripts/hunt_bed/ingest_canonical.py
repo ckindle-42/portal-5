@@ -8,7 +8,9 @@ drops metrics noise, Filebeat re-ships and every label sidecar (zero labels may 
 flattens CloudTrail {"Records": [...]} into one event per record (eventTime as _time,
 recipientAccountId/awsRegion as host), maps Zeek and Sysmon/Security exports to their
 canonical TA sourcetypes, maps Mordor/OTRF Windows JSON by Channel (producer host,
-event time), strips embedded ground-truth columns from every shipped record,
+event time) and renders the body into the native form the installed TA parses
+(<Event> XML for XmlWinEventLog, classic UF key=value for WinEventLog),
+strips embedded ground-truth columns from every shipped record,
 and ships to HEC with a receipt + digest manifest.
 
     census: python3 scripts/hunt_bed/ingest_canonical.py --root <dir|.tar|.zip> --index <idx> --dry-run
@@ -332,6 +334,174 @@ def _windows_event_time(obj: dict, default_year: int) -> float | None:
         if parsed is not None:
             return parsed
     return None
+
+
+# Export bookkeeping: a label, the collector's ship, and the instant the form renders.
+_WIN_BOOKKEEPING = frozenset(
+    {
+        "tags",
+        "@version",
+        "@timestamp",
+        "EventReceivedTime",
+        "EventTime",
+        "host",
+        "port",
+        "SourceModuleName",
+        "SourceModuleType",
+    }
+)
+_XML_NS = "http://schemas.microsoft.com/win/2004/08/events/event"
+_XML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}
+_U64 = 0xFFFFFFFFFFFFFFFF
+
+
+def _win_scalar(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, dict)):
+        return json.dumps(value, separators=(",", ":"))
+    return str(value)
+
+
+def _xml_value(value: object) -> str:
+    return "".join(_XML_ESCAPES.get(ch, ch) for ch in _win_scalar(value))
+
+
+def _win_keywords(value: object) -> str:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return f"0x{value & _U64:x}"
+    return _win_scalar(value)
+
+
+def _iso_z(t: float) -> str:
+    return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t))}{f'{t:.6f}'[-7:]}Z"
+
+
+def _uf_stamp(t: float) -> str:
+    return time.strftime("%m/%d/%Y %I:%M:%S %p", time.gmtime(t))
+
+
+def _folded_keys(obj: dict) -> dict[str, str]:
+    return {str(key).casefold(): str(key) for key in obj}
+
+
+def _win_take(obj: dict, folded: dict[str, str], used: set[str], *names: str):
+    """First named field, case-insensitive, marking it consumed so Data/extra lines skip it."""
+    for name in names:
+        key = folded.get(name.casefold())
+        if key is not None and obj.get(key) is not None:
+            used.add(key)
+            return obj[key]
+    return None
+
+
+def _mark_used(folded: dict[str, str], used: set[str], *names: str) -> None:
+    for name in names:
+        key = folded.get(name.casefold())
+        if key is not None:
+            used.add(key)
+
+
+def _render_windows_xml(obj: dict, channel: str, producer: str, t: float | None) -> str:
+    """Native <Event> XML: System carries the header, EventData every remaining field."""
+    folded = _folded_keys(obj)
+    used: set[str] = set()
+    source = _win_take(obj, folded, used, "SourceName")
+    guid = _win_take(obj, folded, used, "ProviderGuid")
+    event_id = _win_take(obj, folded, used, "EventID")
+    version = _win_take(obj, folded, used, "Version")
+    level = _win_take(obj, folded, used, "SeverityValue")
+    task = _win_take(obj, folded, used, "Task")
+    opcode = _win_take(obj, folded, used, "OpcodeValue")
+    if opcode is None:
+        opcode = _win_take(obj, folded, used, "Opcode")
+    keywords = _win_take(obj, folded, used, "Keywords")
+    record = _win_take(obj, folded, used, "RecordNumber")
+    exec_pid = _win_take(obj, folded, used, "ExecutionProcessID")
+    thread = _win_take(obj, folded, used, "ThreadID")
+    sid = _win_take(obj, folded, used, "UserID")
+    _mark_used(folded, used, "Hostname", "Computer", "ComputerName", "Channel")
+    system = [
+        f'<Provider Name="{_xml_value(source)}" Guid="{_xml_value(guid)}"/>',
+        f"<EventID>{_xml_value(event_id)}</EventID>",
+    ]
+    for tag, value in (("Version", version), ("Level", level), ("Task", task), ("Opcode", opcode)):
+        if value is not None:
+            system.append(f"<{tag}>{_xml_value(value)}</{tag}>")
+    if keywords is not None:
+        system.append(f"<Keywords>{_win_keywords(keywords)}</Keywords>")
+    if t is not None:
+        system.append(f'<TimeCreated SystemTime="{_iso_z(t)}"/>')
+    if record is not None:
+        system.append(f"<EventRecordID>{_xml_value(record)}</EventRecordID>")
+    system.append("<Correlation/>")
+    if exec_pid is not None or thread is not None:
+        system.append(
+            f'<Execution ProcessID="{_xml_value(exec_pid)}" ThreadID="{_xml_value(thread)}"/>'
+        )
+    system.append(f"<Channel>{_xml_value(channel)}</Channel>")
+    if producer:
+        system.append(f"<Computer>{_xml_value(producer)}</Computer>")
+    if sid is not None:
+        system.append(f'<Security UserID="{_xml_value(sid)}"/>')
+    data = "".join(
+        f'<Data Name="{_xml_value(key)}">{_xml_value(value)}</Data>'
+        for key, value in obj.items()
+        if key not in used and key not in _WIN_BOOKKEEPING
+    )
+    return (
+        f"<Event xmlns='{_XML_NS}'><System>{''.join(system)}</System>"
+        f"<EventData>{data}</EventData></Event>"
+    )
+
+
+def _render_windows_kv(obj: dict, channel: str, producer: str, t: float | None) -> str:
+    """Classic UF key=value form: header fields, spare JSON keys as lines, quoted Message."""
+    folded = _folded_keys(obj)
+    used: set[str] = set()
+    message = _win_take(obj, folded, used, "Message")
+    event_id = _win_take(obj, folded, used, "EventID")
+    source = _win_take(obj, folded, used, "SourceName")
+    status = _win_take(obj, folded, used, "EventType")
+    if status is None:
+        status = _win_take(obj, folded, used, "Severity")
+    severity_value = _win_take(obj, folded, used, "SeverityValue")
+    category = _win_take(obj, folded, used, "Category")
+    opcode = _win_take(obj, folded, used, "Opcode")
+    if opcode is None:
+        opcode = _win_take(obj, folded, used, "OpcodeValue")
+    record = _win_take(obj, folded, used, "RecordNumber")
+    keywords = _win_take(obj, folded, used, "Keywords")
+    _mark_used(folded, used, "Hostname", "Computer", "ComputerName", "Channel")
+    lines = [
+        _uf_stamp(t) if t is not None else "",
+        f"LogName={channel}",
+        f"SourceName={_win_scalar(source)}",
+        f"EventCode={_win_scalar(event_id)}",
+        f"EventType={_win_scalar(severity_value)}",
+        f"Type={_win_scalar(status)}",
+        f"ComputerName={producer}",
+        f"TaskCategory={_win_scalar(category)}",
+        f"Opcode={_win_scalar(opcode)}",
+        f"RecordNumber={_win_scalar(record)}",
+        f"Keywords={_win_keywords(keywords)}",
+    ]
+    for key, value in obj.items():
+        if key not in used and key not in _WIN_BOOKKEEPING:
+            lines.append(f"{key}={_win_scalar(value)}")
+    lines.append(f'Message="{_win_scalar(message)}"')
+    return "\n".join(lines)
+
+
+def _render_windows(ev_st: str, obj: dict, t: float | None) -> str:
+    """Native form the installed TA parses: <Event> XML for XmlWinEventLog, key=value else."""
+    channel = ev_st.partition(":")[2] or _win_scalar(obj.get("Channel"))
+    producer = _windows_producer(obj) or ""
+    if ev_st.startswith("XmlWinEventLog"):
+        return _render_windows_xml(obj, channel, producer, t)
+    return _render_windows_kv(obj, channel, producer, t)
 
 
 def sourcetype_for(rel_path: str) -> str | None:
@@ -945,6 +1115,8 @@ def _event(args, st: str, host: str, source: str, raw: str, last_t: float | None
             ev_host = _windows_producer(win) or host
             ev_st = _windows_ta_sourcetype(win) or st
             parsed = _windows_event_time(win, args.default_year or 1970)
+            if ev_st and ev_st.startswith(("WinEventLog:", "XmlWinEventLog:")):
+                raw = _render_windows(ev_st, win, parsed if parsed is not None else last_t)
         if parsed is None:
             parsed = parse_time(raw, args.default_year or 1970)
         if parsed is None:
