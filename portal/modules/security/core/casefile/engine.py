@@ -797,25 +797,25 @@ def _unexpected_origin_effect(
     entity_type: str | None,
     entity: str | None,
 ) -> tuple[str, list[str]] | None:
-    """Cross-row effect: a principal acting successfully from an origin inconsistent with it."""
+    """Detect role use from an external IP or successful principal use from a new origin."""
     role_actors, sessions = _origin_sessions(answer, references, entity_type, entity)
     for item in sessions.values():
-        if not item["success"]:
-            continue
         related = [
             other
             for other in sessions.values()
             if other is not item and other["actors"] & item["actors"]
         ]
-        successes = [other for other in related if other["success"]]
-        if item["origin"] in {other["origin"] for other in successes}:
-            continue
         if (item["role_bound"] or item["actors"] & role_actors) and item[
             "origin_class"
         ] == "external_ip":
             return "credential_used_from_unexpected_origin", sorted(
                 {item["row_id"], *(other["row_id"] for other in related)}
             )
+        if not item["success"]:
+            continue
+        successes = [other for other in related if other["success"]]
+        if item["origin"] in {other["origin"] for other in successes}:
+            continue
         if (
             len(successes) >= 2
             and len({other["origin_class"] for other in successes}) == 1
