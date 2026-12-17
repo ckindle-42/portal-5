@@ -184,6 +184,17 @@ _FAMILY_MARKERS = {
     "ids": ("signature", "signature_id", "ids_type"),
     "auth": ("user", "src_user", "Account_Name", "TargetUserName", "uid"),
     "flow": ("bytes", "bytes_in", "bytes_out", "packets", "src_ip", "dest_ip", "dest"),
+    "dns": (
+        "dns_query",
+        "dns.rrname",
+        "dns.rrtype",
+        "dns.type",
+        "qtype_name",
+        "rrname",
+        "query",
+        "answer",
+        "answers",
+    ),
 }
 _CENSUS_CAP = 40
 
@@ -199,20 +210,30 @@ def _or_present(fields: tuple[str, ...]) -> str:
 
 def _family_case() -> str:
     parts = [
-        f'{_or_present(tuple(_FAMILY_MARKERS[name]))}, "{name}"' for name in ("web", "ids", "auth")
+        f'{_or_present(tuple(_FAMILY_MARKERS[name]))}, "{name}"'
+        for name in ("dns", "web", "ids", "auth")
     ]
     parts.append('1=1, "flow"')
     return "case(" + ", ".join(parts) + ")"
 
 
 def counterpart_census_spl(index: str, start: float, end: float, value: str) -> str:
-    """One aggregate: where this value is the actor, by field-role family and dest host."""
+    """One aggregate: the actor's events, dest fan-in and first/last seen by family and dest."""
     dest = "coalesce(" + ", ".join(_DEST_FIELDS) + ")"
+    src = "coalesce(" + ", ".join(_ACTOR_FIELDS) + ")"
+    src_or = " OR ".join(f"{name}=*" for name in _ACTOR_FIELDS)
+    dest_or = " OR ".join(f"{name}=*" for name in _DEST_FIELDS)
     return (
-        f"index={_quote(index)} {_time(start, end)} {_or_equals(_ACTOR_FIELDS, value)} "
+        f"index={_quote(index)} {_time(start, end)} ({src_or}) ({dest_or}) "
         f"| eval casefile_family={_family_case()} "
-        f"| eval casefile_dest={dest} "
-        f"| stats count as events by casefile_family casefile_dest "
+        f"| eval casefile_dest={dest} | eval casefile_src={src} "
+        f"| eval casefile_hit=if({_or_equals(_ACTOR_FIELDS, value)}, 1, 0) "
+        "| eval casefile_first=if(casefile_hit=1, _time, 1e15) "
+        "| eval casefile_last=if(casefile_hit=1, _time, 0) "
+        "| stats sum(casefile_hit) as events count as dest_events "
+        "dc(casefile_src) as dest_sources min(casefile_first) as first_seen "
+        "max(casefile_last) as last_seen by casefile_family casefile_dest "
+        "| where events > 0 "
         f"| sort {_CENSUS_CAP} -events"
     )
 

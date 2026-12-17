@@ -20,7 +20,9 @@ from .evidence import (
     EvidenceCollector,
     EvidencePack,
     QueryBudget,
+    _cell_epoch,
     _cell_items,
+    _iso_utc,
     _resolve_requested_window,
     require_investigation_entity,
     rows_from,
@@ -1327,7 +1329,7 @@ _ELSEWHERE_LEAVES = frozenset(
         "servicename",
     }
 )
-_FAMILY_RANK = {"web": 0, "auth": 1, "ids": 2, "flow": 3}
+_FAMILY_RANK = {"web": 0, "auth": 1, "ids": 2, "flow": 3, "dns": 4}
 _PAIR_SECTION_NAME = "Network destination first-seen comparison"
 _OPEN_QUESTION_CAP = 8
 _PAIR_CONTRAST_CAP = 3
@@ -1335,6 +1337,11 @@ _PAIR_ROW_CAP = 2
 _COUNTERPART_CAP = 3
 _COUNTERPART_MIN_ROWS = 2
 _COUNTERPART_ROW_CAP = 3
+_SHARED_SOURCE_FLOOR = 3
+_SHARED_SOURCE_SHARE = 0.5
+_PEAK_SHARE = 0.1
+_CENSUS_SUMMARY_CAP = 8
+_UNTIMED_GAP = 1 << 53
 
 
 def _new_seed_entry(
@@ -1525,6 +1532,9 @@ def _counterpart_group_context(entry: dict[str, Any]) -> dict[str, Any]:
     tried = entry.get("pivots_tried")
     if isinstance(tried, list) and tried:
         extra["pivots_tried"] = tried
+    census = entry.get("census")
+    if isinstance(census, list) and census:
+        extra["census"] = census
     return extra
 
 
@@ -1548,10 +1558,13 @@ def _row_own_activity(row: dict[str, Any], actor: str, pack: EvidencePack) -> bo
     return source and elsewhere
 
 
-def _own_activity_ids(pack: EvidencePack, actor: str) -> list[str]:
+def _own_activity_ids(pack: EvidencePack, actor: str, prefix: str = "") -> list[str]:
+    """Pack row ids (optionally only pivot-read P ids) showing the actor as source away from the seed."""
     folded = actor.casefold()
     found: list[str] = []
     for row_id, reference in pack.references.items():
+        if prefix and not str(row_id).startswith(prefix):
+            continue
         row = reference.get("raw_row") if isinstance(reference, dict) else None
         row = (
             row
@@ -1605,6 +1618,7 @@ def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[
         own_ids = [str(item) for item in own] if isinstance(own, list) else []
         pursued = entry.get("disposition") == "pivoted" and bool(own_ids)
         tried = entry.get("pivots_tried")
+        census = entry.get("census")
         rows.append(
             {
                 "entity": entry.get("actor"),
@@ -1619,6 +1633,11 @@ def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[
                 ),
                 "pivots": list(tried) if isinstance(tried, list) else [],
                 "own_row_ids": own_ids,
+                **(
+                    {"census": [item for item in census if isinstance(item, dict)]}
+                    if isinstance(census, list) and census
+                    else {}
+                ),
                 "second_degree": entry.get("second_degree") or "not_expanded",
                 "second_degree_reason": entry.get("second_degree_reason")
                 or "no unresolved question required a further counterpart",
@@ -1627,15 +1646,27 @@ def _counterpart_receipt(ledger: list[dict[str, Any]] | None) -> dict[str, list[
     return {"counterparts": rows} if rows else {}
 
 
+def _census_int(value: Any) -> int:
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _census_center(row: dict[str, str]) -> float | None:
+    first = _cell_epoch(row.get("first_seen"))
+    last = _cell_epoch(row.get("last_seen"))
+    if first is None or last is None or first <= 0 or last <= 0:
+        return None
+    return (first + last) / 2
+
+
 def _census_places(result: Any, pack: EvidencePack, actor: str) -> list[dict[str, Any]]:
     places: list[dict[str, Any]] = []
     for row in rows_from(result):
         family = str(row.get("casefile_family") or "").strip().casefold()
         dest = str(row.get("casefile_dest") or "").strip()
-        try:
-            events = int(float(str(row.get("events") or 0)))
-        except ValueError:
-            events = 0
+        events = _census_int(row.get("events"))
         if family not in _FAMILY_RANK or not dest or events <= 0:
             continue
         places.append(
@@ -1643,18 +1674,111 @@ def _census_places(result: Any, pack: EvidencePack, actor: str) -> list[dict[str
                 "family": family,
                 "dest": dest,
                 "events": events,
+                "dest_events": _census_int(row.get("dest_events")),
+                "dest_sources": _census_int(row.get("dest_sources")),
+                "first": _cell_epoch(row.get("first_seen")),
+                "last": _cell_epoch(row.get("last_seen")),
+                "center": _census_center(row),
                 "at_seed": _is_seed_identity(dest, pack) or dest.casefold() == actor.casefold(),
+                "plumbing": False,
             }
         )
     return places
 
 
-def _choose_place(places: list[dict[str, Any]]) -> dict[str, Any] | None:
-    away = [place for place in places if not place.get("at_seed")]
-    if not away:
-        return None
-    away.sort(key=lambda place: (-int(place["events"]), _FAMILY_RANK.get(str(place["family"]), 9)))
-    return away[0]
+def _flag_places(places: list[dict[str, Any]]) -> None:
+    """Mark DNS and shared-infrastructure flow places: plumbing every host produces."""
+    widest = max((place["dest_sources"] for place in places), default=0)
+    for place in places:
+        place["plumbing"] = place["family"] == "dns" or (
+            place["family"] == "flow"
+            and place["dest_sources"] >= _SHARED_SOURCE_FLOOR
+            and place["dest_sources"] >= _SHARED_SOURCE_SHARE * widest
+        )
+
+
+def _seed_evidence_time(pack: EvidencePack) -> float:
+    """Median kept-row time: the seed evidence the counterpart's peak should sit near."""
+    epochs: list[float] = []
+    for reference in pack.references.values():
+        if not isinstance(reference, dict):
+            continue
+        row = reference.get("raw_row")
+        row = row if isinstance(row, dict) else reference.get("row")
+        if not isinstance(row, dict) or row.get("derived") or row.get("_casefile_summary"):
+            continue
+        epoch = _cell_epoch(row.get("_time"))
+        if epoch is not None:
+            epochs.append(epoch)
+    if not epochs:
+        return (pack.start + pack.end) / 2
+    return sorted(epochs)[len(epochs) // 2]
+
+
+def _rank_places(places: list[dict[str, Any]], anchor: float) -> list[dict[str, Any]]:
+    """Readable places away from the seed: activity peaks first, then closest to the seed."""
+    candidates = [place for place in places if not place["plumbing"] and not place["at_seed"]]
+    total = sum(place["events"] for place in candidates)
+    ranked: list[tuple[tuple[int, float, int, int, int, int], int, dict[str, Any]]] = []
+    for order, place in enumerate(candidates):
+        place["peak"] = place["events"] >= _PEAK_SHARE * total
+        center = place["center"]
+        gap = abs(float(center) - anchor) if center is not None else float(_UNTIMED_GAP)
+        place["gap_seconds"] = int(gap) if center is not None else None
+        key = (
+            0 if place["peak"] else 1,
+            gap,
+            int(place["dest_sources"]),
+            -int(place["events"]),
+            _FAMILY_RANK.get(str(place["family"]), 9),
+            order,
+        )
+        ranked.append((key, order, place))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [place for _key, _order, place in ranked]
+
+
+def _census_summary(
+    places: list[dict[str, Any]], chosen: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Where the counterpart went, busiest first; kept even for places the read skipped."""
+    summary: list[dict[str, Any]] = []
+    for place in places[:_CENSUS_SUMMARY_CAP]:
+        row: dict[str, Any] = {
+            "family": place["family"],
+            "dest": place["dest"],
+            "events": place["events"],
+            "dest_events": place["dest_events"],
+            "dest_sources": place["dest_sources"],
+            "at_seed": place["at_seed"],
+            "plumbing": place["plumbing"],
+            "peak": bool(place.get("peak")),
+            "read": bool(
+                chosen is not None
+                and place["family"] == chosen["family"]
+                and place["dest"] == chosen["dest"]
+            ),
+        }
+        if place["first"] is not None and place["last"] is not None:
+            row["first_seen"] = _iso_utc(place["first"])
+            row["last_seen"] = _iso_utc(place["last"])
+        if place.get("gap_seconds") is not None:
+            row["gap_seconds"] = place["gap_seconds"]
+        summary.append(row)
+    return summary
+
+
+def _no_place_reason(places: list[dict[str, Any]]) -> str:
+    if not places:
+        return "census returned no actor rows"
+    plumbing = sum(1 for place in places if place["plumbing"])
+    at_seed = sum(1 for place in places if place["at_seed"] and not place["plumbing"])
+    parts: list[str] = []
+    if plumbing:
+        parts.append(f"{plumbing} DNS or shared-infrastructure places")
+    if at_seed:
+        parts.append(f"{at_seed} places at the seed")
+    return "no readable place of its own: " + ", ".join(parts)
 
 
 def _section_attempt(tool: str, section: Any, **extra: Any) -> dict[str, Any]:
@@ -1675,6 +1799,18 @@ def _section_attempt(tool: str, section: Any, **extra: Any) -> dict[str, Any]:
     }
     attempt.update(extra)
     return attempt
+
+
+def _read_own_ids(pack: EvidencePack, section: Any, actor: str) -> list[str]:
+    """Ids of rows the read kept that show the actor as the source away from the seed."""
+    folded = actor.casefold()
+    found: list[str] = []
+    for row_id in getattr(section, "row_ids", None) or []:
+        reference = pack.references.get(str(row_id))
+        row = reference.get("raw_row") if isinstance(reference, dict) else None
+        if isinstance(row, dict) and _row_own_activity(row, folded, pack):
+            found.append(str(row_id))
+    return found
 
 
 def _read_counterpart_place(
@@ -1707,9 +1843,13 @@ def _read_counterpart_place(
         row_limit=PIVOT_ROW_CAP,
     )
     attempt = _section_attempt(
-        "counterpart_activity", section, family=place["family"], dest=place["dest"]
+        "counterpart_activity",
+        section,
+        family=place["family"],
+        dest=place["dest"],
+        peak=bool(place.get("peak")),
     )
-    own = _own_activity_ids(pack, actor)
+    own = _read_own_ids(pack, section, actor)
     if section.rows and not own:
         attempt["zero_reason"] = "NO_OWN_ACTIVITY"
         attempt["detail"] = "returned rows do not show this counterpart as the source elsewhere"
@@ -1721,16 +1861,10 @@ def _read_counterpart_place(
 
 
 def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[str, Any]) -> None:
-    """Census one counterpart, then read the family and host of its own activity."""
+    """Census one counterpart, then read the most representative place of its own activity."""
     actor = str(entry.get("actor") or "")
     entry["second_degree"] = "not_expanded"
     entry["second_degree_reason"] = "no unresolved question required a further counterpart"
-    own = _own_activity_ids(pack, actor)
-    if own:
-        entry["disposition"] = "pivoted"
-        entry["round"] = 0
-        entry["own_row_ids"] = own[:PIVOT_ROW_CAP]
-        return
     if not actor or not _pivot_budget_left(collector.budget):
         _record_attempt(
             entry,
@@ -1759,10 +1893,9 @@ def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[st
         )
         return
     places = _census_places(result, pack, actor)
-    entry["census"] = [
-        {"family": place["family"], "dest": place["dest"], "events": place["events"]}
-        for place in places[:8]
-    ]
+    _flag_places(places)
+    chosen = _rank_places(places, _seed_evidence_time(pack))[0] if places else None
+    entry["census"] = _census_summary(places, chosen)
     if result.error and not places:
         _record_attempt(
             entry,
@@ -1774,7 +1907,6 @@ def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[st
             },
         )
         return
-    chosen = _choose_place(places)
     if chosen is None:
         _record_attempt(
             entry,
@@ -1782,9 +1914,7 @@ def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[st
                 "tool": "counterpart_census",
                 "rows_returned": len(places),
                 "zero_reason": "NO_ROWS",
-                "detail": "no actor rows at a host other than the seed"
-                if places
-                else "census returned no actor rows",
+                "detail": _no_place_reason(places),
             },
         )
         return
@@ -1794,7 +1924,10 @@ def _pursue_one(collector: EvidenceCollector, pack: EvidencePack, entry: dict[st
             "tool": "counterpart_census",
             "family": chosen["family"],
             "dest": chosen["dest"],
-            "rows_returned": chosen["events"],
+            "events": chosen["events"],
+            "dest_sources": chosen["dest_sources"],
+            "peak": bool(chosen.get("peak")),
+            "rows_returned": len(places),
             "zero_reason": None,
         },
     )
@@ -1847,7 +1980,7 @@ def _mark_counterparts(
                 "key": args.get("key") if isinstance(args, dict) else "",
             }
             _record_attempt(entry, attempt)
-        own = _own_activity_ids(pack, actor)
+        own = _own_activity_ids(pack, actor, prefix="P")
         if not own:
             tried = entry.get("pivots_tried")
             if isinstance(tried, list):
