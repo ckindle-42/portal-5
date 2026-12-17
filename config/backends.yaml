@@ -284,14 +284,12 @@ backends:
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin of the tag above (same weights, 0 extra bytes) —
   # auto-research's upgraded hint; 15 research tools + web results crowded 16k.
-  # 2026-12-17: supports_tools false — the tool round-trip probe
-  # (scripts/ollama_template_conformance_probe.py) fails on this tag while the
-  # base and ctx16k twins pass on the same blob. No repo recipe distinguishes
-  # them (both runtime-baked FROM-parent + num_ctx derives; no Modelfile, no
-  # renderers.yaml entry), so the cause is not in the repo; no tool-dependent
-  # route may use this id until it is re-created and re-probed.
+  # 2026-12-17: the 12-17 blob restore re-created this tag from the bare blob,
+  # dropping the parent's RENDERER/PARSER (qwen3.5), so think output was not
+  # parsed and the tool probe failed. Re-created FROM the parent tag; the
+  # conformance probe passes in both think modes.
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
-    supports_tools: false
+    supports_tools: true
     repo: sjakek/Nex-N2-mini-GGUF
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
@@ -566,11 +564,10 @@ backends:
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin (same weights, 0 extra bytes) — registered beside the
-  # ctx16k tag's coding-group entry, as in ollama-general. 2026-12-17:
-  # supports_tools false — the conformance probe fails on this tag (base and
-  # ctx16k pass on the same blob); cause not in the repo, see ollama-general.
+  # ctx16k tag's coding-group entry, as in ollama-general (2026-12-17 restore
+  # note there).
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
-    supports_tools: false
+    supports_tools: true
     repo: sjakek/Nex-N2-mini-GGUF
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa

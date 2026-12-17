@@ -2810,10 +2810,8 @@ workspaces:
     # 2026-09-25: sampling set to the nex-n2 card (by purpose); prior values + A/B: docs/TASK_SEAT_SAMPLING_AB_V1.md
     # 2026-11-24: ctx16k -> ctx32k twin (same weights, 0 extra bytes) so 15 research
     # tools + web results stop crowding the window.
-    # 2026-12-17: the ctx32k tag failed the tool round-trip probe (base and ctx16k
-    # pass on the same blob) and its catalog entries now carry supports_tools: false
-    # — the router strips the tools array on this hint until the tag is re-created
-    # and re-probed or the hint moves to the passing ctx16k twin (orchestrator's call).
+    # 2026-12-17: ctx32k tag re-created FROM its parent after the blob restore had
+    # dropped its renderer/parser; tool round-trip probe passes in both think modes.
     model_hint: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
     context_limit: 32768
     predict_limit: 16384
