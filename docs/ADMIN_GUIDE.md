@@ -79,6 +79,38 @@ pull registry and `config/backends.yaml` holds the fleet ids that `portal update
 refreshes. Pins live on those entries, so the pull set stays the fleet the
 operator edited.
 
+### Prune Orphaned Ollama Blobs
+
+`portal models prune-orphans` is the only supported prune path for the Ollama
+model store. Hand deletion of blobs (or any scan that reads only
+`models/manifests/`) is unsupported: on 2026-12-17 a manifests-only orphan scan
+dropped ~292 GB of blobs that Ollama 0.40+ still referenced through
+`models/manifests-v2/` (manifests there are symlinks into `blobs/`, and the
+manifest JSON is itself a blob) and `models/metadata/sha256-*.json`, breaking
+66 tags.
+
+```bash
+portal models prune-orphans                 # dry run: lists candidates with sizes
+portal models prune-orphans --delete        # delete what both sources agree on
+portal models prune-orphans --models-dir /path/to/models --engine-url http://localhost:11434
+```
+
+References are computed from every manifest tree — `manifests/`,
+`manifests-v2/` (symlink targets and the manifest blobs themselves, recursing
+into nested manifests and manifest lists), and `metadata/` — and cross-checked
+against the running engine (`/api/tags` plus `/api/show` per tag). The default
+is a dry run. `--delete` refuses when the engine is unreachable or lists no
+models (the macOS data01 popup shows as an empty tag list), a tag it lists
+resolves to a candidate, the two reference sources disagree, or any manifest is
+unreadable; deletion removes only blobs both sources agree are unreferenced.
+
+##### Why
+
+Blob reachability spans three trees plus the live engine. Only a
+reference-complete check on both sides can tell an orphan from a
+still-referenced layer, and the engine cross-check is what catches damage a
+disk scan alone would repeat.
+
 ### Add a Cluster Node
 
 Cluster scaling is a config-only operation. Adding a node means appending a backend entry to `config/backends.yaml`: a unique `id`, a `type` (`ollama` or `openai_compatible`), the node's `url`, the routing `group`, and the model list it serves. The pipeline discovers new backends through `BackendRegistry` at startup and the auto-routing layer load-balances across healthy backends. After editing, restart the pipeline container so the registry re-reads the file. `./launch.sh status` confirms the new backend through the pipeline health block (`backends_healthy` / `backends_total`).

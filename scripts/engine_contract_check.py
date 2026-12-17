@@ -27,6 +27,9 @@ seen the difference:
      oMLX 0.8.4 ignores the field (jundot/omlx#2877); scripts/engine_autoupdate.py
      re-applies scripts/omlx/tool_choice_required_<ver>.patch after an upgrade, and a
      pass here without a patch means upstream fixed it and the patch can be retired.
+   structured output                               -> a response_format json_schema request
+      returns JSON that parses and validates against the schema — the casefile engine
+      and the Pipeline's JSON consumers depend on it.
 Ollama additionally proves the adapter answers exactly as /v1 would (content,
 tool calls, finish_reason, prompt_tokens — equal prompt tokens mean the
 messages rendered identically) for text, tools, a tool-result turn, a
@@ -59,6 +62,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import jsonschema
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
@@ -81,6 +85,16 @@ _CHAT = "/v1/chat/completions"
 _WS = "__engine_contract_probe__"
 _SENTENCE = "Write one unusual sentence about a lighthouse."
 _LIST = "List ten fruits, one per line, then list them again."
+# Structured-output probe: the casefile engine and Pipeline JSON consumers depend on it.
+_SCHEMA = {
+    "type": "object",
+    "properties": {"city": {"type": "string"}, "temp_c": {"type": "number"}},
+    "required": ["city", "temp_c"],
+}
+_STRUCTURED_ASK = (
+    "Report the current weather as a JSON object with exactly two keys: "
+    'city (a string) and temp_c (a number), e.g. {"city": "Paris", "temp_c": 18}.'
+)
 
 
 @dataclass
@@ -177,6 +191,34 @@ async def _delivery(
 
 def _probe_workspace(cfg: dict[str, Any]) -> None:
     validation.WORKSPACES[_WS] = cfg
+
+
+async def _structured_output(send: Send, model: str) -> Result:
+    """A response_format json_schema request must come back schema-valid JSON."""
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": _STRUCTURED_ASK}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "weather", "schema": _SCHEMA},
+        },
+        "temperature": 0,
+        "seed": 1,
+        "max_tokens": 300,
+    }
+    try:
+        content = _text(await send(body))
+    except Exception as e:
+        return Result("structured output delivered", False, f"request failed: {e}")
+    try:
+        obj = json.loads(content)
+    except ValueError:
+        return Result("structured output delivered", False, f"not JSON: {content[:120]!r}")
+    try:
+        jsonschema.validate(obj, _SCHEMA)
+    except jsonschema.ValidationError as e:
+        return Result("structured output delivered", False, f"schema violation: {e.message[:120]}")
+    return Result("structured output delivered", True, f"parsed and validated: {sorted(obj)}")
 
 
 async def _gemma4_tool_format(send: Send, model: str) -> Result:
@@ -424,6 +466,7 @@ async def check_ollama(models: dict[str, str]) -> list[Result]:
         results = await _delivery(send, build)
         results += await _parity(raw, nat, models)
         results.append(await _gemma4_tool_format(send, models["gemma4_tools"]))
+        results.append(await _structured_output(send, models["thinking_tools"]))
         # Informational: if Ollama's /v1 ever starts honouring top_k natively the
         # adapter's reason to exist has shrunk — worth knowing, not a failure.
         hot = {
@@ -508,6 +551,7 @@ async def check_omlx(models: dict[str, str]) -> list[Result]:
 
         results = await _delivery(send, build)
         results.append(await _gemma4_tool_format(send, models["gemma4_tools"]))
+        results.append(await _structured_output(send, models["thinking_tools"]))
         results.append(await _omlx_tool_choice_required(send, models["thinking_tools"]))
         return results
 

@@ -33,6 +33,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tarfile
 import time
@@ -558,6 +559,84 @@ def _walk_archive(root: Path):
 
 def _member_host(member: str) -> str:
     return member.split("/", 1)[0]
+
+
+# Refuse when free space is under uncompressed size + this margin (2026-12-17 incident).
+_SPACE_MARGIN = 0.2
+
+
+def _uncompressed_size(root: Path) -> int:
+    """Total uncompressed payload: the archive's own listing, or the tree size."""
+    if root.is_file():
+        if root.name.endswith(".zip"):
+            with zipfile.ZipFile(root) as zf:
+                return sum(info.file_size for info in zf.infolist() if not info.is_dir())
+        with tarfile.open(root, "r:*") as tf:
+            return sum(m.size for m in tf if m.isfile())
+    return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+
+
+def _preflight_space(root: Path, target: Path | None) -> None:
+    """Refuse to ship when free space < uncompressed corpus + margin (target = manifest dir)."""
+    size = _uncompressed_size(root)
+    vol = target or root
+    while not vol.exists():
+        vol = vol.parent
+    free = shutil.disk_usage(vol).free
+    if size * (1 + _SPACE_MARGIN) > free:
+        sys.exit(
+            f"refusing to ship: {root} holds {size / 1e9:.2f} GB uncompressed "
+            f"but only {free / 1e9:.2f} GB free on {vol} (needs size + {_SPACE_MARGIN:.0%} margin)"
+        )
+
+
+def _verify_zip(root: Path) -> str | None:
+    """Each non-dir member read fully against its listing; a failure reason or None."""
+    with zipfile.ZipFile(root) as zf:
+        for info in zf.infolist():
+            if info.is_dir() or not info.file_size:
+                continue
+            read = 0
+            try:
+                with zf.open(info) as fh:
+                    while chunk := fh.read(1 << 20):
+                        read += len(chunk)
+            except (zipfile.BadZipFile, OSError) as e:
+                return f"{info.filename}: unreadable ({e})"
+            if read != info.file_size:
+                return f"{info.filename}: read {read} of {info.file_size} bytes"
+    return None
+
+
+def _verify_tar(root: Path) -> str | None:
+    """Each non-dir member read fully against its listing; a failure reason or None."""
+    with tarfile.open(root, "r:*") as tf:
+        for member in tf:
+            if not member.isfile() or not member.size:
+                continue
+            fh = tf.extractfile(member)
+            if fh is None:
+                continue
+            read = 0
+            try:
+                while chunk := fh.read(1 << 20):
+                    read += len(chunk)
+            except (OSError, EOFError, tarfile.ReadError) as e:
+                return f"{member.name}: unreadable ({e})"
+            if read != member.size:
+                return f"{member.name}: read {read} of {member.size} bytes"
+    return None
+
+
+def _verify_archive(root: Path) -> None:
+    """Read every non-dir member fully against its listing; refuse a partial archive."""
+    try:
+        fail = _verify_zip(root) if root.name.endswith(".zip") else _verify_tar(root)
+    except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError) as e:
+        fail = f"archive is truncated or corrupt ({e})"
+    if fail:
+        sys.exit(f"refusing to ship a partial archive: {root}: {fail}")
+    print(f"archive verified complete against its listing: {root.name}", flush=True)
 
 
 def _source_of(rel: str) -> str:
@@ -1235,6 +1314,10 @@ def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str)
 
 
 def _ship(args) -> int:
+    # Archive integrity first: a truncated archive refuses before any sizing or shipping.
+    if args.archive:
+        _verify_archive(args.root)
+    _preflight_space(args.root, args.manifest_out)
     hec = os.environ["LAB_SPLUNK_HEC_URL"].rstrip("/") + "/services/collector/event"
     token = os.environ["LAB_SPLUNK_HEC_TOKEN"]
     args.manifest_out.mkdir(parents=True, exist_ok=True)

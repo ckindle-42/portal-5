@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -15,7 +17,7 @@ import typer
 from portal.platform.inference.config import Model, load_portal_config
 
 from ._apps import models_app
-from ._common import _detect_ollama_cmd, _model_exists_in_ollama
+from ._common import _detect_ollama_cmd, _fmt_size, _model_exists_in_ollama
 from .model_refresh import (
     capturing_run,
     ctx_modelfile_text,
@@ -564,3 +566,243 @@ def cmd_models_validate(
 
     failed = bool(report.orphan_hints) or (strict and bool(report.unused_models))
     raise typer.Exit(code=1 if failed else 0)
+
+
+# ── models prune-orphans ──────────────────────────────────────────────────────
+
+
+_BLOB_NAME = re.compile(r"^sha256-([0-9a-f]{64})$")
+_META_NAME = re.compile(r"^sha256-([0-9a-f]{64})\.json$")
+_OLLAMA_PLIST = Path("/Library/LaunchDaemons/com.portal5.ollama.plist")
+
+
+def _resolve_models_dir(explicit: Path | None) -> Path:
+    """--models-dir, else OLLAMA_MODELS, else the LaunchDaemon env, else ~/.ollama/models."""
+    candidates: list[Path] = [explicit] if explicit else []
+    if not explicit:
+        if env_dir := os.environ.get("OLLAMA_MODELS"):
+            candidates.append(Path(env_dir))
+        if _OLLAMA_PLIST.is_file():
+            try:
+                import plistlib
+
+                with _OLLAMA_PLIST.open("rb") as fh:
+                    daemon_dir = (plistlib.load(fh).get("EnvironmentVariables") or {}).get(
+                        "OLLAMA_MODELS"
+                    )
+                if daemon_dir:
+                    candidates.append(Path(str(daemon_dir)))
+            except Exception:
+                pass
+        candidates.append(Path.home() / ".ollama" / "models")
+    for candidate in candidates:
+        if (candidate / "blobs").is_dir() and (candidate / "manifests").is_dir():
+            return candidate
+    typer.echo(f"No Ollama model store found (tried: {', '.join(map(str, candidates))})", err=True)
+    raise typer.Exit(code=1)
+
+
+def _manifest_blob_refs(
+    blob: Path, blobs_dir: Path, seen: set[str], unreadable: list[str]
+) -> set[str]:
+    """Digests one manifest JSON references, recursing into nested manifest blobs."""
+    try:
+        data = json.loads(blob.read_text())
+    except FileNotFoundError:
+        # Missing nested blob = damage (reported as missing); a vanishing manifest file blocks.
+        if blob.is_relative_to(blobs_dir):
+            return set()
+        unreadable.append(str(blob))
+        return set()
+    except (OSError, ValueError):
+        unreadable.append(str(blob))
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    refs: set[str] = set()
+    entries = [data.get("config"), *(data.get("layers") or []), *(data.get("manifests") or [])]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        digest = str(entry.get("digest") or "").partition(":")[2]
+        if not _BLOB_NAME.fullmatch(f"sha256-{digest}"):
+            continue
+        refs.add(digest)
+        if "manifest" in str(entry.get("mediaType") or "") and digest not in seen:
+            seen.add(digest)
+            refs |= _manifest_blob_refs(blobs_dir / f"sha256-{digest}", blobs_dir, seen, unreadable)
+    return refs
+
+
+def _disk_references(models_dir: Path) -> tuple[set[str], list[str], list[str]]:
+    """(referenced, broken links, unreadable) over manifests/, manifests-v2/ and metadata/."""
+    blobs_dir = models_dir / "blobs"
+    referenced: set[str] = set()
+    broken: list[str] = []
+    unreadable: list[str] = []
+    for tree in ("manifests", "manifests-v2"):
+        base = models_dir / tree
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.is_symlink():
+                target = path.resolve()
+                if not target.exists():
+                    broken.append(str(path.relative_to(models_dir)))
+                    continue
+                if match := _BLOB_NAME.match(target.name):
+                    referenced.add(match.group(1))  # the manifest blob itself
+                    referenced |= _manifest_blob_refs(
+                        target, blobs_dir, {match.group(1)}, unreadable
+                    )
+            elif path.is_file():
+                referenced |= _manifest_blob_refs(path, blobs_dir, set(), unreadable)
+    for meta in sorted((models_dir / "metadata").glob("sha256-*.json")):
+        if match := _META_NAME.match(meta.name):
+            referenced.add(match.group(1))
+    return referenced, broken, unreadable
+
+
+def _engine_references(engine_url: str) -> tuple[set[str], list[str], list[str], bool]:
+    """(digests, undescribed tags, tags, reachable) from /api/tags + /api/show per tag."""
+    try:
+        with urllib.request.urlopen(f"{engine_url}/api/tags", timeout=10) as r:
+            tags = [str(m["name"]) for m in json.load(r).get("models") or []]
+    except Exception:
+        return set(), [], [], False
+    digests: set[str] = set()
+    failed: list[str] = []
+    for tag in tags:
+        req = urllib.request.Request(
+            f"{engine_url}/api/show",
+            data=json.dumps({"model": tag}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                modelfile = str(json.load(r).get("modelfile") or "")
+        except Exception:
+            failed.append(tag)
+            continue
+        for line in modelfile.splitlines():
+            if line.startswith("FROM ") and (
+                match := _BLOB_NAME.match(Path(line[5:].strip()).name)
+            ):
+                digests.add(match.group(1))
+    return digests, failed, tags, True
+
+
+def _print_refusal(reason: str) -> None:
+    typer.echo(f"refusing to delete: {reason}", err=True)
+    raise typer.Exit(code=1)
+
+
+def _prune_report(
+    store: Path,
+    engine_url: str,
+    reachable: bool,
+    tags: list[str],
+    undescribed: list[str],
+    referenced: set[str],
+    broken: list[str],
+    unreadable: list[str],
+    odd: list[str],
+    missing: list[str],
+    raw: list[str],
+    engine_digests: set[str],
+    blobs: dict[str, int],
+) -> None:
+    """The dry-run listing: store/engine status, damage notes, candidates with sizes."""
+    typer.echo(f"store: {store}")
+    typer.echo(
+        f"engine: {engine_url} — "
+        + ("unreachable — disk-only view" if not reachable else f"{len(tags)} tag(s)")
+        + (f", {len(undescribed)} undescribed" if undescribed else "")
+    )
+    typer.echo(f"referenced digests: {len(referenced)} from manifests + metadata")
+    for rel in broken:
+        typer.echo(f"  broken manifest link: {rel}")
+    for name in odd:
+        typer.echo(f"  non-digest file in blobs/ (left alone): {name}")
+    for path in unreadable:
+        typer.echo(f"  unreadable manifest: {path}")
+    for digest in missing[:20]:
+        typer.echo(f"  referenced blob missing from store: sha256-{digest[:16]}…")
+    typer.echo(f"unreferenced blobs: {len(raw)} ({sum(blobs[n] for n in raw) / 1e9:.2f} GB)")
+    for name in raw:
+        mark = (
+            ""
+            if name.removeprefix("sha256-") not in engine_digests
+            else "  [engine references this]"
+        )
+        typer.echo(f"  {name}  {_fmt_size(blobs[name])}{mark}")
+
+
+@models_app.command("prune-orphans")
+def cmd_models_prune_orphans(
+    delete: Annotated[
+        bool, typer.Option("--delete", help="Delete unreferenced blobs (default: dry run)")
+    ] = False,
+    models_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--models-dir",
+            help="Ollama model store (default: OLLAMA_MODELS, the LaunchDaemon env, ~/.ollama/models)",
+        ),
+    ] = None,
+    engine_url: Annotated[
+        str, typer.Option("--engine-url", help="Ollama API base URL for the cross-check")
+    ] = "http://localhost:11434",
+) -> None:
+    """List (default) or delete Ollama blobs no manifest references — the only supported prune path."""
+    store = _resolve_models_dir(models_dir)
+    referenced, broken, unreadable = _disk_references(store)
+    engine_digests, undescribed, tags, reachable = _engine_references(engine_url)
+    blobs_dir = store / "blobs"
+    blobs = {p.name: p.stat().st_size for p in blobs_dir.iterdir() if p.is_file()}
+    odd = sorted(name for name in blobs if not _BLOB_NAME.match(name))
+    blobs = {name: size for name, size in blobs.items() if _BLOB_NAME.match(name)}
+    raw = sorted(name for name in blobs if name.removeprefix("sha256-") not in referenced)
+    safe = [name for name in raw if name.removeprefix("sha256-") not in engine_digests]
+    missing = sorted(d for d in referenced if f"sha256-{d}" not in blobs)
+    _prune_report(
+        store,
+        engine_url,
+        reachable,
+        tags,
+        undescribed,
+        referenced,
+        broken,
+        unreadable,
+        odd,
+        missing,
+        raw,
+        engine_digests,
+        blobs,
+    )
+
+    if not delete:
+        typer.echo("dry run — nothing deleted; re-run with --delete to remove the unmarked blobs")
+        return
+
+    if not reachable:
+        _print_refusal(f"engine unreachable at {engine_url}")
+    if not tags:
+        _print_refusal("engine lists no models — check for a data01 permission popup")
+    if undescribed:
+        _print_refusal(f"engine could not describe {len(undescribed)} tag(s): {undescribed[:5]}")
+    if engine_hit := sorted(d for d in engine_digests if d not in referenced):
+        _print_refusal(
+            "reference sources disagree — a tag the API lists resolves to a candidate, or "
+            "the engine references digests no manifest covers: "
+            + ", ".join(f"sha256-{d[:16]}…" for d in engine_hit[:5])
+        )
+    if unreadable:
+        _print_refusal(f"{len(unreadable)} manifest(s) unreadable — the disk source is incomplete")
+
+    freed = 0
+    for name in safe:
+        (store / "blobs" / name).unlink()
+        freed += blobs[name]
+        typer.echo(f"deleted {name}  {_fmt_size(blobs[name])}")
+    typer.echo(f"deleted {len(safe)} blob(s), freed {_fmt_size(freed)}")
