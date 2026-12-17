@@ -46,7 +46,7 @@ models:
     - auto-research::data
     lineage: nemotron-3.5-lightning
     note: 'general-group tag: confirm cell NOT_SEPARATED in wfe_data_decision_20261016'
-  hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k:
+  hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k:
     available: true
     intended:
     - auto-documents

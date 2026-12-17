@@ -20,7 +20,7 @@ Model calls hit Ollama; run this AFTER the judgment sweep, not concurrently
 ``--limit N`` runs the first N cases for a smoke check.
 
     uv run python scripts/compliance_ablation.py --seats granite4.2:30b-q4_K_M \
-        hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k \
+        hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k \
         hf.co/unsloth/GLM-4.7-Flash-REAP-23B-A3B-GGUF:UD-Q4_K_XL-ctx64k
 """
 

@@ -1178,7 +1178,7 @@ workspaces:
         description: |-
           Same general-purpose job as General · Fast when the answer matters more than the wait. Qwen3.8-27B dense with MTP on oMLX, ~18 tok/s. Context 96K, 98,304 (matched with General · Fast), thinking off. Switching a Fast chat here re-reads the whole conversation (cold prefill).
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k
+        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
         context_limit: 98304
         max_concurrent: 1
         keep_alive: 5m
@@ -1267,7 +1267,7 @@ workspaces:
     # 2026-11-01: realuse_s5s7s10_20261030b seated hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k@card-fd931ae2 — 15/16 vs incumbent 5/16 (separated), judge 11W/0L/5T. Card thinking-mode sampling; every row reasoned with think unset (template default ON), so think is pinned true. Window is the tag's 98304.
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone); the
     # verdict above measured the retired blob.
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
     context_limit: 98304
     predict_limit: 32768
     temperature: 1.0
@@ -1779,7 +1779,7 @@ workspaces:
       qwen38coder:
         module: "coding"
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-        model_hint: "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
+        model_hint: "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M"
         context_limit: 262144
         # reasoning_budget_fit target 32768 (qwen3.8 card final-response max
         # 131072, audit ceiling 32768); 16384 truncated hard problems mid-thought.
@@ -2521,7 +2521,7 @@ workspaces:
           oMLX serves Qwen3.8-27B-oQ4e-mtp; Ollama GGUF is the fallback.
         # 2026-09-25: sampling set to the qwen3.8 card (by purpose); prior values + A/B: docs/TASK_SEAT_SAMPLING_AB_V1.md
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
         context_limit: 32768
         predict_limit: 24576
         temperature: 1.0
@@ -2667,7 +2667,7 @@ workspaces:
       followed by one synthesizer. Responses take longer than single-model chat; each answer
       reports the elapsed council time, its recommendation, disagreements, risks, and next steps.
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     context_limit: 32768
     predict_limit: 4096
     # Qwen3.8-27B card instruct row (think=false) — the sampling council seats read from the card.
@@ -2721,7 +2721,7 @@ workspaces:
           Assess what the intended audience needs to understand and act. Identify clarity,
           accessibility, trust, usefulness, and likely-misinterpretation concerns.
       # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-      synthesizer_model: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+      synthesizer_model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     expose_to_owui: true
     # C3 growth guard: declared user-facing engine.
     engine: true
@@ -3084,7 +3084,7 @@ workspaces:
     # correctly answers "PCI-DSS requirement 15.7 does not exist" instead of
     # looping. Same pattern as auto-council / auto-creative.
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
     context_limit: 65536
     predict_limit: 6144
     stop:
@@ -3395,7 +3395,7 @@ workspaces:
         name: ⚖️ Compliance Mapping · Qwen3.8 (machine seat)
         description: Resident Qwen3.8-27B machine seat for nested compliance_ask calls from auto-compliance — shares oMLX Qwen3.8-27B-oQ4e-mtp weights without compliance-council-*'s Ollama-first override.
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+        model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
         context_limit: 32768
         predict_limit: 8192
         temperature: 0.7
@@ -3414,7 +3414,7 @@ workspaces:
     name: ⚖️ Compliance Council · Qwen3.8 seat
     description: Compliance review council, Qwen3.8-27B seat — addressed by id from config/compliance/council.yaml; owns the settings the council job calls for instead of borrowing auto-compliance's.
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     context_limit: 32768 # the tag's baked window; matches the borrowed lane's
     predict_limit: 8192 # workspace-addressed council seat output limit
     temperature: 0.7

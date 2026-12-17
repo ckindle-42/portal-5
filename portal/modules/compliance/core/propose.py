@@ -240,7 +240,7 @@ def _arbiter_model() -> str:
     import os
 
     return os.environ.get(
-        "COMPLIANCE_ARBITER_MODEL", "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k"
+        "COMPLIANCE_ARBITER_MODEL", "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k"
     )
 
 

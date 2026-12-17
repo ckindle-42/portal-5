@@ -65,7 +65,7 @@ workloads:
     home: compliance_agentic
     discovery: [research]
     arms:
-      incumbent: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+      incumbent: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
       # gpt-oss RESTORED 2026-09-12. Its 16/30 fold was measured on the
       # think-defect rows (think=false over /v1, median 1661 reasoning chars —
       # suppression silently failed), and it is the register's lineage-

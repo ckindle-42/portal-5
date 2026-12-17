@@ -151,8 +151,8 @@ workspaces:
     module: eval
     name: 🔬 Bench · Qwen3.8-27B (unsloth Q4_K_M)
     description: |-
-      Benchmark: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M (Qwen, released 2026-08, Apache 2.0; 2026-12-17 re-seat on unsloth's published UD-Q4_K_M after the old Q4_K_M blob was lost and its digest withdrawn — different artifact, not a restoration). Dense 27B, hybrid Gated-DeltaNet/Gated-Attention layers, 262K native ctx (extensible to 1M via YaRN). Model card reports SWE-bench Pro 61.7%, Terminal-Bench 73.0%, OSWorld-Verified 84.3%, GPQA Diamond 89.2%, LiveCodeBench 90.3% -- coding/agentic-flavored per its own benchmark focus, so bench_repair is the lane-appropriate instrument vs the auto-coding incumbent (qwen3-coder:30b-a3b, 90% one-shot / 95% +1-repair). supports_tools:true verified via a direct /api/chat tool-call probe (clean tool_calls, correctly typed arguments), not inferred from the card. Head-to-head not yet run. PROMOTE_POLICY=confirm.
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+      Benchmark: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M (Qwen, released 2026-08, Apache 2.0; 2026-12-17 re-seat on unsloth's published UD-Q4_K_M after the old Q4_K_M blob was lost and its digest withdrawn — different artifact, not a restoration). Dense 27B, hybrid Gated-DeltaNet/Gated-Attention layers, 262K native ctx (extensible to 1M via YaRN). Model card reports SWE-bench Pro 61.7%, Terminal-Bench 73.0%, OSWorld-Verified 84.3%, GPQA Diamond 89.2%, LiveCodeBench 90.3% -- coding/agentic-flavored per its own benchmark focus, so bench_repair is the lane-appropriate instrument vs the auto-coding incumbent (qwen3-coder:30b-a3b, 90% one-shot / 95% +1-repair). supports_tools:true verified via a direct /api/chat tool-call probe (clean tool_calls, correctly typed arguments), not inferred from the card. Head-to-head not yet run. PROMOTE_POLICY=confirm.
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
     predict_limit: 8192
     max_concurrent: 1
     keep_alive: 5m
@@ -336,7 +336,7 @@ workspaces:
       cad_* build123d BREP tools) on Qwen3.8-27B dense (the seated compliance tag, ctx32k) instead of
       the qwen3-coder MoE incumbent. PROMOTE_POLICY=confirm — nothing here promotes a model.
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
-    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
+    model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
     # The compliance seat's live production tag for this model — real track record, not a fresh bake.
     ctx_validated: true
     context_limit: 32768  # 2026-10-06: fixed overhead (system+20 tool schemas) measured 5193 tok = 31.7% of 16384

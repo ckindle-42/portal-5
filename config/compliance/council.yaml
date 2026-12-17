@@ -15,7 +15,7 @@ seats:
     label: "Qwen3.8 27B (unsloth UD-Q4_K_M, 32k)"
     # 2026-12-17 re-seat: UD-Q4_K_M artifact (the old Q4_K_M blob was lost and
     # its digest is no longer published); different artifact, not a restoration.
-    model: "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k"
+    model: "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k"
     # PIPELINE_ALIGNMENT_V1 §P1: address the seat's calls at the compliance-
     # owned workspace by id (config/portal.yaml compliance-council-*), so
     # hint first-match can never land the seat in a borrowed lane. `model`

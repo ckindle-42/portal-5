@@ -91,7 +91,7 @@ DIRECT_MODELS = {
         "auto-research": "huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k",
         "auto-reasoning": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k",
         "auto-spl": "qwen3-coder:30b-a3b-q4_K_M-ctx16k",
-        "auto-compliance": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k",
+        "auto-compliance": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",
         "auto-research::data": "granite4.1:30b-ctx64k",
         "auto-general-uncensored::creative": "fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx8k",
     },

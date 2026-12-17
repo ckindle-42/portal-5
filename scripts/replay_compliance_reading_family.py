@@ -36,7 +36,7 @@ OUT = (
     "1b525fee-2da3-4c48-9fe7-350c7b5f0f78/scratchpad/replay_family.json"
 )
 MODELS = {
-    "qwen38": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k",
+    "qwen38": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",
     "granite": "granite4.1:30b-ctx16k",
     "mistral": "mistral-small3.2:24b-instruct-2506-q4_K_M",
 }
