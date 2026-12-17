@@ -1,0 +1,8 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-0a8784aa059d6dba83ff99780371180b5376f2056af893c521b37792c64ffa02
+TEMPLATE {{ .Prompt }}
+RENDERER inkling2
+PARSER inkling2
+CAPABILITY completion
+CAPABILITY tools
+CAPABILITY thinking
+PARAMETER num_ctx 32768

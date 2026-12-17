@@ -1,0 +1,3 @@
+FROM huihui_ai/tongyi-deepresearch-abliterated:latest
+RENDERER qwen3-coder
+PARSER qwen3-coder

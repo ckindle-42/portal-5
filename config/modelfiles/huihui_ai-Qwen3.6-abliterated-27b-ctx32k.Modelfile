@@ -1,0 +1,10 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-9ea43be17d50a027501aa6adb51086291f1911eebca7e3761974440349b4c168
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER min_p 0
+PARAMETER presence_penalty 1.5
+PARAMETER temperature 0.7
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER num_ctx 32768

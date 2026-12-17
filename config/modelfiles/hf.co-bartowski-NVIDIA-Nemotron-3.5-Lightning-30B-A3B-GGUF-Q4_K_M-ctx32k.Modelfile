@@ -1,0 +1,4 @@
+FROM hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M
+RENDERER nemotron-3-nano
+PARSER nemotron-3-nano
+PARAMETER num_ctx 32768

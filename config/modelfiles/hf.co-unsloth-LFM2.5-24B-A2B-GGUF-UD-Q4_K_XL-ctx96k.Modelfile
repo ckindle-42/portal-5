@@ -1,0 +1,2 @@
+FROM hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL
+PARAMETER num_ctx 98304

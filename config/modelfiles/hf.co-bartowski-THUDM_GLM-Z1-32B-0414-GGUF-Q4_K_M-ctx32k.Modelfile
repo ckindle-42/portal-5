@@ -1,0 +1,2 @@
+FROM hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
+PARAMETER num_ctx 32768

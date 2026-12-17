@@ -1,0 +1,11 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9
+PARAMETER num_ctx 65536
+PARAMETER temperature 1.0
+PARAMETER top_p 0.95
+PARAMETER top_k -1
+PARAMETER min_p 0.0
+PARAMETER repeat_penalty 1.0
+PARAMETER presence_penalty 0
+PARAMETER frequency_penalty 0
+PARAMETER stop <｜end▁of▁sentence｜>
+PARAMETER stop <｜start▁of▁sentence｜>

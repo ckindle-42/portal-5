@@ -1,0 +1,9 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
+TEMPLATE {{ .Prompt }}
+RENDERER gemma4
+PARSER gemma4
+PARAMETER stop <bos>
+PARAMETER stop <|turn>
+PARAMETER stop <turn|>
+PARAMETER stop <|turn>user
+PARAMETER num_ctx 8192

@@ -1,0 +1,2 @@
+FROM granite4.1:30b
+PARAMETER num_ctx 98304

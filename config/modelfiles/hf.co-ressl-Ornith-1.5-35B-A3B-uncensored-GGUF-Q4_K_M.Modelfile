@@ -1,0 +1,3 @@
+FROM hf.co/ressl/Ornith-1.5-35B-A3B-uncensored-GGUF:Q4_K_M
+RENDERER qwen3.5
+PARSER qwen3.5
