@@ -7,7 +7,7 @@ Runs daily from launchd (``deploy/launchd/com.portal5.engine-update.plist``):
                  values Portal sends reach the model whenever an engine version
                  changed by ANY route (including a manual upgrade), and at
                  least weekly regardless.
-  * weekly:      install the newest upstream release of each engine, restart
+  * daily:       install the newest upstream release of each engine, restart
                  it, and run the contract check against it. A failure (or a
                  check that cannot run) rolls the engine back to the previous
                  version, re-verifies that version, records the rejected
@@ -96,7 +96,7 @@ OMLX_SETTINGS = [HOME / ".omlx" / "settings.json", HOME / ".omlx" / "model_setti
 # (scripts/omlx/tool_choice_required_<ver>.patch). oMLX 0.8.4 ignores
 # tool_choice="required" (jundot/omlx#2877); the reading seat needs it on hop 1.
 OMLX_PATCH_DIR = REPO / "scripts" / "omlx"
-WEEK = dt.timedelta(days=7)
+UPDATE_INTERVAL = dt.timedelta(days=1)
 # wfe_campaign.sh / wfe_supervise cover the seconds between arms (only bash is alive then) and
 # the gap between a chained screen and its confirm.
 BUSY_PATTERNS = (
@@ -753,7 +753,7 @@ _USAGE = """\
 usage: engine_autoupdate.py [--now] [--dry-run] [ollama|omlx|splash ...]
 
 Daily launchd job (no arguments): re-prove the engine contract when a version
-changed, and update weekly. Rejected arguments exit before any engine contact.
+changed, and update daily. Rejected arguments exit before any engine contact.
 
   --now                update now if behind
   --dry-run            say what an update would do, without installing
@@ -803,7 +803,11 @@ def main(argv: list[str]) -> int:
         r = _run([sys.executable, str(CONTRACT), "--if-changed", *checked], timeout=7200)
         print(r.stdout + r.stderr, flush=True)
     last = state.get("last_update_run")
-    due = now or not last or dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(last) >= WEEK
+    due = (
+        now
+        or not last
+        or dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(last) >= UPDATE_INTERVAL
+    )
     security = {
         rep.name
         for rep in (check_ollama(), check_omlx(), check_splash())
@@ -813,7 +817,7 @@ def main(argv: list[str]) -> int:
     for engine in engines:
         if due or engine in security:
             if engine in security and not due:
-                log(f"{engine}: security-flagged update — not waiting for the weekly window")
+                log(f"{engine}: security-flagged update — not waiting for the daily window")
             retry_soon |= update_engine(engine, state, dry_run)
     if due and not dry_run and not retry_soon:
         state["last_update_run"] = dt.datetime.now(dt.UTC).isoformat()
