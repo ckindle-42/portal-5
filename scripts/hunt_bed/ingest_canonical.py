@@ -7,7 +7,8 @@ kept file its canonical TA sourcetype (auth.log -> linux_secure, eve.json -> sur
 drops metrics noise, Filebeat re-ships and every label sidecar (zero labels may enter Splunk),
 flattens CloudTrail {"Records": [...]} into one event per record (eventTime as _time,
 recipientAccountId/awsRegion as host), maps Zeek and Sysmon/Security exports to their
-canonical TA sourcetypes, strips embedded ground-truth columns from every shipped record,
+canonical TA sourcetypes, maps Mordor/OTRF Windows JSON by Channel (producer host,
+event time), strips embedded ground-truth columns from every shipped record,
 and ships to HEC with a receipt + digest manifest.
 
     census: python3 scripts/hunt_bed/ingest_canonical.py --root <dir|.tar|.zip> --index <idx> --dry-run
@@ -158,6 +159,178 @@ def _windows_sourcetype(name: str) -> str | None:
     security = stem in {"security", "winsecurity", "wineventlog-security"}
     if security or stem.endswith(("-security", "_security")):
         return ST_SECURITY
+    return None
+
+
+_GENERIC_JSON = frozenset({"_json", "json"})
+_WIN_TIME_FIELDS = ("UtcTime", "TimeCreated", "SystemTime", "@timestamp", "EventTime")
+_PRODUCER_KEYS = ("Computer", "Hostname", "ComputerName")
+EXT_ROOT = Path("/Volumes/data01/portal5_hunt")
+# Live hb_ext indexes whose source is this archive, not a directory named hb_ext_*.
+_KNOWN_EXT = (
+    (
+        "hb_ext_otrf_apt29_d1",
+        "sources/mordor/datasets/compound/apt29/day1/apt29_evals_day1_manual.zip",
+    ),
+    (
+        "hb_ext_otrf_apt29_d2",
+        "sources/mordor/datasets/compound/apt29/day2/apt29_evals_day2_manual.zip",
+    ),
+)
+
+
+def _json_dict_line(line: str) -> dict | None:
+    text = line.strip()
+    if len(text) < 2 or text[0] != "{" or text[-1] != "}":
+        return None
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _open_text(opener, name: str):
+    fh = opener()
+    if name.endswith(".gz"):
+        return fh, gzip.GzipFile(fileobj=fh)
+    return fh, fh
+
+
+def _close_text(fh, carrier) -> None:
+    if carrier is not fh:
+        carrier.close()
+    fh.close()
+
+
+def _decode_line(raw: bytes | str) -> str:
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    return raw.rstrip("\r\n")
+
+
+def _peek_ndjson(opener, name: str, limit: int = 1) -> list[str] | None:
+    """First NDJSON object lines, or None when the file is one document or plain text."""
+    fh, carrier = _open_text(opener, name)
+    lines: list[str] = []
+    try:
+        for raw in carrier:
+            text = _decode_line(raw)
+            if not text.strip():
+                continue
+            obj = _json_dict_line(text)
+            if obj is None or isinstance(obj.get("Records"), list):
+                return None
+            lines.append(text)
+            if len(lines) >= limit:
+                return lines
+        return lines
+    finally:
+        _close_text(fh, carrier)
+
+
+def _iter_lines(opener, name: str):
+    fh, carrier = _open_text(opener, name)
+    try:
+        for raw in carrier:
+            yield _decode_line(raw)
+    finally:
+        _close_text(fh, carrier)
+
+
+def _windows_channel(obj: dict) -> str | None:
+    values: list[object] = [obj.get("Channel"), obj.get("channel")]
+    winlog = obj.get("winlog")
+    if isinstance(winlog, dict):
+        values.append(winlog.get("channel"))
+    for parent in (obj.get("System"),):
+        if isinstance(parent, dict):
+            values.append(parent.get("Channel"))
+    event = obj.get("Event")
+    if isinstance(event, dict):
+        system = event.get("System")
+        if isinstance(system, dict):
+            values.append(system.get("Channel"))
+    for value in values:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _windows_object(raw: str) -> dict | None:
+    """One Mordor/OTRF-style Windows event. CloudTrail records are not windows events."""
+    obj = _json_dict_line(raw)
+    if obj is None or isinstance(obj.get("Records"), list):
+        return None
+    if obj.get("eventSource") or obj.get("eventName"):
+        return None
+    if _windows_channel(obj):
+        return obj
+    keys = {str(key).casefold() for key in obj}
+    if "eventid" in keys and (keys & _WIN_HEADER or "computer" in keys or "hostname" in keys):
+        return obj
+    return None
+
+
+def _windows_ta_sourcetype(obj: dict) -> str | None:
+    """Splunk TA name for one Windows JSON event. Security is case-insensitive."""
+    channel = _windows_channel(obj)
+    source = str(obj.get("SourceName") or "")
+    if channel is None and "sysmon" in source.casefold():
+        return ST_SYSMON
+    if channel is None and "security-auditing" in source.casefold():
+        return ST_SECURITY
+    if not channel:
+        return None
+    folded = channel.casefold()
+    if "sysmon" in folded:
+        return ST_SYSMON
+    if folded == "security":
+        return ST_SECURITY
+    return f"WinEventLog:{channel}"
+
+
+def _windows_producer(obj: dict) -> str | None:
+    """Producing computer. The export's `host` is often the collector, so it is not used."""
+    for key in _PRODUCER_KEYS:
+        value = obj.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    folded = {str(key).casefold(): value for key, value in obj.items()}
+    for key in ("computer", "hostname", "computername"):
+        value = folded.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    event = obj.get("Event")
+    system = event.get("System") if isinstance(event, dict) else obj.get("System")
+    if isinstance(system, dict):
+        value = system.get("Computer")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _windows_time_value(value: object, default_year: int) -> float | None:
+    if isinstance(value, dict):
+        for key in ("SystemTime", "@SystemTime", "systemTime"):
+            if key in value:
+                return _windows_time_value(value[key], default_year)
+        return None
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return parse_time(str(value), default_year)
+
+
+def _windows_event_time(obj: dict, default_year: int) -> float | None:
+    """UtcTime, then TimeCreated/SystemTime, then @timestamp. EventTime is local and last."""
+    folded = {str(key).casefold(): value for key, value in obj.items()}
+    for key in _WIN_TIME_FIELDS:
+        value = obj[key] if key in obj else folded.get(key.casefold())
+        parsed = _windows_time_value(value, default_year)
+        if parsed is not None:
+            return parsed
     return None
 
 
@@ -552,6 +725,13 @@ def _sniff_windows(records: list[str], name: str) -> str | None:
     keys = _header_keys(records, name)
     if "eventid" in keys and keys & _WIN_HEADER:
         return ST_SYSMON
+    for raw in records[:40]:
+        obj = _windows_object(raw)
+        if obj is None:
+            continue
+        st = _windows_ta_sourcetype(obj)
+        if st is not None:
+            return st
     return None
 
 
@@ -561,6 +741,9 @@ def classify(rel: str, opener) -> str | None:
     if st is not None:
         return st
     name = rel.rsplit("/", 1)[-1]
+    sample = _peek_ndjson(opener, name, 40)
+    if sample is not None:
+        return _sniff_windows(sample, name)
     records, had = _read_records(opener, name)
     if had:
         return ST_CLOUDTRAIL
@@ -579,38 +762,148 @@ def _stripped_count(opener, rel: str) -> int:
     return removed
 
 
+def _json_name(name: str) -> bool:
+    return _strip_gz(name).endswith((".json", ".jsonl", ".ndjson"))
+
+
+def _windows_counts(opener, name: str, file_st: str | None) -> dict | None:
+    """Per-event TA sourcetypes for Windows NDJSON. None when the file is not that shape."""
+    if _peek_ndjson(opener, name, 1) is None:
+        return None
+    by: Counter = Counter()
+    generic = 0
+    stripped = 0
+    saw = False
+    first: str | None = None
+    for raw in _iter_lines(opener, name):
+        if not raw.strip():
+            continue
+        cleaned, removed = strip_ground_truth_json(raw)
+        stripped += removed
+        win = _windows_object(cleaned)
+        if win is None:
+            st = file_st
+        else:
+            saw = True
+            st = _windows_ta_sourcetype(win) or file_st
+        if st is None or st.casefold() in _GENERIC_JSON:
+            generic += 1
+            st = "_json"
+        if first is None:
+            first = st
+        by[st] += 1
+    if not saw:
+        return None
+    return {
+        "file_st": file_st or first,
+        "by_sourcetype": by,
+        "generic": generic,
+        "stripped": stripped,
+    }
+
+
 def census(root: Path) -> dict:
     """File-level census of one corpus: kept by sourcetype, dropped by reason, label check."""
     kept: Counter = Counter()
     dropped: Counter = Counter()
+    events: Counter = Counter()
     unmapped: list[str] = []
+    generic_files: list[str] = []
     kept_rels: list[str] = []
     total = 0
     stripped = 0
+    generic_events = 0
     for rel, _host, opener in _walk(root):
         total += 1
         reason = should_drop_path(rel)
         if reason:
             dropped[reason] += 1
             continue
-        st = classify(rel, opener)
+        name = rel.rsplit("/", 1)[-1]
+        st = sourcetype_for(rel)
+        win_counts = (
+            _windows_counts(opener, name, st)
+            if st is None or st in (ST_SYSMON, ST_SECURITY)
+            else None
+        )
+        if st is None:
+            st = str(win_counts["file_st"]) if win_counts is not None else classify(rel, opener)
         if st is None:
             unmapped.append(rel)
+            if _json_name(name):
+                generic_files.append(rel)
             continue
         kept[st] += 1
         kept_rels.append(rel)
-        stripped += _stripped_count(opener, rel)
+        if win_counts is not None:
+            events.update(win_counts["by_sourcetype"])
+            generic_events += int(win_counts["generic"])
+            stripped += int(win_counts["stripped"])
+        else:
+            stripped += _stripped_count(opener, rel)
     leaked = [rel for rel in kept_rels if _is_label(rel)]
     return {
         "root": str(root),
         "total_files": total,
         "kept": {"total": sum(kept.values()), "by_sourcetype": dict(sorted(kept.items()))},
+        "events_by_sourcetype": dict(sorted(events.items())),
+        "generic_json_events": generic_events,
+        "generic_json_files": generic_files[:20],
         "dropped": {"total": sum(dropped.values()), "by_reason": dict(sorted(dropped.items()))},
         "unmapped": {"total": len(unmapped), "files": unmapped[:20]},
         "labels_dropped": dropped.get("label", 0),
         "labels_included": len(leaked),
         "label_fields_stripped": stripped,
         "zero_labels": not leaked,
+    }
+
+
+def discover_ext_trees(root: Path) -> list[dict[str, str]]:
+    """hb_ext_* directories under root, plus the known OTRF archives when no directory exists."""
+    found: dict[str, dict[str, str]] = {}
+    if root.is_dir():
+        base_depth = len(root.parts)
+        for dirpath, dirnames, _files in os.walk(root):
+            dirnames[:] = [name for name in dirnames if name not in {".git", "__pycache__"}]
+            path = Path(dirpath)
+            if len(path.parts) - base_depth > 6:
+                dirnames.clear()
+                continue
+            if path.name.startswith("hb_ext_"):
+                found[path.name] = {"index": path.name, "root": str(path), "kind": "directory"}
+    for index, rel in _KNOWN_EXT:
+        path = EXT_ROOT / rel
+        if index not in found and path.is_file():
+            found[index] = {"index": index, "root": str(path), "kind": "archive"}
+    return [found[key] for key in sorted(found)]
+
+
+def census_ext(root: Path) -> dict:
+    """Per hb_ext source: sourcetypes that would be assigned, and any generic JSON."""
+    trees = []
+    for item in discover_ext_trees(root):
+        report = census(Path(item["root"]))
+        generic_files = report["generic_json_files"]
+        generic_events = report["generic_json_events"]
+        assigned = report["events_by_sourcetype"] or report["kept"]["by_sourcetype"]
+        trees.append(
+            {
+                "index": item["index"],
+                "root": item["root"],
+                "kind": item["kind"],
+                "sourcetypes": assigned,
+                "events_by_sourcetype": report["events_by_sourcetype"],
+                "file_sourcetypes": report["kept"]["by_sourcetype"],
+                "generic_json_events": generic_events,
+                "generic_json_files": generic_files,
+                "generic_json": generic_events > 0 or bool(generic_files),
+                "unmapped_files": report["unmapped"]["total"],
+            }
+        )
+    return {
+        "ext_root": str(root),
+        "trees": trees,
+        "generic_json": any(tree["generic_json"] for tree in trees),
     }
 
 
@@ -641,17 +934,29 @@ def _json_field_time(raw: str, default_year: int) -> float | None:
 
 
 def _event(args, st: str, host: str, source: str, raw: str, last_t: float | None):
-    ev_host, parsed = host, None
+    ev_host, ev_st, parsed = host, st, None
     if st == ST_CLOUDTRAIL:
         rec = json.loads(raw)
         ev_host = str(rec.get("recipientAccountId") or rec.get("awsRegion") or host)
         parsed = parse_time(str(rec.get("eventTime") or ""), args.default_year or 1970)
     else:
-        parsed = parse_time(raw, args.default_year or 1970)
+        win = _windows_object(raw)
+        if win is not None:
+            ev_host = _windows_producer(win) or host
+            ev_st = _windows_ta_sourcetype(win) or st
+            parsed = _windows_event_time(win, args.default_year or 1970)
+        if parsed is None:
+            parsed = parse_time(raw, args.default_year or 1970)
         if parsed is None:
             parsed = _json_field_time(raw, args.default_year or 1970)
     t = parsed if parsed is not None else last_t
-    event = {"host": ev_host, "source": source, "sourcetype": st, "index": args.index, "event": raw}
+    event = {
+        "host": ev_host,
+        "source": source,
+        "sourcetype": ev_st,
+        "index": args.index,
+        "event": raw,
+    }
     if t is not None:
         event["time"] = f"{t:.6f}"
     return event, parsed, t, ev_host
@@ -666,25 +971,32 @@ def _flush(args, batch: list[bytes], hec: str, token: str) -> None:
         _post(hec, token, b"\n".join(batch))
 
 
-def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str) -> dict:
-    name = rel.rsplit("/", 1)[-1]
-    records, _had = _read_records(opener, name)
-    uwf = _is_uwf_zeek_csv(name, records)
-    records, stripped = prepare_payloads(records, name)
-    source = _UWF_SOURCE if uwf else _source_of(rel)
-    if uwf:
-        host = _UWF_HOST
+def _ship_prepared(
+    args,
+    hec,
+    token,
+    manifest,
+    rel: str,
+    st: str,
+    host: str,
+    source: str,
+    records,
+    stripped: int | None,
+    lines: int | None,
+) -> dict:
     stats = {
         "host": host,
         "source": source,
         "sourcetype": st,
-        "lines": len(records),
+        "lines": lines or 0,
         "sent": 0,
         "blank": 0,
         "time_carried": 0,
         "time_none": 0,
-        "label_fields_stripped": stripped,
+        "label_fields_stripped": 0 if stripped is None else stripped,
     }
+    sourcetypes: Counter = Counter()
+    running_strip = 0
     batch: list[bytes] = []
     bbytes = 0
     last_t: float | None = None
@@ -693,6 +1005,9 @@ def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str)
         if not raw.strip():
             stats["blank"] += 1
             continue
+        if stripped is None and raw.lstrip()[:1] in "{[":
+            raw, removed = strip_ground_truth_json(raw)
+            running_strip += removed
         event, parsed, eff_t, ev_host = _event(args, st, host, source, raw, last_t)
         if parsed is None:
             stats["time_none" if eff_t is None else "time_carried"] += 1
@@ -704,11 +1019,35 @@ def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str)
         batch.append(json.dumps(event).encode())
         bbytes += len(batch[-1])
         stats["sent"] += 1
+        sourcetypes[str(event["sourcetype"])] += 1
         if len(batch) >= args.batch or bbytes > 512_000:
             _flush(args, batch, hec, token)
             batch, bbytes = [], 0
     _flush(args, batch, hec, token)
+    if stripped is None:
+        stats["label_fields_stripped"] = running_strip
+        stats["lines"] = stats["sent"] + stats["blank"]
+    if len(sourcetypes) > 1:
+        stats["event_sourcetypes"] = dict(sorted(sourcetypes.items()))
     return stats
+
+
+def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str) -> dict:
+    name = rel.rsplit("/", 1)[-1]
+    source = _source_of(rel)
+    if _peek_ndjson(opener, name, 1) is not None:
+        return _ship_prepared(
+            args, hec, token, manifest, rel, st, host, source, _iter_lines(opener, name), None, None
+        )
+    records, _had = _read_records(opener, name)
+    uwf = _is_uwf_zeek_csv(name, records)
+    records, stripped = prepare_payloads(records, name)
+    if uwf:
+        host = _UWF_HOST
+        source = _UWF_SOURCE
+    return _ship_prepared(
+        args, hec, token, manifest, rel, st, host, source, records, stripped, len(records)
+    )
 
 
 def _ship(args) -> int:
@@ -745,16 +1084,25 @@ def _ship(args) -> int:
 
 def _parse(argv: list[str] | None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root", type=Path, help="corpus directory, or a .tar/.zip archive")
+    ap.add_argument("--index")
     ap.add_argument(
-        "--root", required=True, type=Path, help="corpus directory, or a .tar/.zip archive"
+        "--ext-root",
+        type=Path,
+        default=EXT_ROOT,
+        help="parent to scan for hb_ext_* source trees (census-ext)",
     )
-    ap.add_argument("--index", required=True)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument(
         "--dry-run", action="store_true", help="census: counts, distribution, label check"
     )
     mode.add_argument(
         "--ship", action="store_true", help="stream canonical events to HEC + manifest"
+    )
+    mode.add_argument(
+        "--census-ext",
+        action="store_true",
+        help="per hb_ext_* tree: sourcetypes that would be assigned, flag generic JSON",
     )
     ap.add_argument(
         "--manifest-out", type=Path, help="receipt + digests.jsonl directory (ship mode)"
@@ -764,6 +1112,11 @@ def _parse(argv: list[str] | None):
     )
     ap.add_argument("--batch", type=int, default=5000)
     args = ap.parse_args(argv)
+    if args.census_ext:
+        args.archive = False
+        return args
+    if args.root is None or not args.index:
+        ap.error("--root and --index are required")
     if not args.root.exists():
         ap.error(f"--root does not exist: {args.root}")
     args.archive = args.root.is_file() and args.root.name.endswith(
@@ -776,6 +1129,10 @@ def _parse(argv: list[str] | None):
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
+    if args.census_ext:
+        report = census_ext(args.ext_root)
+        print(json.dumps(report, indent=1))
+        return 0
     if args.dry_run:
         report = census(args.root)
         print(json.dumps(report, indent=1))

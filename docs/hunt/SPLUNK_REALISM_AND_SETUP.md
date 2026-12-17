@@ -493,6 +493,9 @@ Mapping (measured sourcetypes → target):
 | `stats.log` | `cyberrange:stats` **routed to a metrics index or dropped** | 81–90 % of each family; not security telemetry |
 | `WinEventLog` (botsv2) | `WinEventLog:Security` / `:Application` / `:System` / `:Directory-Service` by channel | channel is recoverable from `_raw` |
 | `wineventlog:security` (tsidx) | ditto | requires the reindex to change the tsidx key |
+| Mordor/OTRF JSON `Channel=Security` or `security` | `WinEventLog:Security` | `host` is `Computer`/`Hostname` (the producer), not the WEF collector in `host`; time is `UtcTime`, else `TimeCreated`/`SystemTime`, else `@timestamp` |
+| Mordor/OTRF JSON `Channel=Microsoft-Windows-Sysmon/Operational` | `XmlWinEventLog:Microsoft-Windows-Sysmon/Operational` | same host and time rules; the JSON body is shipped unchanged |
+| other Mordor/OTRF Windows JSON channels | `WinEventLog:<Channel>` | PowerShell, System, WMI, Terminal Services, Firewall, BITS |
 | `xmlwineventlog:microsoft-windows-sysmon/operational` | keep, enable TA-microsoft-sysmon | its `props` stanza is CamelCase |
 
 Cost: reindex = delete + re-ingest of 23.5 GB (botsv2) + 3.7 GB (three families) from the source
