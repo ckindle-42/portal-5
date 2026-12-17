@@ -18,6 +18,7 @@ from .evidence import (
     EvidenceCollector,
     EvidencePack,
     QueryBudget,
+    _resolve_requested_window,
     require_investigation_entity,
 )
 from .pivots import QUERY_RESERVE, PivotCeiling, PivotRequest, execute_pivots, parse_requests
@@ -1932,6 +1933,8 @@ def investigate(
     require_investigation_entity(entity)
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
+    start, end, window_selection = _resolve_requested_window(collector, start, end)
+    collector.start, collector.end = start, end
     packs: list[EvidencePack] = []
     pivots_executed: list[dict[str, Any]] = []
     hypotheses: list[str] = []
@@ -1963,29 +1966,32 @@ def investigate(
             pivots_executed,
             _public_ledger(observation_ledger),
         )
+        result = _report(
+            answer,
+            packs,
+            index,
+            entity_type,
+            entity,
+            start,
+            end,
+            budget,
+            pivots_executed,
+            hypotheses,
+            discriminating_question,
+            pivot_plan,
+            pivot_rounds,
+            _public_ledger(observation_ledger),
+            planning_stop,
+            planner_view,
+        )
     except BudgetReachedError as exc:
-        return _error_result(
+        result = _error_result(
             "partial", index, entity_type, entity, exc, packs, budget, pivots_executed
         )
     except Exception as exc:
-        return _error_result(
+        result = _error_result(
             "blocked", index, entity_type, entity, exc, packs, budget, pivots_executed
         )
-    return _report(
-        answer,
-        packs,
-        index,
-        entity_type,
-        entity,
-        start,
-        end,
-        budget,
-        pivots_executed,
-        hypotheses,
-        discriminating_question,
-        pivot_plan,
-        pivot_rounds,
-        _public_ledger(observation_ledger),
-        planning_stop,
-        planner_view,
-    )
+    result["window"] = {"start": start, "end": end}
+    result["window_selection"] = window_selection
+    return result

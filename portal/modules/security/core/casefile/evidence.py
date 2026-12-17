@@ -3051,6 +3051,69 @@ def _index_time_bounds(
         return None
 
 
+def _resolve_requested_window(
+    collector: EvidenceCollector, start: float, end: float
+) -> tuple[float, float, dict[str, str]]:
+    """Clip a requested window to indexed bounds; an empty overlap uses the full span."""
+    requested = f"requested {start:.3f}..{end:.3f}"
+    bounds = _index_time_bounds(collector, collector.index)
+    if not bounds:
+        return (
+            start,
+            end,
+            {
+                "mode": "caller",
+                "reason": (
+                    f"{requested}; index metadata did not report time bounds, "
+                    "so the requested window was kept"
+                ),
+            },
+        )
+    earliest = float(bounds["earliest"])
+    latest = float(bounds["latest"])
+    span = f"indexed {earliest:.3f}..{latest:.3f}"
+    if earliest >= latest:
+        return (
+            start,
+            end,
+            {
+                "mode": "caller",
+                "reason": f"{requested}; {span} is empty, so the requested window was kept",
+            },
+        )
+    overlap_start = max(start, earliest)
+    overlap_end = min(end, latest)
+    if overlap_start < overlap_end:
+        if overlap_start == start and overlap_end == end:
+            return (
+                start,
+                end,
+                {"mode": "caller", "reason": f"{requested} lies inside {span}"},
+            )
+        return (
+            overlap_start,
+            overlap_end,
+            {
+                "mode": "intersection",
+                "reason": (
+                    f"{requested} extends beyond {span}, so the window is their overlap "
+                    f"{overlap_start:.3f}..{overlap_end:.3f}"
+                ),
+            },
+        )
+    return (
+        earliest,
+        latest,
+        {
+            "mode": "index_bounds",
+            "reason": (
+                f"{requested} does not overlap {span}, so the window is the full indexed span "
+                f"{earliest:.3f}..{latest:.3f}"
+            ),
+        },
+    )
+
+
 def _investigation_prior_window(
     collector: EvidenceCollector, start: float, end: float, prior_days: int = 7
 ) -> tuple[Window, str | None]:
@@ -4475,6 +4538,41 @@ def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     return _interleave_families(leads)
 
 
+def _covers_indexed_span(start: float, end: float, bounds: dict[str, Any] | None) -> bool:
+    """True when the caller window contains the index's whole indexed span."""
+    if not bounds:
+        return False
+    earliest = float(bounds["earliest"])
+    latest = float(bounds["latest"])
+    return earliest < latest and start <= earliest and end >= latest
+
+
+def _resolve_omitted_hunt(
+    index: str, budget: QueryBudget
+) -> tuple[EvidenceCollector, float, float, dict[str, str]]:
+    """The no-window hunt: active span, or the collector's default when metadata has none."""
+    collector = EvidenceCollector(index, time.time() - 86_400.0, time.time(), budget)
+    resolved_start, resolved_end, window_selection = _active_hunt_span(collector, index)
+    if resolved_start is None or resolved_end is None:
+        resolved_start, resolved_end = collector.start, collector.end
+    return collector, resolved_start, resolved_end, window_selection
+
+
+def _covering_window_selection(selection: dict[str, str]) -> dict[str, str]:
+    """Say that a covering caller window took the same span as an omitted window."""
+    reason = selection.get("reason", "")
+    marker = "; ended at the dense span"
+    trim = reason[reason.index(marker) :] if marker in reason else ""
+    if selection.get("mode") == "active_span":
+        text = (
+            "the caller window covers the index's indexed span, "
+            "so the hunt used the active span" + trim
+        )
+    else:
+        text = "the caller window covers the index's indexed span; " + reason
+    return {"mode": str(selection.get("mode") or "active_span"), "reason": text}
+
+
 def _hunt_entry(
     index: str, start: float | None, end: float | None, budget: QueryBudget
 ) -> tuple[EvidenceCollector, float, float, dict[str, str]]:
@@ -4482,13 +4580,20 @@ def _hunt_entry(
     if start is None or end is None:
         if start is not None or end is not None:
             raise ValueError("start and end must be given together or omitted together")
-        collector = EvidenceCollector(index, time.time() - 86_400.0, time.time(), budget)
-        resolved_start, resolved_end, window_selection = _active_hunt_span(collector, index)
-        if resolved_start is None or resolved_end is None:
-            resolved_start, resolved_end = collector.start, collector.end
-        return collector, resolved_start, resolved_end, window_selection
+        return _resolve_omitted_hunt(index, budget)
+    collector = EvidenceCollector(index, start, end, budget)
+    if _covers_indexed_span(start, end, _index_time_bounds(collector, index)):
+        _span_collector, resolved_start, resolved_end, selection = _resolve_omitted_hunt(
+            index, budget
+        )
+        return (
+            _span_collector,
+            resolved_start,
+            resolved_end,
+            _covering_window_selection(selection),
+        )
     return (
-        EvidenceCollector(index, start, end, budget),
+        collector,
         start,
         end,
         {"mode": "caller", "reason": "the caller gave both window bounds"},

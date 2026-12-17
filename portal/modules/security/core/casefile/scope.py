@@ -18,6 +18,7 @@ from .evidence import (
     _host_key,
     _investigation_prior_window,
     _quote,
+    _resolve_requested_window,
     _time,
     casefile_config,
 )
@@ -1141,6 +1142,16 @@ def _read_scope_claims(
     return claims, grounding, None
 
 
+def _open_scoped_collector(
+    index: str, start: float, end: float, budget: QueryBudget
+) -> tuple[EvidenceCollector, float, float, dict[str, str]]:
+    """Collector whose window is the request clipped to the index's indexed span."""
+    collector = EvidenceCollector(index, start, end, budget)
+    start, end, window_selection = _resolve_requested_window(collector, start, end)
+    collector.start, collector.end = start, end
+    return collector, start, end, window_selection
+
+
 def scope_case(
     case_report: dict[str, Any] | None = None,
     index: str | None = None,
@@ -1163,7 +1174,7 @@ def scope_case(
     omitted, indicators = [*suppressed, *eligible[max_indicators:]], eligible[:max_indicators]
     prior_days = int(settings.get("scope_prior_days", 7))
     budget = QueryBudget(query_limit=int(settings.get("scope_max_queries", 60)))
-    collector = EvidenceCollector(index, start, end, budget)
+    collector, start, end, window_selection = _open_scoped_collector(index, start, end, budget)
     prior_window, prior_window_note = _investigation_prior_window(collector, start, end, prior_days)
     prior_start = prior_window.start
     pack = EvidencePack(index, "case", root or "indicator sweep", start, end)
@@ -1199,6 +1210,7 @@ def scope_case(
         "status": "partial" if errors or omitted else "complete",
         "index": index,
         "window": {"start": start, "end": end},
+        "window_selection": window_selection,
         "prior_days": prior_days,
         "indicator_source": source,
         "association_status": ASSOCIATION_STATUS,

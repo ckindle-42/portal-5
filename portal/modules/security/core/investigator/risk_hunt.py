@@ -795,6 +795,7 @@ def _splunk_history(
                 network_count += int(values.get("event_count") or 0)
         network_groups = len(destinations)
     cloud_count = 0
+    cloud_groups = 0
     cloud_calls: set[tuple[str, str, str]] = set()
     if cloud_sourcetypes:
         expanded = (
@@ -3030,6 +3031,226 @@ def _schedule(run_id: str) -> None:
             _FUTURES[run_id] = _WORKERS.submit(_work, run_id)
 
 
+_SSE_EVENT_LIMIT = 1024 * 1024 - 2048
+_TRIM_CAPS = ((80, 4000), (20, 1000), (5, 240), (1, 80), (0, 40))
+
+
+def _sse_event_bytes(payload: Any) -> int:
+    """Bytes of one SSE frame carrying this tool result as text plus structured content."""
+    text = json.dumps(payload, ensure_ascii=False, default=str, indent=2)
+    result = {
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": payload,
+        "isError": False,
+    }
+    body = {"jsonrpc": "2.0", "id": 1, "result": result}
+    data = json.dumps(body, ensure_ascii=False, default=str, separators=(",", ":"))
+    return len(f"event: message\r\ndata: {data}\r\n\r\n".encode())
+
+
+def _trim_value(value: Any, list_cap: int, str_cap: int, omitted: dict[str, int]) -> Any:
+    if isinstance(value, str):
+        if len(value) <= str_cap:
+            return value
+        omitted["chars"] = omitted.get("chars", 0) + len(value) - str_cap
+        return value[:str_cap]
+    if isinstance(value, list):
+        extra = max(0, len(value) - list_cap)
+        if extra:
+            omitted["list_items"] = omitted.get("list_items", 0) + extra
+        return [_trim_value(item, list_cap, str_cap, omitted) for item in value[:list_cap]]
+    if isinstance(value, dict):
+        return {key: _trim_value(item, list_cap, str_cap, omitted) for key, item in value.items()}
+    return value
+
+
+def _bound_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Shrink a tool response until its SSE frame fits under 1 MiB."""
+    if _sse_event_bytes(payload) <= _SSE_EVENT_LIMIT:
+        return payload
+    for list_cap, str_cap in _TRIM_CAPS:
+        omitted: dict[str, int] = {}
+        trimmed = _trim_value(payload, list_cap, str_cap, omitted)
+        if not isinstance(trimmed, dict):
+            continue
+        trimmed["truncated_for_sse"] = True
+        trimmed["omitted"] = omitted
+        if _sse_event_bytes(trimmed) <= _SSE_EVENT_LIMIT:
+            return trimmed
+    return {
+        "truncated_for_sse": True,
+        "error": "response exceeded the 1 MiB SSE limit and was reduced to this notice",
+        "run_id": payload.get("run_id"),
+    }
+
+
+def _page_offsets(offset: int, total: int, returned: int) -> tuple[int, int | None]:
+    remaining = max(0, total - offset - returned)
+    nxt = offset + returned if remaining else None
+    return remaining, nxt
+
+
+def _window_rows(rows: Any, offset: int, limit: int) -> tuple[list[Any], int]:
+    items = list(rows) if isinstance(rows, list) else []
+    return items[offset : offset + limit], len(items)
+
+
+def _shrink_item(item: Any) -> dict[str, Any]:
+    """One entity, case, or event small enough to share a response with its envelope."""
+    if not isinstance(item, dict):
+        return {"truncated_for_sse": True, "value": str(item)[:80]}
+    for list_cap, str_cap in _TRIM_CAPS:
+        omitted: dict[str, int] = {}
+        trimmed = _trim_value(item, list_cap, str_cap, omitted)
+        if not isinstance(trimmed, dict):
+            continue
+        trimmed["truncated_for_sse"] = True
+        trimmed["omitted"] = omitted
+        if _sse_event_bytes(trimmed) <= _SSE_EVENT_LIMIT // 2:
+            return trimmed
+    return {
+        "truncated_for_sse": True,
+        "entity_id": item.get("entity_id"),
+        "entity_type": item.get("entity_type"),
+        "entity": str(item.get("entity", ""))[:160],
+        "row_id": item.get("row_id"),
+        "score": item.get("score"),
+        "flagged": item.get("flagged"),
+    }
+
+
+def _fit_base(base: dict[str, Any]) -> dict[str, Any]:
+    if _sse_event_bytes(base) <= _SSE_EVENT_LIMIT // 2:
+        return base
+    fitted = dict(base)
+    omitted: dict[str, int] = {}
+    for key in ("coverage", "sigma", "source", "failure"):
+        if key in fitted:
+            fitted[key] = _trim_value(fitted[key], 5, 240, omitted)
+    fitted["truncated_for_sse"] = True
+    fitted["omitted"] = omitted
+    if _sse_event_bytes(fitted) <= _SSE_EVENT_LIMIT // 2:
+        return fitted
+    return {
+        "run_id": base.get("run_id"),
+        "section": base.get("section"),
+        "status": base.get("status"),
+        "truncated_for_sse": True,
+    }
+
+
+def _report_body(
+    base: dict[str, Any],
+    entities: list[Any],
+    cases: list[Any],
+    offset: int,
+    entity_total: int,
+    case_total: int,
+) -> dict[str, Any]:
+    entities_remaining, entity_next = _page_offsets(offset, entity_total, len(entities))
+    cases_remaining, case_next = _page_offsets(offset, case_total, len(cases))
+    return {
+        **base,
+        "entity_count": entity_total,
+        "entities": entities,
+        "entities_remaining": entities_remaining,
+        "entity_next_offset": entity_next,
+        "case_count": case_total,
+        "cases": cases,
+        "cases_remaining": cases_remaining,
+        "case_next_offset": case_next,
+    }
+
+
+def _read_report(record: dict[str, Any], run_id: str, offset: int, limit: int) -> dict[str, Any]:
+    entities = record.get("entities", [])
+    cases = record.get("cases", [])
+    ent_window, entity_total = _window_rows(entities, offset, limit)
+    case_window, case_total = _window_rows(cases, offset, limit)
+    base = _fit_base(
+        {
+            "run_id": run_id,
+            "section": "report",
+            "status": record["status"],
+            "window": record["window"],
+            "source": record["source"],
+            "sigma": record.get("sigma"),
+            "engine": record.get("engine"),
+            "threshold": record.get("threshold"),
+            "coverage": record.get("coverage"),
+            **({"failure": _failure_details(record)} if record["status"] == "failed" else {}),
+        }
+    )
+
+    def page(width: int) -> dict[str, Any]:
+        return _report_body(
+            base, ent_window[:width], case_window[:width], offset, entity_total, case_total
+        )
+
+    width = max(len(ent_window), len(case_window))
+    while width > 0 and _sse_event_bytes(page(width)) > _SSE_EVENT_LIMIT:
+        width -= 1
+    if width > 0 or not (ent_window or case_window):
+        return page(width)
+    entity_items = [_shrink_item(ent_window[0])] if ent_window else []
+    case_items = [_shrink_item(case_window[0])] if case_window else []
+    shrunk = _report_body(base, entity_items, case_items, offset, entity_total, case_total)
+    if _sse_event_bytes(shrunk) <= _SSE_EVENT_LIMIT:
+        return shrunk
+    notice = page(0)
+    if ent_window:
+        notice["entity_next_offset"] = offset + 1 if offset + 1 < entity_total else None
+        notice["entities_remaining"] = max(0, entity_total - (offset + 1))
+    if case_window:
+        notice["case_next_offset"] = offset + 1 if offset + 1 < case_total else None
+        notice["cases_remaining"] = max(0, case_total - (offset + 1))
+    notice["skipped_offset"] = offset
+    notice["truncated_for_sse"] = True
+    return _bound_payload(notice)
+
+
+def _section_body(
+    run_id: str, section: str, items: list[Any], offset: int, total: int
+) -> dict[str, Any]:
+    remaining, nxt = _page_offsets(offset, total, len(items))
+    return {
+        "run_id": run_id,
+        "section": section,
+        "count": total,
+        "offset": offset,
+        "items": items,
+        "remaining": remaining,
+        "next_offset": nxt,
+    }
+
+
+def _read_section(run_id: str, section: str, rows: Any, offset: int, limit: int) -> dict[str, Any]:
+    window, total = _window_rows(rows, offset, limit)
+    chosen: list[Any] = []
+    for item in window:
+        trial = _section_body(run_id, section, [*chosen, item], offset, total)
+        if _sse_event_bytes(trial) <= _SSE_EVENT_LIMIT:
+            chosen.append(item)
+            continue
+        if not chosen:
+            chosen.append(_shrink_item(item))
+        break
+    body = _section_body(run_id, section, chosen, offset, total)
+    if _sse_event_bytes(body) <= _SSE_EVENT_LIMIT:
+        return body
+    if chosen:
+        body = _section_body(run_id, section, [_shrink_item(window[0])], offset, total)
+        if _sse_event_bytes(body) <= _SSE_EVENT_LIMIT:
+            return body
+    notice = _section_body(run_id, section, [], offset, total)
+    if window:
+        notice["next_offset"] = offset + 1 if offset + 1 < total else None
+        notice["remaining"] = max(0, total - (offset + 1))
+        notice["skipped_offset"] = offset
+        notice["truncated_for_sse"] = True
+    return _bound_payload(notice)
+
+
 def start(
     start: float | str,
     end: float | str,
@@ -3068,12 +3289,14 @@ def start(
     }
     _save(path, record)
     _schedule(run_id)
-    return {
-        "run_id": run_id,
-        "status": "queued",
-        "window": record["window"],
-        "indexes": names or "all readable",
-    }
+    return _bound_payload(
+        {
+            "run_id": run_id,
+            "status": "queued",
+            "window": record["window"],
+            "indexes": names or "all readable",
+        }
+    )
 
 
 def status(run_id: str) -> dict[str, Any]:
@@ -3103,7 +3326,7 @@ def status(run_id: str) -> dict[str, Any]:
     }
     if record["status"] == "failed":
         result["failure"] = _failure_details(record)
-    return result
+    return _bound_payload(result)
 
 
 def read(
@@ -3113,44 +3336,14 @@ def read(
     if offset < 0 or not 1 <= limit <= 100:
         raise ValueError("offset must be nonnegative and limit must be between 1 and 100")
     if section == "report":
-        entities = record.get("entities", [])
-        cases = record.get("cases", [])
-        result = {
-            "run_id": run_id,
-            "section": "report",
-            "status": record["status"],
-            "window": record["window"],
-            "source": record["source"],
-            "sigma": record.get("sigma"),
-            "engine": record.get("engine"),
-            "threshold": record.get("threshold"),
-            "coverage": record.get("coverage"),
-            "entity_count": len(entities),
-            "entities": entities[offset : offset + limit],
-            "entity_next_offset": offset + limit if offset + limit < len(entities) else None,
-            "case_count": len(cases),
-            "cases": cases[offset : offset + limit],
-            "case_next_offset": offset + limit if offset + limit < len(cases) else None,
-        }
-        if record["status"] == "failed":
-            result["failure"] = _failure_details(record)
-        return result
+        return _read_report(record, run_id, offset, limit)
     if section in {"entities", "cases"}:
-        data = record.get(section, [])
+        rows = record.get(section, [])
     elif section == "events":
-        data = sorted((record.get("events") or {}).values(), key=lambda item: item["row_id"])
+        rows = sorted((record.get("events") or {}).values(), key=lambda item: item["row_id"])
     else:
         raise ValueError("section must be report, entities, cases, or events")
-    rows = data if isinstance(data, list) else [data]
-    page = rows[offset : offset + limit]
-    return {
-        "run_id": run_id,
-        "section": section,
-        "count": len(rows),
-        "offset": offset,
-        "items": page,
-        "next_offset": offset + len(page) if offset + len(page) < len(rows) else None,
-    }
+    return _read_section(run_id, section, rows, offset, limit)
 
 
 def _failure_details(record: dict[str, Any]) -> dict[str, str]:
@@ -3175,11 +3368,13 @@ def cancel(run_id: str) -> dict[str, Any]:
     if record["status"] in {"queued", "running"}:
         (_directory(run_id) / "cancel").touch()
         _schedule(run_id)
-    return {
-        "run_id": run_id,
-        "status": record["status"],
-        "cancellation_requested": record["status"] in {"queued", "running"},
-    }
+    return _bound_payload(
+        {
+            "run_id": run_id,
+            "status": record["status"],
+            "cancellation_requested": record["status"] in {"queued", "running"},
+        }
+    )
 
 
 def replay(run_id: str) -> dict[str, Any]:
@@ -3244,15 +3439,17 @@ def replay(run_id: str) -> dict[str, Any]:
         )
         if count == 0
     )
-    return {
-        "run_id": run_id,
-        "matches": digest_ok
-        and not (incorrect_scores or incorrect_thresholds or missing_events or invalid_claims),
-        "checks": checks,
-        "record_digest_valid": digest_ok,
-        "incorrect_entity_scores": incorrect_scores,
-        "incorrect_thresholds": incorrect_thresholds,
-        "missing_event_references": missing_events,
-        "invalid_claim_grounding": invalid_claims,
-        "note": "This checks stored-record consistency; it does not rerun Splunk or the model.",
-    }
+    return _bound_payload(
+        {
+            "run_id": run_id,
+            "matches": digest_ok
+            and not (incorrect_scores or incorrect_thresholds or missing_events or invalid_claims),
+            "checks": checks,
+            "record_digest_valid": digest_ok,
+            "incorrect_entity_scores": incorrect_scores,
+            "incorrect_thresholds": incorrect_thresholds,
+            "missing_event_references": missing_events,
+            "invalid_claim_grounding": invalid_claims,
+            "note": "This checks stored-record consistency; it does not rerun Splunk or the model.",
+        }
+    )

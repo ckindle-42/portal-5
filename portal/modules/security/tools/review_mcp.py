@@ -153,18 +153,26 @@ def _summarize_investigate(result: dict[str, Any]) -> dict[str, Any]:
     gate = result.get("citation_gate")
     gate = gate if isinstance(gate, dict) else {}
     indicators = result.get("indicators_and_techniques")
-    return {
+    out = {
         "activity_assessment": result.get("activity_assessment"),
         "compromise_assessment": result.get("compromise_assessment"),
         "indicators_count": len(indicators) if isinstance(indicators, list) else 0,
         "citation_passed": gate.get("passed"),
         "conclusion_grounded": gate.get("conclusion_grounded"),
     }
+    if result.get("window_selection") is not None:
+        out["window_selection"] = result["window_selection"]
+    return out
 
 
 def _summarize_scope(result: dict[str, Any]) -> dict[str, Any]:
     affected = result.get("affected_entities")
-    return {"matched_count": len(affected) if isinstance(affected, (list, dict)) else 0}
+    out: dict[str, Any] = {
+        "matched_count": len(affected) if isinstance(affected, (list, dict)) else 0
+    }
+    if result.get("window_selection") is not None:
+        out["window_selection"] = result["window_selection"]
+    return out
 
 
 def _tracked(
@@ -402,7 +410,7 @@ def risk_hunt_read(
     offset: int = 0,
     limit: int = 20,
 ) -> dict[str, Any]:
-    """Read the risk-hunt report, ranked entities, cases, or exact evidence rows."""
+    """Read one risk-hunt page; entities_remaining, cases_remaining, or remaining count what the byte cap left out."""
     return _guard(
         "risk_hunt_read", lambda: risk_hunt.read(run_id, section, offset=offset, limit=limit)
     )
@@ -812,7 +820,7 @@ def casefile_investigate(
     end: str = "now",
     max_queries: int = 60,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -851,7 +859,7 @@ def casefile_scope(
     end: str = "now",
     max_queries: int = 60,
 ) -> dict[str, Any]:
-    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now. Times match casefile_investigate, and max_queries must equal the configured scope budget."""
+    """Read-only estate sweep of type:value indicators (ip, domain, hash, account/user, ...) in one index. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times match casefile_investigate, and max_queries must equal the configured scope budget."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import casefile_config
@@ -883,7 +891,7 @@ def casefile_scope(
 
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_hunt(index: str, start: str | None = None, end: str | None = None) -> dict[str, Any]:
-    """Read-only estate-wide baseline hunt for one index. Pass the analyst's environment or index name as index. Omit start and end to hunt the index's actual active span — the right choice whenever the analyst did not name a window; give both to hunt an explicit window. Times match casefile_investigate."""
+    """Read-only estate-wide baseline hunt for one index. Pass the analyst's environment or index name as index. Omit start and end to hunt the index's actual active span — the right choice whenever the analyst did not name a window; give both to hunt an explicit window. A caller window that covers the whole indexed span uses that same active span, and window_selection says so. Times match casefile_investigate."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.evidence import hunt
