@@ -226,7 +226,6 @@ _ORIGIN_SOURCE_LEAVES = frozenset(
 )
 _ORIGIN_STATUS_LEAVES = frozenset({"action", "status", "outcome", "response", "res", "result"})
 _ORIGIN_CODE_LEAVES = frozenset({"errorcode", "statuscode", "returncode", "errormessage"})
-_ORIGIN_TYPE_LEAVES = frozenset({"type", "idtype", "identitytype", "principaltype"})
 _ORIGIN_OK_CODES = frozenset({"", "0", "0x0", "none", "null", "ok"})
 
 
