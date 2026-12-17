@@ -666,7 +666,7 @@ _SOURCE_ALIASES = {
 _NETWORK_LOGSOURCE_WORDS = frozenset(_SOURCE_ALIASES["network"])
 
 
-def _source_matches(logsource: dict[str, Any], sourcetype: str) -> bool:
+def _source_matches(logsource: Mapping[str, Any], sourcetype: str) -> bool:
     name = sourcetype.casefold()
     product = str(logsource.get("product") or "").casefold()
     service = str(logsource.get("service") or "").casefold()
@@ -683,6 +683,226 @@ def _source_matches(logsource: dict[str, Any], sourcetype: str) -> bool:
     product_found = not product or any(alias in name for alias in product_aliases)
     detail = service or category
     return product_found and (not detail or detail in name)
+
+
+# Generic JSON sourcetypes carry no logsource in the name; Channel and Provider do.
+_JSON_SAMPLE = 5000
+_JSON_NAMES = frozenset({"_json", "json", "json_no_timestamp"})
+_CHANNEL_FIELDS = ("Channel", "Event.System.Channel", "System.Channel", "winlog.channel")
+_PROVIDER_FIELDS = (
+    "Provider.Name",
+    "Provider",
+    "Event.System.Provider.Name",
+    "System.Provider.Name",
+    "winlog.provider_name",
+)
+_CHANNEL_SERVICE = {
+    "security": "security",
+    "system": "system",
+    "application": "application",
+    "setup": "setup",
+    "microsoft-windows-sysmon/operational": "sysmon",
+    "microsoft-windows-powershell/operational": "powershell",
+    "windows powershell": "powershell-classic",
+    "microsoft-windows-windows defender/operational": "windefend",
+    "microsoft-windows-wmi-activity/operational": "wmi",
+}
+_PROVIDER_SERVICE = {
+    "microsoft-windows-security-auditing": "security",
+    "microsoft-windows-sysmon": "sysmon",
+    "microsoft-windows-powershell": "powershell",
+    "powershell": "powershell-classic",
+    "service control manager": "system",
+    "microsoft-windows-eventlog": "system",
+    "microsoft-windows-windows defender": "windefend",
+}
+_SERVICE_CATEGORIES: dict[str, tuple[str, ...]] = {
+    "sysmon": (
+        "process_creation",
+        "network_connection",
+        "file_event",
+        "file_change",
+        "file_delete",
+        "file_rename",
+        "file_access",
+        "registry_event",
+        "registry_set",
+        "registry_add",
+        "registry_delete",
+        "dns_query",
+        "image_load",
+        "pipe_created",
+        "process_access",
+        "create_remote_thread",
+        "driver_load",
+        "raw_access_thread",
+        "process_tampering",
+        "create_stream_hash",
+        "wmi_event",
+        "sysmon_error",
+        "sysmon_status",
+        "clipboard_capture",
+    ),
+    "powershell": ("ps_script", "ps_module"),
+    "powershell-classic": ("ps_classic_start", "ps_classic_provider_start"),
+}
+_WINDOWS_JSON_BASIS = (
+    "windows-event-json: Channel and Provider read from the event after spath on _raw "
+    "(Channel, Event.System.Channel, System.Channel, winlog.channel; "
+    "Provider.Name, Provider, Event.System.Provider.Name, System.Provider.Name, "
+    "winlog.provider_name). The channel or provider names the Windows service. "
+    "Sysmon and PowerShell also select the Sigma categories those services use. "
+    "The sourcetype name is not the mapping."
+)
+_NO_MATCH_SAMPLE = 40
+_MAX_EVIDENCE_SIGNALS = 4
+
+
+def _json_sourcetype(name: str) -> bool:
+    folded = name.casefold()
+    return folded in _JSON_NAMES or folded.endswith(":json") or folded.endswith("_json")
+
+
+def _windows_service(channel: str, provider: str) -> str | None:
+    for value, table in ((channel, _CHANNEL_SERVICE), (provider, _PROVIDER_SERVICE)):
+        folded = value.casefold().strip()
+        if folded in table:
+            return table[folded]
+    for value in (channel, provider):
+        folded = value.casefold().strip()
+        if not folded.startswith("microsoft-windows-"):
+            continue
+        body = folded.split("/", 1)[0].removeprefix("microsoft-windows-")
+        if body and body != "security-auditing":
+            return body
+    return None
+
+
+def _categories_for(services: set[str]) -> list[str]:
+    found: set[str] = set()
+    for service in services:
+        found.update(_SERVICE_CATEGORIES.get(service, ()))
+    return sorted(found)
+
+
+def _content_matches(logsource: Mapping[str, Any], mapped: Mapping[str, Any] | None) -> bool:
+    """Windows rules against a generic sourcetype whose events carried this channel or provider."""
+    if not mapped or str(logsource.get("product") or "").casefold() != "windows":
+        return False
+    service = str(logsource.get("service") or "").casefold()
+    category = str(logsource.get("category") or "").casefold()
+    services = {str(item).casefold() for item in mapped.get("services") or ()}
+    categories = {str(item).casefold() for item in mapped.get("categories") or ()}
+    if service:
+        return service in services
+    if category:
+        return category in categories
+    return bool(services)
+
+
+def _rule_on_sourcetype(
+    logsource: Mapping[str, Any], name: str, content: Mapping[str, Any]
+) -> bool:
+    if _source_matches(logsource, name):
+        return True
+    mapped = content.get(name)
+    return _content_matches(logsource, mapped if isinstance(mapped, Mapping) else None)
+
+
+def _logsource_name(logsource: Mapping[str, Any]) -> str:
+    parts = (
+        str(logsource.get("product") or "-"),
+        str(logsource.get("category") or "-"),
+        str(logsource.get("service") or "-"),
+    )
+    return "/".join(parts)
+
+
+def _unmappable_counts(specs: list[dict[str, Any]]) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    for spec in specs:
+        if spec.get("sourcetypes"):
+            continue
+        counts[_logsource_name(spec.get("logsource") or {})] += 1
+    return dict(counts.most_common())
+
+
+def _windows_json_spl(sourcetype: str) -> str:
+    channels = ", ".join(f"'{name}'" for name in _CHANNEL_FIELDS)
+    providers = ", ".join(f"'{name}'" for name in _PROVIDER_FIELDS)
+    return (
+        f"sourcetype={_spl_quote(sourcetype)} | head {_JSON_SAMPLE} | spath input=_raw "
+        f"| eval risk_channel=coalesce({channels}) "
+        f"| eval risk_provider=coalesce({providers}) "
+        "| where isnotnull(risk_channel) OR isnotnull(risk_provider) "
+        "| stats count as events by risk_channel risk_provider | head 40" + _aggregate_marker()
+    )
+
+
+def _windows_observed(
+    rows: list[dict[str, Any]],
+) -> tuple[set[str], list[str], list[str]]:
+    services: set[str] = set()
+    channels: list[str] = []
+    providers: list[str] = []
+    for row in rows:
+        channel = str(row.get("risk_channel") or "").strip()
+        provider = str(row.get("risk_provider") or "").strip()
+        if channel and channel not in channels:
+            channels.append(channel)
+        if provider and provider not in providers:
+            providers.append(provider)
+        service = _windows_service(channel, provider)
+        if service:
+            services.add(service)
+    return services, channels, providers
+
+
+def _map_windows_json(
+    source: Any,
+    record: dict[str, Any],
+    specs: list[dict[str, Any]],
+    source_map: Mapping[str, Any],
+    window: Window,
+) -> None:
+    """Sample generic JSON sourcetypes and map those whose events are Windows by content."""
+    named = set(_eligible_sourcetypes(specs, list(source_map)))
+    candidates = [name for name in source_map if name not in named and _json_sourcetype(name)][:8]
+    mapped: dict[str, Any] = {}
+    probes: list[dict[str, Any]] = []
+    for name in candidates:
+        result = cast(QueryResult, source.query(_windows_json_spl(name), window))
+        rows = []
+        for values in result.rows:
+            row = _row_dict(list(result.columns), values)
+            if not row.get(_ZERO_MARKER):
+                rows.append(row)
+        services, channels, providers = _windows_observed(rows)
+        probe: dict[str, Any] = {
+            "sourcetype": name,
+            "basis": _WINDOWS_JSON_BASIS,
+            "sample_events": _JSON_SAMPLE,
+            "state": result.state,
+            "channels": channels[:40],
+            "providers": providers[:40],
+            "services": sorted(services),
+            "mapped": bool(services),
+        }
+        if result.error and not services:
+            probe["error"] = result.error
+        probes.append(probe)
+        if not services:
+            continue
+        mapped[name] = {
+            "basis": _WINDOWS_JSON_BASIS,
+            "channels": channels[:40],
+            "providers": providers[:40],
+            "services": sorted(services),
+            "categories": _categories_for(services),
+            "sample_events": _JSON_SAMPLE,
+        }
+    record["source"]["content_probes"] = probes
+    record["source"]["content_sourcetypes"] = mapped
 
 
 def _eligible_sourcetypes(specs: list[dict[str, Any]], names: Sequence[str]) -> list[str]:
@@ -1180,7 +1400,7 @@ def _rank(entities: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], fl
                 "detections": sorted(detections, key=lambda item: item["rule_id"]),
                 "signals": signals,
                 "event_ids": sorted(set(source["event_ids"])),
-                "first_seen_links": [],
+                "first_seen_links": list(source.get("first_seen_links") or []),
             }
         )
     scores = [item["score"] for item in ranked]
@@ -1678,6 +1898,7 @@ def _case_record(
         "model_error": reply.error,
         "model_receipt": None if receipt is None else receipt.__dict__,
         "raw_response": reply.text,
+        **_case_evidence(entity),
     }
 
 
@@ -1926,9 +2147,7 @@ def _new_source(record: dict[str, Any], path: Path) -> Any:
     )
 
 
-def _select_source_map(
-    source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
-) -> dict[str, list[str]]:
+def _select_source_map(source: Any, record: dict[str, Any], window: Window) -> dict[str, list[str]]:
     if record["source"]["kind"] == "splunk":
         requested = tuple(record["source"].get("indexes") or ()) or None
         available = source.available_indexes(window)
@@ -1951,8 +2170,7 @@ def _select_source_map(
             if row[0]
         ]
         source_map = {name: [name] for name in names}
-    eligible = set(_eligible_sourcetypes(specs, list(source_map)))
-    return {name: sources for name, sources in source_map.items() if name in eligible}
+    return source_map
 
 
 def _event_consumer(
@@ -2045,7 +2263,12 @@ def _export_sources(
     source_map: dict[str, list[str]],
     record: dict[str, Any],
 ) -> tuple[list[str], list[str], list[str], list[str]]:
-    sourcetypes = _eligible_sourcetypes(specs, list(source_map))
+    content = record.get("source", {}).get("content_sourcetypes") or {}
+    if not isinstance(content, dict):
+        content = {}
+    named = _eligible_sourcetypes(specs, list(source_map))
+    extra = [name for name in content if name in source_map and name not in set(named)]
+    sourcetypes = sorted({*named, *extra}, key=str.casefold)
 
     def mapped_sources(names: Sequence[str]) -> list[str]:
         return sorted(
@@ -2055,7 +2278,7 @@ def _export_sources(
 
     for spec in specs:
         logsource = spec.get("logsource", {})
-        rule_types = [name for name in sourcetypes if _source_matches(logsource, name)]
+        rule_types = [name for name in sourcetypes if _rule_on_sourcetype(logsource, name, content)]
         spec["sources"] = mapped_sources(rule_types)
         spec["sourcetypes"] = rule_types
     network_types = _family_sourcetypes(specs, sourcetypes, "network")
@@ -2070,13 +2293,16 @@ def _export_sources(
     }
     record["source"]["event_sources"] = sources
     record["source"]["propagation_sources"] = {"network": network, "cloud": cloud}
+    record["coverage"]["unmappable_by_logsource"] = _unmappable_counts(specs)
     return sourcetypes, sources, network, cloud
 
 
 def _event_export_selection(
     source: Any, record: dict[str, Any], specs: list[dict[str, Any]], window: Window
 ) -> tuple[list[str], list[str], list[str], list[str]]:
-    source_map = _select_source_map(source, record, specs, window)
+    source_map = _select_source_map(source, record, window)
+    if record["source"]["kind"] == "splunk":
+        _map_windows_json(source, record, specs, source_map, window)
     return _export_sources(specs, source_map, record)
 
 
@@ -2430,31 +2656,7 @@ def _splunk_cloud_links(
     for (identity, api_source, api_name), pair in pairs.items():
         if (identity.casefold(), api_source.casefold(), api_name.casefold()) in baseline:
             continue
-        entity = _cloud_entity(entities, identity)
-        api_key = f"{api_source.casefold()}:{api_name.casefold()}"
-        _add_signal(entity, f"first_seen_api:{api_key}", "First-seen API call", "low", "")
-        if pair["write"]:
-            _add_signal(
-                entity, f"first_seen_write:{api_key}", "First-seen write API call", "high", ""
-            )
-        if pair["error"]:
-            _add_signal(
-                entity,
-                f"first_seen_error:{api_key}",
-                "First-seen API call returned an error",
-                "low",
-                "",
-            )
-        _add_link(
-            entity,
-            {
-                "kind": "first_seen_api_call",
-                "value": api_name,
-                "service": api_source,
-                "event_ids": [],
-                "detail": "This CloudTrail API call was absent for the identity in the prior seven days.",
-            },
-        )
+        _note_cloud_api(entities, identity, api_source, api_name, pair, cloud_types, window)
         count += 1
     return count
 
@@ -2615,6 +2817,96 @@ def _splunk_network_links(
     return host_link_count, destination_count, coverage
 
 
+def _evidence_projection() -> str:
+    return " ".join(
+        dict.fromkeys(
+            ("_time", "index", "sourcetype", "source", "host", "event_raw", *_AGGREGATE_FIELDS)
+        )
+    )
+
+
+def _stamp_retrieval(item: dict[str, Any], spl: str, window: Window) -> None:
+    item["evidence_spl"] = spl
+    item["evidence_earliest"] = window.start
+    item["evidence_latest"] = window.end
+
+
+def _cloud_retrieval_spl(
+    identity: str,
+    api_source: str,
+    api_name: str,
+    cloud_types: list[str],
+    window: Window,
+    *,
+    write: bool = False,
+    error: bool = False,
+) -> str:
+    """Bounded SPL that returns one identity's API rows. Time bounds are also stored beside it."""
+    identity_fields = ", ".join(f"'{name}'" for name in _ENTITY_FIELDS["cloud_identity"])
+    filters = [
+        f"risk_identity={_spl_quote(identity)}",
+        f"eventSource={_spl_quote(api_source)}",
+        f"eventName={_spl_quote(api_name)}",
+    ]
+    if write:
+        filters.append('(readOnly="false" OR readOnly="0")')
+    if error:
+        filters.append('isnotnull(errorCode) AND errorCode!=""')
+    return (
+        f"earliest={window.start:.6f} latest={window.end:.6f} {_scope_clause(cloud_types)} "
+        "| spath input=_raw "
+        f"| eval risk_identity=coalesce({identity_fields}) "
+        f"| where {' AND '.join(filters)} | rename _raw as event_raw "
+        f"| table {_evidence_projection()} risk_identity eventSource eventName "
+        f"| head {_MAX_EVENTS_PER_DETECTION}" + _aggregate_marker()
+    )
+
+
+def _note_cloud_api(
+    entities: dict[str, dict[str, Any]],
+    identity: str,
+    api_source: str,
+    api_name: str,
+    pair: Mapping[str, Any],
+    cloud_types: list[str],
+    window: Window,
+) -> None:
+    entity = _cloud_entity(entities, identity)
+    api_key = f"{api_source.casefold()}:{api_name.casefold()}"
+    variants = [("first_seen_api", "First-seen API call", "low", False, False)]
+    if pair.get("write"):
+        variants.append(("first_seen_write", "First-seen write API call", "high", True, False))
+    if pair.get("error"):
+        variants.append(
+            ("first_seen_error", "First-seen API call returned an error", "low", False, True)
+        )
+    for prefix, title, level, write, error in variants:
+        signal_id = f"{prefix}:{api_key}"
+        _add_signal(entity, signal_id, title, level, "")
+        _stamp_retrieval(
+            entity["signals"][signal_id],
+            _cloud_retrieval_spl(
+                identity, api_source, api_name, cloud_types, window, write=write, error=error
+            ),
+            window,
+        )
+    _add_link(
+        entity,
+        {
+            "kind": "first_seen_api_call",
+            "value": api_name,
+            "service": api_source,
+            "event_ids": [],
+            "evidence_spl": _cloud_retrieval_spl(
+                identity, api_source, api_name, cloud_types, window
+            ),
+            "evidence_earliest": window.start,
+            "evidence_latest": window.end,
+            "detail": "This CloudTrail API call was absent for the identity in the prior seven days.",
+        },
+    )
+
+
 def _evidence_query(spec: dict[str, Any], entity: dict[str, Any], window: Window) -> str:
     """The rule's raw-search SPL scoped to the entity's fields, projected for the case record."""
     match = (
@@ -2625,11 +2917,7 @@ def _evidence_query(spec: dict[str, Any], entity: dict[str, Any], window: Window
         )
         + ")"
     )
-    projection = " ".join(
-        dict.fromkeys(
-            ("_time", "index", "sourcetype", "source", "host", "event_raw", *_AGGREGATE_FIELDS)
-        )
-    )
+    projection = _evidence_projection()
     converted = spec["queries"][0]
     if converted.lstrip().startswith("|"):
         body = converted
@@ -2657,6 +2945,21 @@ def _detection_table(entity: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
+def _remember_row(
+    row: dict[str, Any], evidence: dict[str, dict[str, Any]], seen: dict[tuple[str, str], str]
+) -> str | None:
+    if row.get(_ZERO_MARKER):
+        return None
+    key = (str(row.get("_time") or ""), str(row.get("event_raw") or "")[:2000])
+    row_id = seen.get(key)
+    if row_id is None:
+        row_id = f"E{len(evidence) + 1:09d}"
+        seen[key] = row_id
+        row["__event_id"] = row_id
+        evidence[row_id] = _evidence_row(row)
+    return row_id
+
+
 def _attach_evidence(
     entity: dict[str, Any],
     spec: dict[str, Any],
@@ -2669,20 +2972,14 @@ def _attach_evidence(
     tables = {key: _detection_table(entity) for key, entity in by_key.items()}
     for row_values in result.rows:
         row = _row_dict(list(result.columns), row_values)
-        if row.get(_ZERO_MARKER):
-            continue
         values = _entity_values(row)
         if (entity["entity_type"], entity["entity"].casefold()) not in [
             (kind, value.casefold()) for kind, value in values
         ]:
             continue
-        key = (str(row.get("_time") or ""), str(row.get("event_raw") or "")[:2000])
-        row_id = seen.get(key)
+        row_id = _remember_row(row, evidence, seen)
         if row_id is None:
-            row_id = f"E{len(evidence) + 1:09d}"
-            seen[key] = row_id
-            row["__event_id"] = row_id
-            evidence[row_id] = _evidence_row(row)
+            continue
         for kind, value in values:
             target = by_key.get(f"{kind}:{value.casefold()}")
             if target is None:
@@ -2703,6 +3000,115 @@ def _attach_evidence(
     return count
 
 
+def _signal_list(entity: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = entity.get("signals") or []
+    if isinstance(raw, dict):
+        return [item for item in raw.values() if isinstance(item, dict)]
+    return [item for item in raw if isinstance(item, dict)]
+
+
+def _signal_api(signal_id: str) -> tuple[str, str] | None:
+    prefix = "first_seen_api:"
+    if not signal_id.startswith(prefix):
+        return None
+    service, separator, name = signal_id[len(prefix) :].partition(":")
+    if not separator:
+        return None
+    return service, name
+
+
+def _stamp_detections(
+    entity: dict[str, Any], by_id: dict[str, dict[str, Any]], window: Window
+) -> None:
+    for detection in _detection_table(entity).values():
+        if detection.get("evidence_spl"):
+            continue
+        spec = by_id.get(str(detection.get("rule_id") or ""))
+        if spec is None:
+            continue
+        _stamp_retrieval(detection, _evidence_query(spec, entity, window), window)
+
+
+def _fill_signal_rows(
+    entity: dict[str, Any],
+    signal: dict[str, Any],
+    result: QueryResult,
+    evidence: dict[str, dict[str, Any]],
+    seen: dict[tuple[str, str], str],
+) -> int:
+    count = 0
+    for row_values in result.rows:
+        row = _row_dict(list(result.columns), row_values)
+        row_id = _remember_row(row, evidence, seen)
+        if row_id is None:
+            continue
+        if (
+            len(signal["event_ids"]) < _MAX_EVENTS_PER_DETECTION
+            and row_id not in signal["event_ids"]
+        ):
+            signal["event_ids"].append(row_id)
+        if row_id not in entity["event_ids"]:
+            entity["event_ids"].append(row_id)
+        count += 1
+    api = _signal_api(str(signal.get("id") or ""))
+    if api is None:
+        return count
+    service, name = api
+    for link in entity.get("first_seen_links") or []:
+        if (
+            link.get("kind") == "first_seen_api_call"
+            and str(link.get("service") or "").casefold() == service
+            and str(link.get("value") or "").casefold() == name
+        ):
+            link["event_ids"] = list(signal["event_ids"])
+    return count
+
+
+def _evidence_reference(item: dict[str, Any], kind: str, ident: str) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "id": ident,
+        "event_ids": list(item.get("event_ids") or []),
+        "evidence_spl": item.get("evidence_spl"),
+        "evidence_earliest": item.get("evidence_earliest"),
+        "evidence_latest": item.get("evidence_latest"),
+        "evidence_error": item.get("evidence_error"),
+    }
+
+
+def _case_evidence(entity: dict[str, Any]) -> dict[str, Any]:
+    """Each detection and signal cites event ids or the SPL and time bounds that return its rows."""
+    refs: list[dict[str, Any]] = []
+    gaps: list[str] = []
+    for rule_id, detection in _detection_table(entity).items():
+        ref = _evidence_reference(detection, "detection", rule_id)
+        refs.append(ref)
+        if not ref["event_ids"] and not ref["evidence_spl"]:
+            gaps.append(rule_id)
+    for signal in _signal_list(entity):
+        ident = str(signal.get("id") or "")
+        ref = _evidence_reference(signal, "signal", ident)
+        refs.append(ref)
+        if not ref["event_ids"] and not ref["evidence_spl"]:
+            gaps.append(ident)
+    if not gaps and refs:
+        return {
+            "evidence_status": "referenced",
+            "evidence_note": None,
+            "evidence_references": refs,
+        }
+    shown = ", ".join(gaps[:12])
+    extra = f" (+{len(gaps) - 12} more)" if len(gaps) > 12 else ""
+    note = "No retrievable evidence reference (event ids or an SPL with time bounds)"
+    if shown:
+        note = f"{note} for {shown}{extra}"
+    return {"evidence_status": "incomplete", "evidence_note": note, "evidence_references": refs}
+
+
+def _query_failed(result: QueryResult) -> bool:
+    return result.state in {"ERROR", "REFUSED"} or (result.state == "TRUNCATED" and not result.rows)
+
+
 def _collect_evidence(
     source: Any,
     specs: list[dict[str, Any]],
@@ -2720,6 +3126,8 @@ def _collect_evidence(
     queries = 0
     covered = 0
     for entity in flagged:
+        _stamp_detections(entity, by_id, window)
+    for entity in flagged:
         if queries >= _MAX_EVIDENCE_QUERIES or _cancelled(path):
             break
         detections = sorted(
@@ -2731,14 +3139,30 @@ def _collect_evidence(
             if queries >= _MAX_EVIDENCE_QUERIES or _cancelled(path):
                 break
             spec = by_id.get(detection["rule_id"])
-            if spec is None:
+            spl = detection.get("evidence_spl")
+            if spec is None or not spl:
                 continue
-            result = cast(QueryResult, source.query(_evidence_query(spec, entity, window), window))
+            result = cast(QueryResult, source.query(spl, window))
             queries += 1
+            if _query_failed(result):
+                detection["evidence_error"] = result.error or result.state
+                continue
             fetched += _attach_evidence(entity, spec, result, by_key, evidence, seen)
             detection["evidence_omitted"] = max(
                 0, int(detection["hit_events"]) - len(detection["event_ids"])
             )
+        for signal in _signal_list(entity)[:_MAX_EVIDENCE_SIGNALS]:
+            if queries >= _MAX_EVIDENCE_QUERIES or _cancelled(path):
+                break
+            spl = signal.get("evidence_spl")
+            if not spl or signal.get("event_ids"):
+                continue
+            result = cast(QueryResult, source.query(str(spl), window))
+            queries += 1
+            if _query_failed(result):
+                signal["evidence_error"] = result.error or result.state
+                continue
+            fetched += _fill_signal_rows(entity, signal, result, evidence, seen)
         covered += int(bool(fetched))
     record["coverage"]["evidence"] = {
         "queries": queries,
@@ -2746,6 +3170,14 @@ def _collect_evidence(
         "covered": covered,
         "query_cap": _MAX_EVIDENCE_QUERIES,
     }
+    _save_progress(
+        path,
+        record,
+        "evidence_fetched",
+        entities=len(entities),
+        flagged=sum(bool(item["flagged"]) for item in entities),
+        evidence_rows=len(evidence),
+    )
 
 
 def _splunk_run(
@@ -2975,10 +3407,21 @@ def _finish_run(
 
     _save_progress(path, record, "triage_entities", flagged=flagged, total=flagged, completed=0)
     record["cases"] = _triage(entities, evidence, lambda: _cancelled(path), report_triage)
-    partial = partial or any(case.get("model_error") for case in record["cases"])
+    incomplete = any(case.get("evidence_status") == "incomplete" for case in record["cases"])
+    partial = partial or incomplete or any(case.get("model_error") for case in record["cases"])
     record["status"] = "cancelled" if _cancelled(path) else ("partial" if partial else "complete")
     record["finished_at"] = datetime.now(UTC).isoformat()
-    _progress(record, "finished", entities=len(entities), cases=len(record["cases"]))
+    incomplete_evidence = sum(
+        case.get("evidence_status") == "incomplete" for case in record["cases"]
+    )
+    _progress(
+        record,
+        "finished",
+        entities=len(entities),
+        cases=len(record["cases"]),
+        evidence_rows=len(evidence),
+        incomplete_evidence=incomplete_evidence,
+    )
 
 
 def _engine_run(path: Path, record: dict[str, Any]) -> None:
@@ -3237,6 +3680,13 @@ def _partial_reasons(record: dict[str, Any], coverage: dict[str, Any]) -> list[s
     )
     if model_errors:
         reasons.append(f"model_errors={model_errors}")
+    incomplete = sum(
+        1
+        for case in record.get("cases") or []
+        if isinstance(case, dict) and case.get("evidence_status") == "incomplete"
+    )
+    if incomplete:
+        reasons.append(f"incomplete_evidence={incomplete}")
     return reasons
 
 
@@ -3267,6 +3717,19 @@ def _scoring_view(
     return view
 
 
+def _no_match_sample(discovery: Mapping[str, Any]) -> tuple[int, list[str], int]:
+    rules = discovery.get("rules")
+    if not isinstance(rules, dict):
+        return 0, [], 0
+    ids = sorted(
+        str(rule_id)
+        for rule_id, entry in rules.items()
+        if isinstance(entry, dict) and entry.get("status") == "executed_no_matches"
+    )
+    shown = ids[:_NO_MATCH_SAMPLE]
+    return len(ids), shown, len(ids) - len(shown)
+
+
 def _outcome_fields(record: dict[str, Any]) -> dict[str, Any]:
     """Compact hunt outcome kept on every read page. Entity and case rows are paged separately."""
     raw_coverage = record.get("coverage")
@@ -3290,10 +3753,18 @@ def _outcome_fields(record: dict[str, Any]) -> dict[str, Any]:
     )
     shown, hidden = _cap_query_errors(errors)
     prop = coverage.get("propagation_error")
+    no_match_count, no_match_ids, no_match_rest = _no_match_sample(discovery)
+    if no_match_count:
+        executed = no_match_count
+    unmappable = coverage.get("unmappable_by_logsource")
     return {
         "status_reason": _status_reason(record, coverage),
         "failure": _failure_details(record) if record.get("status") == "failed" else None,
         "executed_no_matches": executed,
+        "executed_no_match_count": no_match_count or executed,
+        "executed_no_match_rule_ids": no_match_ids,
+        "executed_no_match_rule_ids_remaining": no_match_rest,
+        "unmappable_by_logsource": unmappable if isinstance(unmappable, dict) else {},
         "rules_without_readable_sourcetype": unread,
         "rules_with_query_errors": shown,
         "rules_with_query_errors_remaining": hidden,
@@ -3318,6 +3789,10 @@ def _summary_page(payload: dict[str, Any]) -> dict[str, Any]:
         "status_reason",
         "failure",
         "executed_no_matches",
+        "executed_no_match_count",
+        "executed_no_match_rule_ids",
+        "executed_no_match_rule_ids_remaining",
+        "unmappable_by_logsource",
         "rules_without_readable_sourcetype",
         "rules_with_query_errors",
         "rules_with_query_errors_remaining",

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 _READ_ONLY_WORDS = (
     "search where filter eval rename replace fieldformat fieldsummary addinfo addfields "
     "setfields fields table dedup uniq sort head tail reverse sample mvexpand mvcombine rex "
-    "erex extract kv kvform spath xpath xmlkv xmlunescape fromjson tojson multikv convert "
+    "regex erex extract kv kvform spath xpath xmlkv xmlunescape fromjson tojson multikv convert "
     "filldown fillnull makemv nomv reltime strcat rangemap iplocation bin bucket bucketdir "
     "folderize accum autoregress delta stats eventstats streamstats chart timechart top rare "
     "contingency counttable ctable correlate associate arules cofilter anomalies "
