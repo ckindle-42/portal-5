@@ -63,7 +63,7 @@ resolve_sha() {
   local path bytes got method a
   path=$(blob_file "$sha")
   if [[ -f $path ]]; then
-    if [[ $MODE == apply ]]; then
+    if [[ $MODE == apply || $MODE == restore-present ]]; then
       got=$(sha256_file "$path")
       if [[ $got != "$sha" ]]; then
         echo "MISSING blob sha is $got"
@@ -95,7 +95,7 @@ resolve_sha() {
           return 1
         fi
       fi
-      if [[ $MODE == apply ]]; then
+      if [[ $MODE == apply || $MODE == restore-present ]]; then
         got=$(sha256_file "$a")
         if [[ $got != "$sha" ]]; then
           echo "MISSING staged sha is $got"
@@ -109,7 +109,7 @@ resolve_sha() {
       return 1
       ;;
     hf | scp)
-      if [[ $MODE != apply ]]; then
+      if [[ $MODE != apply && $MODE != restore-present ]]; then
         echo "NEED $method"
         return 0
       fi
