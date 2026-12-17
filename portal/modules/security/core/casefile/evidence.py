@@ -4293,11 +4293,30 @@ def _cim_hypothesis_count(leads: dict[tuple[str, str], dict[str, Any]]) -> int:
     )
 
 
-def _contrast_key(lead: dict[str, Any]) -> tuple[float, ...]:
+#: Hunt signal families: each competes on its own distribution before the merge.
+_LEAD_FAMILIES = {
+    HUNT_QUERY_IDS["network_traffic"]: "network",
+    HUNT_QUERY_IDS["network_rare"]: "network",
+    HUNT_QUERY_IDS["within_network"]: "network",
+    HUNT_QUERY_IDS["authentication"]: "identity",
+    HUNT_QUERY_IDS["within_authentication"]: "identity",
+    HUNT_QUERY_IDS["processes"]: "process",
+    HUNT_QUERY_IDS["within_processes"]: "process",
+    HUNT_QUERY_IDS["noncim_security"]: "admin_cloud",
+}
+_LEAD_FAMILY_DEFAULT = "admin_cloud"
+
+
+def _lead_family(hypothesis: dict[str, Any]) -> str:
+    """Family of one hypothesis; the index-host fallback is admin/telemetry evidence."""
+    return _LEAD_FAMILIES.get(str(hypothesis.get("query_id", "")), _LEAD_FAMILY_DEFAULT)
+
+
+def _contrast_key(hypotheses: list[dict[str, Any]]) -> tuple[float, ...]:
     """Rank credit from within-window contrasts: count, then strength and breadth, never name."""
     contrasted = [
         hypothesis
-        for hypothesis in lead["hypotheses"]
+        for hypothesis in hypotheses
         if hypothesis.get("contrast") and not hypothesis.get("down_weighted")
     ]
     rarity = [
@@ -4328,19 +4347,92 @@ def _contrast_key(lead: dict[str, Any]) -> tuple[float, ...]:
     )
 
 
-def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
-    ranked = sorted(
-        leads.values(),
-        key=lambda lead: (
-            *_contrast_key(lead),
-            -lead["rank_signals"][0],
-            -lead["rank_signals"][1],
-            lead["rank_signals"][2],
-        ),
+def _lead_sort_key(lead: dict[str, Any], hypotheses: list[dict[str, Any]]) -> tuple[float, ...]:
+    return (
+        *_contrast_key(hypotheses),
+        -lead["rank_signals"][0],
+        -lead["rank_signals"][1],
+        lead["rank_signals"][2],
     )
-    for rank, lead in enumerate(ranked, 1):
+
+
+def _family_queues(
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> dict[str, list[tuple[tuple[float, ...], dict[str, Any]]]]:
+    """Per-family queues in the lead sort order; a lead competes in every family it has evidence in."""
+    queues: dict[str, list[tuple[tuple[float, ...], dict[str, Any]]]] = {}
+    for lead in leads.values():
+        by_family: dict[str, list[dict[str, Any]]] = {}
+        for hypothesis in lead["hypotheses"]:
+            by_family.setdefault(_lead_family(hypothesis), []).append(hypothesis)
+        for family, hypotheses in by_family.items():
+            queues.setdefault(family, []).append((_lead_sort_key(lead, hypotheses), lead))
+    for queue in queues.values():
+        queue.sort(key=lambda item: item[0])
+    return queues
+
+
+def _interleave_families(
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge the family queues round by round so one family cannot hold more than its share."""
+    queues = _family_queues(leads)
+    sizes = {family: len(queue) for family, queue in queues.items()}
+    positions: dict[str, int] = dict.fromkeys(queues, 0)
+    merged: list[dict[str, Any]] = []
+
+    def remaining(family: str) -> bool:
+        return positions[family] < len(queues[family])
+
+    while any(remaining(family) for family in queues):
+        round_order = sorted(
+            (family for family in queues if remaining(family)),
+            key=lambda family: (
+                -((len(queues[family]) - positions[family]) / sizes[family]),
+                queues[family][positions[family]][0],
+                family,
+            ),
+        )
+        for family in round_order:
+            queue = queues[family]
+            if positions[family] >= len(queue):
+                continue
+            _key, lead = queue[positions[family]]
+            positions[family] += 1
+            lead["family"] = family
+            lead["family_rank"] = positions[family]
+            lead["family_strength"] = round(
+                (sizes[family] - positions[family] + 1) / sizes[family], 4
+            )
+            merged.append(lead)
+            for other, other_queue in queues.items():
+                if other == family:
+                    continue
+                for offset in range(positions[other], len(other_queue)):
+                    if other_queue[offset][1] is lead:
+                        other_queue.pop(offset)
+                        break
+    for rank, lead in enumerate(merged, 1):
         lead["rank"] = rank
-    return ranked
+    return merged
+
+
+def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank leads; with contrast credit, families interleave on within-family rank-percentile."""
+    credit = any(
+        hypothesis.get("contrast") and not hypothesis.get("down_weighted")
+        for lead in leads.values()
+        for hypothesis in lead["hypotheses"]
+    )
+    if not credit:
+        ranked = sorted(
+            leads.values(),
+            key=lambda lead: _lead_sort_key(lead, lead["hypotheses"]),
+        )
+        for rank, lead in enumerate(ranked, 1):
+            lead["rank"] = rank
+        return ranked
+    return _interleave_families(leads)
 
 
 def _hunt_entry(
@@ -4361,6 +4453,22 @@ def _hunt_entry(
         end,
         {"mode": "caller", "reason": "the caller gave both window bounds"},
     )
+
+
+def _hunt_lead_entry(lead: dict[str, Any]) -> dict[str, Any]:
+    """One ranked lead as persisted; family fields appear only when families interleaved."""
+    entry = {
+        "entity_type": lead["entity_type"],
+        "entity": lead["entity"],
+        "aliases": lead.get("aliases", []),
+        "rank": lead["rank"],
+        "status": "unconfirmed_trigger",
+        "hypotheses": lead["hypotheses"],
+    }
+    entry.update(
+        {key: lead[key] for key in ("family", "family_rank", "family_strength") if key in lead}
+    )
+    return entry
 
 
 def hunt(index: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
@@ -4398,17 +4506,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     if not ranked:
         index_time_bounds = _index_time_bounds(collector, index)
     components = ("processes", "authentication", "network_traffic")
-    hypotheses = [
-        {
-            "entity_type": lead["entity_type"],
-            "entity": lead["entity"],
-            "aliases": lead.get("aliases", []),
-            "rank": lead["rank"],
-            "status": "unconfirmed_trigger",
-            "hypotheses": lead["hypotheses"],
-        }
-        for lead in ranked[:50]
-    ]
+    hypotheses = [_hunt_lead_entry(lead) for lead in ranked[:50]]
     return {
         "status": "complete",
         "index": index,

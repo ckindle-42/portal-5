@@ -723,7 +723,16 @@ def _compact_hunt_lead(lead: Any) -> Any:
             rare.append(row)
     compact: dict[str, Any] = {
         key: lead[key]
-        for key in ("entity_type", "entity", "aliases", "rank", "status")
+        for key in (
+            "entity_type",
+            "entity",
+            "aliases",
+            "rank",
+            "status",
+            "family",
+            "family_rank",
+            "family_strength",
+        )
         if key in lead
     }
     compact["hypothesis_count"] = len(rows)
