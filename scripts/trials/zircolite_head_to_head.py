@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -188,11 +189,55 @@ def _load_specs_for_export(rules_dir: Path) -> list[dict[str, Any]]:
     version_file = rules_dir.parent / "SIGMA_VERSION.txt"
     if version_file.is_file():
         commit = version_file.read_text(encoding="utf-8").strip()
-        cached = rh._load_compiled_cache(commit)
+        cached = rh._load_compiled_cache(commit, "sql")
         if cached is not None:
             return cached[0]
-    specs, _unsupported, _failures = rh._rule_specs(rules_dir)
+    specs, _unsupported, _failures, _ids = rh._rule_specs(rules_dir, None, "sql")
     return specs
+
+
+_SAFE_SPL_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+_MAX_EXPORT_FIELDS = 512
+_MAX_EXPORT_FIELD_CHARS = 32_768
+
+
+def _export_fields(specs: list[dict[str, Any]]) -> list[str]:
+    from portal.modules.security.core.investigator import risk_hunt as rh
+
+    fields = {field for spec in specs for field in spec.get("fields", ())}
+    fields.update(name for names in rh._ENTITY_FIELDS.values() for name in names)
+    fields.update(rh._MAPPING_HOST_FIELDS + rh._MAPPING_IP_FIELDS)
+    fields.update(rh._SOURCE_IP_FIELDS + rh._DESTINATION_IP_FIELDS)
+    fields.update(("eventName", "eventSource", "readOnly", "errorCode"))
+    return sorted(fields, key=str.casefold)
+
+
+def _event_export_query(window: Any, sources: Sequence[str], fields: Sequence[str]) -> str:
+    """The bounded raw-event export query the Zircolite comparison scans (kept with this trial)."""
+    from portal.modules.security.core.investigator import risk_hunt as rh
+
+    selected: list[str] = []
+    seen: set[str] = set()
+    field_chars = 0
+    for field in fields:
+        if field in seen:
+            continue
+        if not _SAFE_SPL_FIELD.fullmatch(field):
+            selected = ["*"]
+            break
+        field_chars += len(field) + 1
+        if len(selected) >= _MAX_EXPORT_FIELDS or field_chars > _MAX_EXPORT_FIELD_CHARS:
+            selected = ["*"]
+            break
+        seen.add(field)
+        selected.append(field)
+    if not selected:
+        selected = ["*"]
+    return (
+        f"search earliest={window.start:.6f} latest={window.end:.6f} "
+        f"{rh._source_clause(sources)} | spath input=_raw "
+        "| rename _raw as event_raw | fields " + " ".join(selected)
+    )
 
 
 def _export_splunk_window_to_jsonl(
@@ -233,9 +278,9 @@ def _export_splunk_window_to_jsonl(
         "EventCode",
         "LogName",
         "ComputerName",
-        *rh._rule_fields(specs),
+        *_export_fields(specs),
     ]
-    query = rh._event_export_query(window, sources, fields)
+    query = _event_export_query(window, sources, fields)
     rows_exported = 0
     jsonl_path.parent.mkdir(parents=True, exist_ok=True)
     with jsonl_path.open("w", encoding="utf-8") as handle:
