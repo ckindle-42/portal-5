@@ -123,6 +123,17 @@ _SUDO_MARK = re.compile(r"(?i)\b(?:sudo|su)(?:\[\d+\])?\b")
 _ROOT_TARGET = re.compile(
     r"(?i)(?:USER=root|session opened for user\s+(?:root|\d+)\b|for user root\b)"
 )
+_PAM_SESSION_OPEN = re.compile(
+    r"session opened for user (?P<target>[\w.$@-]+)(?:\(uid=(?P<tuid>\d+)\))?"
+    r" by (?P<by_name>[\w.$@-]+ )?\(uid=(?P<by>\d+)\)"
+)
+_AUDIT_AUTH_TYPE = re.compile(r"(?i)\btype=(?:USER_AUTH|USER_ACCT|USER_START)\b")
+_AUDIT_ACCT = re.compile(r"(?i)\bacct=\"?([\w.$@-]+)\"?")
+_INITIATOR_UID = re.compile(r"(?i)(?:^|[^\w])(?:uid|euid)=(\d+)")
+_WIN_SERVICE_SIDS = frozenset({"s-1-5-19", "s-1-5-20"})
+_WIN_SERVICE_TARGET_SIDS = _WIN_SERVICE_SIDS | {"s-1-5-18"}
+_WIN_INTERACTIVE_LOGON = frozenset({2, 7, 9, 10, 11})
+_APPPOOL_SUBJECT = re.compile(r"^iis apppool\\")
 _OBSERVATION_VOLATILE = frozenset(
     {
         "_time",
@@ -480,6 +491,67 @@ def _auth_escalation(text: str) -> str | None:
     return None
 
 
+def _service_transition_target(
+    target: str, target_uid: int | None, initiator: str, initiator_uid: int
+) -> bool:
+    """Target interactive or privileged, and a different account from the initiator."""
+    if initiator and target.casefold() == initiator.casefold():
+        return False
+    if target_uid is None:
+        return True
+    return target_uid != initiator_uid and (target_uid == 0 or target_uid >= 1000)
+
+
+def _audit_service_transition(text: str) -> str | None:
+    """Successful su/sudo auth or session audit row whose process ran as a service uid."""
+    for match in _INITIATOR_UID.finditer(text):
+        uid = int(match.group(1))
+        if 0 < uid < 1000:
+            return "service_account_privilege_transition"
+    return None
+
+
+def _windows_service_transition(fields: dict[str, str]) -> str | None:
+    """Service identity opening an interactive logon for a different account."""
+    if _event_code(fields) != 4624:
+        return None
+    cells = {_leaf_name(key): fields[key].strip().casefold() for key in fields}
+    subject = cells.get("subjectusername", "")
+    if cells.get("subjectusersid") not in _WIN_SERVICE_SIDS and not _APPPOOL_SUBJECT.match(subject):
+        return None
+    target = cells.get("targetusername", "")
+    if not target or target == subject or target.endswith("$"):
+        return None
+    if cells.get("targetusersid") in _WIN_SERVICE_TARGET_SIDS:
+        return None
+    try:
+        logon_type = int(cells.get("logontype", ""))
+    except ValueError:
+        return None
+    return "service_account_privilege_transition" if logon_type in _WIN_INTERACTIVE_LOGON else None
+
+
+def _service_transition_effect(text: str, fields: dict[str, str]) -> str | None:
+    """Service/system account (0<uid<1000) completing a session into another account."""
+    if (
+        _AUDIT_AUTH_TYPE.search(text)
+        and _AUDIT_ACCT.search(text)
+        and _SUDO_MARK.search(text)
+        and _audit_result(text, fields) == "success"
+    ):
+        return _audit_service_transition(text)
+    match = _PAM_SESSION_OPEN.search(text)
+    if match and 0 < int(match.group("by")) < 1000:
+        tuid = match.group("tuid")
+        target_uid = int(tuid) if tuid else None
+        initiator_name = str(match.group("by_name") or "").strip()
+        if _service_transition_target(
+            match.group("target"), target_uid, initiator_name, int(match.group("by"))
+        ):
+            return "service_account_privilege_transition"
+    return _windows_service_transition(fields)
+
+
 def _network_effect(row: dict[str, Any], text: str, fields: dict[str, str]) -> str | None:
     if _METADATA_HOST in text:
         return "cloud_metadata_access"
@@ -525,6 +597,9 @@ def _telemetry_class_effect(
     escalation = _auth_escalation(text)
     if escalation:
         return escalation
+    service = _service_transition_effect(text, fields)
+    if service:
+        return service
     return _osquery_command(row, fields)
 
 
