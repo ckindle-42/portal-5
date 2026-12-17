@@ -35,6 +35,17 @@ class Stream:
 
 
 @dataclass(frozen=True)
+class ComposeRestart:
+    """Startup logging options that need a restart, applied as a compose override at `up`."""
+
+    command: tuple[str, ...] | None = None
+    flags: tuple[str, ...] = ()
+    environment: tuple[tuple[str, str], ...] = ()
+    volumes: tuple[str, ...] = ()
+    host_files: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class ServiceLogProfile:
     """One family: which containers, how to switch telemetry on, what comes back."""
 
@@ -46,6 +57,7 @@ class ServiceLogProfile:
     reset: tuple[Exec | Http, ...] = ()
     env_keys: tuple[str, ...] = ()
     env_defaults: tuple[tuple[str, str], ...] = ()
+    restart: ComposeRestart | None = None
 
 
 _REDIS_MONITOR_PID = f"{_WINDOW_DIR}/redis-monitor.pid"
@@ -99,6 +111,7 @@ _POSTGRES = ServiceLogProfile(
 )
 
 _MYSQL_LOG = f"{_WINDOW_DIR}/mysql-general.log"
+_MYSQL_STARTUP_LOG = "/var/lib/mysql/general.log"
 _MYSQL = ServiceLogProfile(
     kind="mysql",
     images=("mysql",),
@@ -127,6 +140,12 @@ _MYSQL = ServiceLogProfile(
             time_regex=r"^(\d{6} \d{2}:\d{2}:\d{2})",
             time_format="%y%m%d %H:%M:%S",
         ),
+        Stream(
+            _MYSQL_STARTUP_LOG,
+            "mysql:general",
+            time_regex=r"^(\d{6} \d{2}:\d{2}:\d{2})",
+            time_format="%y%m%d %H:%M:%S",
+        ),
     ),
     reset=(
         Exec(
@@ -138,6 +157,9 @@ _MYSQL = ServiceLogProfile(
                 "SET GLOBAL general_log=OFF",
             )
         ),
+    ),
+    restart=ComposeRestart(
+        flags=("--general-log", f"--general-log-file={_MYSQL_STARTUP_LOG}"),
     ),
 )
 
@@ -173,7 +195,7 @@ _ELASTICSEARCH = ServiceLogProfile(
     ),
 )
 
-# rsync --daemon is PID 1 (entrypoint exec); the image's rsyncd.conf already writes this log file.
+# rsync --daemon is PID 1 via the upstream entrypoint, which only starts cron before exec'ing rsync.
 _RSYNC = ServiceLogProfile(
     kind="rsync",
     images=("rsync",),
@@ -187,9 +209,21 @@ _RSYNC = ServiceLogProfile(
             time_format="%Y/%m/%d %H:%M:%S",
         ),
     ),
+    restart=ComposeRestart(
+        command=(
+            "rsync",
+            "--no-detach",
+            "--daemon",
+            "--config",
+            "/etc/rsyncd.conf",
+            "--log-file=/var/log/rsyncd.log",
+            "--log-file-format=[%t] %o %i %b %f from %a",
+        ),
+    ),
 )
 
-# salt-master writes its default log_file; raising its log level needs a master restart.
+# salt-master writes its default log file; a master.d include raises its level at startup.
+_SALT_LOG_CONF_BASENAME = "portal5-salt-master.d.conf"
 _SALT = ServiceLogProfile(
     kind="saltstack",
     images=("saltstack",),
@@ -203,25 +237,83 @@ _SALT = ServiceLogProfile(
             time_format="%Y-%m-%d %H:%M:%S",
         ),
     ),
+    restart=ComposeRestart(
+        host_files=((_SALT_LOG_CONF_BASENAME, "log_level: debug\nlog_level_logfile: debug\n"),),
+        volumes=(f"./{_SALT_LOG_CONF_BASENAME}:/etc/salt/master.d/{_SALT_LOG_CONF_BASENAME}:ro",),
+    ),
 )
 
-# Kinds with no profile: documented logging options are startup-only (restart stops PID 1).
+# sshd logs via syslog with no collector in the image; -E/LogLevel are startup-only options.
+_OPENSsh = ServiceLogProfile(
+    kind="openssh",
+    images=("openssh", "sshd"),
+    log_sourcetype=None,
+    enable=(),
+    streams=(
+        Stream(
+            "/var/log/sshd.log",
+            "sshd:log",
+            time_regex=r"^([A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2})",
+            time_format="%b %d %H:%M:%S",
+        ),
+    ),
+    restart=ComposeRestart(flags=("-E", "/var/log/sshd.log", "-o", "LogLevel=VERBOSE")),
+)
+
+# JAVA_TOOL_OPTIONS reaches the JVM no matter how the image starts it; verbose output hits stderr.
+_JAVA_RMI = ServiceLogProfile(
+    kind="java_rmi",
+    images=("j2ee", "rmi"),
+    log_sourcetype=None,
+    enable=(),
+    restart=ComposeRestart(
+        environment=(
+            (
+                "JAVA_TOOL_OPTIONS",
+                "-Djava.rmi.server.logCalls=true -Dsun.rmi.server.logCalls=true "
+                "-Dsun.rmi.transport.tcp.logLevel=VERBOSE",
+            ),
+        ),
+    ),
+)
+
+# vulhub/bind:9.10.3 starts named -f; -g keeps it foreground with logging to stderr (docker logs).
+_DNS = ServiceLogProfile(
+    kind="dns",
+    images=("bind", "dns", "named"),
+    log_sourcetype=None,
+    enable=(Exec(("sh", "-c", "command -v rndc >/dev/null 2>&1 && rndc querylog on || true")),),
+    restart=ComposeRestart(
+        command=("/bin/sh", "-c", "/usr/sbin/named -4 -c /etc/bind/named.conf -u bind -g"),
+    ),
+)
+
+# Kinds with no daemon log option at all; the host-side flow window carries the interaction.
 PROFILE_GAPS = {
-    "openssh": (
-        "no runtime option: sshd is PID 1 and logs via syslog with no collector in the "
-        "image; documented -E/-e/LogLevel need a restart that stops the container"
-    ),
-    "java_rmi": (
-        "no runtime option: RMI call logging (java.rmi.server.logCalls et al.) is a JVM "
-        "startup arg and the JVM is the container's main process"
-    ),
     "inetutils": (
-        "no runtime option: xinetd/telnetd log via syslog with no collector in the "
-        "image; xinetd -logfile needs a restart of the PID-1 daemon"
+        "no daemon log option: telnetd logs only via syslog with no collector in the image, "
+        "and xinetd -logfile applies only when xinetd is the container's main process"
     ),
 }
 
-PROFILES = {p.kind: p for p in (_REDIS, _POSTGRES, _MYSQL, _MONGO, _ELASTICSEARCH, _RSYNC, _SALT)}
+# Sourcetype of the host-side packet-capture flow summaries shipped alongside profiles.
+FLOW_SOURCETYPE = "portal:flows"
+
+PROFILES = {
+    p.kind: p
+    for p in (
+        _REDIS,
+        _POSTGRES,
+        _MYSQL,
+        _MONGO,
+        _ELASTICSEARCH,
+        _RSYNC,
+        _SALT,
+        _OPENSsh,
+        _JAVA_RMI,
+        _DNS,
+    )
+}
 
 
 def sourcetypes() -> frozenset[str]:

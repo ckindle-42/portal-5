@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import os
@@ -24,24 +25,35 @@ import yaml
 from scripts import lab_host, lab_targets
 from scripts.hunt_bed import service_log_profiles
 from scripts.hunt_bed.ingest_native import parse_time
-from scripts.hunt_bed.service_log_profiles import Exec, Http, ServiceLogProfile, Stream
+from scripts.hunt_bed.service_log_profiles import (
+    ComposeRestart,
+    Exec,
+    Http,
+    ServiceLogProfile,
+    Stream,
+)
 
 KEYS_DIR = Path("/Volumes/data01/hunt_keys")
 ATTACKER_IP = "198.51.100.77"
 BENIGN_IPS = tuple(f"192.0.2.{number}" for number in range(10, 31))
-CANONICAL_SOURCETYPES = {
-    "access_combined",
-    "syslog",
-    "container:stdout",
-    "redis:log",
-    "solr:log",
-    "nginx:error",
-    "tomcat:catalina",
-} | service_log_profiles.sourcetypes()
+CANONICAL_SOURCETYPES = (
+    {
+        "access_combined",
+        "syslog",
+        "container:stdout",
+        "redis:log",
+        "solr:log",
+        "nginx:error",
+        "tomcat:catalina",
+    }
+    | service_log_profiles.sourcetypes()
+    | {service_log_profiles.FLOW_SOURCETYPE}
+)
 _INDEX_RE = re.compile(r"^hb_lab_[A-Za-z0-9_-]{1,100}$")
 _RAW_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 # Salt master req channel (ZeroMQ); HTTP-preferred port picking lands on the salt-api port.
 _PREFERRED_CONTAINER_PORTS = {"saltstack": 4506}
+_FLOW_KINDS = frozenset({"openssh", "java_rmi", "inetutils", "dns", "mysql", "saltstack", "rsync"})
 _COMBINED_RE = re.compile(r'^\S+ \S+ \S+ \[[^]]+\] "[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _DOCKER_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\S+) (.*)$")
 _NGINX_ERROR_RE = re.compile(
@@ -496,6 +508,19 @@ def canonical_sourcetype(target_id: str, raw_line: str) -> str:
     return "container:stdout"
 
 
+def _restart_plan(restart: ComposeRestart) -> dict[str, Any]:
+    plan: dict[str, Any] = {"mechanism": "compose override applied before the capture window"}
+    if restart.command:
+        plan["command"] = list(restart.command)
+    if restart.flags:
+        plan["flags"] = list(restart.flags)
+    if restart.environment:
+        plan["environment"] = dict(restart.environment)
+    if restart.volumes:
+        plan["volumes"] = list(restart.volumes)
+    return plan
+
+
 def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str, Any]:
     target, _path, kind = _target_details(target_id)
     host = str((target or {}).get("host", lab_targets.LAB_VULHUB_HOST))
@@ -538,11 +563,20 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
         }
         if profile.env_keys:
             profile_section["env_keys"] = list(profile.env_keys)
+        if profile.restart:
+            profile_section["restart"] = _restart_plan(profile.restart)
         plan["service_log_profile"] = profile_section
     else:
         gap = service_log_profiles.PROFILE_GAPS.get(kind)
         if gap:
             plan["service_log_gap"] = gap
+    if kind in _FLOW_KINDS:
+        plan["flow_capture"] = {
+            "sourcetype": service_log_profiles.FLOW_SOURCETYPE,
+            "tool": "tcpdump",
+            "interface": "any",
+            "host": "lab LXC 112",
+        }
     return plan
 
 
@@ -1046,8 +1080,8 @@ def _read_container_stream(container: str, path: str, stream: Stream, since: flo
     return "\n".join(kept)
 
 
-def _compose_service_env(compose_path: str, images: tuple[str, ...]) -> dict[str, str]:
-    """Environment of the compose service matching one of `images` (docker compose config)."""
+def _compose_config(compose_path: str) -> dict[str, Any]:
+    """Parsed `docker compose config` of a vulhub env on the lab host ({} on failure)."""
     result = lab_host._host_exec(
         f"docker compose -f {shlex.quote(compose_path)} config", timeout=30
     )
@@ -1058,10 +1092,14 @@ def _compose_service_env(compose_path: str, images: tuple[str, ...]) -> dict[str
     if marker != -1:
         text = text[marker:]
     try:
-        config = yaml.safe_load(text)
+        return yaml.safe_load(text) or {}
     except yaml.YAMLError:
         return {}
-    for service in (config or {}).get("services", {}).values():
+
+
+def _compose_service_env(compose_path: str, images: tuple[str, ...]) -> dict[str, str]:
+    """Environment of the compose service matching one of `images` (docker compose config)."""
+    for service in _compose_config(compose_path).get("services", {}).values():
         image = str(service.get("image") or "")
         repository = image.split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]
         if repository not in images:
@@ -1071,6 +1109,233 @@ def _compose_service_env(compose_path: str, images: tuple[str, ...]) -> dict[str
             return {str(key): str(value) for key, value in env.items()}
         return dict(part.split("=", 1) for part in env if "=" in part)
     return {}
+
+
+def _restart_service_matches(config: dict[str, Any], profile: ServiceLogProfile) -> list[str]:
+    """Compose services a restart override applies to: image repo or service name match."""
+    matches = []
+    for name, service in (config.get("services") or {}).items():
+        image = str((service or {}).get("image") or "")
+        repo = image.split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]
+        if _image_matches(repo, profile.images) or _image_matches(str(name), profile.images):
+            matches.append(str(name))
+    return matches
+
+
+def _container_entrypoint_cmd(container: str) -> tuple[list[str] | None, list[str] | None]:
+    """Entrypoint and Cmd the target container starts with (None when unreadable)."""
+    if not container:
+        return None, None
+    result = lab_host._host_exec(
+        f"docker inspect -f '{{{{json .Config.Entrypoint}}}}|{{{{json .Config.Cmd}}}}' "
+        f"{shlex.quote(container)}",
+        timeout=15,
+    )
+    if not result.get("ok"):
+        return None, None
+    entrypoint_text, _, cmd_text = str(result.get("output", "")).strip().partition("|")
+    try:
+        entrypoint = json.loads(entrypoint_text)
+        cmd = json.loads(cmd_text)
+    except ValueError:
+        return None, None
+    entrypoint = entrypoint if isinstance(entrypoint, list) else None
+    cmd = cmd if isinstance(cmd, list) else None
+    return entrypoint, cmd
+
+
+def _write_remote_file(path: str, content: str) -> None:
+    """Base64-write a small file on the lab host (avoids shell quoting hazards)."""
+    encoded = base64.b64encode(content.encode()).decode()
+    result = lab_host._host_exec(f'sh -c "echo {encoded} | base64 -d > {shlex.quote(path)}"')
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"could not write {path} on the lab host: {str(result.get('output', ''))[:200]}"
+        )
+
+
+def _write_restart_override(kind: str, compose_path: str, containers: list[str]) -> tuple[str, str]:
+    """Compose override that turns on startup logging; ('', reason) when not applicable."""
+    profile = service_log_profiles.PROFILES.get(kind)
+    restart = profile.restart if profile else None
+    if restart is None:
+        return "", "no restart profile for this target kind"
+    config = _compose_config(compose_path)
+    if not config.get("services"):
+        return "", "compose config unreadable on the lab host"
+    services = _restart_service_matches(config, profile)
+    if not services:
+        return "", "no compose service matched the profile images"
+    body: dict[str, Any] = {}
+    if restart.environment:
+        body["environment"] = dict(restart.environment)
+    if restart.volumes:
+        body["volumes"] = list(restart.volumes)
+    if restart.command:
+        body["command"] = list(restart.command)
+    elif restart.flags:
+        entrypoint, cmd = _container_entrypoint_cmd(containers[0])
+        if entrypoint or not cmd or cmd[0] == "sh":
+            return "", "startup flags not applicable to this image entrypoint/cmd shape"
+        body["command"] = list(cmd) + list(restart.flags)
+    if not body:
+        return "", "restart profile declares no override"
+    for basename, content in restart.host_files:
+        _write_remote_file(f"{Path(compose_path).parent}/{basename}", content)
+    override_path = f"{compose_path}.portal5-log-override.yml"
+    fragment = yaml.safe_dump({"services": dict.fromkeys(services, body)}, default_flow_style=False)
+    _write_remote_file(override_path, fragment)
+    return override_path, f"services: {','.join(services)}"
+
+
+# -- host-side packet/flow capture --------------------------------------------
+
+_FLOW_DIR = "/run/portal-capture"
+_FLOW_TIMEOUT_S = 900
+_MAX_FLOW_EVENTS = 2000
+_MAX_FLOW_DUMP_BYTES = 4_000_000
+_FLOW_LINE_RE = re.compile(r"^(\d+(?:\.\d+)?) IP6? (\S+) > (\S+): (.*)$")
+
+
+def _container_ips(containers: list[str]) -> list[str]:
+    """Bridge IPs of the target containers (docker inspect), first-seen order."""
+    ips: list[str] = []
+    for container in containers:
+        result = lab_host._host_exec(
+            f"docker inspect -f '{{{{json .NetworkSettings.Networks}}}}' {shlex.quote(container)}",
+            timeout=15,
+        )
+        if not result.get("ok"):
+            continue
+        try:
+            networks = json.loads(str(result.get("output", "")))
+        except ValueError:
+            continue
+        if not isinstance(networks, dict):
+            continue
+        for network in networks.values():
+            ip = str((network or {}).get("IPAddress") or "")
+            if ip and ip not in ips:
+                ips.append(ip)
+    return ips
+
+
+def _summarise_flows(output: str) -> list[dict[str, Any]]:
+    """Aggregate `tcpdump -n -tt -q` lines (`tcp N` / `UDP, length N`) into flow records."""
+    flows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for line in output.splitlines():
+        match = _FLOW_LINE_RE.match(line.strip())
+        if not match:
+            continue
+        ts_text, src, dst, detail = match.groups()
+        try:
+            timestamp = float(ts_text)
+        except ValueError:
+            continue
+        tcp_length = re.match(r"tcp (\d+)$", detail)
+        if tcp_length:
+            proto, length_text = "tcp", tcp_length.group(1)
+        elif detail.startswith("UDP,"):
+            proto = "udp"
+            udp_length = re.search(r"UDP, length (\d+)", detail)
+            length_text = udp_length.group(1) if udp_length else "0"
+        else:
+            proto, length_text = "other", "0"
+        key = (proto, src, dst)
+        record = flows.setdefault(
+            key, {"proto": proto, "src": src, "dst": dst, "packets": 0, "octets": 0}
+        )
+        record["packets"] += 1
+        record["first"] = min(record.get("first", timestamp), timestamp)
+        record["last"] = max(record.get("last", timestamp), timestamp)
+        record["octets"] += int(length_text)
+    return sorted(flows.values(), key=lambda record: record["first"])
+
+
+def _flow_endpoint(text: str) -> str:
+    """tcpdump's 1.2.3.4.22 endpoint rendered as 1.2.3.4:22 (unchanged when no port)."""
+    address, _, port = text.rpartition(".")
+    return f"{address}:{port}" if port.isdigit() and address else text
+
+
+def _flow_events(
+    target_host: str, index: str, pcap_path: str, flows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for record in flows[:_MAX_FLOW_EVENTS]:
+        events.append(
+            {
+                "host": target_host,
+                "index": index,
+                "source": pcap_path,
+                "sourcetype": service_log_profiles.FLOW_SOURCETYPE,
+                "event": (
+                    f"flow {record['proto']} "
+                    f"{_flow_endpoint(record['src'])} > {_flow_endpoint(record['dst'])} "
+                    f"packets={record['packets']} octets={record['octets']} "
+                    f"first={record['first']:.3f} last={record['last']:.3f}"
+                ),
+                "time": record["first"],
+            }
+        )
+    return events
+
+
+class _FlowSession:
+    """Generic tcpdump of the target containers' traffic on the lab host for one window."""
+
+    def __init__(self) -> None:
+        self.pcap_path = ""
+        self._pid_file = ""
+        self._capturing = False
+
+    def begin(self, index: str, containers: list[str]) -> dict[str, Any]:
+        try:
+            if not lab_host._host_exec("command -v tcpdump").get("ok"):
+                return {"status": "unavailable", "detail": "tcpdump not on the lab host"}
+            ips = _container_ips(containers)
+            if not ips:
+                return {"status": "unavailable", "detail": "no container IP resolved"}
+            self.pcap_path = f"{_FLOW_DIR}/{index}.pcap"
+            self._pid_file = f"{_FLOW_DIR}/{index}.pid"
+            script = (
+                f"mkdir -p {_FLOW_DIR}; nohup timeout {_FLOW_TIMEOUT_S} "
+                f"tcpdump -i any -s 0 -U -n -w {self.pcap_path} {' or host '.join(ips)} "
+                f">/dev/null 2>&1 & echo $! > {self._pid_file}"
+            )
+            started = lab_host._host_exec(f"sh -c {shlex.quote(script)}", timeout=20)
+            if not started.get("ok"):
+                return {"status": "error", "detail": str(started.get("output", ""))[:200]}
+            self._capturing = True
+            return {"status": "capturing", "pcap_path": self.pcap_path}
+        except Exception as exc:  # noqa: BLE001 — telemetry backstop, see class doc
+            return {"status": "error", "detail": str(exc)[:200]}
+
+    def end(self, target_host: str, index: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if not self._capturing:
+            return {"status": "idle"}, []
+        self._capturing = False
+        try:
+            dump = lab_host._host_exec(
+                "sh -c "
+                + shlex.quote(
+                    f"kill $(cat {self._pid_file}) 2>/dev/null; sleep 1; "
+                    f"tcpdump -n -tt -q -r {self.pcap_path} 2>/dev/null | head -c {_MAX_FLOW_DUMP_BYTES}"
+                ),
+                timeout=120,
+            )
+            flows = _summarise_flows(str(dump.get("output", "")))
+            events = _flow_events(target_host, index, self.pcap_path, flows)
+            receipt = {
+                "status": "captured",
+                "pcap_path": self.pcap_path,
+                "flows": len(flows),
+                "events": len(events),
+                "truncated": len(flows) > _MAX_FLOW_EVENTS,
+            }
+            return receipt, events
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "detail": str(exc)[:200]}, []
 
 
 def _resolve_profile_env(profile: ServiceLogProfile, compose_env: dict[str, str]) -> dict[str, str]:
@@ -1094,6 +1359,13 @@ def _substitute_env(argv: tuple[str, ...], env: dict[str, str]) -> tuple[str, ..
             continue
         parts.append(replaced)
     return tuple(parts)
+
+
+def _image_matches(repository: str, needles: tuple[str, ...]) -> bool:
+    """Exact repo match, or the compose service name a vulhub-built image embeds."""
+    repo = repository.casefold()
+    tail = re.split(r"[-_.:/]", repo)[-1]
+    return any(repo == needle.casefold() or tail == needle.casefold() for needle in needles)
 
 
 class _TelemetrySession:
@@ -1120,7 +1392,7 @@ class _TelemetrySession:
         self.profile = profile
         self._address = (host, port)
         images = _container_images(containers)
-        self.containers = [c for c in containers if images[c] in profile.images]
+        self.containers = [c for c in containers if _image_matches(images[c], profile.images)]
         env = _resolve_profile_env(
             profile,
             _compose_service_env(compose_path, profile.images)
@@ -1491,6 +1763,116 @@ def _clock_sync_preflight(sync_clock: bool) -> float:
     return drift
 
 
+def _apply_restart_override(
+    kind: str,
+    target_id: str,
+    path: str,
+    compose_path: str,
+    preferred_port: int | None,
+    connect_host: str,
+    port: int,
+    containers: list[str],
+) -> tuple[dict[str, Any], str, int, list[str]]:
+    """Restart under the startup-log override; restore the base stack if it breaks."""
+    receipt: dict[str, Any] = {"applied": False, "override_path": "", "detail": ""}
+    restore_failed: dict[str, Any] | None = None
+    try:
+        override_path, detail = _write_restart_override(kind, compose_path, containers)
+        receipt["override_path"], receipt["detail"] = override_path, detail
+        if override_path:
+            retry = lab_targets.cmd_up(
+                path,
+                preferred_container_port=preferred_port,
+                preferred_http=False,
+                compose_overrides=(override_path,),
+            )
+            if retry.get("status") == "running":
+                receipt["applied"] = True
+                connect_host = str(retry.get("host") or connect_host)
+                port = int(retry.get("port") or port)
+                containers = _container_names(target_id, path)
+            else:
+                restore = lab_targets.cmd_up(
+                    path, preferred_container_port=preferred_port, preferred_http=False
+                )
+                receipt["detail"] = f"override up failed: {str(retry.get('reason', ''))[:200]}"
+                if restore.get("status") != "running":
+                    restore_failed = restore
+    except Exception as exc:  # logging options must not sink the capture
+        receipt["detail"] = f"override skipped: {str(exc)[:200]}"
+    if restore_failed is not None:
+        raise RuntimeError(f"target did not recover after a failed log override: {restore_failed}")
+    return receipt, connect_host, port, containers
+
+
+def _capture_answer(
+    target_id: str,
+    target: dict[str, Any] | None,
+    path: str,
+    index: str,
+    event_host: str,
+    attack: tuple[str | None, str | None, int, dict[str, object]],
+    no_attack: bool,
+    clock_drift_s: float,
+    benign_count: int,
+    keys_dir: Path,
+) -> tuple[dict[str, Any], Path]:
+    """Ground-truth answer key for one capture; the shape stays out-of-band unchanged."""
+    attack_start, attack_end, attack_count, attacker_indicators = attack
+    cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
+    answer = {
+        "target_id": target_id,
+        "attack_window": {"start": attack_start, "end": attack_end} if attack_start else None,
+        "attack_start_ts": attack_start,
+        "attack_end_ts": attack_end,
+        "attacker_ips": [ATTACKER_IP] if not no_attack else [],
+        "attacker_indicators": attacker_indicators,
+        "target_host": event_host,
+        "cve": cve if not no_attack else None,
+        "mitre_techniques": ["T1190"] if (cve and not no_attack) else [],
+        "clock_drift_s": clock_drift_s,
+        "benign_count": benign_count,
+        "attack_count": attack_count,
+    }
+    return answer, _write_answer_key(keys_dir, index, answer)
+
+
+def _capture_window_events(
+    target_id: str,
+    event_host: str,
+    index: str,
+    containers: list[str],
+    capture_start: str,
+    keep_up: bool,
+    kind: str,
+    telemetry: _TelemetrySession,
+    flow: _FlowSession,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Native events for the window: logs, in-container files, streams and flows."""
+    logs = _capture_container_logs(containers, capture_start)
+    container_file_logs = _capture_container_files(containers, target_id, keep_up=keep_up)
+    events = _log_events(
+        target_id,
+        event_host,
+        index,
+        logs,
+        container_file_logs=container_file_logs,
+        telemetry=telemetry,
+    )
+    events.extend(
+        _stream_events(
+            event_host,
+            index,
+            telemetry.collect(datetime.fromisoformat(capture_start).timestamp()),
+        )
+    )
+    if kind in _FLOW_KINDS:
+        flow_receipt, flow_events = flow.end(event_host, index)
+        events.extend(flow_events)
+        return events, flow_receipt
+    return events, {"status": "idle"}
+
+
 def run_capture(
     target_id: str,
     index: str,
@@ -1513,6 +1895,7 @@ def run_capture(
     primary_error = False
     capture_start = _utc_timestamp()
     telemetry = _TelemetrySession()
+    flow = _FlowSession()
     try:
         up_attempted = True
         up_result = lab_targets.cmd_up(
@@ -1528,50 +1911,52 @@ def run_capture(
         event_host = host_name or connect_host
         port = int(up_result.get("port") or (target or {}).get("port") or 8080)
         containers = _container_names(target_id, path)
-        telemetry.begin(kind, containers, connect_host, port, lab_targets._host_compose_path(path))
+        compose_path = lab_targets._host_compose_path(path)
+        restart_receipt, connect_host, port, containers = _apply_restart_override(
+            kind,
+            target_id,
+            path,
+            compose_path,
+            _PREFERRED_CONTAINER_PORTS.get(kind),
+            connect_host,
+            port,
+            containers,
+        )
+        telemetry.begin(kind, containers, connect_host, port, compose_path)
+        flow_receipt = flow.begin(index, containers) if kind in _FLOW_KINDS else {"status": "idle"}
         benign_count = _send_benign_traffic(
             kind, connect_host, port, target_id, index, benign_requests
         )
         attack_start, attack_end, attack_count, attacker_indicators = _attack_phase(
             kind, connect_host, port, no_attack
         )
-        logs = _capture_container_logs(containers, capture_start)
-        container_file_logs = _capture_container_files(containers, target_id, keep_up=keep_up)
-        events = _log_events(
+        events, flow_receipt = _capture_window_events(
             target_id,
             event_host,
             index,
-            logs,
-            container_file_logs=container_file_logs,
-            telemetry=telemetry,
-        )
-        events.extend(
-            _stream_events(
-                event_host,
-                index,
-                telemetry.collect(datetime.fromisoformat(capture_start).timestamp()),
-            )
+            containers,
+            capture_start,
+            keep_up,
+            kind,
+            telemetry,
+            flow,
         )
         _ensure_splunk_index(index)
         _ship_events(index, events)
         expected_hosts = sorted({e["host"] for e in events}) if events else None
         accuracy_gate = _accuracy_gate_with_flush_poll(index, expected_hosts=expected_hosts)
         cve = (target or {}).get("cve") or _RAW_CVES.get(path.lower())
-        answer = {
-            "target_id": target_id,
-            "attack_window": {"start": attack_start, "end": attack_end} if attack_start else None,
-            "attack_start_ts": attack_start,
-            "attack_end_ts": attack_end,
-            "attacker_ips": [ATTACKER_IP] if not no_attack else [],
-            "attacker_indicators": attacker_indicators,
-            "target_host": event_host,
-            "cve": cve if not no_attack else None,
-            "mitre_techniques": ["T1190"] if (cve and not no_attack) else [],
-            "clock_drift_s": clock_drift_s,
-            "benign_count": benign_count,
-            "attack_count": attack_count,
-        }
-        key_path = _write_answer_key(keys_dir, index, answer)
+        answer, key_path = _capture_answer(
+            target_id,
+            target,
+            path,
+            event_host,
+            (attack_start, attack_end, attack_count, attacker_indicators),
+            no_attack,
+            clock_drift_s,
+            benign_count,
+            keys_dir,
+        )
         return {
             "status": "complete",
             "container_names": containers,
@@ -1581,6 +1966,8 @@ def run_capture(
             "events_captured": len(events),
             "hec_events_accepted": len(events),
             "service_log_profile": telemetry.profile.kind if telemetry.profile else None,
+            "service_log_restart": restart_receipt,
+            "flow_capture": flow_receipt,
             "answer_key_path": str(key_path),
             "answer_key": answer,
             "accuracy_gate": accuracy_gate,

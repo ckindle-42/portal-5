@@ -13,6 +13,7 @@ import json
 import os
 import shlex
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -374,6 +375,16 @@ def _remap_conflicting_ports(compose_path: str, force: bool = False) -> str | No
     return override_path if w.get("ok") else None
 
 
+def _compose_files(compose_path: str, compose_overrides: Sequence[str]) -> list[str]:
+    """`up` files: base, telemetry overrides, then a remap override left by a previous run."""
+    files = [compose_path, *compose_overrides]
+    port_override = f"{compose_path}.portal5-port-override.yml"
+    exists = _host_exec(f"test -f {port_override} && echo EXISTS")
+    if exists.get("ok") and "EXISTS" in exists.get("output", ""):
+        files.append(port_override)
+    return files
+
+
 def cmd_up(
     target_id: str,
     dry_run: bool = False,
@@ -381,6 +392,7 @@ def cmd_up(
     *,
     preferred_container_port: int | None = None,
     preferred_http: bool = True,
+    compose_overrides: Sequence[str] = (),
 ) -> dict:
     """Bring up a target by catalog id or raw vulhub path — real docker compose on LXC 112."""
     target = _find_target(target_id)
@@ -402,7 +414,9 @@ def cmd_up(
             "reason": f"vulhub compose file not found on host: {compose_path}",
         }
 
-    r = _host_exec(f"docker compose -f {compose_path} up -d", timeout=120)
+    files = _compose_files(compose_path, compose_overrides)
+    files_arg = " ".join(f"-f {shlex.quote(file)}" for file in files)
+    r = _host_exec(f"docker compose {files_arg} up -d", timeout=120)
     conflict = "port is already allocated" in r.get("output", "")
     bind_failed = conflict or "address already in use" in r.get("output", "")
     if not r.get("ok") and bind_failed:
@@ -415,7 +429,7 @@ def cmd_up(
             # clean slate first.
             _host_exec(f"docker compose -f {compose_path} rm -f -s", timeout=30)
             r = _host_exec(
-                f"docker compose -f {compose_path} -f {override_path} up -d", timeout=120
+                f"docker compose {files_arg} -f {shlex.quote(override_path)} up -d", timeout=120
             )
     if not r.get("ok"):
         # The error sits at the end of compose output; the head is warnings/context.
