@@ -1950,6 +1950,7 @@ def run_capture(
             target_id,
             target,
             path,
+            index,
             event_host,
             (attack_start, attack_end, attack_count, attacker_indicators),
             no_attack,
