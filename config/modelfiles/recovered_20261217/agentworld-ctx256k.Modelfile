@@ -1,0 +1,5 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-8ba0b6bf26d214f1fa82da7b7a13c204ca2419c76f7b7a7406fccdfb8d0559f5
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER num_ctx 262144

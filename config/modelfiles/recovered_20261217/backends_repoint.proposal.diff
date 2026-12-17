@@ -1,0 +1,51 @@
+# PROPOSAL ONLY. recover_models_20261217.sh does not apply this file.
+# Do not apply it until --apply prints IDENTICAL for the Qwen3.8 :Q4_K_M tags.
+#
+# portal update cannot fetch revision 4ca720788d1e01f1bff70c033e0d0028fd02e502.
+# hf_resolve_url always uses resolve/main, and main is sha
+# 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529.
+# A filename+sha256 pin of 322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482
+# would fail that download. Leave the recovered hf.co ids without filename/sha256
+# (parse_pin then skips them). A -ctxNk id is still re-derived by portal update
+# from its base, which drops RENDERER, PARSER, and the projector. Do not run
+# portal update over these ids until that derive preserves the recovered Modelfile.
+#
+# Keep every UD-Q4_K_M id registered. The recovered tags sit beside them.
+
+# --- alias keys (seat hints). UD lines stay; add the original tag as the key. ---
+# config/backends.yaml omlx-coding aliases:
+#   - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M: Qwen3.8-27B-oQ4e-mtp
+#   + hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M: Qwen3.8-27B-oQ4e-mtp
+#   - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+#   + hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+# config/backends.yaml omlx-general aliases:
+#   - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
+#   + hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
+#   - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+#   + hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+# config/backends.yaml omlx-reasoning aliases: same two ctx keys as omlx-general.
+
+# --- ollama model ids to add, unpinned, next to the existing UD entries ---
+# groups: ollama-general (ctx32k, ctx96k), ollama-coding (base, ctx96k),
+# ollama-reasoning (ctx32k). Also add the base and ctx128k where a seat needs them.
+#
+# + - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
+# +   supports_tools: true
+# + - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+# +   supports_tools: true
+# + - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
+# +   supports_tools: true
+# + - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx128k
+# +   supports_tools: true
+#
+# Weight for all four: 322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482
+# Projector: cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e
+# File: unsloth/Qwen3.8-27B-GGUF Qwen3.8-27B-UD-Q4_K_M.gguf
+# Revision: 4ca720788d1e01f1bff70c033e0d0028fd02e502
+
+# --- do not repoint ---
+# kat-coder-v2.5-dev:Q4_K_M (42cec5eb7c61079fbfb3a53803535354cafef9fb51415425eac9e12be4a547e3)
+# is not the bartowski file 4221c26e5663502d1c96fc901c9967d0e70ce2dcfaa5a9fb9280a46bd19e3c07.
+# Leave hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M and -ctx32k as they are.
+# portal5/agentworld-35b:ud-q4_K_XL-ctx256k stays on 106ebe66149eb4747b7f09022f6892c19ee251012183f8dcc45e983ced695a71.
+# Lost sha 8ba0b6bf26d214f1fa82da7b7a13c204ca2419c76f7b7a7406fccdfb8d0559f5 was not found.

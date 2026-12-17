@@ -1,0 +1,7 @@
+sha	method	a	b	c	bytes
+322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482	staged	/Volumes/data01/model_staging/qwen38_orig/Qwen3.8-27B-UD-Q4_K_M.gguf			16464440224
+dec669fa3d106affe37fda4a4771270a79c39ed5fda8985ee0d9865e7f46c181	hf	sjakek/Nex-N2-mini-GGUF	mmproj-BF16.gguf	main	902821856
+f4715b32106ad7b34f79b0da96f9a01a62d6c8e2d5d710ef61c5f0b2017bd95a	hf	mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF	Huihui-Qwen3.6-35B-A3B-abliterated.mmproj-Q8_0.gguf	main	614194720
+356dfaa3111376a4f7165e32e8749713378d1700b37cf52e0c50d9f23322334d	scp	thebrain:/usr/share/ollama/.ollama/models/blobs/sha256-356dfaa3111376a4f7165e32e8749713378d1700b37cf52e0c50d9f23322334d			902822624
+42cec5eb7c61079fbfb3a53803535354cafef9fb51415425eac9e12be4a547e3	unavailable	original sha is not on HF main or the local blob store			0
+8ba0b6bf26d214f1fa82da7b7a13c204ca2419c76f7b7a7406fccdfb8d0559f5	unavailable	original sha is not on HF main or the local blob store			0

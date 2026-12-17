@@ -1,0 +1,8 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-261dd5feb414b973867491cc98e29f0b104d1a22f36299d8aea43421f835fa54
+TEMPLATE {{ .Prompt }}
+RENDERER gemma4
+PARSER gemma4
+PARAMETER stop <bos>
+PARAMETER stop <|turn>
+PARAMETER stop <turn|>
+PARAMETER stop <|turn>user

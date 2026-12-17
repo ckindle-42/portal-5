@@ -1,0 +1,13 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-4214beb4c3ee2323d97d19a5c6a3327f25d969c7db26956e2fc917cf297dc289
+FROM /Volumes/data01/ollama/models/blobs/sha256-f854eb8f1e4fdd133a7375b9aa78792548e561f6d8b95da7660e91db56f85382
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.8
+PARSER qwen3.5
+PARAMETER presence_penalty 0
+PARAMETER repeat_penalty 1
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER draft_num_predict 4
+PARAMETER min_p 0
+PARAMETER num_ctx 65536

@@ -1,0 +1,9 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-8c566f1d45e370f82ffa59d7ed563df955680b810b517c94fe6c1fbdab3ee29a
+TEMPLATE {{ .Prompt }}
+RENDERER lfm2
+PARSER lfm2-thinking
+PARAMETER stop <|startoftext|>
+PARAMETER stop <|im_start|>
+PARAMETER stop <|im_end|>
+PARAMETER stop <|im_start|>user
+PARAMETER num_ctx 8192

@@ -1,0 +1,4 @@
+TEMPLATE {{ .Prompt }}
+RENDERER flint
+PARSER flint
+PARAMETER num_ctx 262144

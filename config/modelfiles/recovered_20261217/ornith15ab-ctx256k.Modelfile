@@ -1,0 +1,9 @@
+FROM /Volumes/data01/ollama/models/blobs/sha256-aa00affdd836901cfeca375b5ecd5f691f70042d3ba8dec7f669dc08aeaacdd3
+FROM /Volumes/data01/ollama/models/blobs/sha256-e336e2a1d4bc7c1eddb426f4b5d461a2f1cf412d5f7818119db949d9238ea418
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER num_ctx 262144
+PARAMETER temperature 1
+PARAMETER top_p 0.95
+PARAMETER top_k 20

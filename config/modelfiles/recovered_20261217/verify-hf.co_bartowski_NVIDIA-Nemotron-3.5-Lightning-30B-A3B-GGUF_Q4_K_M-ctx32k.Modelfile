@@ -1,0 +1,3 @@
+RENDERER nemotron-3-nano
+PARSER nemotron-3-nano
+PARAMETER num_ctx 32768
