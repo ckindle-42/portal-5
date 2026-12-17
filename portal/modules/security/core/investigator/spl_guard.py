@@ -135,18 +135,26 @@ def _escaped(text: str, at: int) -> bool:
 
 
 def visible(text: str, single_quotes: bool = False) -> str:
-    """Blank quoted spans. A backslash keeps that quote inside the string Splunk keeps open."""
+    """Blank what is certainly quoted in this reading of the search language.
+
+    After a quote this reading cannot place (an escaped one, or a double quote inside a
+    single-quoted name) nothing more is hidden: Splunk may have closed the string there.
+    """
     out: list[str] = []
     quote = ""
     for at, char in enumerate(text):
         double, single = char == '"', char == "'"
         if not quote:
-            if (double or (single and single_quotes)) and not _escaped(text, at):
+            if double or (single and single_quotes):
+                if _escaped(text, at):
+                    return "".join(out) + " " + text[at + 1 :]
                 quote = char
                 out.append(" ")
             else:
                 out.append(char)
-        elif char == quote and not _escaped(text, at):
+        elif char == quote:
+            if _escaped(text, at):
+                return "".join(out) + " " + text[at + 1 :]
             quote = ""
             out.append(" ")
         else:
