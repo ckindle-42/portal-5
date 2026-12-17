@@ -399,7 +399,7 @@ def risk_hunt_start(
 
 @mcp.tool()
 def risk_hunt_status(run_id: str) -> dict[str, Any]:
-    """Read a Sigma risk-hunt job status and stage counts."""
+    """Read a Sigma risk-hunt job status, stage counts, and any rule query errors."""
     return _guard("risk_hunt_status", lambda: risk_hunt.status(run_id))
 
 
@@ -410,7 +410,7 @@ def risk_hunt_read(
     offset: int = 0,
     limit: int = 20,
 ) -> dict[str, Any]:
-    """Read one risk-hunt page; entities_remaining, cases_remaining, or remaining count what the byte cap left out."""
+    """Read one risk-hunt page. Outcome summary is on every page; only entities and cases are paged."""
     return _guard(
         "risk_hunt_read", lambda: risk_hunt.read(run_id, section, offset=offset, limit=limit)
     )

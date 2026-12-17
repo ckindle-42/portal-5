@@ -1032,6 +1032,7 @@ def _score_query(
     entities: dict[str, dict[str, Any]],
     evidence: dict[str, dict[str, Any]],
     counts: Counter[str],
+    query_errors: dict[str, str],
 ) -> bool:
     sources = spec.get("sources")
     if sources is not None and not sources:
@@ -1056,6 +1057,10 @@ def _score_query(
             else "sql_error"
         )
         counts[reason] += 1
+        rule_id = str(spec["id"])
+        if rule_id not in query_errors:
+            message = str(exc).splitlines()[0].strip()[:400]
+            query_errors[rule_id] = f"{reason}: {message}" if message else reason
         return True
     columns = [str(item[0]) for item in cursor.description]
     while rows := cursor.fetchmany(500):
@@ -1080,10 +1085,13 @@ def _score_rules(
     missing_by_rule: dict[str, list[str]],
     stopped: Any,
     progress: Any = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, int]]:
+) -> tuple[
+    dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, int], list[dict[str, str]]
+]:
     entities: dict[str, dict[str, Any]] = {}
     evidence: dict[str, dict[str, Any]] = {}
     counts: Counter[str] = Counter()
+    query_errors: dict[str, str] = {}
     updated = time.monotonic()
     for index, spec in enumerate(specs, start=1):
         if stopped():
@@ -1091,13 +1099,25 @@ def _score_rules(
         unique_by_entity: dict[str, set[str]] = defaultdict(set)
         rule_errors = sum(
             _score_query(
-                connection, converted, spec, window, unique_by_entity, entities, evidence, counts
+                connection,
+                converted,
+                spec,
+                window,
+                unique_by_entity,
+                entities,
+                evidence,
+                counts,
+                query_errors,
             )
             for converted in spec["queries"]
         )
         counts["rules_evaluated"] += 1
         if rule_errors:
             counts["rules_with_query_errors"] += 1
+        sources = spec.get("sources")
+        readable = not (sources is not None and not sources)
+        if readable and not rule_errors and not unique_by_entity:
+            counts["rules_executed_no_finding"] += 1
         counts["rules_with_missing_fields"] += int(spec["id"] in missing_by_rule)
         counts["rules_with_hits"] += int(bool(unique_by_entity))
         if index % 100 == 0:
@@ -1108,7 +1128,12 @@ def _score_rules(
     counts["progress_rules"] = min(len(specs), counts.get("progress_rules", 0))
     if progress:
         progress(counts["progress_rules"], dict(counts))
-    return entities, evidence, dict(counts)
+    return (
+        entities,
+        evidence,
+        dict(counts),
+        [{"id": rule_id, "error": text} for rule_id, text in query_errors.items()],
+    )
 
 
 def _weight(level: str) -> int:
@@ -2622,6 +2647,16 @@ def _evidence_query(spec: dict[str, Any], entity: dict[str, Any], window: Window
     )
 
 
+def _detection_table(entity: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Detections are a rule-id map before rank and a list after it."""
+    raw = entity.get("detections") or {}
+    if isinstance(raw, dict):
+        return raw
+    return {
+        str(item["rule_id"]): item for item in raw if isinstance(item, dict) and item.get("rule_id")
+    }
+
+
 def _attach_evidence(
     entity: dict[str, Any],
     spec: dict[str, Any],
@@ -2631,6 +2666,7 @@ def _attach_evidence(
     seen: dict[tuple[str, str], str],
 ) -> int:
     count = 0
+    tables = {key: _detection_table(entity) for key, entity in by_key.items()}
     for row_values in result.rows:
         row = _row_dict(list(result.columns), row_values)
         if row.get(_ZERO_MARKER):
@@ -2653,7 +2689,7 @@ def _attach_evidence(
                 continue
             if row_id not in target["event_ids"]:
                 target["event_ids"].append(row_id)
-            detection = target["detections"].get(spec["id"])
+            detection = tables.get(f"{kind}:{value.casefold()}", {}).get(spec["id"])
             if detection is not None:
                 if (
                     len(detection["event_ids"]) < _MAX_EVENTS_PER_DETECTION
@@ -2687,7 +2723,7 @@ def _collect_evidence(
         if queries >= _MAX_EVIDENCE_QUERIES or _cancelled(path):
             break
         detections = sorted(
-            entity["detections"].values(),
+            _detection_table(entity).values(),
             key=lambda item: (-_weight(str(item["level"])), item["rule_id"]),
         )[:_MAX_EVIDENCE_DETECTIONS]
         fetched = 0
@@ -2877,10 +2913,11 @@ def _score_and_link(
             **counts,
         )
 
-    entities_by_key, evidence, counts = _score_rules(
+    entities_by_key, evidence, counts, query_errors = _score_rules(
         connection, specs, window, missing_by_rule, lambda: _cancelled(path), report_scoring
     )
     record["coverage"]["scoring"] = counts
+    record["coverage"]["query_errors"] = query_errors
     _save_progress(path, record, "link_cloud", entities=len(entities_by_key))
     cloud_links = _cloud_links(connection, entities_by_key, evidence, window)
     entities, median, threshold = _rank(entities_by_key)
@@ -3119,24 +3156,236 @@ def _shrink_item(item: Any) -> dict[str, Any]:
     }
 
 
-def _fit_base(base: dict[str, Any]) -> dict[str, Any]:
-    if _sse_event_bytes(base) <= _SSE_EVENT_LIMIT // 2:
-        return base
-    fitted = dict(base)
-    omitted: dict[str, int] = {}
-    for key in ("coverage", "sigma", "source", "failure"):
-        if key in fitted:
-            fitted[key] = _trim_value(fitted[key], 5, 240, omitted)
-    fitted["truncated_for_sse"] = True
-    fitted["omitted"] = omitted
-    if _sse_event_bytes(fitted) <= _SSE_EVENT_LIMIT // 2:
-        return fitted
+def _as_int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _short_text(value: Any, limit: int = 400) -> str:
+    return str(value or "").splitlines()[0].strip()[:limit]
+
+
+def _sum_counts(value: Any) -> int:
+    if isinstance(value, dict):
+        return sum(_as_int(item) for item in value.values())
+    return _as_int(value)
+
+
+def _query_error_items(coverage: dict[str, Any]) -> list[dict[str, str]]:
+    found: dict[str, str] = {}
+    stored = coverage.get("query_errors")
+    if isinstance(stored, list):
+        for item in stored:
+            if isinstance(item, dict) and item.get("id"):
+                found.setdefault(str(item["id"]), _short_text(item.get("error")) or "query_error")
+    discovery = coverage.get("discovery")
+    rules = discovery.get("rules") if isinstance(discovery, dict) else None
+    if isinstance(rules, dict):
+        for rule_id, entry in rules.items():
+            if not isinstance(entry, dict) or entry.get("status") != "query_error":
+                continue
+            text = (
+                _short_text(entry.get("error")) or _short_text(entry.get("state")) or "query_error"
+            )
+            found.setdefault(str(rule_id), text)
+    return [{"id": rule_id, "error": text} for rule_id, text in found.items()]
+
+
+def _cap_query_errors(items: list[dict[str, str]]) -> tuple[list[dict[str, str]], int]:
+    kept: list[dict[str, str]] = []
+    for item in items:
+        if kept and len(json.dumps([*kept, item], ensure_ascii=False)) > 48_000:
+            break
+        kept.append(item)
+    return kept, len(items) - len(kept)
+
+
+def _partial_reasons(record: dict[str, Any], coverage: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    unsupported = _sum_counts(coverage.get("unsupported_rules_by_source"))
+    if unsupported:
+        reasons.append(f"unsupported_rules={unsupported}")
+    failed = _sum_counts(coverage.get("conversion_failures"))
+    if failed:
+        reasons.append(f"conversion_failures={failed}")
+    discovery = coverage.get("discovery")
+    status_counts = discovery.get("status_counts") if isinstance(discovery, dict) else None
+    query_errors = (
+        _as_int(status_counts.get("query_error")) if isinstance(status_counts, dict) else 0
+    )
+    if query_errors:
+        reasons.append(f"query_error={query_errors}")
+    prop = coverage.get("propagation_error")
+    if isinstance(prop, dict) and prop:
+        stage = _short_text(prop.get("stage"), 80) or "propagation"
+        detail = _short_text(prop.get("error"), 160)
+        reasons.append(
+            f"propagation_error={stage}: {detail}" if detail else f"propagation_error={stage}"
+        )
+    missing = _as_int(coverage.get("field_missing_rules"))
+    if missing:
+        reasons.append(f"field_missing_rules={missing}")
+    unreadable = _as_int(coverage.get("unreadable_events"))
+    if unreadable:
+        reasons.append(f"unreadable_events={unreadable}")
+    model_errors = sum(
+        1
+        for case in record.get("cases") or []
+        if isinstance(case, dict) and case.get("model_error")
+    )
+    if model_errors:
+        reasons.append(f"model_errors={model_errors}")
+    return reasons
+
+
+def _status_reason(record: dict[str, Any], coverage: dict[str, Any]) -> str:
+    status = str(record.get("status") or "")
+    if status == "failed":
+        failure = _failure_details(record)
+        return f"{failure['stage']}: {failure['exception_type']}: {failure['message']}"
+    if status == "cancelled":
+        return "cancelled"
+    if status != "partial":
+        return status or "unknown"
+    return "; ".join(_partial_reasons(record, coverage)) or "partial"
+
+
+def _scoring_view(
+    coverage: dict[str, Any], executed: int, unread: int, error_count: int
+) -> dict[str, int]:
+    scoring = coverage.get("scoring")
+    view = (
+        {str(key): value for key, value in scoring.items() if type(value) is int}
+        if isinstance(scoring, dict)
+        else {}
+    )
+    view["executed_no_matches"] = executed
+    view["rules_without_readable_sourcetype"] = unread
+    view["rules_with_query_errors"] = error_count
+    return view
+
+
+def _outcome_fields(record: dict[str, Any]) -> dict[str, Any]:
+    """Compact hunt outcome kept on every read page. Entity and case rows are paged separately."""
+    raw_coverage = record.get("coverage")
+    coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
+    raw_scoring = coverage.get("scoring")
+    scoring: dict[str, Any] = raw_scoring if isinstance(raw_scoring, dict) else {}
+    raw_discovery = coverage.get("discovery")
+    discovery: dict[str, Any] = raw_discovery if isinstance(raw_discovery, dict) else {}
+    raw_counts = discovery.get("status_counts")
+    status_counts: dict[str, Any] = raw_counts if isinstance(raw_counts, dict) else {}
+    if "executed_no_matches" in status_counts:
+        executed = _as_int(status_counts.get("executed_no_matches"))
+    else:
+        executed = _as_int(scoring.get("rules_executed_no_finding"))
+    unread = _as_int(scoring.get("rules_without_readable_sourcetype"))
+    errors = _query_error_items(coverage)
+    error_count = max(
+        _as_int(scoring.get("rules_with_query_errors")),
+        _as_int(status_counts.get("query_error")),
+        len(errors),
+    )
+    shown, hidden = _cap_query_errors(errors)
+    prop = coverage.get("propagation_error")
     return {
-        "run_id": base.get("run_id"),
-        "section": base.get("section"),
-        "status": base.get("status"),
-        "truncated_for_sse": True,
+        "status_reason": _status_reason(record, coverage),
+        "failure": _failure_details(record) if record.get("status") == "failed" else None,
+        "executed_no_matches": executed,
+        "rules_without_readable_sourcetype": unread,
+        "rules_with_query_errors": shown,
+        "rules_with_query_errors_remaining": hidden,
+        "coverage": {
+            "scoring": _scoring_view(coverage, executed, unread, error_count),
+            "rules_compiled": _as_int(coverage.get("rules_compiled")),
+            "field_missing_rules": _as_int(coverage.get("field_missing_rules")),
+            "unreadable_events": _as_int(coverage.get("unreadable_events")),
+            "propagation_error": prop if isinstance(prop, dict) else None,
+            "evidence": coverage.get("evidence")
+            if isinstance(coverage.get("evidence"), dict)
+            else None,
+        },
     }
+
+
+def _summary_page(payload: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "run_id",
+        "section",
+        "status",
+        "status_reason",
+        "failure",
+        "executed_no_matches",
+        "rules_without_readable_sourcetype",
+        "rules_with_query_errors",
+        "rules_with_query_errors_remaining",
+        "offset",
+        "remaining",
+        "entities_remaining",
+        "entity_next_offset",
+        "cases_remaining",
+        "case_next_offset",
+        "next_offset",
+        "count",
+        "entity_count",
+        "case_count",
+        "flagged_count",
+        "error",
+        "window",
+        "skipped_offset",
+    )
+    kept = {key: payload[key] for key in keys if key in payload}
+    coverage = payload.get("coverage")
+    scoring = coverage.get("scoring") if isinstance(coverage, dict) else None
+    if isinstance(scoring, dict):
+        kept["coverage"] = {"scoring": {str(k): v for k, v in scoring.items() if type(v) is int}}
+    kept["truncated_for_sse"] = True
+    return kept
+
+
+def _deliver(payload: dict[str, Any]) -> dict[str, Any]:
+    if _sse_event_bytes(payload) <= _SSE_EVENT_LIMIT:
+        return payload
+    errors = payload.get("rules_with_query_errors")
+    if isinstance(errors, list) and errors:
+        shortened = [
+            {"id": str(item.get("id") or ""), "error": _short_text(item.get("error"), 80)}
+            for item in errors
+            if isinstance(item, dict)
+        ]
+        trimmed = dict(payload)
+        trimmed["rules_with_query_errors"] = shortened
+        trimmed["rules_with_query_errors_remaining"] = max(
+            _as_int(trimmed.get("rules_with_query_errors_remaining")),
+            len(errors) - len(shortened),
+        )
+        trimmed["truncated_for_sse"] = True
+        if _sse_event_bytes(trimmed) <= _SSE_EVENT_LIMIT:
+            return trimmed
+        payload = trimmed
+    bounded = _bound_payload(payload)
+    if "status_reason" not in payload or "status_reason" in bounded:
+        return bounded
+    kept = _summary_page(payload)
+    return kept if _sse_event_bytes(kept) <= _SSE_EVENT_LIMIT else bounded
+
+
+def _without_rule_receipt(payload: dict[str, Any]) -> dict[str, Any]:
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict):
+        return payload
+    discovery = coverage.get("discovery")
+    if not isinstance(discovery, dict) or not isinstance(discovery.get("rules"), dict):
+        return payload
+    slim = dict(payload)
+    slim_coverage = dict(coverage)
+    slim_discovery = dict(discovery)
+    slim_discovery.pop("rules", None)
+    slim_coverage["discovery"] = slim_discovery
+    slim["coverage"] = slim_coverage
+    return slim
 
 
 def _report_body(
@@ -3151,6 +3400,7 @@ def _report_body(
     cases_remaining, case_next = _page_offsets(offset, case_total, len(cases))
     return {
         **base,
+        "offset": offset,
         "entity_count": entity_total,
         "entities": entities,
         "entities_remaining": entities_remaining,
@@ -3159,6 +3409,7 @@ def _report_body(
         "cases": cases,
         "cases_remaining": cases_remaining,
         "case_next_offset": case_next,
+        "remaining": entities_remaining + cases_remaining,
     }
 
 
@@ -3167,20 +3418,17 @@ def _read_report(record: dict[str, Any], run_id: str, offset: int, limit: int) -
     cases = record.get("cases", [])
     ent_window, entity_total = _window_rows(entities, offset, limit)
     case_window, case_total = _window_rows(cases, offset, limit)
-    base = _fit_base(
-        {
-            "run_id": run_id,
-            "section": "report",
-            "status": record["status"],
-            "window": record["window"],
-            "source": record["source"],
-            "sigma": record.get("sigma"),
-            "engine": record.get("engine"),
-            "threshold": record.get("threshold"),
-            "coverage": record.get("coverage"),
-            **({"failure": _failure_details(record)} if record["status"] == "failed" else {}),
-        }
-    )
+    base = {
+        "run_id": run_id,
+        "section": "report",
+        "status": record["status"],
+        "window": record["window"],
+        "source": record["source"],
+        "sigma": record.get("sigma"),
+        "engine": record.get("engine"),
+        "threshold": record.get("threshold"),
+        **_outcome_fields(record),
+    }
 
     def page(width: int) -> dict[str, Any]:
         return _report_body(
@@ -3206,7 +3454,7 @@ def _read_report(record: dict[str, Any], run_id: str, offset: int, limit: int) -
         notice["cases_remaining"] = max(0, case_total - (offset + 1))
     notice["skipped_offset"] = offset
     notice["truncated_for_sse"] = True
-    return _bound_payload(notice)
+    return _deliver(notice)
 
 
 def _section_body(
@@ -3224,31 +3472,38 @@ def _section_body(
     }
 
 
-def _read_section(run_id: str, section: str, rows: Any, offset: int, limit: int) -> dict[str, Any]:
+def _read_section(
+    record: dict[str, Any], run_id: str, section: str, rows: Any, offset: int, limit: int
+) -> dict[str, Any]:
+    outcome = _outcome_fields(record)
     window, total = _window_rows(rows, offset, limit)
+
+    def packed(items: list[Any]) -> dict[str, Any]:
+        return {**outcome, **_section_body(run_id, section, items, offset, total)}
+
     chosen: list[Any] = []
     for item in window:
-        trial = _section_body(run_id, section, [*chosen, item], offset, total)
+        trial = packed([*chosen, item])
         if _sse_event_bytes(trial) <= _SSE_EVENT_LIMIT:
             chosen.append(item)
             continue
         if not chosen:
             chosen.append(_shrink_item(item))
         break
-    body = _section_body(run_id, section, chosen, offset, total)
+    body = packed(chosen)
     if _sse_event_bytes(body) <= _SSE_EVENT_LIMIT:
         return body
     if chosen:
-        body = _section_body(run_id, section, [_shrink_item(window[0])], offset, total)
+        body = packed([_shrink_item(window[0])])
         if _sse_event_bytes(body) <= _SSE_EVENT_LIMIT:
             return body
-    notice = _section_body(run_id, section, [], offset, total)
+    notice = packed([])
     if window:
         notice["next_offset"] = offset + 1 if offset + 1 < total else None
         notice["remaining"] = max(0, total - (offset + 1))
         notice["skipped_offset"] = offset
         notice["truncated_for_sse"] = True
-    return _bound_payload(notice)
+    return _deliver(notice)
 
 
 def start(
@@ -3311,22 +3566,26 @@ def status(run_id: str) -> dict[str, Any]:
             progress_state = loaded
     except (OSError, ValueError):
         pass
+    coverage = progress_state.get("coverage", record.get("coverage"))
+    view = dict(record)
+    view["coverage"] = coverage
     result = {
+        **_outcome_fields(view),
         "run_id": run_id,
         "status": record["status"],
         "source": record["source"],
         "window": record["window"],
         "sigma": progress_state.get("sigma", record.get("sigma")),
         "progress": progress_state.get("progress", record.get("progress")),
-        "coverage": progress_state.get("coverage", record.get("coverage")),
+        "coverage": coverage,
         "entity_count": len(record.get("entities") or []),
         "flagged_count": sum(bool(item.get("flagged")) for item in record.get("entities") or []),
         "case_count": len(record.get("cases") or []),
         "error": record.get("error"),
     }
-    if record["status"] == "failed":
-        result["failure"] = _failure_details(record)
-    return _bound_payload(result)
+    if _sse_event_bytes(result) > _SSE_EVENT_LIMIT:
+        result = _without_rule_receipt(result)
+    return _deliver(result)
 
 
 def read(
@@ -3343,7 +3602,7 @@ def read(
         rows = sorted((record.get("events") or {}).values(), key=lambda item: item["row_id"])
     else:
         raise ValueError("section must be report, entities, cases, or events")
-    return _read_section(run_id, section, rows, offset, limit)
+    return _read_section(record, run_id, section, rows, offset, limit)
 
 
 def _failure_details(record: dict[str, Any]) -> dict[str, str]:
