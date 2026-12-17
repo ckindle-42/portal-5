@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class LLMConfig:
     base_url: str = "http://127.0.0.1:11434/v1"
     api_key: str = "local"
-    model: str = "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M"
+    model: str = "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
     temperature: float = 0.2
     max_tokens: int = 4096
     extra_body: dict[str, Any] = field(default_factory=dict)

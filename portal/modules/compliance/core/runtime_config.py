@@ -47,8 +47,8 @@ _DEFAULT_ORG_GRAPH = Path(
 _DEFAULT_SEATS: list[dict[str, str]] = [
     {
         "id": "qwen38",
-        "label": "Qwen3.8 27B (unsloth Q4_K_M, 32k)",
-        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",
+        "label": "Qwen3.8 27B (unsloth UD-Q4_K_M, 32k)",
+        "model": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k",
     },
     {"id": "granite41", "label": "IBM Granite 4.1 30B (16k)", "model": "granite4.1:30b-ctx16k"},
     {

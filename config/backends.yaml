@@ -29,9 +29,14 @@ backends:
   # here so the deployed seat serves the tag its own config declares.
   # supports_tools:true — the incumbent reading seat; tool-calling verified in
   # the prior campaign's preflight probes.
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  # 2026-12-17 RE-SEAT (blob-loss recovery): plain Q4_K_M is no longer published
+  # (old digest 322e19… gone); the fallback moves to UD-Q4_K_M — a different
+  # artifact, not a restoration. Every -ctxNk twin below shares this base.
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   # TASK_GENERAL_FAST_DEEP_WORKSPACES_V2: general-fast / general-deep seats.
   # Ollama fallback tags with num_ctx 98304 baked; oMLX
   # shadows them via the omlx-general aliases. Matched-context rule: both 96k (64k start, upgraded by W5 data).
@@ -57,9 +62,13 @@ backends:
     repo: unsloth/LFM2.5-24B-A2B-GGUF
     filename: LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
     sha256: a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
+  # 2026-12-17 RE-SEAT: UD-Q4_K_M base (see the ctx32k entry above); 96k baked
+  # via config/modelfiles/qwen38-27b-ud-q4_k_m-ctx96k.Modelfile.
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   # WINDOW_AND_SEAT_V1 P4.2: candidate tags registered so the live tool-loop
   # test can address them through compliance-reading's ?model= override. Each
   # was probed (settings_audit.probe_tag) before registration; supports_tools
@@ -92,8 +101,13 @@ backends:
   # machine calls.
   - id: gemma4:26b-a4b-it-q4_K_M-t0p0-ctx128k
     supports_tools: true
+  # 2026-12-17: <turn|> declared — Gemma 4 GGUFs' embedded chat template ends
+  # every message with <turn|> (HF gguf.chat_template, gemma-4-E4B-it; also
+  # docs/GEMMA26B_QAT_CONSOLIDATION_20261106.md); the forbidden_stops guard
+  # refuses it undeclared. This is the intent-router entry.
   - id: hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k
     supports_tools: false
+    stops: ["<turn|>"]
     repo: mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF
     filename: gemma-4-E4B-it-OBLITERATED.Q4_K_M.gguf
     sha256: 261dd5feb414b973867491cc98e29f0b104d1a22f36299d8aea43421f835fa54
@@ -250,6 +264,10 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    # 2026-12-17: <turn|> declared — Gemma 4's real end-of-turn token
+    # (HF gguf.chat_template ends every message with <turn|>); undeclared, the
+    # forbidden_stops guard rejects it.
+    stops: ["<turn|>"]
     repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
     filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
     sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
@@ -266,8 +284,14 @@ backends:
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin of the tag above (same weights, 0 extra bytes) —
   # auto-research's upgraded hint; 15 research tools + web results crowded 16k.
+  # 2026-12-17: supports_tools false — the tool round-trip probe
+  # (scripts/ollama_template_conformance_probe.py) fails on this tag while the
+  # base and ctx16k twins pass on the same blob. No repo recipe distinguishes
+  # them (both runtime-baked FROM-parent + num_ctx derives; no Modelfile, no
+  # renderers.yaml entry), so the cause is not in the repo; no tool-dependent
+  # route may use this id until it is re-created and re-probed.
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
-    supports_tools: true
+    supports_tools: false
     repo: sjakek/Nex-N2-mini-GGUF
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
@@ -299,9 +323,17 @@ backends:
     repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
     filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
     sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
-  # 2026-09-07 fleet closeout: contender bench seats (WFE use-probe tier)
-  - id: kat-coder-v2.5-dev:Q4_K_M
+  # 2026-09-07 fleet closeout: contender bench seats (WFE use-probe tier).
+  # 2026-12-17 RE-SEAT (blob-loss recovery): the original kat-coder-v2.5-dev:Q4_K_M
+  # was a local import (42cec5eb…, Modelfile unknown) whose blob was lost; the
+  # published bartowski imatrix Q4_K_M (~21.4 GB, matching the screened size)
+  # replaces it. NOT the screened artifact: FLEET_REVIEW_20261113 E2 (27/32 vs
+  # Mellum) measured the lost local import.
+  - id: hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M
     supports_tools: true
+    repo: bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF
+    filename: Kwaipilot_KAT-Coder-V2.5-Dev-Q4_K_M.gguf
+    sha256: 4221c26e5663502d1c96fc901c9967d0e70ce2dcfaa5a9fb9280a46bd19e3c07
   # GATE-D ablation hint-validation fix (2026-07-18) cont'd: these were
   # bare-tag hints (no explicit :latest) that never matched the tagged
   # ollama list id — the models were installed the whole time.
@@ -367,12 +399,19 @@ backends:
   # (Llama-3.2-abliterated), so strict hint validation failed container
   # startup. supports_tools verified via direct /api/chat tool-call probes
   # (clean tool_calls, correctly typed arguments), not inferred.
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
+  # 2026-12-17 RE-SEAT: unsloth's plain Q4_K_M is no longer published (old
+  # digest 322e19… gone); the fleet moves to UD-Q4_K_M — different artifact,
+  # not a restoration.
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   # 2026-10-21 bench-only intake (module: eval) — Spark-X2.6-4B Q4_K_M screen
   # tags, built per ../portal-5-research-sage/coding_task/spark_kit (REPORT_SPARK
   # GO). supports_tools per the kit's conformance check 2: tool calls parse
@@ -412,9 +451,13 @@ backends:
   models:
   - id: orcacyber-nano-1.0:ctx64k
     supports_tools: true
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
+  # 2026-12-17 RE-SEAT: UD-Q4_K_M (see the coding base entry above). The old
+  # Q4_K_M blob was lost 2026-12-17 and its digest is no longer published.
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   # 2026-11-27: auto-coding base seat won on this Ollama GGUF (15/16,
   # realuse_s5s7s10_20261030b). Served auto-coding directly on 2026-11-27 while
   # the oMLX Qwen3.8-27B-oQ4e-mtp alias ran away (P5-OMLX-QWEN38-MTP-001); root
@@ -422,9 +465,13 @@ backends:
   # in backends.yaml), auto-coding is back on the oMLX MTP seat via the omlx-coding
   # shadow alias, and this tag is its Ollama fallback again. general-deep
   # ([general]) and auto-compliance ([reasoning, general]) stay on oMLX.
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k
+  # 2026-12-17 RE-SEAT: the tag itself moved to the UD-Q4_K_M artifact; the
+  # 2026-11-27 seat verdict above was measured on the retired Q4_K_M blob.
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   # MoE-vs-dense IDE-lane candidates added 2026-08-26. All three MoE, ~58-59
   # tok/s decode (vs the ~14-20 tok/s dense Qwen3.8-27B lanes above/below).
   # supports_tools:true verified via a direct /api/chat tool-call probe
@@ -444,6 +491,11 @@ backends:
     supports_tools: true
   - id: portal5/ornith15ab-35b:q4_K_M-ctx256k
     supports_tools: true
+  # 2026-12-17: this family was rebuilt from the published
+  # mradermacher/OmniCoder-2-9B-GGUF after the blob loss. The original tag was a
+  # local import of the same published GGUF (portal.yaml models manifest), but
+  # its Modelfile is unknown — the rebuilt tags are shown to work, NOT proven
+  # identical to the original local import.
   - id: omnicoder2:9b-q4_k_m
     supports_tools: true
   - id: omnicoder2:9b-q4_k_m-ctx8k
@@ -457,8 +509,15 @@ backends:
   # 2026-09-25 only the base tag was registered (ollama-general), so the
   # router found no backend serving the hint and silently fell back to
   # omlx-creative's Qwen3.6-35B HauhauCS — the seat served the wrong model.
-  - id: kat-coder-v2.5-dev:Q4_K_M-ctx32k
+  # 2026-12-17 RE-SEAT: re-based on the published bartowski Q4_K_M (NOT the
+  # screened local import); 32k baked via
+  # config/modelfiles/kat-coder-v2.5-dev-q4_k_m-ctx32k.Modelfile. The
+  # fast-repair model_hint stays BENCH-GATED PROVISIONAL.
+  - id: hf.co/bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF:Q4_K_M-ctx32k
     supports_tools: true
+    repo: bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF
+    filename: Kwaipilot_KAT-Coder-V2.5-Dev-Q4_K_M.gguf
+    sha256: 4221c26e5663502d1c96fc901c9967d0e70ce2dcfaa5a9fb9280a46bd19e3c07
   # s8 intake (2026-10-29): screen challenger, baked num_ctx; tool call probed clean
   # via /api/chat on Ollama 0.40.13. Replace in place: the loser is deleted after the screen.
   # Mellum 2.1 (both tags) removed 2026-12-04, operator-approved: lost the
@@ -507,9 +566,11 @@ backends:
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
   # 2026-11-24: ctx32k twin (same weights, 0 extra bytes) — registered beside the
-  # ctx16k tag's coding-group entry, as in ollama-general.
+  # ctx16k tag's coding-group entry, as in ollama-general. 2026-12-17:
+  # supports_tools false — the conformance probe fails on this tag (base and
+  # ctx16k pass on the same blob); cause not in the repo, see ollama-general.
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k
-    supports_tools: true
+    supports_tools: false
     repo: sjakek/Nex-N2-mini-GGUF
     filename: Nex-N2-mini-UD-Q4_K_M.gguf
     sha256: ae3f4e85e1558c2480eb1ae1458b9eace7d9bdd9cb79393f0490a0cf446c94fa
@@ -590,6 +651,10 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    # 2026-12-17: <turn|> declared — Gemma 4's real end-of-turn token
+    # (HF gguf.chat_template ends every message with <turn|>); undeclared, the
+    # forbidden_stops guard rejects it.
+    stops: ["<turn|>"]
     repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
     filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
     sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
@@ -702,10 +767,14 @@ backends:
   # Tier-2 deep lane (auto-reasoning?variant=deep, PROPOSED_REASONING_OVERHAUL
   # _V3). Dense Qwen3.8-27B. Ollama GGUF fallback; omlx-reasoning aliases it to
   # Qwen3.8-27B-oQ4e-mtp (MTP ~1.45x). ctx32k baked. Tool-calling audited
-  # 2026-08-31 (clean tool_calls on the Ollama tag).
-  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+  # 2026-08-31 (clean tool_calls on the Ollama tag). 2026-12-17 RE-SEAT: the
+  # tag moved to the published UD-Q4_K_M (old Q4_K_M digest gone; the audit
+  # above measured the retired blob).
+  - id: hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
     supports_tools: true
-    unpinned: "local blob not on HF main (upstream moved or local import)"
+    repo: unsloth/Qwen3.8-27B-GGUF
+    filename: Qwen3.8-27B-UD-Q4_K_M.gguf
+    sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
   - id: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0
     supports_tools: false
     unpinned: "local blob not on HF main (upstream moved or local import)"
@@ -756,12 +825,18 @@ backends:
     supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
+    # 2026-12-17: <turn|> declared — Gemma 4's real end-of-turn token
+    # (HF gguf.chat_template ends every message with <turn|>); undeclared, the
+    # forbidden_stops guard rejects it.
+    stops: ["<turn|>"]
     repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
     filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
     sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
   # auto-vision::gemma4jangvision bakes its declared context_limit 8192 via this derived tag (2026-10-20)
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf-ctx8k
     supports_tools: true
+    # 2026-12-17: <turn|> declared — Gemma 4's real end-of-turn token (see the base tag above).
+    stops: ["<turn|>"]
     repo: douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF
     filename: gemma-4-31b-jang-crack-Q4_K_M.gguf
     sha256: b1fc8ee10f916da019dbb1d177854fa3b6421fbea1e93839a2061861308e1de7
@@ -896,12 +971,13 @@ backends:
     huihui_ai/Qwen3.6-abliterated:27b-ctx8k: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
     # 2026-11-24: persona-roster ctx32k twin of the ctx8k alias above.
     huihui_ai/Qwen3.6-abliterated:27b-ctx32k: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M: Qwen3.8-27B-oQ4e-mtp
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M: Qwen3.8-27B-oQ4e-mtp
     # 2026-11-27: auto-coding restored to this oMLX MTP seat — P5-OMLX-QWEN38-MTP-001's
     # root cause (chat-template reasoning_effort=xhigh default) is fixed by the
     # per-model parity tier. The GGUF tag stays registered in ollama-coding as the
-    # seat's automatic Ollama fallback (same 96k window).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    # seat's automatic Ollama fallback (same 96k window). 2026-12-17: the tag
+    # re-seated onto the published UD-Q4_K_M (old Q4_K_M digest gone).
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
   type: omlx
   url: ${OMLX_URL:-http://host.docker.internal:8085}
 # oMLX shadow-shift extended to the rest of the daily fleet
@@ -1111,9 +1187,11 @@ backends:
     gemma4:26b-a4b-it-q4_K_M-ctx128k: mlx-community--gemma-4-26b-a4b-it-4bit
     # The reading seat's baked-0.0 tag (2026-11-27), same MLX conversion.
     gemma4:26b-a4b-it-q4_K_M-t0p0-ctx128k: mlx-community--gemma-4-26b-a4b-it-4bit
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
+    # 2026-12-17: both Qwen3.8 GGUF fallbacks re-seated onto the published
+    # UD-Q4_K_M (the old Q4_K_M digest 322e19… is no longer published).
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
     # general-fast / general-deep (matched 96k; oMLX serves the native window)
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
     hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     # 2026-11-28: auto-compliance::reading moved to the 128k tag (the seat's own
     # window); same oMLX checkpoint serves it, so the seat still batches on oMLX.
@@ -1214,11 +1292,12 @@ backends:
     hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k: DeepSeek-R1-0528-Qwen3-8B-4bit
     # Tier-2 deep lane — auto-reasoning?variant=deep. Same MTP checkpoint the
     # omlx-coding group serves; aliased here so the reasoning group resolves it.
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
+    # 2026-12-17: re-seated onto the published UD-Q4_K_M (old Q4_K_M digest gone).
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
     # 2026-11-24: auto-compliance moved to the ctx96k tag; the same MTP checkpoint
     # serves it, so the reasoning group resolves the hint on oMLX (it already
     # resolves via the omlx-general alias block).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
     hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     # 2026-11-28: auto-compliance::reading's 128k fallback — the reasoning group
     # resolves the seat's hint on oMLX (it already resolves via omlx-general).

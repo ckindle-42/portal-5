@@ -6,7 +6,9 @@
 #          Qwen3.8-27B-pi-lora-F16.gguf (318,802,304 bytes).
 #          That repo also carries Qwen3.8-27B-pi-Q8_0.gguf (28.6 GB) — the base
 #          the card pairs with the LoRA — but it does not fit a 24 GB card.
-# Base:    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M.
+# Base:    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M (2026-12-17 re-seat: the
+#          original Q4_K_M blob was lost and its digest is no longer published;
+#          this is a different artifact, not a restoration).
 # Card:    thinking off, temperature 0.8, top_p 1.0 (the adapter's training
 #          sampling). The card's pi configuration needs
 #          "api": "openai-completions" in ~/.pi/agent/models.json — without it pi
@@ -26,7 +28,7 @@
 #     --alias qwen38-27b-pi-lora:ctx32k --temp 0.8 --top-p 1.0 --top-k 0 \
 #     --min-p 0 -rea off
 # (-rea off is the card's "thinking off"; the Qwen3.8 template defaults to medium.)
-FROM hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M
+FROM hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
 ADAPTER ./Qwen3.8-27B-pi-lora-F16.gguf
 PARAMETER temperature 0.8
 PARAMETER top_p 1.0

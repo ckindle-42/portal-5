@@ -81,7 +81,7 @@ SEATS = {
     # They use the same unsloth Q4 GGUF tunes, never an abliterated variant.
     # think=False: Qwen3.8's chat template opens <think> by default and
     # degenerates on hard compliance questions (config/portal.yaml auto-compliance).
-    "qwen38": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",
+    "qwen38": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k",
     "qwen36": "hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k",
 }
 

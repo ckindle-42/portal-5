@@ -112,7 +112,7 @@ def render_kit(repo: Path, kit_dir: Path = KIT) -> list[Path]:
         if backend_text.count(anchor) != 1:
             raise ValueError(f"expected exactly one backend anchor: {anchor.strip()}")
         backend_text = backend_text.replace(anchor, anchor + payload)
-    alias_anchor = "    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M: Qwen3.8-27B-oQ4e-mtp\n"
+    alias_anchor = "    hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M: Qwen3.8-27B-oQ4e-mtp\n"
     if backend_text.count(alias_anchor) != 1:
         raise ValueError("expected exactly one oMLX alias anchor")
     aliases = "".join(

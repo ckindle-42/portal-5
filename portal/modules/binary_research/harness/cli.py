@@ -44,7 +44,7 @@ from .workspace import (
     verifier_count,
 )
 
-DEFAULT_MODEL = "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M"
+DEFAULT_MODEL = "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M"
 SCAFFOLD_MODEL = "portal5/gemma4-26b-heretic:q4_K_M-ctx256k"  # fastest MoE
 MODEL_MENU = [
     (DEFAULT_MODEL, "Qwen3.8-27B dense — thinking, slow, strong (default)"),

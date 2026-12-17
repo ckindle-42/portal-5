@@ -31,7 +31,7 @@ Emits judgment_probe_v6_<UTC>.json under the module's local private runs dir
 
 Usage:
   uv run python live/benchmarks/bench_judgment_probe_v6.py \
-      --models granite4.2:30b-q4_K_M hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
+      --models granite4.2:30b-q4_K_M hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k
   uv run python live/benchmarks/bench_judgment_probe_v6.py --seats-file seats.txt
 """
 

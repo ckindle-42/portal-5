@@ -38,7 +38,7 @@ OUT_ROOT = DATA_ROOT / "reports" / "compliance" / "seat_probe"
 #: sets num_ctx per call and Ollama honours it (measured — see the report), so a
 #: tag's own baked context only has to not be *smaller* than what we ask for.
 SEATS = (
-    "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",
+    "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k",
     "granite4.1:30b-ctx64k",
     "mistral-small3.2:24b-instruct-2506-q4_K_M",
     "glm-4.7-flash:Q4_K_M-ctx64k",

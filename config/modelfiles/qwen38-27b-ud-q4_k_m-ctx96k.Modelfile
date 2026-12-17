@@ -1,0 +1,14 @@
+# hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k — auto-coding and
+# General · Deep's matched 96K Ollama fallback (98304 baked; oMLX shadows it
+# via the omlx-coding / omlx-general aliases).
+#
+# 2026-12-17 RE-SEAT: the old Q4_K_M base blob was lost and its digest
+# (322e19…) is no longer published; the family re-seats on the published
+# UD-Q4_K_M. This is a different artifact, not a restoration of the old
+# weights. Same 98304 window the retired ctx96k tag carried.
+#
+# Create with (after `portal update` pulls the UD-Q4_K_M base):
+#   ollama create hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k \
+#     -f config/modelfiles/qwen38-27b-ud-q4_k_m-ctx96k.Modelfile
+FROM hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+PARAMETER num_ctx 98304
