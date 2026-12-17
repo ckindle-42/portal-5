@@ -13,8 +13,9 @@ MODE=dry
 case "${1:-}" in
   "" | --dry-run) MODE=dry ;;
   --apply) MODE=apply ;;
+  --restore-present) MODE=restore-present ;;
   *)
-    echo "usage: $0 [--dry-run|--apply]" >&2
+    echo "usage: $0 [--dry-run|--apply|--restore-present]" >&2
     exit 2
     ;;
 esac
@@ -333,6 +334,47 @@ backup_tag() {
   fi
 }
 
+# restore_present: reseat a present tag whose Modelfile differs from the original.
+# First `ollama cp <tag> <tag>-reseat-20261217` preserves the current operational
+# artifact (never removed), then recreates <tag> from the original Modelfile and
+# verifies the created digest/params with `ollama show --modelfile`. No `ollama rm`,
+# no blob deletion.
+restore_present() {
+  local tag=$1 weights=$2 expect=$3 match=$4 flags=$5
+  local safe prep verdict kind why
+  safe=$(printf '%s' "$tag" | tr '/:' '__')
+  if ! ollama cp "$tag" "${tag}-reseat-20261217" >"$workdir/cp.out" 2>"$workdir/cp.err"; then
+    emit "$tag" "$weights" "skip" "SKIPPED" "restore-present: ollama cp failed: $(tr '\n' ' ' <"$workdir/cp.err")"
+    N_FAIL+=1
+    return
+  fi
+  prepared="$workdir/prepared.Modelfile"
+  prep=$(prepare_modelfile "$expect" "$prepared" || true)
+  if [[ $prep == NEED\ * || $prep == MISSING\ * || ! -s $prepared ]]; then
+    emit "$tag" "$weights" "skip" "SKIPPED" "restore-present: prepare failed: $prep"
+    N_FAIL+=1
+    return
+  fi
+  if ! ollama create "$tag" -f "$prepared" >"$workdir/create.out" 2>"$workdir/create.err"; then
+    emit "$tag" "$weights" "create" "SKIPPED" "restore-present: ollama create failed: $(tr '\n' ' ' <"$workdir/create.err")"
+    N_FAIL+=1
+    return
+  fi
+  if ! ollama show "$tag" --modelfile >"$workdir/show.txt" 2>"$workdir/show.err"; then
+    emit "$tag" "$weights" "create" "SKIPPED" "restore-present: ollama show failed after create"
+    N_FAIL+=1
+    return
+  fi
+  verdict=$(classify "$expect" "$workdir/show.txt" "$match" "$flags" "$weights")
+  kind=${verdict%%$'\t'*}
+  why=${verdict#*$'\t'}
+  if [[ $kind == SAME ]]; then
+    emit "$tag" "$weights" "create" "IDENTICAL" "$why"
+  else
+    emit "$tag" "$weights" "create" "SAME-FAMILY" "$why"
+  fi
+}
+
 echo "tag	original	action	class	detail"
 while IFS=$'\t' read -r tag mode match weights modelfile flags detail; do
   [[ $tag == tag || -z ${tag:-} ]] && continue
@@ -417,6 +459,10 @@ while IFS=$'\t' read -r tag mode match weights modelfile flags detail; do
   fi
 
   if [[ $present -eq 1 ]]; then
+    if [[ $MODE == restore-present && $kind != SAME ]]; then
+      restore_present "$tag" "$weights" "$expect" "$match" "$flags"
+      continue
+    fi
     emit "$tag" "$weights" "skip" "SKIPPED" "existing tag protected; $why; $detail"
     continue
   fi

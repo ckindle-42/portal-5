@@ -1,4 +1,4 @@
-FROM /Volumes/data01/ollama/models/blobs/sha256-eaa07ba4707462cda08efae1f80f3e58369f5ad233d37cb64aeb1fc8484bfae0
+FROM /Volumes/data01/ollama/models/blobs/sha256-cd21e8dbb0f3b66156c864e2c33b4edc390070a142e6fab82bc0f61fa157c5f4
 TEMPLATE """
 {{- range $i, $_ := .Messages }}
 {{- $last := eq (len (slice $.Messages $i)) 1 -}}

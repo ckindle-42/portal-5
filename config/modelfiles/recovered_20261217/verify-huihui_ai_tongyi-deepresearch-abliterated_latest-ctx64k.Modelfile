@@ -1,1 +1,3 @@
 PARAMETER num_ctx 65536
+RENDERER qwen3-coder
+PARSER qwen3-coder
