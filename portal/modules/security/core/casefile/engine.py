@@ -134,6 +134,28 @@ _WIN_SERVICE_SIDS = frozenset({"s-1-5-19", "s-1-5-20"})
 _WIN_SERVICE_TARGET_SIDS = _WIN_SERVICE_SIDS | {"s-1-5-18"}
 _WIN_INTERACTIVE_LOGON = frozenset({2, 7, 9, 10, 11})
 _APPPOOL_SUBJECT = re.compile(r"^iis apppool\\")
+_SERVICE_ACCOUNT_NAMES = frozenset({"apache", "daemon", "nginx", "nobody", "www-data"})
+_PLACEHOLDER_ACCOUNTS = frozenset(
+    {"", "?", "-", "null", "none", "unknown", "unset", "n/a", "(none)", "na"}
+)
+_SYSTEM_SESSION_NAMES = frozenset({"atd", "cron", "crond", "systemd", "systemd-user"})
+_SYSTEM_SESSION_MARK = re.compile(
+    r"(?i)(?:\bexe=\"?/usr/sbin/(?:cron|atd)\b|\bcomm=\"?(?:cron|crond|atd)\"?\b|"
+    r"pam_unix\((?:cron|atd|systemd(?:-user)?):)"
+)
+_BIND_NAME_UID = re.compile(r"(?i)\b(?P<name>[A-Za-z_][\w.@$+-]{0,31})\(uid=(?P<uid>\d+)\)")
+_BIND_PASSWD = re.compile(
+    r"(?m)(?:^|\n)(?:[^\n=]*=)?(?P<name>[A-Za-z_][\w.@$+-]{0,31}):[^:\r\n]*:(?P<uid>\d+):\d+:"
+)
+_BIND_AUDIT_ID = re.compile(
+    r"(?i)\b(?P<kind>auid|euid|uid)=(?:\"(?P<name>[A-Za-z_][\w.@$+-]{0,31})\"|(?P<num>\d+))"
+)
+_SERVICE_TRANSITION = "service_account_privilege_transition"
+_ID_FIELD_PAIRS = (
+    ("src_user", "src_user_id"),
+    ("user", "user_id"),
+    ("username", "userid"),
+)
 _OBSERVATION_VOLATILE = frozenset(
     {
         "_time",
@@ -491,6 +513,160 @@ def _auth_escalation(text: str) -> str | None:
     return None
 
 
+def _cell_tokens(value: str) -> list[str]:
+    text = value.strip()
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            loaded = json.loads(text)
+        except json.JSONDecodeError:
+            loaded = None
+        if isinstance(loaded, list):
+            return [str(item).strip() for item in loaded if str(item).strip()]
+    return [part.strip() for part in text.splitlines() if part.strip()]
+
+
+def _record_bind(binds: dict[str, int], name: str, uid: int) -> None:
+    key = name.strip().casefold()
+    if not key or key in {"root", "unset", "unknown"} or key in _PLACEHOLDER_ACCOUNTS:
+        return
+    prior = binds.get(key)
+    if prior is None:
+        binds[key] = uid
+    elif prior != uid:
+        binds[key] = -1
+
+
+def _binds_from_text(text: str, binds: dict[str, int]) -> None:
+    for match in _BIND_NAME_UID.finditer(text):
+        _record_bind(binds, match.group("name"), int(match.group("uid")))
+    for match in _BIND_PASSWD.finditer(text):
+        _record_bind(binds, match.group("name"), int(match.group("uid")))
+    found: dict[str, tuple[set[str], set[int]]] = {}
+    for match in _BIND_AUDIT_ID.finditer(text):
+        names, nums = found.setdefault(match.group("kind").casefold(), (set(), set()))
+        if match.group("name"):
+            names.add(match.group("name"))
+        elif match.group("num"):
+            nums.add(int(match.group("num")))
+    for names, nums in found.values():
+        if len(names) == 1 and len(nums) == 1:
+            _record_bind(binds, next(iter(names)), next(iter(nums)))
+
+
+def _binds_from_fields(fields: dict[str, str], binds: dict[str, int]) -> None:
+    by_leaf: dict[str, str] = {}
+    for key, value in fields.items():
+        leaf = _leaf_name(key)
+        token = value.strip()
+        if leaf not in by_leaf and token:
+            by_leaf[leaf] = token
+    for name_leaf, id_leaf in _ID_FIELD_PAIRS:
+        name = by_leaf.get(name_leaf, "")
+        uid_text = by_leaf.get(id_leaf, "")
+        if name and not name.isdigit() and uid_text.isdigit():
+            _record_bind(binds, name, int(uid_text))
+
+
+def _estate_name_uids(references: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """Names paired with a uid by this row set (passwd, pam, audit id, or id fields)."""
+    binds: dict[str, int] = {}
+    for reference in references.values():
+        if not isinstance(reference, dict):
+            continue
+        row = reference.get("raw_row")
+        if not isinstance(row, dict):
+            row = reference.get("row")
+        if not isinstance(row, dict) or row.get("_casefile_summary") or row.get("derived"):
+            continue
+        text, fields = _rows_text(row)
+        _binds_from_text(text, binds)
+        _binds_from_fields(fields, binds)
+    return {name: uid for name, uid in binds.items() if uid >= 0}
+
+
+def _account_uid(value: str, binds: dict[str, int]) -> int | None:
+    text = value.strip()
+    if text.isdigit():
+        return int(text)
+    return binds.get(text.casefold())
+
+
+def _service_identity(value: str, binds: dict[str, int]) -> bool:
+    """Service/system initiator: uid 1..999, an estate mapping to one, or a well-known name."""
+    name = value.strip()
+    folded = name.casefold()
+    if not name or folded in _PLACEHOLDER_ACCOUNTS or folded in {"root", "0"}:
+        return False
+    uid = _account_uid(name, binds)
+    if uid == 0:
+        return False
+    if uid is not None and 0 < uid < 1000:
+        return True
+    return folded in _SERVICE_ACCOUNT_NAMES and uid is None
+
+
+def _system_session(text: str, fields: dict[str, str]) -> bool:
+    """Cron and other system-daemon sessions are not a privilege transition."""
+    if _SYSTEM_SESSION_MARK.search(text):
+        return True
+    for key, value in fields.items():
+        if _leaf_name(key) not in {"app", "exe", "comm", "process", "process_name", "processname"}:
+            continue
+        token = value.strip().strip('"').casefold().rsplit("/", 1)[-1]
+        if token in _SYSTEM_SESSION_NAMES:
+            return True
+    return False
+
+
+def _labeled_values(fields: dict[str, str], leaf: str) -> list[str]:
+    prefixed = f"authentication.{leaf}"
+    chosen = [value for key, value in fields.items() if key.casefold() == prefixed]
+    if not chosen:
+        chosen = [value for key, value in fields.items() if _leaf_name(key) == leaf]
+    tokens: list[str] = []
+    for value in chosen:
+        tokens.extend(_cell_tokens(value))
+    return tokens
+
+
+def _auth_action_success(fields: dict[str, str]) -> bool:
+    saw = False
+    for key, value in fields.items():
+        if _leaf_name(key) not in _ORIGIN_STATUS_LEAVES:
+            continue
+        for token in _cell_tokens(value):
+            clean = token.casefold()
+            if clean in _AUDIT_FAILURE:
+                return False
+            if clean in _AUDIT_SUCCESS:
+                saw = True
+    return saw
+
+
+def _cim_service_transition(text: str, fields: dict[str, str], binds: dict[str, int]) -> str | None:
+    """Cited CIM Authentication success from a service src_user into a different user."""
+    if not any(key.casefold().startswith("authentication.") for key in fields):
+        return None
+    if _system_session(text, fields) or not _auth_action_success(fields):
+        return None
+    sources = _labeled_values(fields, "src_user")
+    targets = _labeled_values(fields, "user")
+    for src in sources:
+        if not _service_identity(src, binds):
+            continue
+        src_uid = _account_uid(src, binds)
+        for user in targets:
+            if user.casefold() in _PLACEHOLDER_ACCOUNTS or _service_identity(user, binds):
+                continue
+            user_uid = _account_uid(user, binds)
+            same = src.casefold() == user.casefold() or (
+                src_uid is not None and user_uid is not None and src_uid == user_uid
+            )
+            if not same:
+                return _SERVICE_TRANSITION
+    return None
+
+
 def _service_transition_target(
     target: str, target_uid: int | None, initiator: str, initiator_uid: int
 ) -> bool:
@@ -531,8 +707,12 @@ def _windows_service_transition(fields: dict[str, str]) -> str | None:
     return "service_account_privilege_transition" if logon_type in _WIN_INTERACTIVE_LOGON else None
 
 
-def _service_transition_effect(text: str, fields: dict[str, str]) -> str | None:
-    """Service/system account (0<uid<1000) completing a session into another account."""
+def _service_transition_effect(
+    text: str, fields: dict[str, str], name_uids: dict[str, int] | None = None
+) -> str | None:
+    """Service/system account completing a session into another non-system account."""
+    if _system_session(text, fields):
+        return None
     if (
         _AUDIT_AUTH_TYPE.search(text)
         and _AUDIT_ACCT.search(text)
@@ -549,7 +729,10 @@ def _service_transition_effect(text: str, fields: dict[str, str]) -> str | None:
             match.group("target"), target_uid, initiator_name, int(match.group("by"))
         ):
             return "service_account_privilege_transition"
-    return _windows_service_transition(fields)
+    windows = _windows_service_transition(fields)
+    if windows:
+        return windows
+    return _cim_service_transition(text, fields, name_uids or {})
 
 
 def _network_effect(row: dict[str, Any], text: str, fields: dict[str, str]) -> str | None:
@@ -580,7 +763,11 @@ def _osquery_command(row: dict[str, Any], fields: dict[str, str]) -> str | None:
 
 
 def _telemetry_class_effect(
-    row: dict[str, Any], text: str, fields: dict[str, str], decoded: str
+    row: dict[str, Any],
+    text: str,
+    fields: dict[str, str],
+    decoded: str,
+    name_uids: dict[str, int] | None = None,
 ) -> str | None:
     """Recognize effect rows across Windows, Linux, cloud, network and osquery telemetry."""
     code = _event_code(fields)
@@ -597,23 +784,30 @@ def _telemetry_class_effect(
     escalation = _auth_escalation(text)
     if escalation:
         return escalation
-    service = _service_transition_effect(text, fields)
+    service = _service_transition_effect(text, fields, name_uids)
     if service:
         return service
     return _osquery_command(row, fields)
 
 
 def _row_shows_effect(
-    row: dict[str, Any], decoded: str = "", process_create: bool = False
+    row: dict[str, Any],
+    decoded: str = "",
+    process_create: bool = False,
+    name_uids: dict[str, int] | None = None,
 ) -> str | None:
     text, fields = _rows_text(row, decoded)
     audit_effect = _audit_command_effect(text, fields, decoded)
     if audit_effect is not None:
-        return audit_effect or None
+        return audit_effect if audit_effect else None
     lower = text.casefold()
     field_names = " ".join(fields)
     if _row_has_successful_principal(fields):
-        return "successful_auth_or_api_with_principal"
+        return (
+            _auth_escalation(text)
+            or _service_transition_effect(text, fields, name_uids)
+            or "successful_auth_or_api_with_principal"
+        )
     if (process_create or _EXECUTION.search(lower)) and _PROCESS_FIELDS.search(field_names):
         command = (
             " ".join(
@@ -658,7 +852,7 @@ def _row_shows_effect(
     )
     if re.search(r"(?i)(?:write|create|created|modified|\b11\b)", operation) and target:
         return "file_write"
-    class_effect = _telemetry_class_effect(row, text, fields, decoded)
+    class_effect = _telemetry_class_effect(row, text, fields, decoded, name_uids)
     if class_effect:
         return class_effect
     return None
@@ -681,6 +875,7 @@ def effect_predicate(
         if isinstance(answer.get("indicators_and_techniques", []), list)
         else set()
     )
+    deferred: tuple[str, list[str]] | None = None
     for row_id in sorted(_cited_row_ids(answer)):
         reference = references.get(row_id)
         if not isinstance(reference, dict):
@@ -690,8 +885,20 @@ def effect_predicate(
         if entity and str(reference.get("entity", "")).casefold() != entity.casefold():
             continue
         effect = _cited_row_effect(row_id, reference, references, derived_parents, checked)
-        if effect:
-            return {"passed": True, "effect": effect, "row_ids": sorted(set(checked))}
+        if not effect:
+            continue
+        if effect == "successful_auth_or_api_with_principal":
+            if deferred is None:
+                deferred = (effect, sorted(set(checked)))
+            continue
+        if deferred is not None and effect not in {
+            "auth_privilege_escalation",
+            "service_account_privilege_transition",
+        }:
+            return {"passed": True, "effect": deferred[0], "row_ids": deferred[1]}
+        return {"passed": True, "effect": effect, "row_ids": sorted(set(checked))}
+    if deferred is not None:
+        return {"passed": True, "effect": deferred[0], "row_ids": deferred[1]}
     unexpected = _unexpected_origin_effect(answer, references, entity_type, entity)
     if unexpected:
         return {"passed": True, "effect": unexpected[0], "row_ids": unexpected[1]}
@@ -734,7 +941,7 @@ def _cited_row_effect(
         if decoded_row:
             decoded = decoded_row[1].get("decoded_text", "")
     process_create = str(source.get("section", "")) == "Endpoint.Processes evidence"
-    return _row_shows_effect(row, decoded, process_create)
+    return _row_shows_effect(row, decoded, process_create, _estate_name_uids(references))
 
 
 def _origin_actors(fields: dict[str, str]) -> set[str]:
