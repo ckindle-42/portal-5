@@ -712,18 +712,22 @@ def _origin_class(value: str, fields: dict[str, str]) -> str:
     return "external_ip"
 
 
+_WORKLOAD_SESSION = re.compile(r"/(?:i-[0-9a-f]{8,17}|aws:ec2-instance)(?:/|$)")
+
+
 def _binds_role_session(fields: dict[str, str]) -> bool:
     for key in sorted(fields):
         leaf = _leaf_name(key)
         clean = fields[key].strip().casefold()
         if not clean:
             continue
-        if leaf in _ORIGIN_ACTOR_LEAVES and "assumed-role" in clean:
-            return True
-        if leaf in _ORIGIN_TYPE_LEAVES and clean.replace("_", "") in {
-            "assumedrole",
-            "assumedrolesession",
-        }:
+        # Workload sessions only: a person assuming a role from a laptop is ordinary;
+        # an instance's own role session acting from outside the provider is not.
+        if (
+            leaf in _ORIGIN_ACTOR_LEAVES
+            and "assumed-role" in clean
+            and _WORKLOAD_SESSION.search(clean)
+        ):
             return True
     return False
 
