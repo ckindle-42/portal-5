@@ -150,7 +150,11 @@ def _stream_completion(url: str, headers: dict[str, str], body: dict[str, Any]) 
     usage: dict[str, Any] = {}
     first_token: float | None = None
     capacity_waits = 0
-    with httpx.stream("POST", url, headers=headers, json=body, timeout=None) as response:
+    # Generous last-resort read timeout: arriving frames/keepalives are the liveness signal, so this
+    # only fires on a true backend stall (e.g. a hung model swap), never on slow-but-live reasoning.
+    with httpx.stream(
+        "POST", url, headers=headers, json=body, timeout=httpx.Timeout(600.0, connect=30.0)
+    ) as response:
         response.raise_for_status()
         for line in response.iter_lines():
             if line.startswith(":"):

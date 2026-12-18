@@ -2609,33 +2609,35 @@ def _read_final(
     pivots_executed: list[dict[str, Any]],
     observation_ledger: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run the final reader read, retrying once when the four-axis shape is invalid."""
-    before = _phase_usage(budget)
-    began = time.monotonic()
-    answer = read_pack(
-        _pack_text(packs),
-        seed,
-        budget,
-        hypotheses=hypotheses,
-        discriminating_question=discriminating_question,
-        pivots_executed=pivots_executed,
-        observation_ledger=observation_ledger,
-    )
-    _log_phase("read", began, budget, before)
-    if _has_valid_axes(answer):
-        return answer
-    before = _phase_usage(budget)
-    began = time.monotonic()
-    answer = read_pack(
-        _pack_text(packs),
-        seed,
-        budget,
-        hypotheses=hypotheses,
-        discriminating_question=discriminating_question,
-        pivots_executed=pivots_executed,
-        observation_ledger=observation_ledger,
-    )
-    _log_phase("read_retry", began, budget, before)
+    """Run the final reader read, retrying once on an invalid shape or a failed read."""
+    text = _pack_text(packs)
+    answer: dict[str, Any] = {}
+    for attempt in range(2):
+        label = "read" if attempt == 0 else "read_retry"
+        before = _phase_usage(budget)
+        began = time.monotonic()
+        try:
+            answer = read_pack(
+                text,
+                seed,
+                budget,
+                hypotheses=hypotheses,
+                discriminating_question=discriminating_question,
+                pivots_executed=pivots_executed,
+                observation_ledger=observation_ledger,
+            )
+        except BudgetReachedError:
+            _log_phase(label, began, budget, before)
+            raise
+        except (RuntimeError, ValueError) as exc:
+            _log_phase(label, began, budget, before)
+            if attempt == 0:
+                logger.warning("casefile read failed (%s); retrying once", exc)
+                continue
+            raise
+        _log_phase(label, began, budget, before)
+        if _has_valid_axes(answer):
+            return answer
     return answer
 
 
