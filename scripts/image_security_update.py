@@ -277,7 +277,7 @@ def _commit_release_pin(work: Path, release: str) -> tuple[bool, str, bool]:
 
 def _land_release(release: str) -> tuple[bool, str, bool]:
     """Commit the successful release pin on origin/main and fast-forward the live checkout."""
-    status = _sh(["git", "status", "--porcelain"], cwd=REPO)
+    status = _sh(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO)
     branch = _sh(["git", "branch", "--show-current"], cwd=REPO)
     if status.returncode or status.stdout.strip() or branch.stdout.strip() != "main":
         return False, "live checkout is dirty or is not on main; pin was not published", False
@@ -539,7 +539,7 @@ def _apply_pinned(previous: str, dry_run: bool) -> tuple[bool, str]:
         return True, f"{msg}; {detail}"
     if published:
         return False, f"{msg}; pin landing incomplete: {detail}"
-    backup = re.search(r"data backup (\S+)", msg)
+    backup = re.search(r"data backup ([^\s);]+)", msg)
     if backup:
         previous_image = _pinned_image(previous)
         rolled_back = _rollback(
