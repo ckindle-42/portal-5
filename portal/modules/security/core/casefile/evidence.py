@@ -182,9 +182,10 @@ _WEB_EXPLOIT_SOURCETYPES = (
     "portal:pcap_http",
     "portal:flows",
 )
-#: Path-traversal and sensitive-file terms, matched against Web.url/url or the raw line.
+#: Path-traversal, sensitive-file, and script-upload-write terms, matched against the raw line.
 _WEB_EXPLOIT_TERMS = (
     '"../" OR "..%2f" OR "%2e%2e" OR "etc/passwd" OR "etc/shadow" OR "win.ini" OR "boot.ini"'
+    ' OR (("PUT") AND (*.jsp*)) OR (("PUT") AND (*.asp*))'
 )
 #: Hunt query id for the web-exploit lead source.
 WEB_EXPLOIT_QUERY_ID = "H-WEB-EXPLOIT-IN-7D"
@@ -4392,7 +4393,7 @@ def _web_exploit_leads(
     causes: dict[str, str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
-    """Leads for consequential web-exploit requests in web/capture telemetry (traversal, sensitive files)."""
+    """Leads for consequential web-exploit requests in web/capture telemetry (traversal, sensitive files, script uploads)."""
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     census = collector.query(
         _native_discovery_query(index, current.start, current.end), current, row_limit=row_limit
@@ -4447,7 +4448,7 @@ def _web_exploit_lead_rows(
         sourcetype = row.get("sourcetype", "")
         statement = (
             f"{host!r} served {_count(row)} web request(s) matching exploit patterns "
-            f"(path traversal / sensitive-file access) on sourcetype {sourcetype!r}"
+            f"(path traversal / sensitive-file access / script upload) on sourcetype {sourcetype!r}"
             + (" and is new versus the prior 7 days" if fresh else "")
             + (f", e.g. {samples[(sourcetype, host)]}" if (sourcetype, host) in samples else "")
         )
