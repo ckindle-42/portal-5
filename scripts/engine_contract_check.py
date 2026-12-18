@@ -44,6 +44,9 @@ Usage:
 Exit 0 = all delivered; 1 = a contract failure (Pushover when configured);
 2 = could not run (engine down, probe model missing).
 State: ~/.portal5/engine_contract.json. Probe models: config/engine_contract.yaml.
+The Ollama arm ends with a report-only Modelfile-drift sweep: each served tag is
+compared against its committed stable recipe in config/modelfiles/ (2026-12-17
+incident safeguard); drift is reported, never failed.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -489,7 +493,233 @@ async def check_ollama(models: dict[str, str]) -> list[Result]:
                 "YES — review adapter" if len(seen) == 1 else "no (adapter still required)",
             )
         )
+        try:
+            results += await modelfile_drift_results(raw)
+        except Exception as e:  # report-only: a drift-sweep failure must not fail the contract
+            results.append(Result("info: modelfile drift", True, f"skipped: {e}"))
         return results
+
+
+# ── Modelfile drift (report-only) ───────────────────────────────────────────
+
+_RECIPE_DIR = REPO / "config" / "modelfiles"
+_RESEAT = "-reseat-20261217"
+# Known-good drift per docs/MODEL_TUNING_LEDGER_20261217.md: exempt rows, never DRIFT findings.
+_DRIFT_EXEMPT = {
+    "huihui_ai/tongyi-deepresearch-abliterated:latest": (
+        "recipe adds RENDERER/PARSER qwen3-coder the live tag cannot keep (conformance probe)"
+    ),
+    "huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k": (
+        "recipe adds RENDERER/PARSER qwen3-coder the live tag cannot keep (conformance probe)"
+    ),
+    "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0-ctx8k": (
+        "recipe pins pre-loss weight eaa07ba4; live pull history documented open"
+    ),
+}
+# classify() semantics from scripts/recover_models_20261217.sh, ported verbatim.
+_TEMPLATE_RESUME = re.compile(
+    r"^(PARAMETER|RENDERER|PARSER|SYSTEM|CAPABILITY|ADAPTER|LICENSE|FROM)\b"
+)
+_PARAM_LINE = re.compile(r"^(PARAMETER \S+ )(.+)$")
+_SHA = re.compile(r"sha256-([0-9a-f]{64})")
+# Tag->recipe tiers (naming is not uniform, e.g. glm-4.7-flash.Q4_K_M-*); collisions -> None.
+RecipeIndex = tuple[
+    dict[str, Path | None],
+    dict[str, Path | None],
+    dict[str, Path | None],
+    dict[frozenset[str], list[Path]],
+    dict[Path, str],
+]
+
+
+def _norm_param(line: str) -> str:
+    m = _PARAM_LINE.match(line)
+    if not m:
+        return line
+    try:
+        num = float(m.group(2).strip())
+    except ValueError:
+        return line
+    return m.group(1) + (str(int(num)) if num.is_integer() else format(num, "g"))
+
+
+def _drop_template(text: str) -> str:
+    out: list[str] = []
+    skip = False
+    for line in text.splitlines():
+        if line.startswith("TEMPLATE"):
+            skip = True
+            continue
+        if skip and not _TEMPLATE_RESUME.match(line):
+            continue
+        skip = False
+        out.append(line)
+    return "\n".join(out)
+
+
+def _directives(text: str, ignore_template: bool) -> list[str]:
+    """Comment/blank/FROM/LICENSE lines stripped, PARAMETER values normalized."""
+    if ignore_template:
+        text = _drop_template(text)
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if not line.strip() or line.startswith("#") or line.startswith("FROM "):
+            continue
+        if line.startswith("LICENSE"):
+            if '"""' in line and line.count('"""') < 2:
+                while i < len(lines) and '"""' not in lines[i]:
+                    i += 1
+                i += 1
+            continue
+        out.append(_norm_param(line))
+    return out
+
+
+def _norm_stem(stem: str) -> str:
+    return re.sub(r"[._-]+", "-", stem.lower())
+
+
+def _from_shas(text: str) -> frozenset[str]:
+    return frozenset(
+        _SHA.findall("\n".join(ln for ln in text.splitlines() if ln.startswith("FROM")))
+    )
+
+
+def _recipe_index() -> RecipeIndex:
+    derived: dict[str, Path] = {}
+    ci: dict[str, Path] = {}
+    norm: dict[str, Path] = {}
+    by_sha: dict[frozenset[str], list[Path]] = {}
+    texts: dict[Path, str] = {}
+
+    def put(table: dict[str, Path | None], key: str, val: Path) -> None:
+        if key not in table or table[key] == val:
+            table[key] = val
+        else:
+            table[key] = None  # ambiguous: two files normalize to the same name
+
+    for f in sorted(_RECIPE_DIR.glob("*.Modelfile")):
+        if ".preloss." in f.name:  # kat-coder lost-original records, not a seated tag's recipe
+            continue
+        try:
+            text = f.read_text()
+        except OSError:
+            continue
+        texts[f] = text
+        stem = f.name[: -len(".Modelfile")]
+        put(derived, stem, f)
+        put(ci, stem.lower(), f)
+        put(norm, _norm_stem(stem), f)
+        by_sha.setdefault(_from_shas(text), []).append(f)
+    return derived, ci, norm, by_sha, texts
+
+
+def _match_by_name(
+    tag: str, live: str, index: RecipeIndex, claimed: set[Path]
+) -> tuple[Path | None, str]:
+    del live  # names only; the sha tier keys on the show text
+    stem = tag.replace("/", "-").replace(":", "-")
+    for table, key, how in (
+        (index[0], stem, "derived name"),
+        (index[1], stem.lower(), "case-insensitive name"),
+        (index[2], _norm_stem(stem), "normalized name"),
+    ):
+        f = table.get(key)
+        if f is not None and f not in claimed:
+            return f, how
+    return None, ""
+
+
+def _match_by_sha(
+    tag: str, live: str, index: RecipeIndex, claimed: set[Path]
+) -> tuple[Path | None, str]:
+    del tag  # keyed by weight identity only
+    key = _from_shas(live)
+    if not key:  # never fall into the tag-name-FROM bucket (no shas to match on)
+        return None, ""
+    free = [p for p in index[3].get(key, []) if p not in claimed]
+    return (free[0], "FROM weight sha") if len(free) == 1 else (None, "")
+
+
+def _verdict(recipe: str, live: str) -> tuple[str, str]:
+    """classify(): exact first, then subset + ignore-template; drift = recipe missing from live."""
+    exp, got = _directives(recipe, False), _directives(live, False)
+    exp_shas, got_shas = _SHA.findall(recipe), _SHA.findall(live)
+    if sorted(exp) == sorted(got) and set(exp_shas) == set(got_shas):
+        return "match", "matches committed recipe"
+    exp_r, got_r = _directives(recipe, True), _directives(live, True)
+    missing = [ln for ln in exp_r if ln not in got_r]
+    absent = [s for s in exp_shas if s not in got_shas]
+    if missing or absent:
+        detail = "DRIFT (report-only):"
+        if missing:
+            detail += " missing " + " | ".join(missing[:4])
+        if absent:
+            detail += " from-sha missing " + ",".join(s[:12] for s in absent)
+        return "drift", detail
+    note = "recipe lines all present"
+    if extras := [ln for ln in got_r if ln not in exp_r][:3]:
+        note += "; live-only " + " | ".join(extras)
+    if extra := [s for s in got_shas if s not in exp_shas][:2]:
+        note += "; live-only weight sha " + ",".join(s[:12] for s in extra)
+    has_tpl = any(ln.startswith("TEMPLATE") for ln in got)
+    if has_tpl and not any(ln.startswith("TEMPLATE") for ln in exp):
+        note += "; TEMPLATE in show only (library bake)"
+    return "intact", note
+
+
+async def modelfile_drift_results(client: httpx.AsyncClient) -> list[Result]:
+    """Report-only drift sweep; ok stays True so drift never fails the contract."""
+    try:
+        served = [m["name"] for m in (await client.get(f"{OLLAMA}/api/tags")).json()["models"]]
+    except Exception as e:
+        return [Result("info: modelfile drift", True, f"skipped: /api/tags failed: {e}")]
+    tags = sorted(t for t in served if not t.endswith(_RESEAT))
+    reseat = len(served) - len(tags)
+    index = _recipe_index()
+    if not index[4]:
+        return [Result("info: modelfile drift", True, f"skipped: no recipes in {_RECIPE_DIR}")]
+    shows: dict[str, str] = {}
+    failed: list[str] = []
+    for tag in tags:
+        try:
+            body = (await client.post(f"{OLLAMA}/api/show", json={"model": tag})).json()
+            shows[tag] = str(body.get("modelfile") or "")
+        except Exception:
+            failed.append(tag)
+    claimed: set[Path] = set()
+    pairs: dict[str, tuple[Path, str]] = {}
+    for tier in (_match_by_name, _match_by_sha):
+        for tag in tags:
+            if tag in pairs or not shows.get(tag):
+                continue
+            f, how = tier(tag, shows[tag], index, claimed)
+            if f is not None:
+                pairs[tag] = (f, how)
+                claimed.add(f)
+    rows: list[Result] = []
+    for tag, (recipe, how) in sorted(pairs.items()):
+        tier, detail = _verdict(index[4][recipe], shows[tag])
+        if tier == "drift" and tag in _DRIFT_EXEMPT:
+            detail = f"exempt — {detail}; {_DRIFT_EXEMPT[tag]}"
+        else:
+            detail += f" (recipe {recipe.name} via {how})"
+        rows.append(Result(f"info: modelfile {tag}", True, detail))
+    rows.append(
+        Result(
+            "info: modelfile drift coverage",
+            True,
+            f"{len(pairs)} of {len(tags)} served tags vs committed recipes; "
+            f"{len(tags) - len(pairs) - len(failed)} without a recipe (exempt by rule); "
+            f"{reseat} {_RESEAT.lstrip('-')} copies skipped; {len(failed)} show failures; "
+            f"{len(index[4]) - len(claimed)} recipes without a served tag",
+        )
+    )
+    return rows
 
 
 # ── oMLX ────────────────────────────────────────────────────────────────────
