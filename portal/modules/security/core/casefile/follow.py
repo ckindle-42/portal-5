@@ -71,6 +71,14 @@ def _lead_text(entity_type: str, entity: str, lead: dict[str, Any] | None) -> st
             "not a literal account name. Resolve it and the account transition from the raw logs."
         )
     if lead:
+        ctx = lead.get("identity_context") or {}
+        if ctx.get("hosts"):
+            parts.append(
+                "Observed on host(s): "
+                + ", ".join(str(h) for h in ctx["hosts"])
+                + ". Start collection on the host(s) of the event, then follow consequential "
+                "relationships to other hosts where the evidence leads."
+            )
         hyp = lead.get("hypotheses") or []
         if isinstance(hyp, list) and hyp:
             parts.append("Lead hypotheses: " + " | ".join(str(h)[:300] for h in hyp[:4]))

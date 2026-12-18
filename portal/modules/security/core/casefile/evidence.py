@@ -4528,6 +4528,60 @@ def _interleave_families(
     return merged
 
 
+def _is_placeholder(value: str) -> bool:
+    return not value.strip() or value.strip().casefold() in _PLACEHOLDER_ENTITIES
+
+
+def _partition_placeholder_leads(
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Move placeholder entities out of the rankable leads; keep them as evidence-quality info.
+
+    A missing/unknown value is not an investigative entity. It is recorded so the analyst sees the
+    coverage gap, but it is never ranked as a lead.
+    """
+    notes: list[dict[str, Any]] = []
+    for key in list(leads):
+        kind, value = key
+        if _is_placeholder(value):
+            lead = leads.pop(key)
+            notes.append(
+                {
+                    "entity_type": kind,
+                    "entity": value,
+                    "hypotheses": len(lead.get("hypotheses", [])),
+                    "note": "missing/placeholder value; evidence quality only, not a ranked lead",
+                }
+            )
+    return notes
+
+
+def _annotate_uid_leads(
+    leads: dict[tuple[str, str], dict[str, Any]], rows: dict[str, list[dict[str, str]]]
+) -> None:
+    """Numeric user entities are host-local uids, not global account names; preserve that context.
+
+    Where the telemetry gives the hosts a uid acted on, keep them; the account name is resolved from
+    raw telemetry during follow-through, not assumed here, and equivalence across hosts is not assumed.
+    """
+    hosts_of: dict[str, set[str]] = {}
+    for row in rows.get("authentication", []):
+        user = row.get("Authentication.user", "")
+        dest = row.get("Authentication.dest", "")
+        if user and dest and not _is_placeholder(dest):
+            hosts_of.setdefault(user, set()).add(dest)
+    for (kind, value), lead in leads.items():
+        if kind == "user" and value.strip().isdigit():
+            lead["identity_context"] = {
+                "kind": "uid",
+                "hosts": sorted(hosts_of.get(value, set())),
+                "note": (
+                    "numeric uid: a host-local identity, not a global account name; resolve the "
+                    "account from raw telemetry and do not assume equivalence across hosts"
+                ),
+            }
+
+
 def _rank(leads: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
     """Rank leads; with contrast credit, families interleave on within-family rank-percentile."""
     credit = any(
@@ -4619,7 +4673,11 @@ def _hunt_lead_entry(lead: dict[str, Any]) -> dict[str, Any]:
         "hypotheses": lead["hypotheses"],
     }
     entry.update(
-        {key: lead[key] for key in ("family", "family_rank", "family_strength") if key in lead}
+        {
+            key: lead[key]
+            for key in ("family", "family_rank", "family_strength", "identity_context")
+            if key in lead
+        }
     )
     return entry
 
@@ -4654,6 +4712,8 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
         _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
+    evidence_quality = _partition_placeholder_leads(leads)
+    _annotate_uid_leads(leads, rows)
     ranked = _rank(leads)
     index_time_bounds: dict[str, Any] | None = None
     if not ranked:
@@ -4666,6 +4726,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "window": {"start": start, "end": end},
         "window_selection": window_selection,
         "hypotheses": hypotheses,
+        "evidence_quality": evidence_quality,
         "index_time_bounds": index_time_bounds,
         "hypothesis_cap": 50,
         "incomplete_components": incomplete,
