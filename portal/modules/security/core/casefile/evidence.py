@@ -185,7 +185,7 @@ _WEB_EXPLOIT_SOURCETYPES = (
 #: Path-traversal, sensitive-file, and script-upload-write terms, matched against the raw line.
 _WEB_EXPLOIT_TERMS = (
     '"../" OR "..%2f" OR "%2e%2e" OR "etc/passwd" OR "etc/shadow" OR "win.ini" OR "boot.ini"'
-    ' OR (("PUT") AND (*.jsp*)) OR (("PUT") AND (*.asp*))'
+    ' OR ("PUT" AND *.jsp*) OR ("PUT" AND *.asp*)'
 )
 #: Hunt query id for the web-exploit lead source.
 WEB_EXPLOIT_QUERY_ID = "H-WEB-EXPLOIT-IN-7D"

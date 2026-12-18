@@ -1079,7 +1079,7 @@ def _attack_django_cve_2022_34265(host: str, port: int) -> tuple[int, dict[str, 
         "http_status": status,
         "exploit": True,
         "effect": "trunc_extract_sql_error_disclosure",
-        "effect_verified": "Error at /" in response,
+        "effect_verified": re.search(r"ProgrammingError\s+at /", response) is not None,
         "response_excerpt": response[:1024],
     }
 
@@ -2181,7 +2181,8 @@ def _flow_events(
 
 _MAX_NET_EVENTS = 4000
 _MAX_NET_LOG_BYTES = 2_000_000
-_MAX_PCAP_B64_CHARS = 16_000_000
+# 64M base64 chars ≈ 48 MB pcap; a bounded rails capture is ~31 MB.
+_MAX_PCAP_B64_CHARS = 64_000_000
 _MAX_PCAP_BODY_CHARS = 1024
 _ZEEK_LOG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.log$")
 _HTTP_REQUEST_LINE_RE = re.compile(rb"([A-Z]{3,20}) (\S+) HTTP/(\d(?:\.\d)?)\r\n")
@@ -2260,16 +2261,20 @@ def _pcap_http_events(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Pull the pcap off the lab host and pair its TCP streams into HTTP events."""
     pull = lab_host._host_exec(
-        f"sh -c {shlex.quote(f'base64 {pcap_path} | head -c {_MAX_PCAP_B64_CHARS}')}",
+        f"sh -c {shlex.quote(f'base64 -w0 {pcap_path} 2>/dev/null | head -c {_MAX_PCAP_B64_CHARS}')}",
         timeout=180,
     )
     if not pull.get("ok"):
         return [], {"tool": "none", "events": 0, "detail": "pcap unreadable on the lab host"}
     encoded = str(pull.get("output", "")).strip()
+    try:
+        pcap_bytes = base64.b64decode(encoded)
+    except ValueError as exc:
+        return [], {"tool": "pcap_http", "events": 0, "detail": f"pcap decode failed: {exc}"}
     descriptor, scratch_path = tempfile.mkstemp(suffix=".pcap")
     os.close(descriptor)
     try:
-        Path(scratch_path).write_bytes(base64.b64decode(encoded))
+        Path(scratch_path).write_bytes(pcap_bytes)
         events = _pcap_http_stream_events(target_host, index, pcap_path, _tcp_streams(scratch_path))
     finally:
         os.unlink(scratch_path)

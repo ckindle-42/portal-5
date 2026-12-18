@@ -14,7 +14,7 @@ import json
 import logging
 import re
 import time
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -141,7 +141,7 @@ def _call(
     usage = payload.get("usage") or {}
     budget.prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
     budget.completion_tokens += int(usage.get("completion_tokens", 0) or 0)
-    return payload["choices"][0]["message"]
+    return cast("dict[str, Any]", payload["choices"][0]["message"])
 
 
 def _rows_payload(section: Any, total: int | None = None, frm: int = 0) -> str:
@@ -281,8 +281,11 @@ def _read_more(
     """Free read of the remainder of a prior query's full result (no new query)."""
     from .evidence import DISPLAY_LIMIT
 
+    raw_q = args.get("q")
+    if raw_q is None:
+        return json.dumps({"error": "more needs the query number q", "rows": [], "count": 0})
     try:
-        q = int(args.get("q"))
+        q = int(raw_q)
     except (TypeError, ValueError):
         return json.dumps({"error": "more needs the query number q", "rows": [], "count": 0})
     rows = full_rows.get(q)
