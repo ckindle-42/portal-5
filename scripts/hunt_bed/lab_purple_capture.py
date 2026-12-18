@@ -1790,6 +1790,7 @@ def _flow_events(
 _MAX_NET_EVENTS = 4000
 _MAX_NET_LOG_BYTES = 2_000_000
 _MAX_PCAP_B64_CHARS = 16_000_000
+_MAX_PCAP_BODY_CHARS = 1024
 _ZEEK_LOG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.log$")
 _HTTP_REQUEST_LINE_RE = re.compile(rb"([A-Z]{3,20}) (\S+) HTTP/(\d(?:\.\d)?)\r\n")
 _HTTP_RESPONSE_LINE_RE = re.compile(rb"HTTP/(\d(?:\.\d)?) (\d{3})(?: ([^\r\n]*))?\r\n")
@@ -1888,7 +1889,7 @@ def _pcap_http_events(
 
 
 def _parse_http_messages(stream: bytes, *, is_request: bool) -> list[dict[str, Any]]:
-    """HTTP message heads in one reassembled TCP direction (bodies are not shipped)."""
+    """HTTP message heads in one reassembled TCP direction, with bounded response bodies."""
     messages: list[dict[str, Any]] = []
     cursor = 0
     while len(messages) < 64:
@@ -1907,6 +1908,10 @@ def _parse_http_messages(stream: bytes, *, is_request: bool) -> list[dict[str, A
                 headers[name.strip().decode("latin-1").lower()] = value.strip().decode("latin-1")[
                     :200
                 ]
+        try:
+            body_length = int(headers.get("content-length", "0"))
+        except ValueError:
+            body_length = 0
         if is_request:
             messages.append(
                 {
@@ -1915,16 +1920,27 @@ def _parse_http_messages(stream: bytes, *, is_request: bool) -> list[dict[str, A
                     "version": match.group(3).decode("latin-1"),
                     "host": headers.get("host"),
                     "x_forwarded_for": headers.get("x-forwarded-for"),
+                    "cookie": headers.get("cookie"),
                 }
             )
         else:
-            messages.append({"status": match.group(2).decode()})
-        try:
-            body_length = int(headers.get("content-length", "0"))
-        except ValueError:
-            body_length = 0
+            body_start = header_end + 4
+            messages.append(
+                {
+                    "status": match.group(2).decode(),
+                    "body": _body_excerpt(view[body_start : body_start + max(body_length, 0)]),
+                }
+            )
         cursor += header_end + 4 + max(body_length, 0)
     return messages
+
+
+def _body_excerpt(raw: bytes) -> str:
+    """Single-line bounded body excerpt; whitespace collapsed so the event stays one line."""
+    if not raw:
+        return ""
+    text = raw.decode("latin-1", errors="replace")
+    return " ".join(text.split())[:_MAX_PCAP_BODY_CHARS]
 
 
 def _request_text(message: dict[str, Any]) -> str:
@@ -1933,6 +1949,8 @@ def _request_text(message: dict[str, Any]) -> str:
         text += f" host={message['host']}"
     if message.get("x_forwarded_for"):
         text += f" x_forwarded_for={message['x_forwarded_for']}"
+    if message.get("cookie"):
+        text += f" cookie={message['cookie']}"
     return text
 
 
@@ -1977,6 +1995,8 @@ def _pcap_http_stream_events(
                 if request
                 else f"http response {message['status']} for unknown request"
             )
+            if message.get("body"):
+                text += f" body={message['body']}"
             events.append(_pcap_event(target_host, index, pcap_path, start, text))
     for queue in pending.values():
         for start, text in queue:
