@@ -1437,7 +1437,15 @@ def _attack_phase(
         }
         return None, None, 0, {}, outcome
     attack_start = _utc_timestamp()
-    attack_count, attacker_indicators = _send_attack_probe(kind, path, host, port)
+    try:
+        attack_count, attacker_indicators = _send_attack_probe(kind, path, host, port)
+    except (httpx.HTTPError, OSError) as exc:
+        # Unreachable/refused target is an honest failed attack, not a crashed capture.
+        attack_count = 0
+        attacker_indicators = {
+            "error": f"{type(exc).__name__}: {exc}"[:200],
+            "target": f"{host}:{port}",
+        }
     outcome = _attack_outcome(attack_count, attacker_indicators)
     return attack_start, _utc_timestamp(), attack_count, attacker_indicators, outcome
 
