@@ -175,6 +175,24 @@ _NONCIM_SECURITY_SOURCETYPES = (
     "fast.log",
     "aws:cloudtrail",
 )
+#: Web access logs and the capture network telemetry (zeek, pcap request/response, flows).
+_WEB_EXPLOIT_SOURCETYPES = (
+    "access_combined",
+    "bro:json",
+    "portal:pcap_http",
+    "portal:flows",
+)
+#: Path-traversal and sensitive-file terms, matched against Web.url/url or the raw line.
+_WEB_EXPLOIT_TERMS = (
+    '"../" OR "..%2f" OR "%2e%2e" OR "etc/passwd" OR "etc/shadow" OR "win.ini" OR "boot.ini"'
+)
+#: Hunt query id for the web-exploit lead source.
+WEB_EXPLOIT_QUERY_ID = "H-WEB-EXPLOIT-IN-7D"
+#: Matched sourcetype/host pairs turned into leads per hunt window, largest first.
+WEB_EXPLOIT_ROW_CAP = 5
+#: Request lines quoted per lead statement, and the pairs sampled per hunt.
+WEB_EXPLOIT_SAMPLE_LINES = 2
+WEB_EXPLOIT_SAMPLE_PAIRS = 2
 _LINUX_CENSUS = re.compile(r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)")
 #: Native indexed fields per hunt component for the unaccelerated fallback.
 _NATIVE_HUNT_FIELDS = {
@@ -3090,7 +3108,8 @@ def _resolve_requested_window(
             },
         )
     overlap_start = max(start, earliest)
-    overlap_end = min(end, latest)
+    # A caller window reaching the metadata latest is usable one second further.
+    overlap_end = (latest + 1.0) if end >= latest else min(end, latest)
     if overlap_start < overlap_end:
         if overlap_start == start and overlap_end == end:
             return (
@@ -3111,12 +3130,12 @@ def _resolve_requested_window(
         )
     return (
         earliest,
-        latest,
+        latest + 1.0,
         {
             "mode": "index_bounds",
             "reason": (
                 f"{requested} does not overlap {span}, so the window is the full indexed span "
-                f"{earliest:.3f}..{latest:.3f}"
+                f"{earliest:.3f}..{latest:.3f}, plus one second for sub-second events"
             ),
         },
     )
@@ -3326,7 +3345,8 @@ def _active_hunt_span(
                 "reason": "no window was given and index metadata did not report an active span",
             },
         )
-    start, end = bounds["earliest"], bounds["latest"]
+    # Metadata bounds are whole seconds; sub-second events can sit beyond them.
+    start, end = bounds["earliest"], bounds["latest"] + 1.0
     if start <= 0 or start >= end:
         return (
             None,
@@ -3348,7 +3368,7 @@ def _active_hunt_span(
                 f"under {HUNT_TAIL_FRACTION:.0%} of the {int(median)}-event median day"
             )
     if end <= start:
-        end = bounds["latest"]
+        end = bounds["latest"] + 1.0
         trim = ""
     return (
         start,
@@ -4363,6 +4383,126 @@ def _noncim_security_leads(
         lead["rank_signals"][2] += _count(row)
 
 
+def _web_exploit_leads(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Leads for consequential web-exploit requests in web/capture telemetry (traversal, sensitive files)."""
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    census = collector.query(
+        _native_discovery_query(index, current.start, current.end), current, row_limit=row_limit
+    )
+    if _incomplete(census):
+        incomplete.append("web_exploit")
+        causes["web_exploit"] = "; ".join(_hunt_query_causes(census, census))
+        return
+    present = {str(row.get("sourcetype", "")) for row in rows_from(census)}
+    if not any(name in present for name in _WEB_EXPLOIT_SOURCETYPES):
+        return
+    st_terms = " OR ".join(f"sourcetype={_quote(name)}" for name in _WEB_EXPLOIT_SOURCETYPES)
+    base = f"index={_quote(index)} ({st_terms}) ({_WEB_EXPLOIT_TERMS}) "
+    now = collector.query(
+        base
+        + f"| stats count as events by sourcetype, host | sort 0 -events | head {WEB_EXPLOIT_ROW_CAP}",
+        current,
+        row_limit=row_limit,
+    )
+    # Baseline unpinned: an empty pinned prior reads NO_SOURCETYPE, not verified NO_ROWS.
+    then = collector.query(
+        f"index={_quote(index)} ({_WEB_EXPLOIT_TERMS}) | stats count as events by host",
+        prior,
+        row_limit=row_limit,
+    )
+    if _incomplete(now) or _incomplete(then):
+        incomplete.append("web_exploit")
+        causes["web_exploit"] = "; ".join(_hunt_query_causes(now, then))
+        return
+    now_rows = rows_from(now)
+    previous = {row.get("host", ""): _count(row) for row in rows_from(then)}
+    samples = _web_exploit_samples(collector, index, current, now_rows)
+    _web_exploit_lead_rows(now_rows, previous, samples, current, prior, leads)
+
+
+def _web_exploit_lead_rows(
+    now_rows: list[dict[str, str]],
+    previous: dict[str, int],
+    samples: dict[tuple[str, str], str],
+    current: Window,
+    prior: Window,
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """One hypothesis per matched sourcetype/host pair, folded into the host's lead."""
+    fresh_hosts: set[str] = set()
+    for row in now_rows:
+        host = row.get("host", "")
+        if not host:
+            continue
+        fresh = host not in previous
+        lead = _lead(leads, *_host_key(host))
+        sourcetype = row.get("sourcetype", "")
+        statement = (
+            f"{host!r} served {_count(row)} web request(s) matching exploit patterns "
+            f"(path traversal / sensitive-file access) on sourcetype {sourcetype!r}"
+            + (" and is new versus the prior 7 days" if fresh else "")
+            + (f", e.g. {samples[(sourcetype, host)]}" if (sourcetype, host) in samples else "")
+        )
+        lead["hypotheses"].append(
+            {
+                "query_id": WEB_EXPLOIT_QUERY_ID,
+                "statement": statement,
+                "observed": _hunt_result(WEB_EXPLOIT_QUERY_ID + ":current", current, _count(row)),
+                "baseline": _hunt_result(
+                    WEB_EXPLOIT_QUERY_ID + ":prior", prior, previous.get(host, 0)
+                ),
+                "denominator": {
+                    "unit": "hosts",
+                    "window": len(now_rows),
+                    "baseline": len(set(previous) - {""}),
+                },
+                "new_versus_prior": fresh,
+                "status": "unconfirmed_trigger",
+            }
+        )
+        if fresh and host not in fresh_hosts:
+            fresh_hosts.add(host)
+            lead["rank_signals"][0] += 1
+        lead["rank_signals"][2] += _count(row)
+
+
+def _web_exploit_samples(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    now_rows: list[dict[str, str]],
+) -> dict[tuple[str, str], str]:
+    """Best-effort request-line quotes for the first matched pairs; never blocks the lead."""
+    samples: dict[tuple[str, str], str] = {}
+    for row in now_rows:
+        pair = (row.get("sourcetype", ""), row.get("host", ""))
+        if not pair[1] or pair in samples or len(samples) >= WEB_EXPLOIT_SAMPLE_PAIRS:
+            continue
+        query = (
+            f"index={_quote(index)} sourcetype={_quote(pair[0])} host={_quote(pair[1])} "
+            f"({_WEB_EXPLOIT_TERMS}) {_time(current.start, current.end)} "
+            f"| head {WEB_EXPLOIT_SAMPLE_LINES}"
+        )
+        try:
+            result = collector.query(query, current)
+        except BudgetReachedError:
+            raise
+        except Exception:
+            continue
+        lines = [str(cell.get("_raw", ""))[:200] for cell in rows_from(result)]
+        if lines:
+            samples[pair] = " ; ".join(part for part in lines if part)
+    return samples
+
+
 def _first_label(value: str) -> str:
     return value.casefold().rstrip(".").split(".", 1)[0]
 
@@ -4837,6 +4977,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     )
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
         _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
+    _web_exploit_leads(collector, index, current, prior, incomplete, causes, leads)
     _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
     evidence_quality = _partition_placeholder_leads(leads)
