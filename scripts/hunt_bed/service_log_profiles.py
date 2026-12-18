@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 _WINDOW_DIR = "/run/portal-capture"
 
@@ -296,8 +296,77 @@ PROFILE_GAPS = {
     ),
 }
 
-# Sourcetype of the host-side packet-capture flow summaries shipped alongside profiles.
+# Sourcetypes of host-side packet-capture telemetry shipped alongside profiles.
 FLOW_SOURCETYPE = "portal:flows"
+BRO_SOURCETYPE = "bro:json"
+PCAP_HTTP_SOURCETYPE = "portal:pcap_http"
+PCAP_SOURCETYPES = frozenset({FLOW_SOURCETYPE, BRO_SOURCETYPE, PCAP_HTTP_SOURCETYPE})
+
+_TOMCAT = ServiceLogProfile(
+    kind="tomcat",
+    images=("tomcat",),
+    log_sourcetype=None,
+    enable=(),
+    streams=(
+        Stream(
+            "/usr/local/tomcat/logs/localhost_access_log.*.txt",
+            "access_combined",
+            time_regex=r"^\S+ \S+ \S+ \[([^\]]+)\]",
+            time_format="%d/%b/%Y:%H:%M:%S %z",
+        ),
+        Stream(
+            "/usr/local/tomcat/logs/catalina.*.log",
+            "tomcat:catalina",
+            time_regex=r"^(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3})",
+            time_format="%d-%b-%Y %H:%M:%S.%f",
+        ),
+    ),
+)
+
+# Stock nginx symlinks these to stdout (skipped by -f); only real-file images get the stream.
+_NGINX = ServiceLogProfile(
+    kind="nginx",
+    images=("nginx",),
+    log_sourcetype=None,
+    enable=(),
+    streams=(
+        Stream(
+            "/var/log/nginx/access.log",
+            "access_combined",
+            time_regex=r"^\S+ \S+ \S+ \[([^\]]+)\]",
+            time_format="%d/%b/%Y:%H:%M:%S %z",
+        ),
+        Stream(
+            "/var/log/nginx/error.log",
+            "nginx:error",
+            time_regex=r"^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})",
+            time_format="%Y/%m/%d %H:%M:%S",
+        ),
+    ),
+)
+
+_INGRESS_NGINX = replace(_NGINX, kind="ingress_nginx", images=("controller", "ingress-nginx"))
+
+_SOLR = ServiceLogProfile(
+    kind="solr",
+    images=("solr",),
+    log_sourcetype="solr:log",
+    enable=(),
+    streams=(
+        Stream(
+            "/var/solr/logs/solr.log",
+            "solr:log",
+            time_regex=r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})",
+            time_format="%Y-%m-%d %H:%M:%S.%f",
+        ),
+        Stream(
+            "/opt/solr/server/logs/solr.log",
+            "solr:log",
+            time_regex=r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})",
+            time_format="%Y-%m-%d %H:%M:%S.%f",
+        ),
+    ),
+)
 
 PROFILES = {
     p.kind: p
@@ -312,12 +381,16 @@ PROFILES = {
         _OPENSsh,
         _JAVA_RMI,
         _DNS,
+        _TOMCAT,
+        _NGINX,
+        _INGRESS_NGINX,
+        _SOLR,
     )
 }
 
 
 def sourcetypes() -> frozenset[str]:
-    """Every sourcetype a profile can emit."""
+    """Every sourcetype a profile or the packet-capture transport can emit."""
     streams = {stream.sourcetype for profile in PROFILES.values() for stream in profile.streams}
     logs = {profile.log_sourcetype for profile in PROFILES.values() if profile.log_sourcetype}
-    return frozenset(streams | logs)
+    return frozenset(streams | logs) | PCAP_SOURCETYPES

@@ -13,7 +13,9 @@ import shlex
 import socket
 import struct
 import sys
+import tempfile
 import time
+from collections import deque
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from typing import Any
 import httpx
 import yaml
 
+from portal.modules.security.core.siem.network_capture import _tcp_streams
 from scripts import lab_host, lab_targets
 from scripts.hunt_bed import service_log_profiles
 from scripts.hunt_bed.ingest_native import parse_time
@@ -36,24 +39,19 @@ from scripts.hunt_bed.service_log_profiles import (
 KEYS_DIR = Path("/Volumes/data01/hunt_keys")
 ATTACKER_IP = "198.51.100.77"
 BENIGN_IPS = tuple(f"192.0.2.{number}" for number in range(10, 31))
-CANONICAL_SOURCETYPES = (
-    {
-        "access_combined",
-        "syslog",
-        "container:stdout",
-        "redis:log",
-        "solr:log",
-        "nginx:error",
-        "tomcat:catalina",
-    }
-    | service_log_profiles.sourcetypes()
-    | {service_log_profiles.FLOW_SOURCETYPE}
-)
+CANONICAL_SOURCETYPES = {
+    "access_combined",
+    "syslog",
+    "container:stdout",
+    "redis:log",
+    "solr:log",
+    "nginx:error",
+    "tomcat:catalina",
+} | service_log_profiles.sourcetypes()
 _INDEX_RE = re.compile(r"^hb_lab_[A-Za-z0-9_-]{1,100}$")
 _RAW_PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 # Salt master req channel (ZeroMQ); HTTP-preferred port picking lands on the salt-api port.
 _PREFERRED_CONTAINER_PORTS = {"saltstack": 4506}
-_FLOW_KINDS = frozenset({"openssh", "java_rmi", "inetutils", "dns", "mysql", "saltstack", "rsync"})
 _COMBINED_RE = re.compile(r'^\S+ \S+ \S+ \[[^]]+\] "[A-Z]+ \S+ HTTP/\d(?:\.\d)?"')
 _DOCKER_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\S+) (.*)$")
 _NGINX_ERROR_RE = re.compile(
@@ -570,13 +568,13 @@ def _dry_run_plan(target_id: str, index: str, benign_requests: int) -> dict[str,
         gap = service_log_profiles.PROFILE_GAPS.get(kind)
         if gap:
             plan["service_log_gap"] = gap
-    if kind in _FLOW_KINDS:
-        plan["flow_capture"] = {
-            "sourcetype": service_log_profiles.FLOW_SOURCETYPE,
-            "tool": "tcpdump",
-            "interface": "any",
-            "host": "lab LXC 112",
-        }
+    plan["flow_capture"] = {
+        "sourcetype": service_log_profiles.FLOW_SOURCETYPE,
+        "tool": "tcpdump",
+        "interface": "any",
+        "host": "lab LXC 112",
+        "derived": ["bro:json (zeek)", "portal:pcap_http (pcap fallback)"],
+    }
     return plan
 
 
@@ -684,24 +682,42 @@ def _send_web_attack_probe(kind: str, host: str, port: int) -> tuple[int, dict[s
     base_url = f"http://{host}:{port}"
     if kind == "httpd":
         path = "/cgi-bin/.%2e/.%2e/.%2e/etc/passwd"
-        _http_request("GET", f"{base_url}{path}", headers)
-        return 1, {"headers": headers, "method": "GET", "path": path}
+        status = _http_request("GET", f"{base_url}{path}", headers)
+        return 1, {"headers": headers, "method": "GET", "path": path, "http_status": status}
     if kind == "struts2":
         headers["Content-Type"] = "%{7*7}"
-        _http_request("POST", f"{base_url}/", headers, "")
-        return 1, {"headers": headers, "method": "POST", "path": "/", "body": ""}
+        status = _http_request("POST", f"{base_url}/", headers, "")
+        return 1, {
+            "headers": headers,
+            "method": "POST",
+            "path": "/",
+            "body": "",
+            "http_status": status,
+        }
     if kind == "spring":
         path = "/"
         headers["Content-Type"] = "application/x-www-form-urlencoded"
         body = "class.module.classLoader.resources.context.parent.pipeline.first.pattern=probe"
-        _http_request("POST", f"{base_url}{path}", headers, body)
-        return 1, {"headers": headers, "method": "POST", "path": path, "body": body}
+        status = _http_request("POST", f"{base_url}{path}", headers, body)
+        return 1, {
+            "headers": headers,
+            "method": "POST",
+            "path": path,
+            "body": body,
+            "http_status": status,
+        }
     if kind == "elasticsearch":
         path = "/_search"
         headers["Content-Type"] = "application/json"
         body = '{"script_fields":{"probe":{"script":"1+1"}}}'
-        _http_request("POST", f"{base_url}{path}", headers, body)
-        return 1, {"headers": headers, "method": "POST", "path": path, "body": body}
+        status = _http_request("POST", f"{base_url}{path}", headers, body)
+        return 1, {
+            "headers": headers,
+            "method": "POST",
+            "path": path,
+            "body": body,
+            "http_status": status,
+        }
     raise ValueError(f"no web probe recipe for {kind}")
 
 
@@ -750,14 +766,14 @@ def _attack_redis(host: str, port: int) -> tuple[int, dict[str, object]]:
 def _attack_nginx(host: str, port: int) -> tuple[int, dict[str, object]]:
     headers = {"X-Forwarded-For": ATTACKER_IP}
     headers["Range"] = "bytes=0-0,1-1"
-    _http_request("GET", f"http://{host}:{port}/", headers)
-    return 1, {"headers": headers, "method": "GET", "path": "/"}
+    status = _http_request("GET", f"http://{host}:{port}/", headers)
+    return 1, {"headers": headers, "method": "GET", "path": "/", "http_status": status}
 
 
 def _attack_solr(host: str, port: int) -> tuple[int, dict[str, object]]:
     headers = {"User-Agent": "${jndi:ldap://127.0.0.1:1/a}"}
-    _http_request("GET", f"http://{host}:{port}/solr/", headers)
-    return 1, {"headers": headers, "method": "GET", "path": "/solr/"}
+    status = _http_request("GET", f"http://{host}:{port}/solr/", headers)
+    return 1, {"headers": headers, "method": "GET", "path": "/solr/", "http_status": status}
 
 
 def _attack_postgres(host: str, port: int) -> tuple[int, dict[str, object]]:
@@ -770,11 +786,12 @@ def _attack_tomcat(host: str, port: int) -> tuple[int, dict[str, object]]:
     payload = '<%@ page contentType="text/plain" %>ok'
     count = 0
     probe_failed = False
+    statuses: list[int] = []
     try:
         count += 1
-        _http_request("PUT", jsp_url, {"X-Forwarded-For": ATTACKER_IP}, payload)
+        statuses.append(_http_request("PUT", jsp_url, {"X-Forwarded-For": ATTACKER_IP}, payload))
         count += 1
-        _http_request("GET", jsp_url, {"X-Forwarded-For": ATTACKER_IP})
+        statuses.append(_http_request("GET", jsp_url, {"X-Forwarded-For": ATTACKER_IP}))
     except BaseException:
         probe_failed = True
         raise
@@ -782,6 +799,7 @@ def _attack_tomcat(host: str, port: int) -> tuple[int, dict[str, object]]:
         try:
             count += 1
             status = _http_request("DELETE", jsp_url, {"X-Forwarded-For": ATTACKER_IP})
+            statuses.append(status)
             if status not in {200, 202, 204, 404}:
                 raise RuntimeError(f"Tomcat probe cleanup failed with HTTP {status}")
         except Exception:
@@ -791,6 +809,8 @@ def _attack_tomcat(host: str, port: int) -> tuple[int, dict[str, object]]:
         "method_sequence": ["PUT", "GET", "DELETE"],
         "path": "/probe.jsp",
         "body": payload,
+        "http_status": statuses[1] if len(statuses) > 1 else None,
+        "http_statuses": statuses,
     }
 
 
@@ -847,20 +867,39 @@ def _attack_telnet(host: str, port: int) -> tuple[int, dict[str, object]]:
 def _attack_http_generic(host: str, port: int) -> tuple[int, dict[str, object]]:
     try:
         headers = {"X-Forwarded-For": ATTACKER_IP}
-        _http_request("GET", f"http://{host}:{port}/", headers)
-        return 1, {"headers": headers, "method": "GET", "path": "/"}
+        status = _http_request("GET", f"http://{host}:{port}/", headers)
+        return 1, {"headers": headers, "method": "GET", "path": "/", "http_status": status}
     except OSError:
         return 0, {"error": "HTTP probe failed", "target": f"{host}:{port}"}
 
 
+def _attack_outcome(attack_count: int, indicators: dict[str, object]) -> dict[str, object]:
+    """Execution ladder from probe-side facts only: executed < attempted < succeeded."""
+    status = indicators.get("http_status")
+    if isinstance(status, int) and 200 <= status < 400:
+        stage = "succeeded"
+    elif status is not None or attack_count:
+        stage = "attempted"
+    else:
+        stage = "executed"
+    outcome: dict[str, object] = {
+        "stage": stage,
+        "http_status": status if isinstance(status, int) else None,
+    }
+    if indicators.get("error"):
+        outcome["detail"] = str(indicators["error"])[:200]
+    return outcome
+
+
 def _attack_phase(
     kind: str, host: str, port: int, no_attack: bool
-) -> tuple[str | None, str | None, int, dict[str, object]]:
+) -> tuple[str | None, str | None, int, dict[str, object], dict[str, object]]:
     if no_attack:
-        return None, None, 0, {}
+        return None, None, 0, {}, {"stage": "none", "http_status": None}
     attack_start = _utc_timestamp()
     attack_count, attacker_indicators = _send_attack_probe(kind, host, port)
-    return attack_start, _utc_timestamp(), attack_count, attacker_indicators
+    outcome = _attack_outcome(attack_count, attacker_indicators)
+    return attack_start, _utc_timestamp(), attack_count, attacker_indicators, outcome
 
 
 def _container_names(target_id: str, path: str) -> list[str]:
@@ -912,89 +951,6 @@ def _list_container_files(container: str, glob_pattern: str) -> list[str]:
     if not result.get("ok"):
         return []
     return [f.strip() for f in str(result.get("output", "")).splitlines() if f.strip()]
-
-
-def _capture_files_for_container(
-    container: str,
-    target_id: str,
-    kind: str,
-    keep_up: bool,
-) -> list[tuple[str, str]]:
-    """Capture log files for a single container based on its service kind."""
-    results: list[tuple[str, str]] = []
-    if kind == "tomcat":
-        globs = (
-            "/usr/local/tomcat/logs/localhost_access_log.*.txt",
-            "/usr/local/tomcat/logs/catalina.*.log",
-        )
-        if not keep_up:
-            matched = [(gp, _list_container_files(container, gp)) for gp in globs]
-            if any(files for _gp, files in matched):
-                stop = lab_host._host_exec(
-                    f"docker stop -t 10 {shlex.quote(container)}",
-                    timeout=30,
-                )
-                if stop.get("ok"):
-                    for gp, files in matched:
-                        for fpath in files:
-                            cp = lab_host._host_exec(
-                                f"docker cp {shlex.quote(container)}:{shlex.quote(fpath)} - | tar -xO",
-                                timeout=30,
-                            )
-                            if cp.get("ok") and cp.get("output"):
-                                results.append((gp.replace(".*", ""), str(cp.get("output", ""))))
-                    return results
-        for log_path in globs:
-            results.extend(_capture_files_for_path(container, target_id, log_path, is_tomcat=True))
-    elif kind == "solr":
-        for log_path in (
-            "/var/solr/logs/solr.log",
-            "/opt/solr/server/logs/solr.log",
-        ):
-            results.extend(_capture_files_for_path(container, target_id, log_path, is_tomcat=False))
-    return results
-
-
-def _capture_files_for_path(
-    container: str,
-    target_id: str,
-    log_path: str,
-    *,
-    is_tomcat: bool,
-) -> list[tuple[str, str]]:
-    """Capture a single log file path from a running container via docker exec."""
-    result = lab_host._host_exec(
-        f"docker exec {shlex.quote(container)} sh -c 'tail -q -n 1000 {log_path} 2>/dev/null'",
-        timeout=30,
-    )
-    if result.get("ok") and result.get("output"):
-        return [
-            (
-                log_path.replace(".*", "") if is_tomcat else log_path,
-                str(result.get("output", "")),
-            )
-        ]
-    return []
-
-
-def _capture_container_files(
-    containers: list[str],
-    target_id: str,
-    *,
-    keep_up: bool = False,
-) -> list[tuple[str, str]]:
-    """Read native in-container log files (non-stdout) for known services.
-
-    When keep_up is False (teardown path), stop the container first so that
-    buffered log writers (e.g. Tomcat AccessLogValve) flush cleanly to disk,
-    then extract files with docker cp (which works on stopped containers).
-    When keep_up is True, fall back to docker exec on the running container.
-    """
-    _target, path, kind = _target_details(target_id)
-    file_logs: list[tuple[str, str]] = []
-    for container in containers:
-        file_logs.extend(_capture_files_for_container(container, target_id, kind, keep_up))
-    return file_logs
 
 
 def _safe_timestamp(text: str, year: int) -> float | None:
@@ -1059,7 +1015,9 @@ def _stream_time(line: str, stream: Stream, year: int) -> float | None:
         parsed = datetime.strptime(match.group(1), stream.time_format)
     except ValueError:
         return None
-    return parsed.replace(tzinfo=UTC).timestamp()
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()
 
 
 def _read_container_stream(container: str, path: str, stream: Stream, since: float) -> str:
@@ -1281,6 +1239,204 @@ def _flow_events(
     return events
 
 
+_MAX_NET_EVENTS = 4000
+_MAX_NET_LOG_BYTES = 2_000_000
+_MAX_PCAP_B64_CHARS = 16_000_000
+_ZEEK_LOG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.log$")
+_HTTP_REQUEST_LINE_RE = re.compile(rb"([A-Z]{3,20}) (\S+) HTTP/(\d(?:\.\d)?)\r\n")
+_HTTP_RESPONSE_LINE_RE = re.compile(rb"HTTP/(\d(?:\.\d)?) (\d{3})(?: ([^\r\n]*))?\r\n")
+
+
+def _network_telemetry(
+    target_host: str, index: str, pcap_path: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Zeek logs derived from the pcap; pcap-HTTP request/response events when zeek is absent."""
+    events, receipt = _zeek_events(target_host, index, pcap_path)
+    if not events:
+        events, receipt = _pcap_http_events(target_host, index, pcap_path)
+    return events, receipt
+
+
+def _zeek_events(
+    target_host: str, index: str, pcap_path: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run zeek over the pcap on the lab host and ship its JSON logs as bro:json events."""
+    binary = lab_host._host_exec('sh -c "command -v zeek || command -v bro"')
+    if not binary.get("ok"):
+        return [], {"tool": "none", "events": 0, "detail": "zeek not on the lab host"}
+    tool = str(binary.get("output", "")).strip().splitlines()[-1].strip()
+    zdir = f"{_FLOW_DIR}/{index}.zeek"
+    script = (
+        f"rm -rf {zdir}; mkdir -p {zdir} && cd {zdir} && "
+        f"timeout 600 {tool} -C -r {pcap_path} -e 'redef LogAscii::use_json=T;' "
+        f">{zdir}/zeek.stderr 2>&1; true"
+    )
+    run = lab_host._host_exec(f"sh -c {shlex.quote(script)}", timeout=660)
+    if not run.get("ok"):
+        return [], {"tool": "none", "events": 0, "detail": str(run.get("output", ""))[:200]}
+    listing = lab_host._host_exec(f"sh -c 'ls -1 {shlex.quote(zdir)}'", timeout=15)
+    events: list[dict[str, Any]] = []
+    truncated = False
+    for name in str(listing.get("output", "")).split():
+        if not _ZEEK_LOG_RE.fullmatch(name):
+            continue
+        log = lab_host._host_exec(
+            f'sh -c "head -c {_MAX_NET_LOG_BYTES} {shlex.quote(zdir)}/{shlex.quote(name)}"',
+            timeout=60,
+        )
+        for line in str(log.get("output", "")).splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue  # zeek.stderr/stdout.log lines are not JSON
+            if not isinstance(row, dict) or len(events) >= _MAX_NET_EVENTS:
+                continue
+            event: dict[str, Any] = {
+                "host": target_host,
+                "index": index,
+                "source": f"{zdir}/{name}",
+                "sourcetype": service_log_profiles.BRO_SOURCETYPE,
+                "event": line,
+            }
+            try:
+                event["time"] = float(row["ts"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            events.append(event)
+        if len(events) >= _MAX_NET_EVENTS:
+            truncated = True
+            break
+    return events, {
+        "tool": Path(tool).name,
+        "events": len(events),
+        "logs": sorted({str(event["source"]) for event in events}),
+        "truncated": truncated,
+    }
+
+
+def _pcap_http_events(
+    target_host: str, index: str, pcap_path: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Pull the pcap off the lab host and pair its TCP streams into HTTP events."""
+    pull = lab_host._host_exec(
+        f"sh -c {shlex.quote(f'base64 {pcap_path} | head -c {_MAX_PCAP_B64_CHARS}')}",
+        timeout=180,
+    )
+    if not pull.get("ok"):
+        return [], {"tool": "none", "events": 0, "detail": "pcap unreadable on the lab host"}
+    encoded = str(pull.get("output", "")).strip()
+    descriptor, scratch_path = tempfile.mkstemp(suffix=".pcap")
+    os.close(descriptor)
+    try:
+        Path(scratch_path).write_bytes(base64.b64decode(encoded))
+        events = _pcap_http_stream_events(target_host, index, pcap_path, _tcp_streams(scratch_path))
+    finally:
+        os.unlink(scratch_path)
+    return events, {
+        "tool": "pcap_http",
+        "events": len(events),
+        "truncated": len(encoded) >= _MAX_PCAP_B64_CHARS,
+    }
+
+
+def _parse_http_messages(stream: bytes, *, is_request: bool) -> list[dict[str, Any]]:
+    """HTTP message heads in one reassembled TCP direction (bodies are not shipped)."""
+    messages: list[dict[str, Any]] = []
+    cursor = 0
+    while len(messages) < 64:
+        view = stream[cursor : cursor + 16384]
+        line_match = _HTTP_REQUEST_LINE_RE if is_request else _HTTP_RESPONSE_LINE_RE
+        match = line_match.match(view)
+        if not match:
+            break
+        header_end = view.find(b"\r\n\r\n")
+        if header_end < 0:
+            break
+        headers = {}
+        for row in view[:header_end].split(b"\r\n")[1:]:
+            name, _, value = row.partition(b":")
+            if name and value:
+                headers[name.strip().decode("latin-1").lower()] = value.strip().decode("latin-1")[
+                    :200
+                ]
+        if is_request:
+            messages.append(
+                {
+                    "method": match.group(1).decode("latin-1"),
+                    "path": match.group(2).decode("latin-1"),
+                    "version": match.group(3).decode("latin-1"),
+                    "host": headers.get("host"),
+                    "x_forwarded_for": headers.get("x-forwarded-for"),
+                }
+            )
+        else:
+            messages.append({"status": match.group(2).decode()})
+        try:
+            body_length = int(headers.get("content-length", "0"))
+        except ValueError:
+            body_length = 0
+        cursor += header_end + 4 + max(body_length, 0)
+    return messages
+
+
+def _request_text(message: dict[str, Any]) -> str:
+    text = f"http request {message['method']} {message['path']} HTTP/{message['version']}"
+    if message.get("host"):
+        text += f" host={message['host']}"
+    if message.get("x_forwarded_for"):
+        text += f" x_forwarded_for={message['x_forwarded_for']}"
+    return text
+
+
+def _pcap_event(
+    target_host: str, index: str, source: str, start: float, text: str
+) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "host": target_host,
+        "index": index,
+        "source": source,
+        "sourcetype": service_log_profiles.PCAP_HTTP_SOURCETYPE,
+        "event": text,
+        "time": start,
+    }
+    return event
+
+
+def _pcap_http_stream_events(
+    target_host: str,
+    index: str,
+    pcap_path: str,
+    streams: list[tuple[tuple[bytes, bytes, int, int], float, bytes]],
+) -> list[dict[str, Any]]:
+    """Pair reassembled TCP directions into request/response pcap events."""
+    pending: dict[tuple[bytes, bytes, int, int], deque[tuple[float, str]]] = {}
+    response_streams: list[tuple[tuple[bytes, bytes, int, int], float, bytes]] = []
+    for key, start, stream in streams:
+        if _HTTP_REQUEST_LINE_RE.match(stream[:2048]):
+            response_key = (key[1], key[0], key[3], key[2])
+            queue = pending.setdefault(response_key, deque())
+            for message in _parse_http_messages(stream, is_request=True):
+                queue.append((start, _request_text(message)))
+        elif _HTTP_RESPONSE_LINE_RE.match(stream[:2048]):
+            response_streams.append((key, start, stream))
+    events: list[dict[str, Any]] = []
+    for key, start, stream in response_streams:
+        for message in _parse_http_messages(stream, is_request=False):
+            queued = pending.get(key)
+            request = queued.popleft() if queued else None
+            text = (
+                f"http response {message['status']} for {request[1]}"
+                if request
+                else f"http response {message['status']} for unknown request"
+            )
+            events.append(_pcap_event(target_host, index, pcap_path, start, text))
+    for queue in pending.values():
+        for start, text in queue:
+            events.append(_pcap_event(target_host, index, pcap_path, start, text))
+    events.sort(key=lambda event: float(event["time"]))
+    return events[:_MAX_NET_EVENTS]
+
+
 class _FlowSession:
     """Generic tcpdump of the target containers' traffic on the lab host for one window."""
 
@@ -1291,7 +1447,8 @@ class _FlowSession:
 
     def begin(self, index: str, containers: list[str]) -> dict[str, Any]:
         try:
-            if not lab_host._host_exec("command -v tcpdump").get("ok"):
+            # `command` is a shell builtin; `pct exec 112 -- command ...` cannot exec it.
+            if not lab_host._host_exec('sh -c "command -v tcpdump"').get("ok"):
                 return {"status": "unavailable", "detail": "tcpdump not on the lab host"}
             ips = _container_ips(containers)
             if not ips:
@@ -1326,14 +1483,26 @@ class _FlowSession:
             )
             flows = _summarise_flows(str(dump.get("output", "")))
             events = _flow_events(target_host, index, self.pcap_path, flows)
+            try:
+                net_events, net_receipt = _network_telemetry(target_host, index, self.pcap_path)
+            except Exception as exc:  # noqa: BLE001 — derivation must not sink the flow summary
+                net_events, net_receipt = (
+                    [],
+                    {
+                        "tool": "none",
+                        "events": 0,
+                        "detail": str(exc)[:200],
+                    },
+                )
             receipt = {
                 "status": "captured",
                 "pcap_path": self.pcap_path,
                 "flows": len(flows),
-                "events": len(events),
+                "events": len(events) + len(net_events),
+                "network_telemetry": net_receipt,
                 "truncated": len(flows) > _MAX_FLOW_EVENTS,
             }
-            return receipt, events
+            return receipt, events + net_events
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "detail": str(exc)[:200]}, []
 
@@ -1475,7 +1644,6 @@ def _log_events(
     index: str,
     logs: list[tuple[str, str]],
     *,
-    container_file_logs: list[tuple[str, str]] | None = None,
     telemetry: _TelemetrySession,
 ) -> list[dict[str, Any]]:
     _target, _path, kind = _target_details(target_id)
@@ -1498,22 +1666,6 @@ def _log_events(
                 "sourcetype": telemetry.stdout_sourcetype(container)
                 or canonical_sourcetype(target_id, raw),
                 "event": raw,
-            }
-            if timestamp is not None:
-                event["time"] = timestamp
-            events.append(event)
-    for container_path, output in container_file_logs or ():
-        for line in output.splitlines():
-            line = line.replace("\x00", "")
-            if not line.strip():
-                continue
-            timestamp = _safe_timestamp(line, year)
-            event = {
-                "host": target_host,
-                "index": index,
-                "source": container_path,
-                "sourcetype": canonical_sourcetype(target_id, line),
-                "event": line,
             }
             if timestamp is not None:
                 event["time"] = timestamp
@@ -1815,6 +1967,7 @@ def _capture_answer(
     no_attack: bool,
     clock_drift_s: float,
     benign_count: int,
+    outcome: dict[str, object],
     keys_dir: Path,
 ) -> tuple[dict[str, Any], Path]:
     """Ground-truth answer key for one capture; the shape stays out-of-band unchanged."""
@@ -1827,6 +1980,7 @@ def _capture_answer(
         "attack_end_ts": attack_end,
         "attacker_ips": [ATTACKER_IP] if not no_attack else [],
         "attacker_indicators": attacker_indicators,
+        "attack_outcome": outcome,
         "target_host": event_host,
         "cve": cve if not no_attack else None,
         "mitre_techniques": ["T1190"] if (cve and not no_attack) else [],
@@ -1843,22 +1997,12 @@ def _capture_window_events(
     index: str,
     containers: list[str],
     capture_start: str,
-    keep_up: bool,
-    kind: str,
     telemetry: _TelemetrySession,
     flow: _FlowSession,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Native events for the window: logs, in-container files, streams and flows."""
+    """Native events for the window: logs, profile streams and the packet-capture session."""
     logs = _capture_container_logs(containers, capture_start)
-    container_file_logs = _capture_container_files(containers, target_id, keep_up=keep_up)
-    events = _log_events(
-        target_id,
-        event_host,
-        index,
-        logs,
-        container_file_logs=container_file_logs,
-        telemetry=telemetry,
-    )
+    events = _log_events(target_id, event_host, index, logs, telemetry=telemetry)
     events.extend(
         _stream_events(
             event_host,
@@ -1866,11 +2010,9 @@ def _capture_window_events(
             telemetry.collect(datetime.fromisoformat(capture_start).timestamp()),
         )
     )
-    if kind in _FLOW_KINDS:
-        flow_receipt, flow_events = flow.end(event_host, index)
-        events.extend(flow_events)
-        return events, flow_receipt
-    return events, {"status": "idle"}
+    flow_receipt, flow_events = flow.end(event_host, index)
+    events.extend(flow_events)
+    return events, flow_receipt
 
 
 def run_capture(
@@ -1923,11 +2065,11 @@ def run_capture(
             containers,
         )
         telemetry.begin(kind, containers, connect_host, port, compose_path)
-        flow_receipt = flow.begin(index, containers) if kind in _FLOW_KINDS else {"status": "idle"}
+        flow_receipt = flow.begin(index, containers)
         benign_count = _send_benign_traffic(
             kind, connect_host, port, target_id, index, benign_requests
         )
-        attack_start, attack_end, attack_count, attacker_indicators = _attack_phase(
+        attack_start, attack_end, attack_count, attacker_indicators, attack_outcome = _attack_phase(
             kind, connect_host, port, no_attack
         )
         events, flow_receipt = _capture_window_events(
@@ -1936,8 +2078,6 @@ def run_capture(
             index,
             containers,
             capture_start,
-            keep_up,
-            kind,
             telemetry,
             flow,
         )
@@ -1956,6 +2096,7 @@ def run_capture(
             no_attack,
             clock_drift_s,
             benign_count,
+            attack_outcome,
             keys_dir,
         )
         return {
@@ -1969,6 +2110,7 @@ def run_capture(
             "service_log_profile": telemetry.profile.kind if telemetry.profile else None,
             "service_log_restart": restart_receipt,
             "flow_capture": flow_receipt,
+            "attack_outcome": attack_outcome,
             "answer_key_path": str(key_path),
             "answer_key": answer,
             "accuracy_gate": accuracy_gate,

@@ -75,8 +75,8 @@ def _decode_http_stream(stream: bytes) -> list[str]:
     return decoded
 
 
-def _decode_pcap_http_bodies(path: str) -> list[str]:
-    """Reassemble TCP payloads from a classic PCAP and decode gzip HTTP.
+def _tcp_streams(path: str) -> list[tuple[tuple[bytes, bytes, int, int], float, bytes]]:
+    """Reassemble TCP payloads from a classic PCAP: (endpoints, first-packet epoch, payload).
 
     ``tcpdump -i any`` writes Linux cooked-v2 frames and records the same
     packet on multiple interfaces. Sequence-number deduplication makes those
@@ -93,9 +93,10 @@ def _decode_pcap_http_bodies(path: str) -> list[str]:
     endian = "<" if raw[:4] == b"\xd4\xc3\xb2\xa1" else ">"
     linktype = struct.unpack_from(endian + "I", raw, 20)[0]
     flows: dict[tuple[bytes, bytes, int, int], dict[int, bytes]] = {}
+    starts: dict[tuple[bytes, bytes, int, int], float] = {}
     offset = 24
     while offset + 16 <= len(raw):
-        _, _, included, _ = struct.unpack_from(endian + "IIII", raw, offset)
+        ts_sec, ts_usec, included, _ = struct.unpack_from(endian + "IIII", raw, offset)
         offset += 16
         frame = raw[offset : offset + included]
         offset += included
@@ -126,9 +127,17 @@ def _decode_pcap_http_bodies(path: str) -> list[str]:
         sport, dport, seq = struct.unpack_from("!HHI", tcp, 0)
         key = (ip[12:16], ip[16:20], sport, dport)
         flows.setdefault(key, {}).setdefault(seq, payload)
+        starts.setdefault(key, ts_sec + ts_usec / 1e6)
+    return [
+        (key, starts[key], b"".join(segments[seq] for seq in sorted(segments)))
+        for key, segments in flows.items()
+    ]
+
+
+def _decode_pcap_http_bodies(path: str) -> list[str]:
+    """Decode gzip HTTP response bodies out of the reassembled TCP streams."""
     decoded: list[str] = []
-    for segments in flows.values():
-        stream = b"".join(segments[seq] for seq in sorted(segments))
+    for _key, _start, stream in _tcp_streams(path):
         decoded.extend(_decode_http_stream(stream))
     return decoded
 
