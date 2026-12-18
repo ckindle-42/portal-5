@@ -11,6 +11,7 @@ import re
 import time
 from typing import Any
 
+from . import follow
 from .decoder import decode_row
 from .evidence import (
     PLAN_SUMMARY_NAME,
@@ -2667,7 +2668,7 @@ def investigate(
     seed: dict[str, Any] | None = None,
     lead: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Triage pass, observation-addressed iterative pivot rounds, then a final judgement."""
+    """Model-driven, lead-seeded collection over the raw telemetry, then a final judgement."""
     require_investigation_entity(entity)
     budget = QueryBudget()
     collector = EvidenceCollector(index, start, end, budget)
@@ -2675,38 +2676,11 @@ def investigate(
     collector.start, collector.end = start, end
     packs: list[EvidencePack] = []
     pivots_executed: list[dict[str, Any]] = []
-    hypotheses: list[str] = []
-    observation_ledger: list[dict[str, Any]] = []
-    pivot_rounds: list[dict[str, Any]] = []
-    pivot_plan: dict[str, Any] = {}
-    planning_stop = ""
-    discriminating_question = ""
-    planner_view: dict[str, Any] = {}
     questions_seeded = 0
     try:
-        pack = collector.build_pack(entity_type, entity, seed)
+        pack = follow.collect(collector, entity_type, entity, seed, lead, budget)
         packs.append(pack)
-        _discover_observations(pack, observation_ledger)
-        questions_seeded = _seed_open_items(pack, lead, observation_ledger)
-        _pursue_counterparts(collector, pack, observation_ledger)
-        (
-            pivots_executed,
-            pivot_rounds,
-            hypotheses,
-            discriminating_question,
-            pivot_plan,
-            planning_stop,
-            planner_view,
-        ) = _plan_rounds(collector, pack, seed, budget, observation_ledger)
-        answer = _read_final(
-            packs,
-            seed,
-            budget,
-            hypotheses,
-            discriminating_question,
-            pivots_executed,
-            _public_ledger(observation_ledger),
-        )
+        answer = _read_final(packs, seed, budget, [], "", [], [])
         result = _report(
             answer,
             packs,
@@ -2716,14 +2690,6 @@ def investigate(
             start,
             end,
             budget,
-            pivots_executed,
-            hypotheses,
-            discriminating_question,
-            pivot_plan,
-            pivot_rounds,
-            _public_ledger(observation_ledger),
-            planning_stop,
-            planner_view,
         )
     except BudgetReachedError as exc:
         result = _error_result(

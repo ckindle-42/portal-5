@@ -3001,9 +3001,15 @@ def require_search_index(index: str) -> None:
         )
 
 
+_PLACEHOLDER_ENTITIES = {"unknown", "-", "?", "null", "none", "n/a", "na", "undefined"}
+
+
 def require_investigation_entity(entity: str) -> None:
-    if not entity.strip() or entity.strip() == "*" or len(entity) > 160:
+    value = entity.strip()
+    if not value or value == "*" or len(value) > 160:
         raise ValueError("entity must be one concrete value of 1 to 160 characters")
+    if value.casefold() in _PLACEHOLDER_ENTITIES:
+        raise ValueError("entity is a placeholder, not a concrete investigative lead")
 
 
 def _index_time_bounds(
