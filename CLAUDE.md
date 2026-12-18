@@ -39,6 +39,17 @@ Anything measured offline is a hypothesis until the live run agrees. **Running i
 system is what finds the real bugs** — every defect worth fixing here surfaced the first time
 something ran for real, while the synthetic path stayed green.
 
+**Name the verification level you actually exercised; never overclaim it.** Component (direct
+function/CLI), service (MCP endpoint), orchestration (Pipeline direct), application (Open WebUI API
+through the normal configured path), and end-user workflow (the actual Open WebUI UI via
+browser/Playwright, natural language, no forced tool calls or privileged answers) are distinct.
+"End-to-end", "operational", and "live-verified" are only honest when the relevant end-to-end user
+path was actually exercised. A Security-investigator capability claim requires the intended user
+path (application/end-user), not a direct `evidence.hunt`/`engine.investigate` call — those are
+component-level diagnosis, and a manually seeded lead is not autonomous discovery. Use CLI/direct
+Python for rapid diagnosis, then prove product-facing corrections through the product. Low-level
+ingestion/engineering changes use proportionate verification. (Operator, 2026-12-18.)
+
 **Model evaluation additionally follows `docs/MODEL_SEAT_PROCESS.md`.** A measurement runs only when a named seat decision depends on it; the setup is proven live and judged by independent models before rows count; bugs seen are fixed and the run continues; "unproven — keep the incumbent" is a final answer. When the operator pushes back, remove scope — never answer with a new mechanism.
 
 ## Tech Stack
