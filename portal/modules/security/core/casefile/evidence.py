@@ -4379,6 +4379,132 @@ def _merge_lead(target: dict[str, Any], merged: dict[str, Any]) -> None:
             aliases.append(name)
 
 
+def _extract_cloud_principal(row: dict[str, str]) -> str | None:
+    """One concrete principal/actor identity from a cloud-audit summary row, if present."""
+    for fname in (
+        "principal",
+        "UserId",
+        "UserPrincipalName",
+        "actor",
+        "principalEmail",
+        "caller",
+        "user",
+        "userIdentity.arn",
+        "userIdentity.userName",
+    ):
+        value = str(row.get(fname, "") or "").strip()
+        if value and not _is_placeholder(value):
+            return value
+    items = _cell_items(row.get("users"))
+    for value in items:
+        if value and not _is_placeholder(value):
+            return value
+    return None
+
+
+def _cloud_audit_leads(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Principal-level leads from native cloud/identity audit, reusing the dense triage summaries.
+
+    CloudTrail and cloud-audit sourcetypes carry no endpoint host, so the host-based CIM/non-CIM
+    paths cannot frame them. The meaningful entity is the acting principal; surface it with its API
+    activity so the investigator can follow credential misuse / unusual API use. This reuses the
+    demonstrated dense cloud summaries rather than adding dataset-specific rules.
+    """
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    # The fieldsummary/dense helpers read collector.start/end; align them to the hunt window so
+    # native cloud sources are summarized over their actual indexed span, not the collector default.
+    collector.start, collector.end = current.start, current.end
+    census = collector.query(
+        f"| tstats summariesonly=false count as events where index={_quote(index)} "
+        f"{_time(current.start, current.end)} by sourcetype | sort 0 -events",
+        current,
+        row_limit=row_limit,
+    )
+    if _incomplete(census):
+        incomplete.append("cloud_audit")
+        causes["cloud_audit"] = "; ".join(_hunt_query_causes(census, census))
+        return
+    cloud_sts = [
+        str(row.get("sourcetype", ""))
+        for row in rows_from(census)
+        if _DENSE_CLOUD.search(str(row.get("sourcetype", "")))
+        or _DENSE_GCP.search(str(row.get("sourcetype", "")))
+        or _DENSE_AZURE.search(str(row.get("sourcetype", "")))
+        or "o365" in str(row.get("sourcetype", "")).lower()
+    ]
+    for sourcetype in cloud_sts[:3]:
+        try:
+            summaries = collector._fieldsummary_rows(sourcetype, constraint="")  # noqa: SLF001
+            queries = collector._dense_summary_queries(sourcetype, "", summaries)  # noqa: SLF001
+        except BudgetReachedError:
+            raise
+        except Exception:
+            continue
+        for label, query in queries:
+            if not any(k in label.lower() for k in ("principal", "actor", "caller")):
+                continue
+            try:
+                result = collector.query(query, current, row_limit=row_limit)
+            except BudgetReachedError:
+                raise
+            except Exception:
+                continue
+            result_rows = rows_from(result)
+            if not result_rows:
+                continue
+            for row in result_rows:
+                principal = _extract_cloud_principal(row)
+                if not principal:
+                    continue
+                lead = _lead(leads, "user", principal)
+                events = _count(row)
+                apis = str(row.get("apis", "") or row.get("eventName", "") or "")[:160]
+                error_code = str(row.get("error_code", "") or row.get("ResultStatus", "") or "")
+                src_ips = ", ".join(_cell_items(row.get("src_ips"))[:4])
+                statement = (
+                    f"cloud principal {principal!r} made {events} {sourcetype} API call(s)"
+                    + (f" (apis: {apis})" if apis else "")
+                    + (
+                        f" with errors/results {error_code!r}"
+                        if error_code and error_code != "none"
+                        else ""
+                    )
+                    + (f" from {src_ips}" if src_ips else "")
+                )
+                lead["hypotheses"].append(
+                    {
+                        "query_id": HUNT_QUERY_IDS["noncim_security"],
+                        "statement": statement,
+                        "observed": _hunt_result("cloud_audit:current", current, events),
+                        "baseline": _hunt_result("cloud_audit:prior", prior, 0),
+                        "status": "unconfirmed_trigger",
+                        "source": f"dense triage: {sourcetype} {label}",
+                    }
+                )
+                lead["rank_signals"][0] += 1
+                lead["rank_signals"][2] += events
+                lead.setdefault(
+                    "identity_context",
+                    {
+                        "kind": "cloud_principal",
+                        "sourcetype": sourcetype,
+                        "hosts": [],
+                        "note": (
+                            "cloud/identity principal, not an endpoint account; follow its API "
+                            "activity, source addresses and credential use across the estate"
+                        ),
+                    },
+                )
+
+
 def _collapse_host_leads(leads: dict[tuple[str, str], dict[str, Any]]) -> None:
     """Fold a short hostname into its FQDN so one host never holds two ranks."""
     groups: dict[str, list[tuple[str, str]]] = {}
@@ -4711,6 +4837,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     )
     if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
         _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
+    _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
     evidence_quality = _partition_placeholder_leads(leads)
     _annotate_uid_leads(leads, rows)
