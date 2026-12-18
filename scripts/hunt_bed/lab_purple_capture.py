@@ -16,6 +16,7 @@ import struct
 import sys
 import tempfile
 import time
+import zlib
 from collections import deque
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -2184,6 +2185,8 @@ _MAX_NET_LOG_BYTES = 2_000_000
 # 64M base64 chars ≈ 48 MB pcap; a bounded rails capture is ~31 MB.
 _MAX_PCAP_B64_CHARS = 64_000_000
 _MAX_PCAP_BODY_CHARS = 1024
+# Effort budget: decoded chunked/inflated bodies cap at 16x the excerpt cap (whitespace collapse).
+_MAX_PCAP_DECODED_BODY = 16_384
 _ZEEK_LOG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}\.log$")
 _HTTP_REQUEST_LINE_RE = re.compile(rb"([A-Z]{3,20}) (\S+) HTTP/(\d(?:\.\d)?)\r\n")
 _HTTP_RESPONSE_LINE_RE = re.compile(rb"HTTP/(\d(?:\.\d)?) (\d{3})(?: ([^\r\n]*))?\r\n")
@@ -2322,12 +2325,18 @@ def _parse_http_messages(stream: bytes, *, is_request: bool) -> list[dict[str, A
             )
         else:
             body_start = header_end + 4
+            raw_body = view[body_start : body_start + max(body_length, 0)]
+            next_cursor = header_end + 4 + max(body_length, 0)
+            if "chunked" in headers.get("transfer-encoding", "").lower():
+                raw_body, next_cursor = _chunked_body(stream, body_start)
             messages.append(
                 {
                     "status": match.group(2).decode(),
-                    "body": _body_excerpt(view[body_start : body_start + max(body_length, 0)]),
+                    "body": _response_body(raw_body, headers),
                 }
             )
+            cursor += next_cursor
+            continue
         cursor += header_end + 4 + max(body_length, 0)
     return messages
 
@@ -2338,6 +2347,52 @@ def _body_excerpt(raw: bytes) -> str:
         return ""
     text = raw.decode("latin-1", errors="replace")
     return " ".join(text.split())[:_MAX_PCAP_BODY_CHARS]
+
+
+def _chunked_body(stream: bytes, offset: int) -> tuple[bytes, int]:
+    """Decode HTTP chunk framing at ``offset``; body capped, cursor lands past the framing."""
+    body = bytearray()
+    cursor = offset
+    while cursor <= len(stream):
+        line_end = stream.find(b"\r\n", cursor, cursor + 64)
+        if line_end < 0:
+            return bytes(body), len(stream)
+        try:
+            size = int(stream[cursor:line_end].split(b";", 1)[0], 16)
+        except ValueError:
+            return bytes(body), len(stream)
+        cursor = line_end + 2
+        if size == 0:
+            while stream[cursor : cursor + 2] != b"\r\n":  # trailer lines precede the final CRLF
+                line_end = stream.find(b"\r\n", cursor, cursor + 256)
+                if line_end < 0:
+                    break
+                cursor = line_end + 2
+            return bytes(body), cursor + 2
+        if len(body) < _MAX_PCAP_DECODED_BODY:
+            body += stream[cursor : cursor + size][: _MAX_PCAP_DECODED_BODY - len(body)]
+        cursor += size + 2
+    return bytes(body), len(stream)
+
+
+def _bounded_inflate(raw: bytes) -> bytes:
+    """Bounded gzip/deflate decompression; hard output cap blocks zip bombs."""
+    for wbits in (47, -15):  # auto gzip/zlib, then raw deflate
+        try:
+            return zlib.decompressobj(wbits).decompress(raw, _MAX_PCAP_DECODED_BODY)
+        except zlib.error:
+            continue
+    return b""
+
+
+def _response_body(raw: bytes, headers: dict[str, str]) -> str:
+    """Bounded excerpt; gzip/deflate bodies are decompressed under a cap first."""
+    encoding = headers.get("content-encoding", "").strip().lower()
+    if raw and encoding in ("gzip", "deflate"):
+        raw = _bounded_inflate(raw)
+        if not raw:
+            return f"body_decode_failed ({encoding})"
+    return _body_excerpt(raw)
 
 
 def _request_text(message: dict[str, Any]) -> str:
