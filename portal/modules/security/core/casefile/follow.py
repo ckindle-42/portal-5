@@ -169,6 +169,39 @@ def _rows_payload(section: Any, total: int | None = None, frm: int = 0) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _compress_history(messages: list[dict[str, Any]], keep_recent: int = 2) -> None:
+    """Compact already-processed tool results so the growing history does not dominate the prompt.
+
+    The model's own reasoning retains what it found and the full decisive rows stay in the pack for
+    assessment; only the raw text of older results is shortened (the latest reads stay full, and any
+    result can be re-read in full via 'more'). This removes redundant re-transmission, not evidence.
+    """
+    tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+    older = tool_idx[:-keep_recent] if keep_recent else tool_idx
+    for i in older:
+        m = messages[i]
+        content = m.get("content")
+        if not isinstance(content, str) or not content.startswith("{"):
+            continue
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError:
+            continue
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            continue
+        changed = False
+        for row in rows:
+            raw = row.get("raw")
+            if isinstance(raw, str) and len(raw) > 300:
+                row["raw"] = (
+                    raw[:300] + "…[earlier read compressed; use more/re-query for full text]"
+                )
+                changed = True
+        if changed:
+            m["content"] = json.dumps(payload, ensure_ascii=False)
+
+
 def collect(
     collector: EvidenceCollector,
     entity_type: str,
@@ -189,6 +222,7 @@ def collect(
     next_ref = 1
     full_rows: dict[int, list[dict[str, str]]] = {}
     for _turn in range(_MAX_TURNS):
+        _compress_history(messages)
         try:
             message = _call(messages, budget, _COLLECT_REASONING)
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
