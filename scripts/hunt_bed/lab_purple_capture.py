@@ -1152,7 +1152,7 @@ _FLOW_DIR = "/run/portal-capture"
 _FLOW_TIMEOUT_S = 900
 _MAX_FLOW_EVENTS = 2000
 _MAX_FLOW_DUMP_BYTES = 4_000_000
-_FLOW_LINE_RE = re.compile(r"^(\d+(?:\.\d+)?) IP6? (\S+) > (\S+): (.*)$")
+_FLOW_LINE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s+(?:\S+\s+\S+\s+)?IP6? (\S+) > (\S+): (.*)$")
 
 
 def _container_ips(containers: list[str]) -> list[str]:
@@ -1455,14 +1455,26 @@ class _FlowSession:
                 return {"status": "unavailable", "detail": "no container IP resolved"}
             self.pcap_path = f"{_FLOW_DIR}/{index}.pcap"
             self._pid_file = f"{_FLOW_DIR}/{index}.pid"
+            # Every IP needs the `host` keyword; a bare first IP is a BPF syntax error here.
+            host_filter = " or ".join(f"host {ip}" for ip in ips)
             script = (
                 f"mkdir -p {_FLOW_DIR}; nohup timeout {_FLOW_TIMEOUT_S} "
-                f"tcpdump -i any -s 0 -U -n -w {self.pcap_path} {' or host '.join(ips)} "
+                f"tcpdump -i any -s 0 -U -n -w {self.pcap_path} {host_filter} "
                 f">/dev/null 2>&1 & echo $! > {self._pid_file}"
             )
             started = lab_host._host_exec(f"sh -c {shlex.quote(script)}", timeout=20)
             if not started.get("ok"):
                 return {"status": "error", "detail": str(started.get("output", ""))[:200]}
+            # tcpdump writes the savefile header on startup; a bad filter exits before it exists.
+            time.sleep(1.0)
+            ready = lab_host._host_exec(
+                f"sh -c 'test -s {shlex.quote(self.pcap_path)}'", timeout=15
+            )
+            if not ready.get("ok"):
+                return {
+                    "status": "error",
+                    "detail": "tcpdump did not create the pcap (filter/startup)",
+                }
             self._capturing = True
             return {"status": "capturing", "pcap_path": self.pcap_path}
         except Exception as exc:  # noqa: BLE001 — telemetry backstop, see class doc
