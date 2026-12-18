@@ -36,7 +36,7 @@ SPARSE_EVENT_THRESHOLD = 50
 SPARSE_ROW_CAP = 50
 RAW_SNIPPET_CHARS = 2_000
 #: Model display trims `_raw` to RENDERED_RAW_CHARS; `raw_row` keeps RAW_SNIPPET_CHARS.
-RENDERED_RAW_CHARS = 240
+RENDERED_RAW_CHARS = 1_500
 #: Security-relevant fields preserved verbatim on sparse-sourcetype fetches and pivot rows.
 PRESERVE_FIELDS = (
     "_time",
@@ -84,7 +84,7 @@ PRESERVE_FIELDS = (
     "Details",
     "_raw",
 )
-PACK_CELL_LIMIT = 2_000
+PACK_CELL_LIMIT = 5_000
 PACK_ROW_LIMIT = 150
 PACK_TOKEN_LIMIT = 12_000
 _MODULE_CONFIG = Path(__file__).resolve().parents[5] / "config" / "security" / "hunt.yaml"
