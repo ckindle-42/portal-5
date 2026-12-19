@@ -65,16 +65,16 @@ RUN pip install --no-cache-dir \
     "build123d>=0.11.1" \
     "build123d-mcp[http]>=0.3.90"
 
-COPY portal/__init__.py ./portal/__init__.py
-COPY portal/platform/ ./portal/platform/
-COPY portal/modules/ ./portal/modules/
-COPY config/ ./config/
-COPY scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
-
+# User first: the COPY steps name it, and a later `chown -R` would store every file twice.
 RUN groupadd -r portal && useradd -r -m -g portal portal \
     && mkdir -p /app/data/generated \
-    && chown -R portal:portal /app /home/portal \
-    && chmod +x /usr/local/bin/mcp-entrypoint.sh
+    && chown -R portal:portal /app /home/portal
+
+COPY --chown=portal:portal portal/__init__.py ./portal/__init__.py
+COPY --chown=portal:portal portal/platform/ ./portal/platform/
+COPY --chown=portal:portal portal/modules/ ./portal/modules/
+COPY --chown=portal:portal config/ ./config/
+COPY --chmod=755 scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
 
 # No HEALTHCHECK here — defined per-service in docker-compose.yml
 

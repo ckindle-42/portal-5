@@ -1,0 +1,49 @@
+# Live data and caches that must never enter an image. Unlike .gitignore, a pattern without
+# a leading **/ matches only at the repo root.
+.git
+.claude/
+.opencode/
+.serena/
+.zcode/
+coding_task/
+results/
+logs/
+/data/
+volumes/
+
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.DS_Store
+**/.venv/
+**/venv/
+**/.ci-local-venv/
+**/node_modules/
+**/*.bak
+
+# Secrets and host-local files
+**/.env
+**/.env.*
+!**/.env.example
+config/proxmox_ca.pem
+
+# Security captures and run output
+portal/modules/security/core/stage2_proposals/
+portal/modules/security/core/results/candidates/
+portal/modules/security/core/results/captures/
+portal/modules/security/core/results/checkpoints/
+portal/modules/security/core/results/*.json
+portal/modules/security/core/results/*.jsonl
+portal/modules/security/core/results/*.json.log
+portal/modules/security/core/results/ABLATION_REPORT_*.md
+portal/modules/security/core/results/VALIDATION_*.md
+
+# Operator compliance data. The tracked catalog JSON beside it stays in.
+portal/modules/compliance/data/private/
+portal/modules/compliance/data/cip_pdfs/
+portal/modules/compliance/data/compliance_store.db*
+portal/modules/compliance/data/compliance_mappings.json
+portal/modules/compliance/data/compliance_document_layers.json
+portal/modules/compliance/data/compliance_reviewers.json
