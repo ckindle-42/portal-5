@@ -47,15 +47,14 @@ RUN pip install --no-cache-dir \
     "pdfplumber>=0.11.0" \
     "markdown>=3.6"
 
-# Audio / speech — kokoro-onnx is zero-setup, fish-speech optional
-# pyannote.audio added for transcribe_with_speakers (TASK-TRANSCRIBE-001)
+# Audio / speech — faster-whisper (Whisper STT) + numpy
+# kokoro-onnx, pyannote.audio, soundfile, huggingface_hub removed:
+#   no import in portal/ code (2026-12-19 audit).  pyannote.audio pulled
+#   CUDA torch (2.16.0+cu132) + nvidia/triton (~4.4 GB); kokoro-onnx is
+#   replaced by mlx-audio on the host (scripts/mlx-speech.py).
 RUN pip install --no-cache-dir \
     "faster-whisper>=1.0.0" \
-    "kokoro-onnx>=0.4.0" \
-    "soundfile>=0.12.1" \
-    "numpy>=1.24.0" \
-    "huggingface_hub>=0.20.0" \
-    "pyannote.audio>=3.1.0"
+    "numpy>=1.24.0"
 
 # Vector storage + retrieval (memory MCP, RAG MCP)
 # pymupdf: RAG multimodal ingest renders PDF pages to images for the Qwen3-VL
@@ -83,28 +82,34 @@ RUN pip install --no-cache-dir \
     "python-telegram-bot>=20.7" \
     "slack-bolt>=1.18.0"
 
-# Copy application
+# Torch — CPU build only.  Installed before any package that may resolve
+# a CUDA wheel (e.g. a future dependency).  The index pins the CPU variant
+# so later pip steps cannot replace it with the CUDA build.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+        "torch>=2.14.0"
+
+# Copy application — --chown avoids a second layer from a later chown step.
 # portal_mcp/ now holds only externally-vendored MCP servers that were never
 # moved (core, filesystem, scrapling) — every discipline server lives under
 # portal/modules/*/tools/ or portal/platform/ (BUILD_PROGRAM_MODULARIZATION_ALL_V1).
-COPY portal_mcp/ ./portal_mcp/
-COPY portal_channels/ ./portal_channels/
-COPY portal/__init__.py ./portal/__init__.py
-COPY portal/platform/ ./portal/platform/
-COPY portal/modules/ ./portal/modules/
+COPY --chown=portal:portal portal_mcp/ ./portal_mcp/
+COPY --chown=portal:portal portal_channels/ ./portal_channels/
+COPY --chown=portal:portal portal/__init__.py ./portal/__init__.py
+COPY --chown=portal:portal portal/platform/ ./portal/platform/
+COPY --chown=portal:portal portal/modules/ ./portal/modules/
 # config/ (incl. config/inference/*.json and config/security/*.json extracted
 # from module-level literals in C2 of TASK_PORTAL_SIMPLIFY_V1) must be baked
 # into the image so MCP tool servers can load their TOOLS_MANIFEST at import
 # time — mirroring Dockerfile.pipeline's COPY config/ ./config/.
-COPY config/ ./config/
-COPY scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
+COPY --chown=portal:portal config/ ./config/
+COPY --chown=portal:portal scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
 
 # Create non-root user (with a home dir — needed so the entrypoint can stage a
 # private SSH key for the proxmox MCP at portal-owned, correctly-permissioned
 # paths); entrypoint fixes volume mount ownership at runtime then drops to this user
 RUN groupadd -r portal && useradd -r -m -g portal portal \
     && mkdir -p /app/data/hf_cache /app/data/generated /home/portal/.ssh \
-    && chown -R portal:portal /app /home/portal \
+    && chown portal:portal /app/data/hf_cache /app/data/generated /home/portal/.ssh \
     && chmod 700 /home/portal/.ssh \
     && chmod +x /usr/local/bin/mcp-entrypoint.sh
 
