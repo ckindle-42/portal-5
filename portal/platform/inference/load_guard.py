@@ -779,6 +779,19 @@ def _offload_resident_bytes(entry: dict[str, Any]) -> float | None:
     return None
 
 
+def _draft_bytes(entry: dict[str, Any], by_path: dict[str, float]) -> float:
+    """Size of the separate DFlash draft checkpoint an entry loads beside its weights.
+
+    The engine adds it to its own estimate only once the model is loaded, so a cold
+    load is otherwise projected short by the whole draft (2026-12-18: 16.6 GiB projected,
+    20.6 GiB resident). The unquantized size is used: the 4-bit draft plus its runtime
+    buffers measured about that much."""
+    settings = entry.get("settings")
+    if not isinstance(settings, dict) or settings.get("dflash_enabled") is not True:
+        return 0.0
+    return by_path.get(str(settings.get("dflash_draft_model") or ""), 0.0)
+
+
 def _omlx_projected_bytes(entry: dict[str, Any]) -> float:
     """Bytes an unloaded oMLX model adds: its offloaded resident share when the engine
     reports the setting on, else the checkpoint's estimated size."""
@@ -1514,9 +1527,10 @@ class LoadGuard:
         return data if isinstance(data, dict) else None
 
     async def _omlx_offload_sizes(self, client: httpx.AsyncClient) -> dict[str, float]:
-        """``/admin/api/models``: each model's engine-reported resident share when its
-        SSD-offload setting is on now. Empty when the surface is absent, slow, refuses
-        the key or lacks the fields; callers then keep the whole-file projection."""
+        """``/admin/api/models``: each model whose footprint is not its file size — the
+        engine-reported resident share when its SSD-offload setting is on now, plus its
+        DFlash draft when that is on. Empty when the surface is absent, slow, refuses the
+        key or lacks the fields; callers then keep the whole-file projection."""
         url = (self._omlx_url() or "").rstrip("/")
         if not url:
             return {}
@@ -1533,14 +1547,19 @@ class LoadGuard:
             logger.debug("load_guard: oMLX admin sizes unavailable: %s", type(e).__name__)
             return {}
         models = payload.get("models", payload) if isinstance(payload, dict) else payload
+        entries = [entry for entry in models or [] if isinstance(entry, dict)]
+        by_path = {
+            str(entry["model_path"]): _positive_bytes(entry.get("estimated_size"))
+            for entry in entries
+            if entry.get("model_path")
+        }
         sizes: dict[str, float] = {}
-        for entry in models or []:
-            if not isinstance(entry, dict):
-                continue
+        for entry in entries:
             size = _offload_resident_bytes(entry)
+            draft = _draft_bytes(entry, by_path)
             mid = str(entry.get("id") or "")
-            if mid and size is not None:
-                sizes[mid] = size
+            if mid and (size is not None or draft):
+                sizes[mid] = (size or _positive_bytes(entry.get("estimated_size"))) + draft
         return sizes
 
     async def refresh_ceiling_metric(self) -> None:
