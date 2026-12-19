@@ -47,14 +47,17 @@ RUN pip install --no-cache-dir \
     "pdfplumber>=0.11.0" \
     "markdown>=3.6"
 
-# Audio / speech — faster-whisper (Whisper STT) + numpy
-# kokoro-onnx, pyannote.audio, soundfile, huggingface_hub removed:
-#   no import in portal/ code (2026-12-19 audit).  pyannote.audio pulled
-#   CUDA torch (2.16.0+cu132) + nvidia/triton (~4.4 GB); kokoro-onnx is
-#   replaced by mlx-audio on the host (scripts/mlx-speech.py).
+# CPU torch first. PyPI's Linux arm64 torch is the CUDA build (about 4.4 GB of NVIDIA
+# libraries no container here can use), and Docling below would otherwise pull it.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+    torch torchvision
+
+# Audio: the in-container Whisper fallback. Speech and diarization run on the host.
 RUN pip install --no-cache-dir \
     "faster-whisper>=1.0.0" \
-    "numpy>=1.24.0"
+    "soundfile>=0.12.1" \
+    "numpy>=1.24.0" \
+    "huggingface_hub>=0.20.0"
 
 # Vector storage + retrieval (memory MCP, RAG MCP)
 # pymupdf: RAG multimodal ingest renders PDF pages to images for the Qwen3-VL
@@ -82,13 +85,18 @@ RUN pip install --no-cache-dir \
     "python-telegram-bot>=20.7" \
     "slack-bolt>=1.18.0"
 
-# Torch — CPU build only.  Installed before any package that may resolve
-# a CUDA wheel (e.g. a future dependency).  The index pins the CPU variant
-# so later pip steps cannot replace it with the CUDA build.
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
-        "torch>=2.14.0"
+# Fail the build if a dependency replaced the CPU torch.
+RUN python -c "import torch, torchvision; assert torch.version.cuda is None, torch.__version__"
 
-# Copy application — --chown avoids a second layer from a later chown step.
+# Non-root user, created before the COPY steps that name it. The home dir lets the
+# entrypoint stage a private SSH key for the proxmox MCP; the entrypoint also fixes volume
+# ownership at runtime, then drops to this user.
+RUN groupadd -r portal && useradd -r -m -g portal portal \
+    && mkdir -p /app/data/hf_cache /app/data/generated /home/portal/.ssh \
+    && chown -R portal:portal /app /home/portal \
+    && chmod 700 /home/portal/.ssh
+
+# Copy application. --chown here, because a later `chown -R` stores every file twice.
 # portal_mcp/ now holds only externally-vendored MCP servers that were never
 # moved (core, filesystem, scrapling) — every discipline server lives under
 # portal/modules/*/tools/ or portal/platform/ (BUILD_PROGRAM_MODULARIZATION_ALL_V1).
@@ -102,16 +110,7 @@ COPY --chown=portal:portal portal/modules/ ./portal/modules/
 # into the image so MCP tool servers can load their TOOLS_MANIFEST at import
 # time — mirroring Dockerfile.pipeline's COPY config/ ./config/.
 COPY --chown=portal:portal config/ ./config/
-COPY --chown=portal:portal scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
-
-# Create non-root user (with a home dir — needed so the entrypoint can stage a
-# private SSH key for the proxmox MCP at portal-owned, correctly-permissioned
-# paths); entrypoint fixes volume mount ownership at runtime then drops to this user
-RUN groupadd -r portal && useradd -r -m -g portal portal \
-    && mkdir -p /app/data/hf_cache /app/data/generated /home/portal/.ssh \
-    && chown portal:portal /app/data/hf_cache /app/data/generated /home/portal/.ssh \
-    && chmod 700 /home/portal/.ssh \
-    && chmod +x /usr/local/bin/mcp-entrypoint.sh
+COPY --chmod=755 scripts/mcp-entrypoint.sh /usr/local/bin/mcp-entrypoint.sh
 
 # No HEALTHCHECK here — defined per-service in docker-compose.yml
 

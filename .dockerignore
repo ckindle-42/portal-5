@@ -1,160 +1,49 @@
-# Python build artifacts
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-!scripts/lib/
-!tests/lib/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
-
-# Environment
-.env
-.venv
-env/
-venv/
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
-# macOS
-.DS_Store
-
-# Portal data
-volumes/
-data/
-!tests/data/
-!live/data/
+# Live data and caches that must never enter an image. Unlike .gitignore, a pattern without
+# a leading **/ matches only at the repo root.
+.git
 .claude/
-
-# Agent task files
+.opencode/
+.serena/
+.zcode/
 coding_task/
+results/
+logs/
+/data/
+volumes/
 
-# Bench results moved out of main (B6): raw output lives under $PORTAL_DATA_ROOT.
-live/fixtures/audio/*
-!live/fixtures/audio/aud-*.wav
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.DS_Store
+**/.venv/
+**/venv/
+**/.ci-local-venv/
+**/node_modules/
+**/*.bak
 
-# Stage 2 propose/prove staged diffs + report
-portal/modules/security/core/stage2_proposals/
-
-# Test fixtures generated locally
-tests/fixtures/sample.wav
-
-# UAT response corpus — run artifacts
-tests/uat_corpus/*.jsonl
-tests/uat_corpus/*.json
-
-# Adaptive UAT run artifacts
-tests/uat_adaptive/
-tests/ADAPTIVE_UAT_RESULTS.md
-tests/UAT_RESULTS_ADAPTIVE.md
-
-# WFE campaign run artifacts
+# Secrets and host-local files
+**/.env
+**/.env.*
+!**/.env.example
 config/proxmox_ca.pem
 
-# lab_discover.py output
-/lab_discovery.json
+# Security captures and run output
+portal/modules/security/core/stage2_proposals/
 portal/modules/security/core/results/candidates/
-
-# Security evidence captures
 portal/modules/security/core/results/captures/
-
-# Security bench run outputs
-portal/modules/security/core/results/*.json
 portal/modules/security/core/results/checkpoints/
-
-# Checkpoint backups
-portal/modules/security/core/results/*.bak
-
-# Ablation outputs
-/ABLATION_DECISION.json
-portal/modules/security/core/results/*.raw.jsonl
+portal/modules/security/core/results/*.json
+portal/modules/security/core/results/*.jsonl
 portal/modules/security/core/results/*.json.log
 portal/modules/security/core/results/ABLATION_REPORT_*.md
-/ABLATION_DECISION.raw.jsonl
-/ABLATION_DECISION*.bak
-
-# TTS MCP output
-data/generated/*.wav
 portal/modules/security/core/results/VALIDATION_*.md
 
-# Provenance ledger
-portal_wiki/provenance_ledger.jsonl
-
-# Runtime supervisor state
-/supervisor_log.json
-
-# Local MCP Docker build cache
-/.mcp_dockerfile_hash
-
-# Archived lab port selection
-/results/sec_bench_archive/.port_map.json
-
-# CIP PDFs
+# Operator compliance data. The tracked catalog JSON beside it stays in.
+portal/modules/compliance/data/private/
 portal/modules/compliance/data/cip_pdfs/
-
-# Operator-identifying compliance artifacts
+portal/modules/compliance/data/compliance_store.db*
 portal/modules/compliance/data/compliance_mappings.json
 portal/modules/compliance/data/compliance_document_layers.json
-
-# Compliance store — schema only, not the live DB
-portal/modules/compliance/data/compliance_store.db
-portal/modules/compliance/data/compliance_store.db-wal
-portal/modules/compliance/data/compliance_store.db-shm
-portal/modules/compliance/data/private/
-data/private/
-
-# Operator reviewer tokens
 portal/modules/compliance/data/compliance_reviewers.json
-portal/modules/compliance/data/compliance_store.db.pre-repair-backup
-
-# ZCode harness-local state
-.zcode/
-data/compliance/backups/
-.zcodeignore
-
-# Internal working files
-/.serena/
-/results/
-/tests/results/
-/data/generated/
-/campaign.yaml
-/execute_local_sec_bench.sh
-/.opencode/
-
-# Screen advance lists
-live/wfe/results/advance/
-
-# Security sweep machine state
-docs/security/*.json
-
-# Operator-local logs
-/logs/
-
-# Trial harness outputs
-data/trials/
-results/trials/
