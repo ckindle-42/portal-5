@@ -632,7 +632,7 @@ case "${1:-up}" in
     echo "  up                    Start all services (first run auto-generates secrets)"
     echo "  install-ollama        Install Ollama natively via brew (Apple Silicon recommended)"
     echo "  install-omlx          Re-render + reload the oMLX LaunchAgent (fixed venv, :8085)"
-    echo "  install-music         Install music MCP (ACE-Step 1.5 XL-Turbo + MiniMax fallback, port 8912)"
+    echo "  install-music         Install music MCP (ACE-Step 1.5 XL-Turbo, port 8912)"
     echo "  install-diagram       Install the Mermaid renderer for the diagram MCP (port 8951, host-native)"
     echo "  install-mflux         Install MFLUX MCP — MLX-native image generation (Apple Silicon), port 8933"
     echo "  start-mflux           Start (or install) the MFLUX MCP launchd service"

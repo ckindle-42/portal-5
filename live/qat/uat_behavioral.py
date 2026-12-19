@@ -1093,7 +1093,7 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     "engine render at, and which engines are currently available?",
                 ),
                 "media_metadata",
-                {"markers": ["acestep", "voice"], "any_markers": ["48000", "48 khz", "minimax"]},
+                {"markers": ["acestep", "voice"], "any_markers": ["48000", "48 khz"]},
                 expected_tools=("music_models", "list_voices"),
                 timeout_s=600.0,
             )

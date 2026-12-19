@@ -262,7 +262,7 @@ MUSIC_WORKSPACE = "auto-audio::music"
 MUSIC_PRESET = "imports/openwebui/workspaces/workspace_auto_audio_music.json"
 MUSIC_PROMPT = (
     "Use the music_start tool to generate 15 seconds of gentle solo piano "
-    "(lyrics='[Instrumental]', engine='acestep', steps=8), then call music_status "
+    "(lyrics='[Instrumental]', steps=8), then call music_status "
     "with the returned job_id until its status is 'done'. Reply with only the wav's "
     "download URL."
 )

@@ -1,4 +1,4 @@
-"""Music MCP — ACE-Step 1.5 XL-Turbo primary, MiniMax-Music3 8-bit fallback.
+"""Music MCP — ACE-Step 1.5 XL-Turbo.
 
 Each job is a subprocess (`music_worker`) so Metal memory dies with the child.
 Port 8912. Apple Silicon only. The `music` module ships disabled.
@@ -38,7 +38,7 @@ from portal.platform.mcp_host.workspace import get_generated_dir
 
 logger = logging.getLogger(__name__)
 
-port = int(os.getenv("MUSIC_MCP_PORT", os.getenv("MUSIC_MINIMAX_PORT", "8912")))
+port = int(os.getenv("MUSIC_MCP_PORT", "8912"))
 mcp = MCPServer("music")
 _route: Callable[
     ...,
@@ -49,7 +49,6 @@ _ACE_ROOT = Path(os.environ.get("MUSIC_ACE_ROOT", Path.home() / ".portal5/music/
 _PYTHON = Path(os.environ.get("MUSIC_PYTHON", str(_ACE_ROOT / ".venv/bin/python")))
 _DIT = os.environ.get("MUSIC_ACE_DIT", "acestep-v15-xl-turbo")
 _LM = os.environ.get("MUSIC_ACE_LM", "acestep-5Hz-lm-1.7B")
-_MINIMAX_MODEL = os.environ.get("MUSIC_MINIMAX_MODEL", "mlx-community/MiniMax-Music3-8bit")
 _JOB_TIMEOUT_S = float(os.environ.get("MUSIC_JOB_TIMEOUT_S", "900"))
 _MAX_FILES = int(os.environ.get("MAX_MUSIC_FILES", "20"))
 _NEEDS_SOURCE = frozenset({"repaint", "cover", "extend"})
@@ -59,7 +58,8 @@ _TASKS = {
     "cover": "cover",
     "extend": "complete",
 }
-_ADMISSION = {"acestep": "music:acestep-xl-turbo", "minimax": "music:minimax3-8bit"}
+_ADMISSION = {"acestep": "music:acestep-xl-turbo"}
+_ENGINE = "acestep"
 _weights_resident = False
 
 
@@ -77,10 +77,7 @@ _JOBS = MediaJobManager(
 )
 
 # Bootstrap ETAs until measured durations exist for a key.
-_ETA_DEFAULT_S = {
-    "acestep": float(os.environ.get("MUSIC_ETA_ACESTEP_DEFAULT_S", "300")),
-    "minimax": float(os.environ.get("MUSIC_ETA_MINIMAX_DEFAULT_S", "600")),
-}
+_ETA_DEFAULT_S = float(os.environ.get("MUSIC_ETA_ACESTEP_DEFAULT_S", "300"))
 
 
 def admission_key(engine: str) -> str:
@@ -110,9 +107,7 @@ def _resolve_source(source: str | None) -> Path | None:
     return resolved
 
 
-def _bounds(engine: str, seconds: float, steps: int | None) -> tuple[float, int]:
-    if engine == "minimax":
-        return max(10.0, min(300.0, float(seconds))), max(1, min(30, int(steps or 30)))
+def _bounds(seconds: float, steps: int | None) -> tuple[float, int]:
     return max(10.0, min(600.0, float(seconds))), max(1, min(20, int(steps or 8)))
 
 
@@ -134,7 +129,6 @@ def _worker_env() -> dict[str, str]:
     env["MUSIC_ACE_ROOT"] = str(_ACE_ROOT)
     env["MUSIC_ACE_DIT"] = _DIT
     env["MUSIC_ACE_LM"] = _LM
-    env["MUSIC_MINIMAX_MODEL"] = _MINIMAX_MODEL
     return env
 
 
@@ -194,18 +188,14 @@ async def _finish(spec: dict[str, Any], progress: Callable[[int, str], None]) ->
     return result
 
 
-def _reject_request(
-    prompt: str, engine: str, task_type: str, source: str | None
-) -> dict[str, Any] | None:
+def _reject_request(prompt: str, task_type: str, source: str | None) -> dict[str, Any] | None:
     if not prompt.strip():
         return {"success": False, "error": "prompt is required"}
-    if engine not in _ADMISSION:
-        return {"success": False, "error": f"engine must be one of {sorted(_ADMISSION)}"}
     if task_type not in _TASKS:
         return {"success": False, "error": f"task_type must be one of {sorted(_TASKS)}"}
     if task_type in _NEEDS_SOURCE and not source:
         return {"success": False, "error": f"{task_type} requires source"}
-    ready, err = _engine_ready(engine)
+    ready, err = _engine_ready(_ENGINE)
     if not ready:
         return {"success": False, "error": err}
     return None
@@ -218,7 +208,6 @@ async def health_check(request: Request) -> JSONResponse:
             "status": "ok",
             "service": "music-mcp",
             "engine": "acestep",
-            "fallback": "minimax",
             "weights_resident": _weights_resident,
         }
     )
@@ -231,31 +220,30 @@ async def music_start(
     seconds: float = 30.0,
     steps: int | None = None,
     seed: int | None = None,
-    engine: str = "acestep",
     task_type: str = "text2music",
     source: str | None = None,
     repaint_start: float = 0.0,
     repaint_end: float = -1.0,
 ) -> dict[str, Any]:
-    """Start one song job; music_status(job_id) then waits server-side until it is done."""
-    rejected = _reject_request(prompt, engine, task_type, source)
+    """Start one ACE-Step song job; music_status(job_id) then waits until it is done."""
+    rejected = _reject_request(prompt, task_type, source)
     if rejected:
         return rejected
     try:
         src = _resolve_source(source)
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
-    bounded_s, bounded_steps = _bounds(engine, seconds, steps)
+    bounded_s, bounded_steps = _bounds(seconds, steps)
     chosen = random.randint(0, 2**31 - 1) if seed is None else int(seed)
     if not _JOBS.is_busy:
-        early = await admit(admission_key(engine))
+        early = await admit(admission_key(_ENGINE))
         if early:
             return early
     holder: dict[str, str] = {}
 
     async def _run(progress: Callable[[int, str], None]) -> dict[str, Any]:
         spec = {
-            "engine": engine,
+            "engine": _ENGINE,
             "upstream_task": _TASKS[task_type],
             "prompt": prompt.strip(),
             "lyrics": lyrics,
@@ -269,17 +257,17 @@ async def music_start(
         }
         return await _finish(spec, progress)
 
-    eta_key = f"music:{engine}:{int(bounded_s)}s"
-    eta_s = _STATS.eta_s(eta_key, _ETA_DEFAULT_S.get(engine, 300.0))
+    eta_key = f"music:{_ENGINE}:{int(bounded_s)}s"
+    eta_s = _STATS.eta_s(eta_key, _ETA_DEFAULT_S)
     job_id = _JOBS.start(
-        _run, extra_fields={"engine": engine, "seed": chosen}, eta_key=eta_key, eta_s=eta_s
+        _run, extra_fields={"engine": _ENGINE, "seed": chosen}, eta_key=eta_key, eta_s=eta_s
     )
     holder["id"] = job_id
     return start_reply(
         job_id,
         "music_status",
-        f"engine={engine}, task={task_type}, {int(bounded_s)}s, {bounded_steps} steps",
-        engine=engine,
+        f"engine={_ENGINE}, task={task_type}, {int(bounded_s)}s, {bounded_steps} steps",
+        engine=_ENGINE,
         seed=chosen,
         eta_s=eta_s,
     )
@@ -293,9 +281,8 @@ async def music_status(job_id: str, wait_s: float = DEFAULT_STATUS_WAIT_S) -> di
 
 @mcp.tool()
 async def music_models() -> dict[str, Any]:
-    """List the music engines and whether their install is present."""
+    """List the music engine and whether the install is present."""
     ace_ok, ace_err = _engine_ready("acestep")
-    mini_ok = _PYTHON.is_file()
     return {
         "primary": "acestep",
         "engines": {
@@ -309,16 +296,6 @@ async def music_models() -> dict[str, Any]:
                 "available": ace_ok,
                 "error": ace_err or None,
                 "admission_key": admission_key("acestep"),
-            },
-            "minimax": {
-                "model": _MINIMAX_MODEL,
-                "steps_default": 30,
-                "sample_rate": 44100,
-                "license": "MiniMax-Music3 Community License",
-                "tasks": ["text2music"],
-                "available": mini_ok,
-                "error": None if mini_ok else ace_err,
-                "admission_key": admission_key("minimax"),
             },
         },
     }

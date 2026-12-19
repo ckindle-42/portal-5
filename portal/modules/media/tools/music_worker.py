@@ -7,32 +7,10 @@ import json
 import os
 import platform
 import sys
-import wave
 from pathlib import Path
 from typing import Any
 
 _TASK_OK = frozenset({"text2music", "repaint", "cover", "complete"})
-
-
-def write_wav(path: str, audio: Any, sample_rate: int) -> None:
-    """Write a stereo 16-bit WAV. Accepts a numpy array or anything array-like."""
-    import numpy as np
-
-    arr = np.asarray(audio, dtype="float32")
-    if arr.ndim == 1:
-        arr = np.stack([arr, arr], axis=1)
-    elif arr.shape[0] in (1, 2) and arr.shape[-1] not in (1, 2):
-        arr = arr.T
-    if arr.shape[-1] == 1:
-        arr = np.repeat(arr, 2, axis=1)
-    pcm = np.round(np.clip(arr[:, :2], -1.0, 1.0) * 32_767).astype("<i2")
-    dest = Path(path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(dest), "wb") as handle:
-        handle.setnchannels(2)
-        handle.setsampwidth(2)
-        handle.setframerate(int(sample_rate))
-        handle.writeframes(pcm.tobytes())
 
 
 def _instrumental(lyrics: str) -> bool:
@@ -126,33 +104,6 @@ def _acestep(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _minimax(spec: dict[str, Any]) -> dict[str, Any]:
-    from mlx_audio.music import load  # type: ignore[import-untyped]
-
-    model_id = os.environ.get("MUSIC_MINIMAX_MODEL", "mlx-community/MiniMax-Music3-8bit")
-    model = load(model_id)
-    lyrics = str(spec["lyrics"]).strip() or "[instrumental]"
-    result = next(
-        model.generate(
-            text=str(spec["prompt"]),
-            lyrics=lyrics,
-            duration=float(spec["seconds"]),
-            steps=int(spec["steps"]),
-            seed=int(spec["seed"]),
-        )
-    )
-    rate = int(getattr(result, "sample_rate", 44_100))
-    write_wav(str(spec["output_path"]), result.audio, rate)
-    return {
-        "success": True,
-        "artifact_path": str(spec["output_path"]),
-        "sample_rate": rate,
-        "model": model_id,
-        "engine": "minimax",
-        "seed": int(spec["seed"]),
-    }
-
-
 def _json_object(raw: bytes) -> dict[str, Any] | None:
     text = raw.decode("utf-8", "replace").strip()
     if not text:
@@ -223,8 +174,6 @@ def generate(spec: dict[str, Any]) -> dict[str, Any]:
     try:
         if engine == "acestep":
             return _acestep(spec)
-        if engine == "minimax":
-            return _minimax(spec)
         return {"success": False, "error": f"unknown engine {engine!r}"}
     except Exception as exc:  # noqa: BLE001 — worker boundary: the parent only sees JSON
         return {"success": False, "error": f"{type(exc).__name__}: {exc}"[:800]}

@@ -40,7 +40,7 @@ _KNOWN_DESCRIPTIONS: dict[str, str] = {
     "render_openscad": "Render an OpenSCAD 3D CAD model to an image or STL",
     "speak": "Convert text to speech audio",
     "transcribe_audio": "Transcribe an audio file to text",
-    "music_start": "Start a full-song job (ACE-Step 1.5 XL-Turbo, or MiniMax fallback)",
+    "music_start": "Start a full-song job (ACE-Step 1.5 XL-Turbo)",
     "music_status": "Long-poll a music job until it returns progress or the wav",
     "browser_navigate": "Navigate a headless browser to a URL",
     "browser_screenshot": "Take a screenshot of the current browser page",

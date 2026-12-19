@@ -222,11 +222,11 @@ Video is the heaviest media surface, so the engine stays a separate host install
 
 ## 10. Music Generation
 
-**What:** Generate full songs — lyrics/vocals or instrumental — from text. The primary engine is ACE-Step 1.5 XL-Turbo. MiniMax-Music3 8-bit is the selectable fallback.
+**What:** Generate full songs — lyrics/vocals or instrumental — from text. The engine is ACE-Step 1.5 XL-Turbo (the MiniMax-Music3 8-bit fallback was removed 2026-12-19; its weights are deleted).
 
 **Activate:** `./launch.sh install-music`, then `portal module enable music` and `./launch.sh sync-config`. Select `auto-audio::music` (alias `auto-music` through 2026-12-31). Tools: `music_start`, `music_status`, `music_models`, plus speech and transcription.
 
-**How:** `music_mcp.py` (port 8912) does not hold weights. `music_start` admits memory, then spawns `music_worker` and returns a job id immediately. End that chat turn; in a later turn, poll `music_status(job_id, wait_s=20)`. A poll returns progress or the completed `download_url`, so a long render never has to outlive one chat request. Default engine `acestep` is 8 steps and up to 600 seconds. `engine=minimax` is 30 steps and up to 300 seconds. Lyrics use `[Verse]`/`[Chorus]` or `[Instrumental]`. `task_type` is `text2music`, `repaint`, `cover`, or `extend`. Edits need `source`. Output is a wav in `generated/music`.
+**How:** `music_mcp.py` (port 8912) does not hold weights. `music_start` admits memory, then spawns `music_worker` and returns a job id immediately. End that chat turn; in a later turn, poll `music_status(job_id, wait_s=20)`. A poll returns progress or the completed `download_url`, so a long render never has to outlive one chat request. Generation runs 8 steps and up to 600 seconds. Lyrics use `[Verse]`/`[Chorus]` or `[Instrumental]`. `task_type` is `text2music`, `repaint`, `cover`, or `extend`. Edits need `source`. Output is a wav in `generated/music`.
 
 **What changed:** The PocketAiHub MiniMax in-process server and the ACE-Step proxy plus `acestep-api` pair are gone. One host-native MCP remains; query `portal config show` for its live enable state. The 2026-08-27 dual-daemon comparison (2B sft, two launchd jobs, ~23–40 GB) does not describe this path. The 2026-11-19 media trace generated a wav end-to-end on this host (system free memory fell to ~22% at the peak); speed and AudioBox scores for XL-Turbo remain unmeasured.
 
@@ -709,7 +709,7 @@ inspect the governing file when implementation detail matters.
 ### Media memory and launch order
 
 The MLX media generators (MFLUX image :8933, video-mlx :8935, music
-:8912 — ACE-Step 1.5 XL-Turbo primary, MiniMax-Music3 8-bit fallback) and Ollama share the same 64GB unified-memory pool on Apple Silicon,
+:8912 — ACE-Step 1.5 XL-Turbo) and Ollama share the same 64GB unified-memory pool on Apple Silicon,
 with **no cross-engine backpressure**: Ollama's `OLLAMA_MAX_LOADED_MODELS` /
 `OLLAMA_MEMORY_LIMIT` do not govern the MLX generators, and the retired
 MLX-proxy admission gate (`75c24a9`) never covered media backends either. See

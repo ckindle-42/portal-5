@@ -94,9 +94,9 @@ Both packages are installed transitively, but their vulnerable inputs are not su
 
 - **ID**: P5-ENGINE-CORE-001
 - **Status**: OPEN — held engine versions; closeout needs an operator maintenance window and live proof. `scripts/engine_install_plan.py` still holds torch, transformers, diffusers, huggingface-hub, numpy, and mlx for the music, mflux, and video-mlx installers. The 2026-11-19 version pins (music torch 2.10.0, transformers 4.57.6, video-mlx transformers 5.3.0) are that run's freeze, not a constant in the repo. Re-read each engine venv with `uv pip freeze` before treating an advisory as still present.
-- **Description**: The music, mflux and video-mlx installers hold each engine's core stack (torch, transformers, diffusers, huggingface-hub, numpy, mlx*) at the versions `uv pip freeze` reports for that venv, and apply sweep fixes only where the flagged version is the one installed there. The advisories the sweep flags against the held core therefore remain open until an operator deliberately bumps the engine: music holds `torch==2.10.0` (`GHSA-rrmf-rvhw-rf47` / `PYSEC-2026-139`, fixed 2.13.0) and `transformers==4.57.6` (`GHSA-xrqw-3rrv-vx5w` / `PYSEC-2026-3929`, fixed 5.10.0; an OSV query on 2026-11-19 returned 11 advisories for that version); video-mlx holds `transformers==5.3.0` (same advisories, fix 5.10.0; 5 advisories per OSV). mflux holds nothing vulnerable (torch 2.13.0 and transformers 5.16.1 already satisfy the fixes). Music additionally holds `mlx==0.30.6` from the ACE-Step lock, which contradicts the `mlx-audio==0.6.6` MiniMax fallback (requires `mlx>=0.32.4`): the installer refuses it loudly and leaves the fallback uninstalled.
+- **Description**: The music, mflux and video-mlx installers hold each engine's core stack (torch, transformers, diffusers, huggingface-hub, numpy, mlx*) at the versions `uv pip freeze` reports for that venv, and apply sweep fixes only where the flagged version is the one installed there. The advisories the sweep flags against the held core therefore remain open until an operator deliberately bumps the engine: music holds `torch==2.10.0` (`GHSA-rrmf-rvhw-rf47` / `PYSEC-2026-139`, fixed 2.13.0) and `transformers==4.57.6` (`GHSA-xrqw-3rrv-vx5w` / `PYSEC-2026-3929`, fixed 5.10.0; an OSV query on 2026-11-19 returned 11 advisories for that version); video-mlx holds `transformers==5.3.0` (same advisories, fix 5.10.0; 5 advisories per OSV). mflux holds nothing vulnerable (torch 2.13.0 and transformers 5.16.1 already satisfy the fixes). Music additionally holds `mlx==0.30.6` from the ACE-Step lock.
 - **Used by Portal**: yes. `scripts/engine_install_plan.py` builds each installer's pip plan; `scripts/lib/services.sh` applies it for `install-music`, `install-mflux` and `install-video-mlx`.
-- **Mitigation**: an operator picks a maintenance window, checks the ACE-Step/ltx-2/mflux engine locks, and bumps the core stack as a deliberate engine change (not a sweep remediation), then re-runs the installer. Until then the music MiniMax fallback errors at job time (the worker catches the ImportError) and the torch/transformers advisories stay open in the held versions.
+- **Mitigation**: an operator picks a maintenance window, checks the ACE-Step/ltx-2/mflux engine locks, and bumps the core stack as a deliberate engine change (not a sweep remediation), then re-runs the installer. Until then the torch/transformers advisories stay open in the held versions.
 
 ## Why
 
@@ -476,19 +476,17 @@ the limitations register.
 
 ---
 
-### MiniMax-Music3 8-bit fallback — Apple Silicon, community license, text-to-music only
+### MiniMax-Music3 8-bit fallback — removed 2026-12-19
 
-- **Status**: OPEN BY CHOICE. Text-to-music only, arm64 only. The 8-bit card's own peak is still the carried-over family figure, not a sample of this card.
+- **Status**: RESOLVED BY REMOVAL. The operator dropped the MiniMax music fallback on 2026-12-19: `mlx_audio` was never installed in the music venv (the `mlx>=0.32.4` requirement contradicted the ACE-Step lock), its model-cache entry was empty, and the weights are deleted. ACE-Step 1.5 XL-Turbo is the only music engine; the `engine` tool argument is gone and every offer (tool schema, prompts, health, admission, installer) has been removed with it.
 
 
 - **ID**: P5-MUSIC-MINIMAX-001
-- **Description**: The MiniMax path is `engine=minimax` inside `music_worker.py`, loading `mlx-community/MiniMax-Music3-8bit` through `mlx_audio.music` (`mlx-audio==0.6.6`). It is not the retired PocketAiHub in-process pipeline. This engine accepts `text2music` only. Output falls under the MiniMax-Music3 Community License. Admission uses `music:minimax3-8bit` = 22 GB plus headroom — the live vm_stat peak measured for the retired PocketAiHub port of the same MiniMax-Music3 model, carried over from main; the 8-bit card itself is not yet sampled.
-- **Impact**: Unavailable off Apple Silicon. Repaint, cover, and extend are ACE-Step tasks. The 8-bit card's audio quality on this host is unmeasured.
-- **Mitigation**: `./launch.sh install-music` refuses non-arm64. Use the default `acestep` engine for edits.
+- **Description**: The removed fallback was `engine=minimax` inside `music_worker.py`, loading `mlx-community/MiniMax-Music3-8bit` through `mlx_audio.music` (`mlx-audio==0.6.6`). It accepted `text2music` only and its output fell under the MiniMax-Music3 Community License; admission reserved `music:minimax3-8bit` = 22 GB plus headroom — the live vm_stat peak measured for the retired PocketAiHub port of the same MiniMax-Music3 model. That engine path, admission entry, venv pin and installer download are all gone; dated history and research rows keep the record.
 
 ## Why
 
-The license and the hardware limit still decide whether a fallback take is usable. The carried-over measurement of the same model family is used until a local sample of the 8-bit card replaces it.
+The fallback could never run here — its runtime was never installable beside the ACE-Step lock and its cache entry was empty — so the register records why it left instead of pretending an offer existed.
 
 ---
 
@@ -496,7 +494,7 @@ The license and the hardware limit still decide whether a fallback take is usabl
 
 - **ID**: P5-MUSIC-ACESTEP-001
 - **Status**: OPEN BY CHOICE. The 2026-08-27 dual-daemon deployment (2B `acestep-v15-sft`, `music_ace_mcp.py` plus `acestep-api`, ports 8933/8934) is retired. Those files and launchd labels are gone. The replacement is one MCP (`music_mcp.py`, port 8912) that spawns ACE-Step 1.5 XL-Turbo (`use_mlx_dit`, LM backend `mlx`) per job. The engine is installed on this host and proven live: the 2026-11-19 media trace (`portal trace --section media`) generated a wav end-to-end, with system free memory falling to ~22% at the peak. Live enablement is `portal config show`, not this unit.
-- **Description**: Install is `./launch.sh install-music`, which pins `ace-step/ACE-Step-1.5` at `ca1e85fe9430179831e6bc6be790c332190a3866` and refuses non-arm64. Admission uses `music:acestep-xl-turbo` = 16 GB plus headroom. That figure is a research estimate, not a live sample. XL-Turbo download size cited for the installer is about 18.8 GB for `ACE-Step/acestep-v15-xl-turbo`; the LM and core-bundle sizes are not pinned. `mlx-audio==0.6.6` is installed into the same venv for the MiniMax fallback and has not been proven to coexist with the locked torch/mlx pins. No extra int8 quantization is applied.
+- **Description**: Install is `./launch.sh install-music`, which pins `ace-step/ACE-Step-1.5` at `ca1e85fe9430179831e6bc6be790c332190a3866` and refuses non-arm64. Admission uses `music:acestep-xl-turbo` = 16 GB plus headroom. That figure is a research estimate, not a live sample. XL-Turbo download size cited for the installer is about 18.8 GB for `ACE-Step/acestep-v15-xl-turbo`; the LM and core-bundle sizes are not pinned. The venv holds only the ACE-Step stack (`mlx-audio` left with the MiniMax fallback on 2026-12-19). No extra int8 quantization is applied.
 - **Impact**: A host that is not arm64 cannot run it, and a song job squeezes the box — the 2026-11-19 trace peaked with system free memory at ~22%.
 - **Mitigation**: Re-prove after any engine or admission change with `portal trace --section media --timeout 900` (published wav URL, 200 + bytes, idle RSS drops after the child exits), and keep large Ollama residents unloaded around a song job (`unit-HOWTO-media-memory-and-launch-order`).
 

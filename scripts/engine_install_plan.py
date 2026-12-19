@@ -52,7 +52,6 @@ _CORE_EXACT = frozenset(
 
 SERVICE_DEPS: dict[str, tuple[str, ...]] = {
     "music": (
-        "mlx-audio==0.6.6",
         "mcp>=2.0.0,<3.0.0",
         "fastapi>=0.109.0",
         "uvicorn[standard]>=0.27.0",

@@ -75,7 +75,7 @@ list, and which modules are on right now live there, not here (`portal config sh
 | detection | Detection-as-code | `detection` :8938 |
 | netforensics | Network forensics | `netforensics` :8941 |
 | image | MFLUX image generation (MLX) | `mflux` :8933 |
-| music | Music generation (ACE-Step XL-Turbo, MiniMax fallback) | `music` :8912 |
+| music | Music generation (ACE-Step XL-Turbo) | `music` :8912 |
 | video | LTX-2 video generation (MLX) | `video_mlx` :8935 |
 | eval | Benchmark apparatus, bench workspaces | — |
 | orchestration | Local verified task arm | — |

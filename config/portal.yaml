@@ -3598,7 +3598,7 @@ workspaces:
         module: music
         name: 🎵 Portal Music Producer
         description: |-
-          Generate full songs (lyrics/vocals or instrumental) with ACE-Step 1.5 XL-Turbo on MLX. MiniMax-Music3 8-bit is the selectable fallback (engine=minimax). The music module ships disabled: ./launch.sh install-music, then portal module enable music. Driver Qwen3.5-9B-oQ4e-mtp.
+          Generate full songs (lyrics/vocals or instrumental) with ACE-Step 1.5 XL-Turbo on MLX. The music module ships disabled: ./launch.sh install-music, then portal module enable music. Driver Qwen3.5-9B-oQ4e-mtp.
         # 2026-11-28 music continuity & media consolidation A/B: lfm2.5:8b-ctx16k
         # collapsed on multi-turn continuity (ORCHID-9) and leaked raw <think> even
         # at Liquid's card sampling (0.2/80) with zero tools. Qwen3.5-9B-oQ4e-mtp
@@ -3618,14 +3618,14 @@ workspaces:
           this turn; generation continues in the background. In a later turn, call
           music_status(job_id, wait_s=20) to check progress or retrieve download_url. If still
           running, report progress and ask the user to check again later. Use transcribe_audio
-          only when the user asks to transcribe uploaded audio, not for music generation. Default
-          engine is acestep (ACE-Step 1.5 XL-Turbo, 8 steps, 48 kHz). Pass engine=minimax for the
-          MiniMax-Music3 8-bit fallback. Lyrics use [Verse]/[Chorus], or [Instrumental].
+          only when the user asks to transcribe uploaded audio, not for music generation. The
+          engine is acestep (ACE-Step 1.5 XL-Turbo, 8 steps, 48 kHz). Lyrics use
+          [Verse]/[Chorus], or [Instrumental].
           task_type is text2music, repaint, cover, or extend; repaint, cover, and extend need
           source set to an upload name or a wav basename already in generated/music. Pass seed
           for a repeatable take. Also use speak, clone_voice, register_voice, and list_voices.
           If music_start reports insufficient memory, say it is temporary (about 16 GB plus
-          headroom for ACE-Step, about 22 GB for MiniMax) and to retry after other models unload.
+          headroom for ACE-Step) and to retry after other models unload.
           Never claim the music tool is missing.
         tools:
         - music_start
@@ -3644,12 +3644,11 @@ workspaces:
           this turn; generation continues in the background. In a later turn, call
           music_status(job_id, wait_s=20) to check progress or retrieve download_url. If still
           running, report progress and ask the user to check again later. Use transcribe_audio
-          only when the user asks to transcribe uploaded audio, not for music generation. Default
-          engine is acestep (ACE-Step 1.5 XL-Turbo, 8 steps). Use engine=minimax only when the
-          user asks for the MiniMax fallback. Ask for style, mood, and lyrics versus instrumental
-          if unspecified. task_type may be text2music, repaint, cover, or extend. Return
-          download_url when done. Relay an insufficient-memory error plainly (about 16 GB plus
-          headroom for ACE-Step) and never claim you lack a music tool.
+          only when the user asks to transcribe uploaded audio, not for music generation. The
+          engine is ACE-Step 1.5 XL-Turbo (8 steps). Ask for style, mood, and lyrics versus
+          instrumental if unspecified. task_type may be text2music, repaint, cover, or extend.
+          Return download_url when done. Relay an insufficient-memory error plainly (about
+          16 GB plus headroom for ACE-Step) and never claim you lack a music tool.
 
   task-router:
     module: eval
