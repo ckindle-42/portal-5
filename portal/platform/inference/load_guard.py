@@ -3989,7 +3989,7 @@ class LoadGuard:
                 if st is not None and any(engine != OLLAMA for engine, _ in models)
                 else {}
             )
-            per_model, need, need_ollama, need_omlx = await self._plan_rows(
+            per_model, need, need_omlx = await self._plan_rows(
                 client, ollama_base, resident, st, offload, models
             )
             idle_ollama = self._ollama_reclaimable(resident, exclude=names)
@@ -4001,9 +4001,11 @@ class LoadGuard:
             headroom, available, omlx_available = self._fit_available(
                 st, resident, idle_ollama, freeable_omlx
             )
-        fits = None if available is None else need_ollama <= available
-        if fits is not None and need_omlx > 0 and omlx_available is not None:
-            fits = fits and need_omlx <= omlx_available
+        # Both engines draw on one memory pool, so the whole set must fit it; oMLX's share
+        # must also fit the smaller budget its admission applies.
+        fits = None if available is None else need <= available
+        if fits and need_omlx > 0 and omlx_available is not None:
+            fits = need_omlx <= omlx_available
         busy_requests = sum(self._busy.values())
         # A loaded oMLX model is the engine's working set for the next seat; a warm
         # Ollama resident must not be loaded into it (2026-11-20 preferred resident).
@@ -4033,9 +4035,9 @@ class LoadGuard:
         st: dict[str, Any] | None,
         offload: dict[str, float],
         models: list[tuple[str, str]],
-    ) -> tuple[list[dict[str, Any]], float, float, float]:
-        """Per-model rows plus the total bytes and each engine's cold-add share."""
-        need = need_ollama = need_omlx = 0.0
+    ) -> tuple[list[dict[str, Any]], float, float]:
+        """Per-model rows, the bytes the set adds, and oMLX's share of them."""
+        need = need_omlx = 0.0
         per_model = []
         for engine, model in models:
             if engine == OLLAMA:
@@ -4047,9 +4049,7 @@ class LoadGuard:
                 footprint = offload.get(model) or _omlx_projected_bytes(entry)
             size = 0.0 if loaded else footprint
             need += size
-            if engine == OLLAMA:
-                need_ollama += size
-            else:
+            if engine != OLLAMA:
                 need_omlx += size
             per_model.append(
                 {
@@ -4060,7 +4060,7 @@ class LoadGuard:
                     "projected_gib": footprint / _GIB,
                 }
             )
-        return per_model, need, need_ollama, need_omlx
+        return per_model, need, need_omlx
 
     def _fit_available(
         self,
