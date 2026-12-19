@@ -161,6 +161,32 @@ def temporal_exclusion_census(
     return census
 
 
+def _source_passage(clauses: list[str], part: str, full_text: str) -> str:
+    """The whole source passage holding every clause: its table cell or paragraph.
+
+    Joined clauses lose the words between them. CIP-007-7.1 R2 Part 2.3 lost its 35-day
+    deadline and "take one of the following actions". Empty when a clause is not found.
+    """
+    plain = full_text.replace("\u2019", "'").replace("\u2018", "'")
+    row = plain.find(f"\n{part} | ") if part else -1
+    spans = []
+    for clause in clauses:
+        wanted = clause.replace("\u2019", "'").replace("\u2018", "'")
+        at = plain.find(wanted, max(row, 0))
+        if at < 0:
+            return ""
+        spans.append((at, at + len(wanted)))
+    if not spans:
+        return ""
+    first, last = min(spans)[0], max(end for _, end in spans)
+    start = max(
+        plain.rfind(" | ", 0, first) + 3 if " | " in plain[:first] else 0,
+        plain.rfind("\n", 0, first) + 1,
+    )
+    ends = [at for at in (plain.find(" | ", last), plain.find("\n", last)) if at >= 0]
+    return full_text[start : min(ends, default=len(full_text))].strip()
+
+
 def store_nodes_for_revisions(
     conn: sqlite3.Connection,
     revision_ids: set[str],
@@ -174,7 +200,7 @@ def store_nodes_for_revisions(
         return {}
     placeholders = ",".join("?" for _ in revision_ids)
     rows = conn.execute(
-        f"""SELECT rn.node_id, rn.requirement, rn.part,
+        f"""SELECT rn.node_id, rn.requirement, rn.part, rn.standard_revision_id,
                    COALESCE(oa.clause_text, '') AS clause_text
             FROM requirement_nodes rn
             LEFT JOIN obligation_atoms oa ON oa.node_id = rn.node_id
@@ -182,9 +208,10 @@ def store_nodes_for_revisions(
             ORDER BY rn.node_id, oa.atom_id""",
         tuple(revision_ids),
     ).fetchall()
+    full_texts: dict[str, str] = {}
     parts: dict[str, dict[str, Any]] = {}
-    for node_id, requirement, part, clause in rows:
-        standard_id = node_id.rsplit(" Part ", 1)[0]
+    for node_id, requirement, part, revision_id, clause in rows:
+        standard_id = str(node_id).split(" ", 1)[0]
         if any(standard_id.startswith(exc) for exc in exclude_standards):
             continue
         entry = parts.setdefault(
@@ -195,11 +222,28 @@ def store_nodes_for_revisions(
                 "requirement": requirement,
                 "part": part,
                 "clauses": [],
+                "revision_id": revision_id,
                 "source": "canonical store decomposition (revision not in the pinned register)",
             },
         )
         if clause:
             entry["clauses"].append(clause)
+    for entry in parts.values():
+        revision_id = str(entry.get("revision_id") or "")
+        if revision_id not in full_texts:
+            row = conn.execute(
+                "SELECT full_text FROM document_texts WHERE revision_id = ?",
+                (revision_id,),
+            ).fetchone()
+            full_texts[revision_id] = str(row[0] or "") if row else ""
+        passage = _source_passage(
+            entry["clauses"], str(entry["part"] or ""), full_texts[revision_id]
+        )
+        entry["verbatim_text"] = passage or " ".join(entry["clauses"])
+        if not entry["verbatim_text"]:
+            entry["text_missing"] = True
+        elif not passage:
+            entry["text_assembled_from_clauses"] = True
     return parts
 
 
