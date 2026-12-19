@@ -538,8 +538,10 @@ class _TranslatedStream(httpx.AsyncByteStream):
             yield out
 
     async def aclose(self) -> None:
-        await self._inner.aclose()
-        _run_all(self._on_close)
+        try:
+            await self._inner.aclose()
+        finally:
+            _run_all(self._on_close)
 
 
 class _NotifyingStream(httpx.AsyncByteStream):
@@ -554,8 +556,10 @@ class _NotifyingStream(httpx.AsyncByteStream):
             yield chunk
 
     async def aclose(self) -> None:
-        await self._inner.aclose()
-        _run_all(self._on_close)
+        try:
+            await self._inner.aclose()
+        finally:
+            _run_all(self._on_close)
 
 
 class OllamaNativeTransport(httpx.AsyncBaseTransport):

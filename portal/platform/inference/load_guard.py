@@ -3511,6 +3511,10 @@ class LoadGuard:
             return
         if await self._wait_for_landing_releases(client, deadline):
             return
+        if await self._wait_for_foreign_omlx_if_covers(
+            client, omlx_held, need, available, deadline
+        ):
+            return
         self._refuse_blocked_omlx(
             model,
             need,
@@ -3658,20 +3662,18 @@ class LoadGuard:
         releasable = float(
             sum(size for _, size, reason in omlx_holding if reason in active_reasons)
         )
-        if waiting and available + releasable >= need:
-            if not yield_models and not _ADMIT_JOB_WORKSPACE.get():
-                held = await self._arm_parallel_yield(client, need - available)
-                if held:
-                    yield_models.update(held)
-                    if not _ADMIT_YIELD_PIN.get():
-                        from portal.platform.inference.router.parallel_seat import YIELD
+        if not waiting or available + releasable < need:
+            return False
+        if not yield_models and not _ADMIT_JOB_WORKSPACE.get():
+            held = await self._arm_parallel_yield(client, need - available)
+            if held:
+                yield_models.update(held)
+                if not _ADMIT_YIELD_PIN.get():
+                    from portal.platform.inference.router.parallel_seat import YIELD
 
-                        YIELD.pin()
-                        _ADMIT_YIELD_PIN.set(True)
-            return await self._wait_for_omlx_release(deadline, waiting)
-        if any(reason == "foreign traffic" for _, _, reason in omlx_holding):
-            return await self._wait_for_omlx_foreign(client, deadline)
-        return False
+                    YIELD.pin()
+                    _ADMIT_YIELD_PIN.set(True)
+        return await self._wait_for_omlx_release(deadline, waiting)
 
     async def _wait_for_omlx_foreign(self, client: httpx.AsyncClient, deadline: float) -> bool:
         """Wait while oMLX serves work the pipeline did not send."""
@@ -3688,6 +3690,22 @@ class LoadGuard:
             await self._wait_change(min(remaining, max(_POLL_S, 0.01)))
             _record_wait(OMLX, "in_flight", time.monotonic() - started)
         return True
+
+    async def _wait_for_foreign_omlx_if_covers(
+        self,
+        client: httpx.AsyncClient,
+        omlx_held: list[tuple[str, int, str]] | None,
+        need: float,
+        available: float,
+        deadline: float,
+    ) -> bool:
+        """Wait for foreign oMLX work only when those resident bytes cover the shortage."""
+        releasable = float(
+            sum(size for _, size, reason in (omlx_held or []) if reason == "foreign traffic")
+        )
+        if not releasable or available + releasable < need:
+            return False
+        return await self._wait_for_omlx_foreign(client, deadline)
 
     async def _check_omlx_ollama_capacity(
         self, client: httpx.AsyncClient, model: str, deadline: float
