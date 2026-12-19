@@ -625,22 +625,29 @@ async def _dispatch_tool_call(
     )
 
     # Parse arguments
+    raw_arguments = arguments_str if isinstance(arguments_str, str) else json.dumps(arguments_str)
     try:
-        arguments = json.loads(arguments_str) if arguments_str else {}
-    except json.JSONDecodeError:
+        arguments = (
+            arguments_str
+            if isinstance(arguments_str, dict)
+            else (json.loads(arguments_str) if arguments_str else {})
+        )
+    except (json.JSONDecodeError, TypeError):
+        arguments = None
+    if not isinstance(arguments, dict):
         _record_error(workspace_id, "tool_arg_parse")
         _trace_tool_completed(
             tool_name,
             tool_call_id,
             "invalid_arguments",
-            {"error": f"Invalid JSON arguments: {arguments_str[:200]}"},
+            {"error": f"Invalid JSON arguments: {raw_arguments[:200]}"},
             error_type="tool_arg_parse",
         )
         return {
             "role": "tool",
             "tool_call_id": tool_call_id,
             "name": tool_name,
-            "content": json.dumps({"error": f"Invalid JSON arguments: {arguments_str[:200]}"}),
+            "content": json.dumps({"error": f"Invalid JSON arguments: {raw_arguments[:200]}"}),
         }
     arguments = _unwrap_tool_name_envelope(arguments)
     _apply_tool_model_default(workspace_id, tool_name, arguments)

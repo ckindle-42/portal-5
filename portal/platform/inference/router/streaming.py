@@ -94,6 +94,7 @@ from portal.platform.inference.router.non_streaming import (
     _is_capacity_error,
     _try_non_streaming,
     backend_error_detail,
+    engine_wire_body,
     format_omlx_prefill_error,
     is_omlx_capacity_refusal,
     is_omlx_prefill_refusal,
@@ -1009,7 +1010,7 @@ async def _rescue_empty_hop(
     try:
         r = await _http_client.post(  # type: ignore[union-attr]
             backend_url,
-            json=rescue_body,
+            json=engine_wire_body(rescue_body),
             **workspace_request_kwargs(_http_client, workspace_id),
         )
         if r.status_code != 200:
@@ -1580,6 +1581,7 @@ def _apply_sse_content_filters(
 ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], bool]:
     """Run tool-text holdback and download/link guards on a streamed delta."""
     orig_ct = delta.get("content")
+    shown = orig_ct
     if hop_state.holdback is not None and orig_ct and isinstance(orig_ct, str):
         shown = hop_state.holdback.feed(orig_ct)
         if shown != orig_ct:
@@ -1589,9 +1591,9 @@ def _apply_sse_content_filters(
             choice = dict(choice, delta=delta)
             obj = dict(obj, choices=[choice])
             line = f"data: {json.dumps(obj)}"
-    if isinstance(orig_ct, str) and orig_ct:
-        shown_dl = turn.link_guard.feed(turn.download_lines.feed(orig_ct))
-        if shown_dl != orig_ct:
+    if isinstance(shown, str) and shown:
+        shown_dl = turn.link_guard.feed(turn.download_lines.feed(shown))
+        if shown_dl != shown:
             delta = dict(delta, content=shown_dl)
             choice = dict(choice, delta=delta)
             obj = dict(obj, choices=[choice])
@@ -1797,7 +1799,7 @@ async def _open_and_stream_hop(
     async with _http_client.stream(  # type: ignore[union-attr]
         "POST",
         turn.backend_url,
-        json=engine_body,
+        json=engine_wire_body(engine_body),
         **workspace_request_kwargs(_http_client, turn.workspace_id),
     ) as resp:
         if resp.status_code != 200:
@@ -2385,8 +2387,7 @@ async def _stream_with_preamble(
     response.
 
     **Slot ownership boundary.** ``slot.release()`` is called in
-    ``finally:``, which catches client disconnects after the preamble
-    yield but before the backend connection starts.
+    ``finally:``, covering the preamble yields and every later exit.
 
     Args:
         url: Backend chat URL.
@@ -2416,17 +2417,16 @@ async def _stream_with_preamble(
         }
         return f"data: {json.dumps(payload)}\n\n".encode()
 
-    # Empty role chunk — starts Open WebUI typing indicator with zero latency.
-    yield _make_chunk({"role": "assistant", "content": ""})
-
-    # Optional routing annotation — shows workspace + model at top of response.
-    if _SHOW_ROUTING_STATUS:
-        ws_name = WORKSPACES.get(workspace_id, {}).get("name", workspace_id)
-        yield _make_chunk({"content": f"`⚡ {ws_name} → {model}`\n\n"})
-
-    # Stream from backend.
     outcome = "interrupted"
     try:
+        # Empty role chunk — starts Open WebUI typing indicator with zero latency.
+        yield _make_chunk({"role": "assistant", "content": ""})
+
+        # Optional routing annotation — shows workspace + model at top of response.
+        if _SHOW_ROUTING_STATUS:
+            ws_name = WORKSPACES.get(workspace_id, {}).get("name", workspace_id)
+            yield _make_chunk({"content": f"`⚡ {ws_name} → {model}`\n\n"})
+
         async with _closing_frames(
             _stream_from_backend_guarded(
                 url, body, workspace_id=workspace_id, model=model, start_time=start_time
@@ -2636,7 +2636,7 @@ async def _stream_from_backend_guarded_impl(
         async with _http_client.stream(
             "POST",
             url,
-            json=body,
+            json=engine_wire_body(body),
             **workspace_request_kwargs(_http_client, workspace_id),
         ) as resp:
             if resp.status_code != 200:
@@ -3030,19 +3030,19 @@ async def _stream_with_chain(
             payload["portal_chain_label"] = True
         return f"data: {json.dumps(payload)}\n\n".encode()
 
-    yield _make_chunk({"role": "assistant", "content": ""})
-
-    if _SHOW_ROUTING_STATUS:
-        ws_name = WORKSPACES.get(workspace_id, {}).get("name", workspace_id)
-        hop_models = [primary_model] + [h["model"] for h in _chain]
-        chain_label = " ⟶ ".join(hop_models)
-        yield _make_chunk({"content": f"`⚡ {ws_name} → {chain_label}`\n\n"})
-
     # collected[i] holds the joined text output of hop i
     collected: list[str] = []
     outcome = "interrupted"
     _cascade_to_candidates = _CASCADE_ERRORS.get()
     try:
+        yield _make_chunk({"role": "assistant", "content": ""})
+
+        if _SHOW_ROUTING_STATUS:
+            ws_name = WORKSPACES.get(workspace_id, {}).get("name", workspace_id)
+            hop_models = [primary_model] + [h["model"] for h in _chain]
+            chain_label = " ⟶ ".join(hop_models)
+            yield _make_chunk({"content": f"`⚡ {ws_name} → {chain_label}`\n\n"})
+
         # ── Hop 0: primary model (uses body as-is) ───────────────────────────
         has_more = bool(_chain)
         hop0 = _HopStream()
@@ -3558,9 +3558,9 @@ async def _closing_frames(
     try:
         yield frames
     finally:
-        close = getattr(frames, "aclose", None)
-        if close is not None:
-            await close()
+        from portal.platform.inference.router.handlers import _close_async_iterator
+
+        await _close_async_iterator(frames)
 
 
 async def _with_room_for_omlx(

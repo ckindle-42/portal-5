@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.metadata
+import inspect
 import json
 import logging
 import math
@@ -211,10 +212,13 @@ def _json_with_handoff_notice(response: JSONResponse, notice: str) -> JSONRespon
 async def _prefix_handoff_stream(
     source: AsyncIterable[str | bytes | memoryview], notice: str
 ) -> AsyncIterator[bytes]:
-    if notice:
-        yield _content_chunk("chatcmpl-handoff", "auto", notice)
-    async for chunk in source:
-        yield chunk.encode() if isinstance(chunk, str) else bytes(chunk)
+    try:
+        if notice:
+            yield _content_chunk("chatcmpl-handoff", "auto", notice)
+        async for chunk in source:
+            yield chunk.encode() if isinstance(chunk, str) else bytes(chunk)
+    finally:
+        await _close_async_iterator(source)
 
 
 def _response_with_handoff_notice(response: Any) -> Any:
@@ -268,8 +272,6 @@ async def _with_portal_timings(
     timing frame immediately before the SSE terminator."""
     seen = {"usage": False, "done": False}
     notice = take_handoff_notice()
-    if notice:
-        yield _content_chunk("chatcmpl-handoff", "auto", notice)
 
     def _closing_frames() -> Iterator[bytes]:
         if usage_wanted and not seen["usage"]:
@@ -288,6 +290,8 @@ async def _with_portal_timings(
         _stream_with_request_deadline(source, timeout_s), workspace_id, usage_wanted
     )
     try:
+        if notice:
+            yield _content_chunk("chatcmpl-handoff", "auto", notice)
         try:
             async for frame in _forward_stream_until_done(source_iter, _closing_frames, seen):
                 yield frame
@@ -335,9 +339,10 @@ async def _forward_stream_until_done(
         raw = chunk.encode() if isinstance(chunk, str) else bytes(chunk)
         if b'"usage"' in raw:
             seen["usage"] = True
-        marker = b"data: [DONE]"
-        if marker in raw:
-            before, separator, after = raw.partition(marker)
+        done_at = _sse_done_index(raw)
+        if done_at >= 0:
+            marker = b"data: [DONE]"
+            before, separator, after = raw[:done_at], marker, raw[done_at + len(marker) :]
             if before:
                 yield before
             for frame in closing_frames():
@@ -397,7 +402,27 @@ async def _turn_timeout_frames(
     yield frames[-1]
 
 
+def _sse_done_index(raw: bytes) -> int:
+    """Index of a protocol ``data: [DONE]`` line, or ``-1`` when the bytes are content."""
+    marker = b"data: [DONE]"
+    start = 0
+    while True:
+        idx = raw.find(marker, start)
+        if idx < 0:
+            return -1
+        at_line = idx == 0 or raw[idx - 1] == 0x0A
+        rest = raw[idx + len(marker) :]
+        ends_line = not rest or rest[:1] in (b"\n", b"\r")
+        if at_line and ends_line:
+            return idx
+        start = idx + 1
+
+
 async def _close_async_iterator(source: Any) -> None:
+    """Close ``source``, starting an unstarted async generator so its ``finally`` runs."""
+    if inspect.isasyncgen(source) and inspect.getasyncgenstate(source) == inspect.AGEN_CREATED:
+        with contextlib.suppress(Exception, StopAsyncIteration):
+            await source.__anext__()
     close = getattr(source, "aclose", None)
     if close is not None:
         await close()
@@ -1780,13 +1805,15 @@ async def _dispatch_non_streaming(
                 **({"max_hops": configured_hops} if configured_hops is not None else {}),
             )
         except BackendRequestError as exc:
-            if not is_last and is_omlx_capacity_refusal(exc.status_code, exc.detail):
+            if is_omlx_capacity_refusal(exc.status_code, exc.detail):
                 # An oMLX capacity refusal is curable by the next candidate's engine;
                 # remember it and report it only if no candidate can serve the request.
                 capacity_exc = exc
                 note_capacity_refusal(backend, workspace_id, body)
                 trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
-                continue
+                if not is_last:
+                    continue
+                break
             _record_error(workspace_id, f"backend_http_{exc.status_code}")
             trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
