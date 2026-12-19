@@ -126,18 +126,17 @@ def chat_turn(
                 json=completion_body(preset, prompt, chat_id, message_id, session_id),
             )
             response.raise_for_status()
-            while (
-                client.get(f"{ctx.owui_url}/api/tasks/chat/{chat_id}", headers=headers)
-                .json()
-                .get("task_ids")
-            ):
+            # Open WebUI 0.14.3 dropped /api/tasks/chat; the saved message says when it is done.
+            while True:
+                final = client.get(f"{ctx.owui_url}/api/v1/chats/{chat_id}", headers=headers)
+                final.raise_for_status()
+                message = final.json()["chat"]["history"]["messages"][message_id]
+                if message.get("done") or message.get("error"):
+                    break
                 left = deadline - time.monotonic()
                 if left <= 0:
                     raise TimeoutError(f"Open WebUI chat {chat_id} timed out")
                 time.sleep(min(1.0, left))
-            final = client.get(f"{ctx.owui_url}/api/v1/chats/{chat_id}", headers=headers)
-            final.raise_for_status()
-            message = final.json()["chat"]["history"]["messages"][message_id]
             return StreamedTurn(200, stats=TurnStats(text=str(message.get("content") or "")))
         finally:
             client.delete(f"{ctx.owui_url}/api/v1/chats/{chat_id}", headers=headers)
