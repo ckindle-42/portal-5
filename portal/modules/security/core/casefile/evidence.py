@@ -3523,10 +3523,17 @@ def _run_hunt_queries(
             incomplete.append(key)
         if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
             incomplete.append(key)
-        # Distinguish a bounded collection (complete current coverage, no historical baseline) from
-        # genuinely incomplete telemetry coverage. The prior-7d contrast is suppressed either way, but
-        # the analyst/model must not read "no baseline" as "degraded coverage" of the current window.
-        if (pri_no_cov or pri_unk) and now_result.rows and not _incomplete(now_result):
+        # Distinguish a bounded collection (complete current coverage, a CONFIRMED-empty historical
+        # baseline) from incomplete telemetry coverage or a failed query. baseline_unavailable applies
+        # only when the prior window is confirmed empty (clean absence, no error/truncation on either
+        # prior query); a failed prior query is an execution failure and must carry its actual error,
+        # not be relabelled "no baseline".
+        prior_confirmed_empty = (
+            prior_result.absent
+            and not _incomplete(prior_result)
+            and not _incomplete(coverage_prior_result)
+        )
+        if prior_confirmed_empty and now_result.rows and not _incomplete(now_result):
             if key not in baseline_unavailable:
                 baseline_unavailable.append(key)
             causes.setdefault(
@@ -3535,8 +3542,7 @@ def _run_hunt_queries(
                 "while current-window coverage is complete; baseline-dependent contrasts are suppressed and "
                 "within-window analysis remains valid — not degraded telemetry coverage",
             )
-        side_causes: list[str] = []
-        if not needs_fallback:
+        else:
             side_causes = [
                 note
                 for note in (
@@ -3549,8 +3555,8 @@ def _run_hunt_queries(
                 )
                 if note
             ]
-        if side_causes:
-            causes[key] = "; ".join(side_causes)
+            if side_causes:
+                causes[key] = "; ".join(side_causes)
         output[key] = rows_from(now_result)
         output[f"{key}_prior"] = rows_from(prior_result)
         basis[key] = "accelerated_summaries"
