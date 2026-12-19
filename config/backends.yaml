@@ -919,9 +919,20 @@ backends:
   # Ollama-parity tier — the Pipeline injects it only when neither the request
   # nor the seat declares an effort. Audit 2026-11-27: only the Qwen3.8-27B*
   # checkpoints carry this template default.
+  # DFlash2 replaces Lightning MTP here (2026-12-18, oMLX 0.8.7, M4 Pro, one
+  # request, medians of 3): code 44.6 vs 34.7/29.8 tok/s, 15.6K prompt 28.0 vs
+  # 26.4/23.0, prose 28.3 vs 26.5/24.6; greedy output identical. A 94,070-token
+  # prompt completed, so the older >70-85K DFlash stall noted below for
+  # Qwen3.8-27B-4bit did not recur. The :opencode / :pi LoRA profiles drop to
+  # 14 tok/s under DFlash, so ~/.omlx/model_profiles.json pins them to MTP.
+  # Qwen4-35B stays on MTP: DFlash2 gave no single-request gain on this host.
   - id: Qwen3.8-27B-oQ4e-mtp
     supports_tools: true
     reasoning_effort_default: medium
+    omlx_settings:
+      mtp_enabled: false
+      dflash_enabled: true
+      dflash_draft_model: /Volumes/data01/omlx-models/Qwen3.8-27B-DFlash2
   # huihui-ai/Huihui-Qwen3.6-27B-abliterated MLX 4-bit, added 2026-10-22 as the
   # think-off A/B winner for the coder seats (kit-huihui36-a). Raw oMLX id, no alias.
   - id: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
