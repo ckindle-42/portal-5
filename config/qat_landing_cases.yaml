@@ -79,7 +79,7 @@ cases:
     stage: 2
     phase: landings
     tier: 214
-    model_slug: auto-compliance::reading-bounded
+    model_slug: auto-compliance::reading
     kind: chat
     prompts:
       - >-
