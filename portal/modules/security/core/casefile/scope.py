@@ -134,6 +134,23 @@ def _kind(value: str) -> str:
     return _KIND_ALIASES.get(cleaned, cleaned)
 
 
+def infer_indicator_kind(value: str) -> str | None:
+    """Infer a scope kind from a bare indicator value; returns None for genuinely ambiguous tokens."""
+    if _IP.fullmatch(value):
+        return "ip"
+    if _HASH.fullmatch(value):
+        return "hash"
+    if _URL.fullmatch(value):
+        return "url"
+    if _REGISTRY.fullmatch(value):
+        return "registry"
+    if _PATH.fullmatch(value):
+        return "path"
+    if _DOMAIN.fullmatch(value):
+        return "domain"
+    return None
+
+
 def _root_host(value: str, root: str) -> bool:
     return (
         value.casefold().rstrip(".").split(".", 1)[0]
