@@ -149,6 +149,7 @@ HUNT_QUERY_IDS = {
     "within_processes": "H-PROC-WINDOW-CONTRAST",
     "within_authentication": "H-AUTH-WINDOW-CONTRAST",
     "within_network": "H-NET-WINDOW-CONTRAST",
+    "detection_findings": "H-DETECTION-FINDINGS",
 }
 #: Hunt runs the Tier-1 security-sourcetype fallback only while CIM triggers stay this sparse.
 NONCIM_SPARSE_HYPOTHESES = 3
@@ -194,6 +195,25 @@ WEB_EXPLOIT_ROW_CAP = 5
 #: Request lines quoted per lead statement, and the pairs sampled per hunt.
 WEB_EXPLOIT_SAMPLE_LINES = 2
 WEB_EXPLOIT_SAMPLE_PAIRS = 2
+#: Generalized credential-access tooling command-lines (a behavior class, NOT CVE- or binary-specific).
+#: Matches the raw event text so a renamed tool (e.g. mimikatz copied to m.exe) is still surfaced by its
+#: command line, regardless of which account ran it. Unambiguous dumping indicators only, to keep parity
+#: on benign estates.
+_CREDENTIAL_ACCESS_TERMS = (
+    '"lsadump" OR "sekurlsa" OR "privilege::debug" OR "logonpasswords" OR "mimikatz"'
+    ' OR "MiniDump" OR "ntdsutil" OR ("procdump" AND "lsass")'
+    ' OR ("vssadmin" AND "shadow") OR ("reg" AND "save" AND "sam")'
+)
+#: Hunt query id for the credential-access lead source.
+CREDENTIAL_ACCESS_QUERY_ID = "H-CREDENTIAL-ACCESS"
+#: Hosts with credential-access command-lines turned into leads per hunt window, largest first.
+CREDENTIAL_ACCESS_ROW_CAP = 8
+#: Sourcetype carrying real security findings (ESCU detections run on real telemetry) ingested into the
+#: estate. Outside the CIM data models and _NONCIM_SECURITY_SOURCETYPES, so it never inflates the
+#: baseline; findings are complementary investigative inputs, not conclusions.
+FINDING_SOURCETYPE = "portal5:finding"
+#: Hosts with security findings turned into complementary leads per hunt window, largest first.
+DETECTION_FINDINGS_ROW_CAP = 20
 _LINUX_CENSUS = re.compile(r"(?i)(?:linux|audit|syslog|auth|unix|osquery|collectd)")
 #: Native indexed fields per hunt component for the unaccelerated fallback.
 _NATIVE_HUNT_FIELDS = {
@@ -4573,6 +4593,137 @@ def _extract_cloud_principal(row: dict[str, str]) -> str | None:
     return None
 
 
+def _credential_access_leads(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    prior: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Generalized credential-access tooling command-lines as host leads (behavior class, not CVE).
+
+    A host investigation can anchor on the lead's account/thread and miss a consequential credential-
+    dumping thread run by another account (e.g. a renamed mimikatz DCSync). Matching the raw command
+    line for unambiguous dumping tooling (lsadump/sekurlsa/mimikatz/MiniDump/ntdsutil/...) surfaces such
+    a thread regardless of account, so the investigator pursues it. Complements the baseline leads; the
+    statement is an unconfirmed trigger, never a verdict.
+    """
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    base = f"index={_quote(index)} ({_CREDENTIAL_ACCESS_TERMS}) "
+    now = collector.query(
+        base
+        + f"| stats count as events by host | sort 0 -events | head {CREDENTIAL_ACCESS_ROW_CAP}",
+        current,
+        row_limit=row_limit,
+    )
+    then = collector.query(
+        base + "| stats count as events by host",
+        prior,
+        row_limit=row_limit,
+    )
+    if _incomplete(now) or _incomplete(then):
+        incomplete.append("credential_access")
+        causes["credential_access"] = "; ".join(_hunt_query_causes(now, then))
+        return
+    now_rows = rows_from(now)
+    previous = {row.get("host", ""): _count(row) for row in rows_from(then)}
+    fresh_hosts: set[str] = set()
+    for row in now_rows:
+        host = row.get("host", "")
+        if not host:
+            continue
+        fresh = host not in previous
+        lead = _lead(leads, *_host_key(host))
+        lead["hypotheses"].append(
+            {
+                "query_id": CREDENTIAL_ACCESS_QUERY_ID,
+                "statement": (
+                    f"{host!r} has {_count(row)} event(s) matching credential-access tooling command "
+                    "lines (lsadump / sekurlsa / mimikatz / MiniDump / ntdsutil class)"
+                    + (" and is new versus the prior 7 days" if fresh else "")
+                ),
+                "observed": _hunt_result(
+                    CREDENTIAL_ACCESS_QUERY_ID + ":current", current, _count(row)
+                ),
+                "baseline": _hunt_result(
+                    CREDENTIAL_ACCESS_QUERY_ID + ":prior", prior, previous.get(host, 0)
+                ),
+                "denominator": {
+                    "unit": "hosts",
+                    "window": len(now_rows),
+                    "baseline": len(set(previous) - {""}),
+                },
+                "new_versus_prior": fresh,
+                "status": "unconfirmed_trigger",
+            }
+        )
+        if fresh and host not in fresh_hosts:
+            fresh_hosts.add(host)
+            lead["rank_signals"][0] += 1
+        lead["rank_signals"][2] += _count(row)
+
+
+def _detection_findings_leads(
+    collector: EvidenceCollector,
+    index: str,
+    current: Window,
+    leads: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    """Complementary leads from real security findings ingested into the estate (sourcetype
+    portal5:finding, produced by applicable ESCU detections run on real telemetry).
+
+    Findings are investigative INPUTS, not conclusions or mandatory paths: surface the affected host
+    with its detection context so the investigator can assess significance against evidence and
+    investigate beyond the initial observation. Independent proactive hunting is preserved — the
+    baseline/pattern/native leads still run and still surface activity that generated NO detection.
+    An absent findings store is normal (most estates have none), not a coverage failure.
+    """
+    row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    now = collector.query(
+        f"index={_quote(index)} sourcetype={_quote(FINDING_SOURCETYPE)} "
+        "| stats count as findings values(detection) as detections values(severity) as severities "
+        f"values(user) as users by dest | sort 0 -findings | head {DETECTION_FINDINGS_ROW_CAP}",
+        current,
+        row_limit=row_limit,
+    )
+    if _incomplete(now):
+        return
+    now_rows = rows_from(now)
+    for row in now_rows:
+        dest = row.get("dest", "")
+        if not dest:
+            continue
+        detections = _cell_items(row.get("detections"))
+        users = _cell_items(row.get("users"))
+        lead = _lead(leads, *_host_key(dest))
+        lead["hypotheses"].append(
+            {
+                "query_id": HUNT_QUERY_IDS["detection_findings"],
+                "statement": (
+                    f"{dest!r} has {_count(row)} security finding(s) from applicable detection(s) "
+                    f"{', '.join(detections[:3])} — a detection input, not a verdict; assess against "
+                    "the evidence and investigate beyond it"
+                    + (f", affecting account(s) {', '.join(users[:3])}" if users else "")
+                ),
+                "observed": _hunt_result(
+                    HUNT_QUERY_IDS["detection_findings"] + ":current", current, _count(row)
+                ),
+                "baseline": _hunt_result(
+                    HUNT_QUERY_IDS["detection_findings"] + ":prior", current, 0
+                ),
+                "denominator": {"unit": "hosts", "window": len(now_rows), "baseline": 0},
+                "status": "unconfirmed_trigger",
+                "detection_context": {
+                    "detections": detections[:5],
+                    "severities": _cell_items(row.get("severities"))[:5],
+                },
+            }
+        )
+        lead["rank_signals"][2] += _count(row)
+
+
 def _cloud_audit_leads(
     collector: EvidenceCollector,
     index: str,
@@ -5018,6 +5169,8 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
     _web_exploit_leads(collector, index, current, prior, incomplete, causes, leads)
     _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
+    _credential_access_leads(collector, index, current, prior, incomplete, causes, leads)
+    _detection_findings_leads(collector, index, current, leads)
     _collapse_host_leads(leads)
     evidence_quality = _partition_placeholder_leads(leads)
     _annotate_uid_leads(leads, rows)
