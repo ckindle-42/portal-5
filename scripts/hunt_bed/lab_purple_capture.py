@@ -1844,6 +1844,10 @@ def _es_seed_document(host: str, port: int, name: str) -> int:
     status, _response_headers, _response = _http_exchange(
         "POST", f"http://{host}:{port}/website/blog/", headers, f'{{"name": "{name}"}}'
     )
+    # Make the seeded doc searchable before the exploit search. Without a refresh the
+    # search returns 0 hits, script_fields never evaluates, and the command-execution
+    # effect is unobserved (effect_verified false) even though the service is vulnerable.
+    _http_exchange("POST", f"http://{host}:{port}/website/_refresh", headers, "")
     return status
 
 
