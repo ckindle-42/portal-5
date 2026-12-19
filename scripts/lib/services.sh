@@ -155,7 +155,7 @@ _launchd_reload_or_fail() {  # label, plist, health_url
 }
 
 _launch_install_music() {
-    echo "=== Installing music MCP (ACE-Step 1.5 XL-Turbo, MiniMax 8-bit fallback) ==="
+    echo "=== Installing music MCP (ACE-Step 1.5 XL-Turbo) ==="
     ARCH=$(uname -m)
     MUSIC_DIR="$HOME/.portal5/music"
     ACE_DIR="$MUSIC_DIR/ACE-Step-1.5"
@@ -178,9 +178,9 @@ _launch_install_music() {
     command -v git >/dev/null || { echo "  ❌ git not found"; exit 1; }
     command -v uv >/dev/null || { echo "  ❌ uv not found"; exit 1; }
     mkdir -p "$MUSIC_DIR" "$HOME/.portal5/logs"
-    echo "  Pins: ace-step @ ${ACE_SHA} (uv.lock, Python 3.12), mlx-audio==0.6.6."
+    echo "  Pins: ace-step @ ${ACE_SHA} (uv.lock, Python 3.12)."
     echo "  Downloads: ACE-Step/acestep-v15-xl-turbo ~18.8GB; ACE-Step/acestep-5Hz-lm-1.7B (size unpinned);"
-    echo "    acestep-download core bundle (size unpinned); mlx-community/MiniMax-Music3-8bit ~14GB estimate."
+    echo "    acestep-download core bundle (size unpinned)."
 
     if [ ! -d "$ACE_DIR/.git" ]; then
         git clone https://github.com/ace-step/ACE-Step-1.5.git "$ACE_DIR"
@@ -221,19 +221,9 @@ _launch_install_music() {
     fi
     _music_snap "ACE-Step/acestep-v15-xl-turbo" "$ACE_DIR/checkpoints/acestep-v15-xl-turbo" 15
     _music_snap "ACE-Step/acestep-5Hz-lm-1.7B" "$ACE_DIR/checkpoints/acestep-5Hz-lm-1.7B" ""
-    # The MiniMax fallback weights (~14GB) are only pulled when mlx-audio is
-    # installed or the pack already exists; a held-back fallback skips them.
-    if "$PY" -c 'import importlib.util; raise SystemExit(0 if importlib.util.find_spec("mlx_audio") else 1)' 2>/dev/null \
-        || [ -d "$MUSIC_DIR/minimax-8bit" ]; then
-        _music_snap "mlx-community/MiniMax-Music3-8bit" "$MUSIC_DIR/minimax-8bit" ""
-    else
-        echo "  skipping MiniMax weights download — mlx-audio held back (engine bump required)"
-    fi
 
     echo "  verifying arm64 imports (no audio generation)..."
     "$PY" -c 'import platform; assert platform.machine()=="arm64", platform.machine(); import mlx.core as mx; assert mx.metal.is_available(); import acestep; print("verify-ok", platform.machine())'
-    "$PY" -c 'import importlib.util; raise SystemExit(0 if importlib.util.find_spec("mlx_audio") else 1)' \
-        || echo "  ⚠️  mlx-audio not installed — MiniMax fallback held back (engine bump required; see KNOWN_LIMITATIONS)"
     test -d "$ACE_DIR/checkpoints/acestep-v15-xl-turbo"
 
     cat > "$MUSIC_DIR/start.sh" << MUSIC_START
@@ -246,7 +236,7 @@ portal_export_dotenv_keys "\$PORTAL_ROOT/.env" \
     LOG_LEVEL PORTAL_DEBUG_LOGS \
     OWUI_API_KEY PORTAL_PUBLIC_URL OPENWEBUI_URL AI_OUTPUT_DIR WORKSPACE_DIR \
     HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE \
-    MUSIC_ACE_DIT MUSIC_ACE_LM MUSIC_MINIMAX_MODEL MUSIC_MINIMAX_PORT \
+    MUSIC_ACE_DIT MUSIC_ACE_LM \
     MUSIC_JOB_TIMEOUT_S MUSIC_IDLE_TIMEOUT_S MAX_MUSIC_FILES
 export PYTHONPATH="\$PORTAL_ROOT"
 export MUSIC_ACE_ROOT="${ACE_DIR}"
@@ -279,6 +269,7 @@ PLIST
         rm -f "$HOME/Library/LaunchAgents/com.portal5.${label}.plist"
         rm -rf "${HOME:?}/.portal5/${label}"
     done
+    rm -rf "${HOME:?}/.portal5/music/minimax-8bit"
 }
 
 _launch_install_mflux() {

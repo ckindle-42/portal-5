@@ -85,6 +85,7 @@ All notable changes to Portal 5 will be documented in this file.
   local trust model. Per-minute quotas remain a proxy concern — the register entry says so.
 
 ### Removed
+- **The MiniMax-Music3 8-bit music fallback is gone; ACE-Step 1.5 XL-Turbo is the only music engine.** Removed by operator decision (2026-12-19): `mlx_audio` was never installed in the music venv (its `mlx>=0.32.4` requirement contradicts the ACE-Step lock) and the `mlx-community/MiniMax-Music3-8bit` cache entry was empty, so the fallback could never run. The `engine` tool argument is removed from `music_start` (a stale `engine="minimax"` caller is absorbed as an ACE-Step job — the MCP SDK drops unknown arguments), `_minimax` and `write_wav` leave `music_worker.py`, the `music:minimax3-8bit` admission entry and `mlx-audio==0.6.6` venv pin are dropped, and the installer no longer downloads the MiniMax weights — `install-music` now also deletes `~/.portal5/music/minimax-8bit` alongside the retired service dirs. Health, `music_models`, workspace prompts, routing description, and the how-to/user-guide docs say one engine. MiniMax *language* models (`skip-138gb-minimax-m2.1`, `escalate.py` families) are untouched.
 - **The Serena MCP is out of the fleet.** The IDE-only `serena` `mcp_fleet` entry
   (`config/portal.yaml`) is removed by operator decision (2026-11-19): benched 2026-08-09 with
   no promotion, nothing depends on it, and it auto-started in every Claude Code session via

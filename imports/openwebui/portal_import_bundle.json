@@ -8,7 +8,7 @@
       "api_key": ""
     },
     {
-      "name": "Portal Music (MiniMax)",
+      "name": "Portal Music",
       "url": "http://host.docker.internal:8912/mcp",
       "api_key": ""
     },
@@ -99,7 +99,7 @@
       "name": "Portal Music",
       "type": "mcp",
       "meta": {
-        "description": "Full songs with ACE-Step 1.5 XL-Turbo (MiniMax 8-bit fallback)",
+        "description": "Full songs with ACE-Step 1.5 XL-Turbo",
         "manifest": {
           "type": "mcp",
           "url": "http://host.docker.internal:8912/mcp"
