@@ -442,7 +442,8 @@ budget minus used plus idle, minus margin. `seat_fit` reports
 `omlx_prefill_zone` (`:3986`) but `_seat_row` still flags `fits_omlx` from the
 unzoned `available`. A seat can be reported `fits: true` / `over_budget: false`
 and then be refused at admission. Live `GET /admin/seat-fit` from this lane
-returned an auth `detail` body, so no live seat-fit numbers are claimed.
+returned HTTP 405 (`allow: POST`, body `{"detail":"Method Not Allowed"}`), so
+no live seat-fit numbers are claimed.
 
 **Severity:** stability for operators using `/admin/load-plan` and
 `/admin/seat-fit`.
