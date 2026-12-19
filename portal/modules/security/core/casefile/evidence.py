@@ -4683,8 +4683,8 @@ def _detection_findings_leads(
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
     now = collector.query(
         f"index={_quote(index)} sourcetype={_quote(FINDING_SOURCETYPE)} "
-        "| stats count as findings values(detection) as detections values(severity) as severities "
-        f"values(user) as users by dest | sort 0 -findings | head {DETECTION_FINDINGS_ROW_CAP}",
+        "| stats count as events values(detection) as detections values(severity) as severities "
+        f"values(user) as users by dest | sort 0 -events | head {DETECTION_FINDINGS_ROW_CAP}",
         current,
         row_limit=row_limit,
     )
