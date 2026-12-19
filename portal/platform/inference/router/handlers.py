@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.metadata
-import inspect
 import json
 import logging
 import math
@@ -419,13 +418,61 @@ def _sse_done_index(raw: bytes) -> int:
 
 
 async def _close_async_iterator(source: Any) -> None:
-    """Close ``source``, starting an unstarted async generator so its ``finally`` runs."""
-    if inspect.isasyncgen(source) and inspect.getasyncgenstate(source) == inspect.AGEN_CREATED:
-        with contextlib.suppress(Exception, StopAsyncIteration):
-            await source.__anext__()
+    """Close ``source`` without starting an async generator that never ran."""
     close = getattr(source, "aclose", None)
     if close is not None:
         await close()
+
+
+class _DetachedStreamBody:
+    """Release a detached slot even when the response body never starts."""
+
+    def __init__(
+        self,
+        slot: RequestSlot,
+        source: AsyncIterable[str | bytes | memoryview],
+    ) -> None:
+        self._slot = slot
+        self._source = source
+        self._iterator: AsyncIterator[str | bytes | memoryview] | None = None
+        self._released = False
+
+    def __aiter__(self) -> AsyncIterator[str | bytes | memoryview]:
+        if self._iterator is None:
+            self._iterator = self._iterate()
+        return self._iterator
+
+    async def _iterate(self) -> AsyncIterator[str | bytes | memoryview]:
+        try:
+            async for chunk in self._source:
+                yield chunk
+        finally:
+            try:
+                await _close_async_iterator(self._source)
+            finally:
+                self._release()
+
+    def _release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._slot.release()
+        finalize_trace()
+
+    async def aclose(self) -> None:
+        if self._released:
+            return
+        try:
+            if self._iterator is not None:
+                await _close_async_iterator(self._iterator)
+            else:
+                await _close_async_iterator(self._source)
+        finally:
+            self._release()
+
+    def __del__(self) -> None:
+        if not self._released:
+            self._release()
 
 
 def _is_sse_comment(chunk: str | bytes | memoryview) -> bool:
@@ -558,15 +605,17 @@ def _timed_stream_response(
     workspace_id: str = "unknown",
     start_time: float | None = None,
     timeout_s: float | None = None,
+    slot: RequestSlot | None = None,
 ) -> Any:
     if isinstance(response, StreamingResponse):
-        response.body_iterator = _with_portal_timings(
+        body = _with_portal_timings(
             response.body_iterator,
             usage_wanted=usage_wanted,
             workspace_id=workspace_id,
             start_time=start_time,
             timeout_s=timeout_s,
         )
+        response.body_iterator = _DetachedStreamBody(slot, body) if slot is not None else body
     return response
 
 
@@ -2256,6 +2305,7 @@ async def chat_completions(
                 workspace_id=workspace_id,
                 start_time=start_time,
                 timeout_s=_turn_timeout_s(),
+                slot=slot,
             )
 
         backend, target_model, _model_hint, _chain, _secondary_model, _tertiary_model = (
@@ -2303,12 +2353,15 @@ async def chat_completions(
                 client_tools_only=_client_tools_only,
             )
             _streaming_response = StreamingResponse(
-                _with_portal_timings(
-                    _room(backend, backend_body, _stream_fn, workspace_id),
-                    usage_wanted=stream_usage_requested(body),
-                    workspace_id=workspace_id,
-                    start_time=start_time,
-                    timeout_s=_turn_timeout_s(),
+                _DetachedStreamBody(
+                    slot,
+                    _with_portal_timings(
+                        _room(backend, backend_body, _stream_fn, workspace_id),
+                        usage_wanted=stream_usage_requested(body),
+                        workspace_id=workspace_id,
+                        start_time=start_time,
+                        timeout_s=_turn_timeout_s(),
+                    ),
                 ),
                 media_type="text/event-stream",
                 headers=route_headers(workspace_id, backend, target_model),
@@ -2323,29 +2376,32 @@ async def chat_completions(
 
         slot.detach()
         _streaming_response = StreamingResponse(
-            _with_portal_timings(
-                _stream_with_fallback(
-                    backend,
-                    body,
-                    workspace_id,
-                    target_model,
-                    persona,
-                    effective_tools,
-                    start_time,
-                    _has_tools,
-                    _chain,
-                    _portal_no_tools,
-                    _secondary_model,
-                    _tertiary_model,
-                    remaining,
-                    slot,
-                    backend_body,
-                    client_tools_only=_client_tools_only,
+            _DetachedStreamBody(
+                slot,
+                _with_portal_timings(
+                    _stream_with_fallback(
+                        backend,
+                        body,
+                        workspace_id,
+                        target_model,
+                        persona,
+                        effective_tools,
+                        start_time,
+                        _has_tools,
+                        _chain,
+                        _portal_no_tools,
+                        _secondary_model,
+                        _tertiary_model,
+                        remaining,
+                        slot,
+                        backend_body,
+                        client_tools_only=_client_tools_only,
+                    ),
+                    usage_wanted=stream_usage_requested(body),
+                    workspace_id=workspace_id,
+                    start_time=start_time,
+                    timeout_s=_turn_timeout_s(),
                 ),
-                usage_wanted=stream_usage_requested(body),
-                workspace_id=workspace_id,
-                start_time=start_time,
-                timeout_s=_turn_timeout_s(),
             ),
             media_type="text/event-stream",
             headers=route_headers(workspace_id, backend, target_model),
