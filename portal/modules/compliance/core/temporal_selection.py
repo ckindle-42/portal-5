@@ -161,15 +161,30 @@ def temporal_exclusion_census(
     return census
 
 
-def _clause_order_key(clause: str, full_text: str) -> tuple[int, str]:
-    """Document order when the clause is in the captured standard; else last."""
-    if not full_text or not clause:
-        return (1, clause)
-    for candidate in (clause, clause.replace("\u2019", "'").replace("\u2018", "'")):
-        found = full_text.find(candidate)
-        if found >= 0:
-            return (0, f"{found:09d}")
-    return (1, clause)
+def _source_passage(clauses: list[str], part: str, full_text: str) -> str:
+    """The whole source passage holding every clause: its table cell or paragraph.
+
+    Joined clauses lose the words between them. CIP-007-7.1 R2 Part 2.3 lost its 35-day
+    deadline and "take one of the following actions". Empty when a clause is not found.
+    """
+    plain = full_text.replace("\u2019", "'").replace("\u2018", "'")
+    row = plain.find(f"\n{part} | ") if part else -1
+    spans = []
+    for clause in clauses:
+        wanted = clause.replace("\u2019", "'").replace("\u2018", "'")
+        at = plain.find(wanted, max(row, 0))
+        if at < 0:
+            return ""
+        spans.append((at, at + len(wanted)))
+    if not spans:
+        return ""
+    first, last = min(spans)[0], max(end for _, end in spans)
+    start = max(
+        plain.rfind(" | ", 0, first) + 3 if " | " in plain[:first] else 0,
+        plain.rfind("\n", 0, first) + 1,
+    )
+    ends = [at for at in (plain.find(" | ", last), plain.find("\n", last)) if at >= 0]
+    return full_text[start : min(ends, default=len(full_text))].strip()
 
 
 def store_nodes_for_revisions(
@@ -221,13 +236,14 @@ def store_nodes_for_revisions(
                 (revision_id,),
             ).fetchone()
             full_texts[revision_id] = str(row[0] or "") if row else ""
-        clauses = sorted(
-            entry["clauses"], key=lambda clause: _clause_order_key(clause, full_texts[revision_id])
+        passage = _source_passage(
+            entry["clauses"], str(entry["part"] or ""), full_texts[revision_id]
         )
-        entry["clauses"] = clauses
-        entry["verbatim_text"] = " ".join(clauses)
+        entry["verbatim_text"] = passage or " ".join(entry["clauses"])
         if not entry["verbatim_text"]:
             entry["text_missing"] = True
+        elif not passage:
+            entry["text_assembled_from_clauses"] = True
     return parts
 
 
