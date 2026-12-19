@@ -39,11 +39,11 @@ Package version: **8.0.0**
 
 | Workspace | Module | Model | Exposed |
 |---|---|---|---|
-| `ai-council` | council | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k` | yes |
+| `ai-council` | council | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | yes |
 | `auto` | general | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | yes |
 | `auto-audio` | media | `gemma4:12b-it-qat-ctx16k` | yes |
-| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k` | yes |
-| `auto-compliance` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx96k` | yes |
+| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | yes |
+| `auto-compliance` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | yes |
 | `auto-council` | general | `gemma-4-26b-a4b-it-QAT-4bit` | no |
 | `auto-daily` | general | `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k` | yes |
 | `auto-documents` | documents | `gemma4:26b-a4b-it-qat-ctx32k` | yes |
@@ -55,7 +55,7 @@ Package version: **8.0.0**
 | `auto-vision` | general | `qwen3-vl:32b-ctx16k` | yes |
 | `compliance-council-deepseek-r1` | compliance | `hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k` | no |
 | `compliance-council-granite41` | compliance | `granite4.1:30b-ctx16k` | no |
-| `compliance-council-qwen38` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M-ctx32k` | no |
+| `compliance-council-qwen38` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | no |
 | `compliance-mapping` | compliance | `Qwen4-35B-A3B-oQ4e-mtp` | no |
 | `compliance-reading-overflow` | compliance | `gemma4:26b-a4b-it-qat-ctx64k` | no |
 | `hunt-reasoning` | security | `gemma4:26b-a4b-it-qat-ctx8k-hunt` | no |
@@ -246,13 +246,13 @@ Package version: **8.0.0**
 
 ## Operator commands
 
-`./launch.sh` subcommands: `add-user`, `apply-model-params`, `apply-mtp-drafts`, `backup`, `build-binresearch`, `build-lab-attack`, `clean`, `clean-all`, `down`, `import-gguf`, `install-arm-queue`, `install-diagram`, `install-mflux`, `install-music`, `install-ollama`, `install-omlx`, `install-powermetrics`, `install-video-mlx`, `lab-down`, `lab-status`, `lab-up`, `lab-up-wazuh`, `list-users`, `logs`, `promptfoo`, `prune`, `pull-asr-models`, `pull-mflux-models`, `pull-models`, `pull-video-mlx-models`, `rebuild`, `rebuild-mcp`, `refresh-models`, `reseed`, `restart-mcp`, `restore`, `route-sweep`, `seed`, `start-mflux`, `start-speech`, `start-transcribe`, `start-video-mlx`, `status`, `stop-mflux`, `stop-speech`, `stop-transcribe`, `stop-video-mlx`, `sync-config`, `test`, `uninstall-arm-queue`, `uninstall-powermetrics`, `up`, `up-channels`, `up-slack`, `up-telegram`, `update`, `workspace-clean`, `workspace-init`, `workspace-show`, `workspace-status`
+`./launch.sh` subcommands: `add-user`, `apply-model-params`, `apply-mtp-drafts`, `backup`, `build-binresearch`, `build-lab-attack`, `clean`, `clean-all`, `down`, `import-gguf`, `install-arm-queue`, `install-diagram`, `install-mflux`, `install-music`, `install-ollama`, `install-omlx`, `install-powermetrics`, `install-video-mlx`, `lab-down`, `lab-status`, `lab-up`, `list-users`, `logs`, `promptfoo`, `prune`, `pull-asr-models`, `pull-mflux-models`, `pull-models`, `pull-video-mlx-models`, `rebuild`, `rebuild-mcp`, `refresh-models`, `reseed`, `restart-mcp`, `restore`, `route-sweep`, `seed`, `start-mflux`, `start-speech`, `start-transcribe`, `start-video-mlx`, `status`, `stop-mflux`, `stop-speech`, `stop-transcribe`, `stop-video-mlx`, `sync-config`, `test`, `uninstall-arm-queue`, `uninstall-powermetrics`, `up`, `up-channels`, `up-slack`, `up-telegram`, `update`, `workspace-clean`, `workspace-init`, `workspace-show`, `workspace-status`
 
 ## Repository surfaces
 
 - Config files (`config/*.yaml`): 20
 - Dockerfiles (`Dockerfile*`): 9
-- Environment variables (`.env.example`): 315
+- Environment variables (`.env.example`): 310
 - Validation checks (`scripts/validation/`): 224
 
 Config files: `arm_job_env_allowlist.yaml`, `backends.yaml`, `bench_workspaces.yaml`, `challenge_classes.yaml`, `complexity_budget.yaml`, `engine_contract.yaml`, `lab_purple_sweep.yaml`, `lab_targets.yaml`, `live_check_map.yaml`, `model_card_expectations.yaml`, `modules.generated.yaml`, `ollama_direct_allowlist.yaml`, `orchestration_arm.yaml`, `owui_tool_servers.yaml`, `portal.yaml`, `qat_landing_cases.yaml`, `qat_landing_map.yaml`, `security_corpus.yaml`, `tool_catalog.yaml`, `workspace_retention.yaml`

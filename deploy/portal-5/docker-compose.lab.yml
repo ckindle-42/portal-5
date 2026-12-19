@@ -1,8 +1,7 @@
-# Portal 5 — Lab Environment (Incalmo + Talon + Wazuh)
+# Portal 5 — Lab Environment (Incalmo + Blue-Triage)
 #
 # Offensive/defensive AI testing stack.  NOT started by ./launch.sh up.
-# Use: ./launch.sh lab-up            (Incalmo C2 + Talon SOC)
-#      ./launch.sh lab-up-wazuh      (adds Wazuh SIEM, needs ~6GB extra RAM)
+# Use: ./launch.sh lab-up            (Incalmo C2 + Blue-Triage)
 #      ./launch.sh lab-down          (stop all lab services)
 #
 # External prerequisites (VMs — see docs/LAB_SETUP.md):
@@ -16,12 +15,11 @@
 # variant — via the legacy alias shim; see the KNOWN LIMITATION note on the
 # incalmo service below for why it isn't on canonical ?variant= addressing yet).
 #
-# Talon polls OpenSearch/Wazuh for security alerts and triages them via
+# Blue-Triage polls the lab Splunk for alerts and triages them via
 # the portal pipeline (auto-security, blueteam variant).
 #
 # Required .env keys (see .env.example for full list):
 #   PIPELINE_API_KEY          — already set by ./launch.sh up
-#   LAB_OPENSEARCH_PASSWORD   — set this before lab-up-wazuh
 #   LAB_TARGET_NETWORK        — CIDR of your VM lab (default: 192.168.56.0/24)
 
 services:
@@ -107,75 +105,6 @@ services:
       - "host.docker.internal:host-gateway"
     entrypoint: ["python3", "-m", "tests.benchmarks.bench_security.siem.blue_triage"]
 
-  # ── Wazuh Manager — SIEM engine ───────────────────────────────────────────
-  # Profile: lab-wazuh (separate — adds ~4GB RAM)
-  # Install Wazuh agents on dc01/ws01/srv01 to ship events here.
-  # Agent install: see docs/LAB_SETUP.md → "Wazuh Agent Deployment"
-  wazuh-manager:
-    image: wazuh/wazuh-manager:4.14.11
-    container_name: portal5-lab-wazuh-manager
-    profiles: [lab-wazuh]
-    restart: unless-stopped
-    ports:
-      - "0.0.0.0:1514:1514/udp"    # Syslog from agents (must reach VMs)
-      - "0.0.0.0:1515:1515"        # Agent enrollment
-      - "127.0.0.1:55000:55000"    # Wazuh REST API
-    environment:
-      - WAZUH_API_USERNAME=${LAB_WAZUH_API_USER:-wazuh}
-      - WAZUH_API_PASSWORD=${LAB_OPENSEARCH_PASSWORD:-ChangeMe1!}
-      - FILEBEAT_SSL_VERIFICATION_MODE=none
-    volumes:
-      - wazuh-manager-data:/var/ossec/data
-      - wazuh-manager-logs:/var/ossec/logs
-      - wazuh-manager-queue:/var/ossec/queue
-      - ./config/lab/wazuh/ossec.conf:/var/ossec/etc/ossec.conf:ro
-    networks:
-      - portal-lab
-
-  # ── Wazuh Indexer — OpenSearch backend for alert storage ─────────────────
-  wazuh-indexer:
-    image: wazuh/wazuh-indexer:4.14.11
-    container_name: portal5-lab-wazuh-indexer
-    profiles: [lab-wazuh]
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:9201:9200"    # OpenSearch API (offset from 9200 to avoid MCP RAG clash)
-    environment:
-      - OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g
-      - bootstrap.memory_lock=true
-      - WAZUH_INDEXER_PASSWORD=${LAB_OPENSEARCH_PASSWORD:-ChangeMe1!}
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
-      nofile:
-        soft: 65536
-        hard: 65536
-    volumes:
-      - wazuh-indexer-data:/var/lib/wazuh-indexer
-    networks:
-      - portal-lab
-
-  # ── Wazuh Dashboard — Kibana-based UI (optional, memory-heavy) ───────────
-  wazuh-dashboard:
-    image: wazuh/wazuh-dashboard:4.14.11
-    container_name: portal5-lab-wazuh-dashboard
-    profiles: [lab-wazuh-ui]    # separate profile — only start if you need the UI
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:5601:5601"
-    environment:
-      - WAZUH_API_URL=https://portal5-lab-wazuh-manager
-      - WAZUH_API_PORT=55000
-      - WAZUH_API_USERNAME=${LAB_WAZUH_API_USER:-wazuh}
-      - WAZUH_API_PASSWORD=${LAB_OPENSEARCH_PASSWORD:-ChangeMe1!}
-      - OPENSEARCH_HOSTS=https://portal5-lab-wazuh-indexer:9200
-    depends_on:
-      - wazuh-manager
-      - wazuh-indexer
-    networks:
-      - portal-lab
-
   # ── MBPTL — Most Basic Penetration Testing Lab ────────────────────────────
   # Black Hat Arsenal EU 2025. 17-flag CTF: web, SQLi, post-exploit, pivot, binary.
   # Start: ./launch.sh lab-mbptl
@@ -237,8 +166,4 @@ volumes:
   incalmo-data:
   incalmo-logs:
   triage-data:
-  wazuh-manager-data:
-  wazuh-manager-logs:
-  wazuh-manager-queue:
-  wazuh-indexer-data:
   mbptl-db:

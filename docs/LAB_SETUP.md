@@ -107,9 +107,8 @@ a cached clone.
 
 Daily operations start and stop the provisioned lab containers without
 re-downloading anything. `./launch.sh lab-up` starts the core lab profile: the
-Incalmo C2 and the Talon SOC analyst, from `deploy/portal-5/docker-compose.lab.yml`
-via `scripts/lib/lab.sh`. `./launch.sh lab-up-wazuh` adds the full Wazuh SIEM
-stack and requires LAB_OPENSEARCH_PASSWORD to be set in .env. The readiness
+Incalmo C2 and the Blue-Triage analyst, from `deploy/portal-5/docker-compose.lab.yml`
+via `scripts/lib/lab.sh`. The SIEM is the lab Splunk on Proxmox. The readiness
 gate is `python3 scripts/lab_ready.py`, not a launch.sh subcommand; it exits
 zero when no required check is RED.
 
@@ -117,8 +116,7 @@ zero when no required check is RED.
 
 The operational commands stay thin on purpose because the heavy work happened
 during Tier 1: starting containers against an already-provisioned lab is cheap
-and repeatable. The separate lab-up-wazuh variant exists because the Wazuh stack
-is heavy and optional, so a plain session should not pay its memory cost.
+and repeatable.
 
 ---
 
@@ -154,7 +152,7 @@ in `config/lab_targets.yaml` are started as docker-compose environments on LXC
 112 by `cmd_up` in `scripts/lab_targets.py`; the static-host lane, dc, srv, web,
 and meta3 from the `lab_hosts` block, probed by `scripts/lab_ready.py` over the
 AD and web ports; and the SOC-analyst lane, `./launch.sh lab-up`, which starts
-the Incalmo C2 and Talon SOC analyst containers through the lab profile in
+the Incalmo C2 and Blue-Triage analyst containers through the lab profile in
 `deploy/portal-5/docker-compose.lab.yml`.
 
 ## Why
@@ -170,9 +168,8 @@ up, and the SOC lane is a container stack for the analyst pair.
 ## Teardown
 
 Teardown is lighter than the doc advertised: launch.sh implements only lab-down,
-which runs docker compose down across the lab, lab-wazuh, and lab-wazuh-ui
-profiles in `scripts/lib/lab.sh`, stopping the Incalmo C2, Talon SOC, and Wazuh
-containers. There is no lab-teardown command and no --purge-downloads flag, so
+which runs docker compose down on the lab profile in `scripts/lib/lab.sh`,
+stopping the Incalmo C2 and Blue-Triage containers. There is no lab-teardown command and no --purge-downloads flag, so
 the deep-reclaim options in the doc are not implemented. On-demand vulhub
 targets are stopped individually with `python3 scripts/lab_targets.py down`,
 which resolves the compose file and runs docker compose down for that single

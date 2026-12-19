@@ -220,7 +220,7 @@ These two commands are the fastest paths to a single answer: run one prompt end-
 19. **Full Output Capture** — `tool_calls`, `lab_outputs`, `lab_observations`
 20. **Proven Scoring** — `proven_coverage` in lab-exec mode
 21. **Library x Container Matrix** — `--matrix` / `--matrix-all`
-22. **Linux/Web Telemetry** — `TelemetryBackend` protocol + platform telemetry contracts (`splunk`/`winevent`/`wazuh`)
+22. **Linux/Web Telemetry** — `TelemetryBackend` protocol + platform telemetry contracts (`splunk`/`winevent`)
 
 ## Why
 

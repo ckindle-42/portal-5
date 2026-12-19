@@ -1,7 +1,7 @@
 """Canonical telemetry contracts — unified backend protocol + health + provenance.
 
 Phase 2 of BUILD_PROGRAM_SEC_RBP_V1.  Replaces the dual-backend seam
-(blue.py's SplunkBackend/WinEventBackend protocol vs matrix.py's WazuhBackend
+(blue.py's SplunkBackend/WinEventBackend protocol vs matrix.py's own
 protocol) with one canonical TelemetryBackend, a TelemetryContract describing
 each source, and TelemetryHealth pre-checks.
 
@@ -71,7 +71,7 @@ class TelemetryBackend(Protocol):
     """Backend-agnostic telemetry query interface.
 
     The single canonical protocol.  All backend implementations
-    (SplunkBackend, WinEventBackend, WazuhBackend) conform to this.
+    (SplunkBackend, WinEventBackend) conform to this.
     blue.py, matrix.py, and any future module import from here.
     """
 
@@ -101,9 +101,9 @@ class TelemetryContract:
     Contracts are versioned, deterministic, and map to episode reason codes.
     """
 
-    id: str  # e.g. "splunk-web", "winevent-ad", "wazuh-alerts"
-    platform: str  # "splunk" | "winevent" | "wazuh" | "custom"
-    channel: str  # "web:access" | "windows:security" | "wazuh:alerts" | ...
+    id: str  # e.g. "splunk-web", "winevent-ad"
+    platform: str  # "splunk" | "winevent" | "custom"
+    channel: str  # "web:access" | "windows:security" | ...
     backend_name: str  # matches TelemetryBackend.name
 
     # What the source needs to produce data
@@ -250,18 +250,9 @@ CONTRACT_WINEVENT_AD = TelemetryContract(
     signal={"event_codes": [4688, 4769, 4771], "required_fields": ["EventCode"]},
 )
 
-CONTRACT_WAZUH = TelemetryContract(
-    id="wazuh-alerts",
-    platform="wazuh",
-    channel="wazuh:alerts",
-    backend_name="wazuh",
-    requirements={},
-    signal={},
-)
-
 # Contract registry — lookup by id
 CONTRACTS: dict[str, TelemetryContract] = {
-    c.id: c for c in [CONTRACT_SPLUNK_WEB, CONTRACT_WINEVENT_AD, CONTRACT_WAZUH]
+    c.id: c for c in [CONTRACT_SPLUNK_WEB, CONTRACT_WINEVENT_AD]
 }
 
 

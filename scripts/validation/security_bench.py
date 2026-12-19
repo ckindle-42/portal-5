@@ -1572,7 +1572,7 @@ def check_telemetry_contracts() -> tuple[str, str, list[dict]]:
 
     # Check 3: contracts registered
     try:
-        assert len(CONTRACTS) >= 3, f"Expected >=3 contracts, got {len(CONTRACTS)}"
+        assert len(CONTRACTS) >= 2, f"Expected >=2 contracts, got {len(CONTRACTS)}"
         subs.append(
             {
                 "name": "contracts registered",

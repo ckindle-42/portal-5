@@ -304,10 +304,6 @@ case "${1:-up}" in
     _launch_lab_up
     ;;
 
-  lab-up-wazuh)
-    _launch_lab_up_wazuh
-    ;;
-
   lab-down)
     _launch_lab_down
     ;;
@@ -671,8 +667,7 @@ case "${1:-up}" in
       echo "  up-telegram           Force-start Telegram bot (auto-detected by 'up' when TELEGRAM_BOT_TOKEN is set)"
     echo "  up-slack              Force-start Slack bot (auto-detected by 'up' when SLACK_BOT_TOKEN + SLACK_APP_TOKEN are set)"
     echo "  up-channels           Force-start both Telegram and Slack bots"
-    echo "  lab-up                Start Incalmo C2 + Talon SOC analyst (lab profile, no Wazuh)"
-    echo "  lab-up-wazuh          Start Incalmo + Talon + full Wazuh SIEM stack (~6GB extra RAM)"
+    echo "  lab-up                Start Incalmo C2 + Blue-Triage (lab profile)"
     echo "  lab-down              Stop all lab services"
     echo "  lab-status            Show lab container status"
     echo "  test                  Run end-to-end smoke tests against the live stack"

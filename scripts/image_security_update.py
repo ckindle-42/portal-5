@@ -27,7 +27,7 @@ legacy column default in our DB; nothing could roll it back.
 
 SearXNG (floating ``:latest``) is re-pulled when ``check_updates.check_images``
 finds an advisory newer than the local build. Pinned infra images (Grafana,
-Prometheus, Wazuh) are ``security_autoupdate``'s.
+Prometheus) are ``security_autoupdate``'s.
 
 Runs daily from launchd; ``--dry-run`` reports without touching containers, ``--chat-gate``
 checks the live async chat path without swapping the image, and WFE/UAT/bench runs defer.

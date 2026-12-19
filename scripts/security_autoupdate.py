@@ -29,8 +29,6 @@ from scripts.check_updates import (  # noqa: E402
 )
 from scripts.engine_autoupdate import busy, log  # noqa: E402
 
-LOCKSTEP = ("wazuh/wazuh-manager", "wazuh/wazuh-indexer", "wazuh/wazuh-dashboard")
-
 
 def _sh(cmd: list[str], cwd: Path = REPO, timeout: int = 900, env: dict | None = None):
     import os
@@ -268,12 +266,11 @@ def deps(dry_run: bool) -> int:  # noqa: PLR0912 -- sequential upgrade gates eac
             _sh(["git", "worktree", "remove", "--force", str(work)])
 
 
-def _image_edit_plan(  # noqa: C901, PLR0912, PLR0915 -- one planner keeps Wazuh image tags in lockstep.
+def _image_edit_plan(  # noqa: C901, PLR0912 -- one planner reads every pinned image ref.
     work: Path,
 ) -> tuple[dict[Path, dict[str, str]], list[str]]:
     plans: dict[Path, dict[str, str]] = {}
     holds: list[str] = []
-    wazuh_tags: dict[str, str] = {}
 
     def consider(path: Path, target: str, ref: str, version_token: str | None = None) -> None:
         if "@" in ref:
@@ -300,9 +297,6 @@ def _image_edit_plan(  # noqa: C901, PLR0912, PLR0915 -- one planner keeps Wazuh
         text = path.read_text()
         for match in re.finditer(r"(?m)^\s*image:\s*(\S+)", text):
             ref = match.group(1)
-            repo, tag = _split_image_ref(ref)
-            if repo in LOCKSTEP:
-                wazuh_tags[repo] = tag
             consider(path, ref, ref)
     files = [*work.glob("Dockerfile*")]
     files.extend((work / "deploy").rglob("Dockerfile*"))
@@ -327,20 +321,6 @@ def _image_edit_plan(  # noqa: C901, PLR0912, PLR0915 -- one planner keeps Wazuh
             else:
                 consider(path, ref, ref)
 
-    if wazuh_tags:
-        wanted = {}
-        for repo, tag in wazuh_tags.items():
-            old = f"{repo}:{tag}"
-            replacement = next((edits[old] for edits in plans.values() if old in edits), old)
-            wanted[repo] = _split_image_ref(replacement)[1]
-        if set(wazuh_tags) != set(LOCKSTEP) or len(set(wanted.values())) != 1:
-            for edits in plans.values():
-                for old in list(edits):
-                    if _split_image_ref(old)[0] in LOCKSTEP:
-                        edits.pop(old)
-            holds.append(
-                "Wazuh image tags held together because one stable arm64 version is not available"
-            )
     return {path: edits for path, edits in plans.items() if edits}, list(dict.fromkeys(holds))
 
 

@@ -43,7 +43,6 @@ _IMAGE_REPOS = {
     "searxng/searxng": "searxng/searxng",
     "grafana/grafana": "grafana/grafana",
     "prom/prometheus": "prometheus/prometheus",
-    "wazuh/wazuh-manager": "wazuh/wazuh",
 }
 _FLOATING_TAGS = {
     "dev",
