@@ -355,7 +355,7 @@ case "${1:-up}" in
     [ -n "$BUILD_SERVICES" ] || { echo "[portal-5] could not derive the services to build from compose" >&2; exit 1; }
     echo "[portal-5] Rebuilding: $BUILD_SERVICES"
     # shellcheck disable=SC2086
-    docker compose build --build-arg PORTAL_BUILD_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)" --build-arg PORTAL_BUILD_DIRTY="$(git status --porcelain -- portal 2>/dev/null | wc -l | tr -d ' ')" $BUILD_SERVICES
+    _build_images_serially $BUILD_SERVICES || exit 1
     echo "[portal-5] Building native arm64 PowerShell + data sandbox images and loading into DinD..."
     _ensure_sandbox_images --rebuild
     echo "[portal-5] Restarting rebuilt containers for enabled modules..."
@@ -395,7 +395,8 @@ case "${1:-up}" in
     cd "$COMPOSE_DIR"
     MCP_SERVICES="$(_compose_built_services --mcp)"
     echo "[portal-5] Rebuilding MCP images..."
-    docker compose build --build-arg PORTAL_BUILD_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)" --build-arg PORTAL_BUILD_DIRTY="$(git status --porcelain -- portal 2>/dev/null | wc -l | tr -d ' ')" $MCP_SERVICES
+    # shellcheck disable=SC2086
+    _build_images_serially $MCP_SERVICES || exit 1
     echo "[portal-5] Building native arm64 PowerShell + data sandbox images and loading into DinD..."
     _ensure_sandbox_images --rebuild
     echo "[portal-5] Restarting MCP containers..."

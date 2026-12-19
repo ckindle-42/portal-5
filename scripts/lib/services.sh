@@ -1015,6 +1015,25 @@ _launch_install_diagram() {
     echo "     check it: curl -s localhost:8951/ready"
 }
 
+# Build images one at a time. Twelve MCP images share one ~8 GB base; built together, Docker
+# unpacks a private copy of it for each, about 90 GB at once, which filled the main drive on
+# 2026-12-18. One at a time, the first unpacks it and the rest reuse it.
+_build_images_serially() {
+    local min_gb="${PORTAL_BUILD_MIN_FREE_GB:-40}" free_gb svc sha dirty
+    sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+    dirty="$(git status --porcelain -- portal 2>/dev/null | wc -l | tr -d ' ')"
+    for svc in "$@"; do
+        free_gb="$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')"
+        if [ "$free_gb" -lt "$min_gb" ]; then
+            echo "[portal-5] ERROR: ${free_gb} GB free, ${min_gb} GB needed to build ${svc}; nothing was restarted" >&2
+            return 1
+        fi
+        echo "[portal-5] Building ${svc} (${free_gb} GB free)"
+        docker compose build --build-arg PORTAL_BUILD_SHA="$sha" \
+            --build-arg PORTAL_BUILD_DIRTY="$dirty" "$svc" || return 1
+    done
+}
+
 # Compose services that build a Portal image, derived from docker-compose.yml so a new service
 # is rebuilt without anyone editing a list (10-30: a hand-kept list left the Telegram bot on an
 # old build). Run from $COMPOSE_DIR with the env loaded. Always excluded: open-webui (updated

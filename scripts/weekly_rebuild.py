@@ -7,7 +7,7 @@ OS-package fixes in the python/debian base images never land on their own. This
 closes that gap once a week, after the Sunday security-update job has committed
 any pinned-image/dependency bumps:
 
-1. ``compose build --pull --no-cache`` — every buildable service, fresh bases.
+1. Empty the build cache, then ``compose build --pull`` one service at a time, fresh bases.
 2. ``compose pull --ignore-buildable`` — refresh pulled images (pinned tags are
    a no-op; floating tags move) — except Open WebUI, see 4.
 3. ``./launch.sh down`` + ``./launch.sh up`` — only if 1 and 2 succeeded, so a
@@ -44,6 +44,8 @@ from scripts.image_security_update import owui_update  # noqa: E402
 COMPOSE = REPO / "deploy" / "portal-5" / "docker-compose.yml"
 DOCKER = shutil.which("docker") or "/usr/local/bin/docker"
 PIPELINE_HEALTH = "http://localhost:9099/health"
+#: Free space each image build must start with.
+MIN_FREE_GB = 40
 
 
 def _failure_tail(output: str, max_chars: int = 8000) -> str:
@@ -127,6 +129,31 @@ def _build_args() -> list[str]:
     return ["--build-arg", f"PORTAL_BUILD_SHA={sha}", "--build-arg", f"PORTAL_BUILD_DIRTY={n}"]
 
 
+def _build_images() -> subprocess.CompletedProcess[str]:
+    """Fresh images, one at a time. Built together, the MCP images each unpack a private copy
+    of their shared ~8 GB base, which filled the drive on 2026-12-18. The cache is emptied
+    first, so nothing stale is reused and the images still share their new layers."""
+    config = _compose("config", "--format", "json", timeout=120)
+    if config.returncode != 0:
+        return config
+    services = [n for n, spec in json.loads(config.stdout)["services"].items() if "build" in spec]
+    result = _run([DOCKER, "builder", "prune", "-af"], 1800)
+    for service in sorted(services):
+        if result.returncode != 0:
+            break
+        if (free := shutil.disk_usage(Path.home()).free / 2**30) < MIN_FREE_GB:
+            return subprocess.CompletedProcess(
+                ["build", service],
+                1,
+                "",
+                f"error: {free:.0f} GB free, {MIN_FREE_GB} GB needed to build {service}",
+            )
+        result = _compose(
+            "build", "--progress=plain", "--pull", *_build_args(), service, timeout=7200
+        )
+    return result
+
+
 def _pull_services() -> list[str]:
     """Every active-profile service except Open WebUI (updated by ``owui_update``)."""
     r = _compose("config", "--services", timeout=120)
@@ -208,16 +235,14 @@ def main(argv: list[str]) -> int:
         return 0
     if dry_run:
         log(
-            "[dry-run] compose build --pull --no-cache; compose pull --ignore-buildable (minus open-webui); "
+            "[dry-run] builder prune; compose build --pull per service; compose pull --ignore-buildable (minus open-webui); "
             "launch.sh down; launch.sh up; guarded open-webui update; DinD sandbox images; "
             "health gate; image prune"
         )
         return 0
 
     t0 = time.monotonic()
-    build = _compose(
-        "build", "--progress=plain", "--pull", "--no-cache", *_build_args(), timeout=7200
-    )
+    build = _build_images()
     if build.returncode != 0:
         detail = _failure_details(build, "compose build")
         _pushover(
