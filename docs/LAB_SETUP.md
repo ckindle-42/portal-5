@@ -107,7 +107,7 @@ a cached clone.
 
 Daily operations start and stop the provisioned lab containers without
 re-downloading anything. `./launch.sh lab-up` starts the core lab profile: the
-Incalmo C2 and the Blue-Triage analyst, from `deploy/portal-5/docker-compose.lab.yml`
+Incalmo C2, from `deploy/portal-5/docker-compose.lab.yml`
 via `scripts/lib/lab.sh`. The SIEM is the lab Splunk on Proxmox. The readiness
 gate is `python3 scripts/lab_ready.py`, not a launch.sh subcommand; it exits
 zero when no required check is RED.
@@ -151,8 +151,8 @@ lanes that are implemented are the vulhub ephemeral lane, whose catalog entries
 in `config/lab_targets.yaml` are started as docker-compose environments on LXC
 112 by `cmd_up` in `scripts/lab_targets.py`; the static-host lane, dc, srv, web,
 and meta3 from the `lab_hosts` block, probed by `scripts/lab_ready.py` over the
-AD and web ports; and the SOC-analyst lane, `./launch.sh lab-up`, which starts
-the Incalmo C2 and Blue-Triage analyst containers through the lab profile in
+AD and web ports; and the Incalmo lane, `./launch.sh lab-up`, which starts
+the Incalmo C2 container through the lab profile in
 `deploy/portal-5/docker-compose.lab.yml`.
 
 ## Why
@@ -161,7 +161,7 @@ The doc promised dedicated per-lane launch commands that were never wired into
 launch.sh, so this unit records the lanes that actually exist rather than the
 advertised ones. The three real lanes are distinguished by lifecycle: vulhub
 targets are ephemeral compose sessions, static hosts are Proxmox VMs that stay
-up, and the SOC lane is a container stack for the analyst pair.
+up, and the Incalmo lane is a container.
 
 ---
 
@@ -169,8 +169,8 @@ up, and the SOC lane is a container stack for the analyst pair.
 
 Teardown is lighter than the doc advertised: launch.sh implements only lab-down,
 which runs docker compose down on the lab profile in `scripts/lib/lab.sh`,
-stopping the Incalmo C2 and Blue-Triage containers. There is no lab-teardown command and no --purge-downloads flag, so
-the deep-reclaim options in the doc are not implemented. On-demand vulhub
+stopping the Incalmo C2 container. There is no lab-teardown command and no
+--purge-downloads flag, so the deep-reclaim options in the doc are not implemented. On-demand vulhub
 targets are stopped individually with `python3 scripts/lab_targets.py down`,
 which resolves the compose file and runs docker compose down for that single
 environment on LXC 112.

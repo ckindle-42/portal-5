@@ -119,7 +119,7 @@ keep the two from contaminating each other — all three are enforced in
 
 1. **Backdating.** Every event ships with its original timestamp via
    `ship_batch(..., event_time=...)`. Corpus events therefore land far outside
-   `blue_triage.poll_alerts`' recent `earliest=-5m` default window and never
+   any recent `earliest=-5m` alert window and never
    appear as live alerts. Events with no recoverable timestamp are backdated by
    `--backdate-days` (default 30) in `event_epoch`'s fallback rather than
    defaulting to ship time.
@@ -449,9 +449,8 @@ a full index. Verification is therefore not about volume but about shape.
 # confirm the live triage window is still clean
 
 The point of backdating is that injected corpus events never surface as live
-alerts in the bench's triage path. `blue_triage.poll_alerts` polls with
-`earliest=-{since_minutes}m` and defaults `since_minutes` to 5, so any event
-stamped near ship time would be picked up as a live alert and pollute a
+alerts. A search over the last few minutes would pick up any event
+stamped near ship time as a live alert and pollute a
 concurrent bench run. Corpus events avoid that window because `event_epoch`
 prefers the original event timestamp, and events with no recoverable timestamp
 fall back to a backdated stamp from `--backdate-days` (default 30) rather than

@@ -11,8 +11,8 @@ same ``portal5_lab`` index:
   supports it, so the existing SPL library lights up with zero rule changes.
   Everything else keeps a descriptive sourcetype and stays huntable free-form.
 * **Backdating.** Every event ships with its original timestamp, so it lands on
-  the real SIEM timeline and stays out of ``blue_triage.poll_alerts``' recent
-  ``earliest=-Nm`` window. Events with no recoverable timestamp are backdated by
+  the real SIEM timeline and stays out of any recent
+  ``earliest=-Nm`` alert window. Events with no recoverable timestamp are backdated by
   ``--backdate-days`` rather than defaulting to ship time.
 * **Provenance.** ``evidence_origin='corpus:<src>:<label>'`` and no ``episode_id``,
   so corpus events never enter episode-scoped bench scoring and the whole

@@ -751,7 +751,7 @@ def pins(dry_run: bool) -> int:
             _sh(["git", "worktree", "remove", "--force", str(work)])
 
 
-_ENGINE_BREW_SKIP = {"ollama", "omlx", "splash"}
+_ENGINE_BREW_SKIP = {"ollama", "omlx"}
 
 
 def brew_upgrade(dry_run: bool) -> int:  # noqa: PLR0912 -- each Homebrew phase reports its own failure.

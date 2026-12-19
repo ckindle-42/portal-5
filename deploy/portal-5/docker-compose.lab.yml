@@ -1,7 +1,7 @@
-# Portal 5 — Lab Environment (Incalmo + Blue-Triage)
+# Portal 5 — Lab Environment (Incalmo)
 #
 # Offensive/defensive AI testing stack.  NOT started by ./launch.sh up.
-# Use: ./launch.sh lab-up            (Incalmo C2 + Blue-Triage)
+# Use: ./launch.sh lab-up            (Incalmo C2)
 #      ./launch.sh lab-down          (stop all lab services)
 #
 # External prerequisites (VMs — see docs/LAB_SETUP.md):
@@ -14,9 +14,6 @@
 # Portal pipeline at host.docker.internal:9099 (auto-security, redteam
 # variant — via the legacy alias shim; see the KNOWN LIMITATION note on the
 # incalmo service below for why it isn't on canonical ?variant= addressing yet).
-#
-# Blue-Triage polls the lab Splunk for alerts and triages them via
-# the portal pipeline (auto-security, blueteam variant).
 #
 # Required .env keys (see .env.example for full list):
 #   PIPELINE_API_KEY          — already set by ./launch.sh up
@@ -72,38 +69,6 @@ services:
       - portal-lab
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-  # ── Blue-Triage — Autonomous SIEM Alert Triage (replaces Talon) ───────────
-  # Polls Splunk for alerts, enriches via auto-security (blueteam variant),
-  # produces P1-P4 reports to local store.  No CoPilot coupling. blue_triage.py
-  # passes the variant as a ?variant= query param on the pipeline call, so this
-  # one carries the role/variant explicitly (unlike Incalmo above).
-  # Splunk itself runs on Proxmox LXC 301 (10.0.1.30) — not in Docker.
-  blue-triage:
-    build:
-      context: ../..
-      dockerfile: Dockerfile.mcp
-    container_name: portal5-lab-blue-triage
-    profiles: [lab]
-    restart: unless-stopped
-    environment:
-      - PIPELINE_API_KEY=${PIPELINE_API_KEY}
-      - PIPELINE_PORT=${PIPELINE_PORT:-9099}
-      - LAB_BLUETEAM_WORKSPACE=${LAB_BLUETEAM_WORKSPACE:-auto-security}
-      - LAB_BLUETEAM_VARIANT=${LAB_BLUETEAM_VARIANT:-blueteam}
-      - LAB_SPLUNK_URL=${LAB_SPLUNK_URL:-https://10.0.1.30:8089}
-      - LAB_SPLUNK_USER=${LAB_SPLUNK_USER:-admin}
-      - LAB_SPLUNK_PASSWORD=${LAB_SPLUNK_PASSWORD:-Portal5Lab1!}
-      - LAB_SPLUNK_INDEX=${LAB_SPLUNK_INDEX:-portal5_lab}
-      - LAB_TRIAGE_POLL_INTERVAL=${LAB_TRIAGE_POLL_INTERVAL:-30}
-      - LAB_TRIAGE_SEVERITY=${LAB_TRIAGE_SEVERITY:-3}
-    volumes:
-      - triage-data:/data/triage
-    networks:
-      - portal-lab
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    entrypoint: ["python3", "-m", "tests.benchmarks.bench_security.siem.blue_triage"]
 
   # ── MBPTL — Most Basic Penetration Testing Lab ────────────────────────────
   # Black Hat Arsenal EU 2025. 17-flag CTF: web, SQLi, post-exploit, pivot, binary.
@@ -165,5 +130,4 @@ networks:
 volumes:
   incalmo-data:
   incalmo-logs:
-  triage-data:
   mbptl-db:

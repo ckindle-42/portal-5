@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep Ollama, oMLX and Splash current with release checks and rollback.
+"""Keep Ollama and oMLX current with release checks and rollback.
 
 Runs daily from launchd (``deploy/launchd/com.portal5.engine-update.plist``):
 
@@ -34,8 +34,6 @@ oMLX:    installs GitHub release wheels into a staged copy of ``~/omlx-live/venv
          those settings. A repo patch in ``scripts/omlx/`` is re-applied to the
          new install's site-packages (and the service restarted) before the
          contract runs.
-Splash:  installs the newest stable Homebrew release, checks the CLI version,
-         and restores the previous keg if that check fails.
 
 Usage:
   uv run python scripts/engine_autoupdate.py            # the daily job
@@ -70,7 +68,6 @@ from scripts.check_updates import (  # noqa: E402
     _semver,
     check_ollama,
     check_omlx,
-    check_splash,
 )
 from scripts.omlx_venv_install import (
     activate_venv,
@@ -334,81 +331,6 @@ def omlx_latest() -> str:
     return str(releases[0]["tag_name"]).removeprefix("v")
 
 
-def splash_running() -> str:
-    executable = shutil.which("splash") or "/opt/homebrew/bin/splash"
-    result = _run([executable, "--version"], timeout=30)
-    match = re.search(r"\d+\.\d+\.\d+", (result.stdout or "") + (result.stderr or ""))
-    return match.group(0) if result.returncode == 0 and match else ""
-
-
-def splash_latest() -> str:
-    releases = _get("https://api.github.com/repos/incoai/splash/releases?per_page=100")
-    for release in releases:
-        tag = str(release.get("tag_name", ""))
-        if (
-            not release.get("draft")
-            and not release.get("prerelease")
-            and re.fullmatch(r"\d+\.\d+\.\d+", tag)
-        ):
-            return tag
-    raise RuntimeError("Splash has no stable release")
-
-
-def splash_upgrade(version: str) -> tuple[str, str]:
-    env = {"HOMEBREW_NO_INSTALL_CLEANUP": "1"}
-    result = _run(["brew", "upgrade", "incoai/tap/splash"], timeout=1800, env=env)
-    if result.returncode:
-        return "install_failed", (result.stderr or result.stdout)[-400:]
-    link = _run(["brew", "link", "--overwrite", "--force", "incoai/tap/splash"], timeout=120)
-    if link.returncode:
-        return "install_failed", (link.stderr or link.stdout)[-400:]
-    return (
-        ("ok", "")
-        if splash_running() == version
-        else (
-            "install_failed",
-            f"installed CLI version is {splash_running()}, expected {version}",
-        )
-    )
-
-
-def splash_restore(version: str) -> bool:
-    prefix_result = _run(["brew", "--prefix"], timeout=30)
-    cellar_result = _run(["brew", "--cellar", "splash"], timeout=30)
-    if prefix_result.returncode or cellar_result.returncode:
-        return False
-    prefix = Path(prefix_result.stdout.strip())
-    keg = Path(cellar_result.stdout.strip()) / version
-    if not keg.is_dir() or not (keg / "bin" / "splash").exists():
-        return False
-    _run(["brew", "unlink", "--force", "splash"], timeout=120)
-    opt = prefix / "opt" / "splash"
-    if opt.is_symlink() or opt.exists():
-        opt.unlink()
-    opt.symlink_to(keg)
-    binary = prefix / "bin" / "splash"
-    if binary.is_symlink() or binary.exists():
-        binary.unlink()
-    binary.symlink_to(os.path.relpath(keg / "bin" / "splash", binary.parent))
-    try:
-        return splash_running() == version
-    except (OSError, RuntimeError):
-        return False
-
-
-def splash_contract(version: str) -> int:
-    try:
-        actual = splash_running()
-    except (OSError, RuntimeError) as exc:
-        log(f"splash: CLI health check failed: {exc}")
-        return 2
-    if actual != version:
-        log(f"splash: CLI health check reports {actual}, expected {version}")
-        return 1
-    log(f"splash: CLI health check passed for {actual}")
-    return 0
-
-
 def _omlx_restart() -> bool:
     r = _run(
         ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{OMLX_VENV_LABEL}"],
@@ -565,7 +487,6 @@ def _update_target(engine: str, state: dict) -> tuple[str, str] | None:
     running_fn, latest_fn = {
         "ollama": (ollama_running, ollama_latest),
         "omlx": (omlx_running, omlx_latest),
-        "splash": (splash_running, splash_latest),
     }[engine]
     old = running_fn()
     if not old:
@@ -593,9 +514,6 @@ def _attempt_update(engine: str, old: str, new: str, tag: str) -> tuple[str, boo
             ollama_install(new)
             outcome = ollama_switch(new, _model_count())
             switched, tcc = outcome == "ok", outcome == "tcc"
-        elif engine == "splash":
-            outcome, error = splash_upgrade(new)
-            switched = outcome == "ok"
         else:
             omlx_backup(tag)
             outcome, detail = omlx_upgrade(new, omlx_model_count())
@@ -644,22 +562,12 @@ def _record_success(engine: str, old: str, new: str, state: dict, entry: dict) -
     elif engine == "omlx":
         omlx_prune()
     state.setdefault("history", []).append(entry | {"result": "updated"})
-    detail = (
-        "CLI version health check passed"
-        if engine == "splash"
-        else "engine contract passed — values reach the model"
-    )
-    _alert(f"{engine} updated {old} -> {new}", detail)
+    _alert(f"{engine} updated {old} -> {new}", "engine contract passed — values reach the model")
 
 
 def _rollback_engine(engine: str, old: str, new: str, tag: str) -> int:
     try:
-        if engine == "ollama":
-            back = ollama_switch(old, 1) == "ok"
-        elif engine == "splash":
-            back = splash_restore(old)
-        else:
-            back = omlx_point_at(old)
+        back = ollama_switch(old, 1) == "ok" if engine == "ollama" else omlx_point_at(old)
     except Exception as e:
         back = False
         log(f"{engine}: rollback install failed: {e}")
@@ -670,7 +578,7 @@ def _rollback_engine(engine: str, old: str, new: str, tag: str) -> int:
         except Exception as e:
             back = False
             log(f"{engine}: rollback restart failed: {e}")
-    rc_old = (splash_contract(old) if engine == "splash" else contract(engine)) if back else 2
+    rc_old = contract(engine) if back else 2
     if engine == "omlx" and rc_old == 0:
         omlx_prune()
     if engine == "ollama":
@@ -693,7 +601,7 @@ def _record_rollback(
     state.setdefault("history", []).append(entry | {"result": "rolled_back", "rollback_rc": rc_old})
     _alert(
         f"{engine} {new} REJECTED — rolled back to {old}",
-        f"{'CLI health' if engine == 'splash' else 'contract'} rc={rc} on {new}; "
+        f"contract rc={rc} on {new}; "
         f"rollback {'OK' if rc_old == 0 else f'NEEDS ATTENTION (rc={rc_old})'}. "
         f"{new} will not be retried; clear it from {STATE} to retry.",
         high=True,
@@ -740,7 +648,7 @@ def update_engine(engine: str, state: dict, dry_run: bool) -> bool:
         )
         return False
     log(f"{engine}: switched={switched}" + (" (waited on data01 approval)" if tcc else ""))
-    rc = (splash_contract(new) if engine == "splash" else contract(engine)) if switched else 2
+    rc = contract(engine) if switched else 2
     entry = {"utc": tag, "from": old, "to": new, "contract_rc": rc}
     if rc == 0:
         _record_success(engine, old, new, state, entry)
@@ -750,7 +658,7 @@ def update_engine(engine: str, state: dict, dry_run: bool) -> bool:
 
 
 _USAGE = """\
-usage: engine_autoupdate.py [--now] [--dry-run] [ollama|omlx|splash ...]
+usage: engine_autoupdate.py [--now] [--dry-run] [ollama|omlx ...]
 
 Daily launchd job (no arguments): re-prove the engine contract when a version
 changed, and update daily. Rejected arguments exit before any engine contact.
@@ -758,10 +666,10 @@ changed, and update daily. Rejected arguments exit before any engine contact.
   --now                update now if behind
   --dry-run            say what an update would do, without installing
   --help               print this usage and exit
-  ollama, omlx, splash limit the run to those engines (default: all three)
+  ollama, omlx         limit the run to those engines (default: both)
 """
 _KNOWN_FLAGS = frozenset({"--now", "--dry-run"})
-_ENGINE_NAMES = ("ollama", "omlx", "splash")
+_ENGINE_NAMES = ("ollama", "omlx")
 
 
 def _parse_args(argv: list[str]) -> tuple[bool, bool, list[str]]:
@@ -797,10 +705,9 @@ def main(argv: list[str]) -> int:
         log(f"deferring: a sweep is running ({who})")
         return 0
     # Daily: re-prove the contract whenever a version changed by any route.
-    checked = [engine for engine in engines if engine != "splash"]
-    if checked and not dry_run:
-        log(f"checking whether {', '.join(checked)} changed since last verified")
-        r = _run([sys.executable, str(CONTRACT), "--if-changed", *checked], timeout=7200)
+    if not dry_run:
+        log(f"checking whether {', '.join(engines)} changed since last verified")
+        r = _run([sys.executable, str(CONTRACT), "--if-changed", *engines], timeout=7200)
         print(r.stdout + r.stderr, flush=True)
     last = state.get("last_update_run")
     due = (
@@ -809,9 +716,7 @@ def main(argv: list[str]) -> int:
         or dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(last) >= UPDATE_INTERVAL
     )
     security = {
-        rep.name
-        for rep in (check_ollama(), check_omlx(), check_splash())
-        if rep.actionable and rep.security_in_gap
+        rep.name for rep in (check_ollama(), check_omlx()) if rep.actionable and rep.security_in_gap
     }
     retry_soon = False
     for engine in engines:

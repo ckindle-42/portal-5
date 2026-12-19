@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Portal 5's hand-pinned external components against upstream.
 
-Covers stable Ollama/oMLX/Splash releases, stable arm64 Compose and Dockerfile
+Covers stable Ollama/oMLX releases, stable arm64 Compose and Dockerfile
 image tags, Homebrew packages, Python locks, catalog model pins, worker harnesses
 and the Obscura browser ref. It is the single report for what is behind and why.
 
@@ -363,27 +363,6 @@ def check_omlx() -> Report:
         rep.lines.append(
             "  bump: scripts/engine_autoupdate.py (GitHub release wheel into ~/omlx-live/venv, contract-gated)"
         )
-    return rep
-
-
-def check_splash() -> Report:
-    rep = Report("splash")
-    executable = shutil.which("splash") or "/opt/homebrew/bin/splash"
-    try:
-        result = subprocess.run(
-            [executable, "--version"], capture_output=True, text=True, timeout=30, check=False
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        rep.lines.append(f"could not determine installed version: {exc}")
-        return rep
-    match = re.search(r"\d+\.\d+\.\d+", (result.stdout or "") + (result.stderr or ""))
-    if result.returncode or not match:
-        rep.lines.append("splash is not installed or would not report a version")
-        return rep
-    rep.current = match.group(0)
-    _release_gap("incoai/splash", _semver(rep.current), rep)
-    if rep.status == "behind":
-        rep.lines.append("  bump: scripts/engine_autoupdate.py (Homebrew, stable release only)")
     return rep
 
 
@@ -2190,7 +2169,7 @@ def check_brew() -> Report:
         rep.lines.append(f"brew outdated returned invalid JSON: {exc}")
         return rep
     outdated = []
-    engines = {"ollama", "omlx", "splash"}
+    engines = {"ollama", "omlx"}
     for kind in ("formulae", "casks"):
         for row in data.get(kind, []):
             name = str(row.get("name") or row.get("token") or "")
@@ -2213,7 +2192,7 @@ def check_brew() -> Report:
         f"{name} {current} -> {latest}; weekly brew upgrade"
         for name, current, latest in sorted(outdated)
     )
-    rep.lines.append("engine-managed formulae excluded here: ollama, omlx, splash")
+    rep.lines.append("engine-managed formulae excluded here: ollama, omlx")
     return rep
 
 
@@ -2221,7 +2200,6 @@ CHECKERS = {
     "obscura": check_obscura,
     "ollama": check_ollama,
     "omlx": check_omlx,
-    "splash": check_splash,
     "storage": check_storage,
     "python-deps": check_python_deps,
     "python-vulns": check_python_vulns,

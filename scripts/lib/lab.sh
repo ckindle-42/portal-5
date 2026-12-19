@@ -3,7 +3,7 @@
 # shellcheck shell=bash
 
 _launch_lab_up() {
-    # Start Incalmo C2 + Blue-Triage (lab profile).
+    # Start Incalmo C2 (lab profile).
     # Requires VMs on LAB_TARGET_NETWORK (see docs/LAB_SETUP.md).
     set -a; source "$ENV_FILE"; set +a
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
@@ -17,13 +17,13 @@ _launch_lab_up() {
     echo "[portal-5] Lab services started:"
     echo "  Incalmo C2  → http://localhost:${INCALMO_PORT:-8930}"
     echo ""
-    echo "  LLM routing: Incalmo → auto-security (redteam, via alias shim) | Blue-Triage → auto-security (blueteam)"
+    echo "  LLM routing: Incalmo → auto-security (redteam, via alias shim)"
     echo "  Set LAB_TARGET_NETWORK, LAB_TARGET_DC, LAB_TARGET_WS in .env"
     echo "  See: docs/LAB_SETUP.md"
 }
 
 _launch_lab_down() {
-    # Stop all lab services (Incalmo, Blue-Triage).
+    # Stop all lab services (Incalmo).
     set -a; source "$ENV_FILE"; set +a
     if [ ! -f "$COMPOSE_DIR/.env" ]; then
         ln -s "$ENV_FILE" "$COMPOSE_DIR/.env"
