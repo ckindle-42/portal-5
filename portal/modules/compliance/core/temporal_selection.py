@@ -161,6 +161,17 @@ def temporal_exclusion_census(
     return census
 
 
+def _clause_order_key(clause: str, full_text: str) -> tuple[int, str]:
+    """Document order when the clause is in the captured standard; else last."""
+    if not full_text or not clause:
+        return (1, clause)
+    for candidate in (clause, clause.replace("\u2019", "'").replace("\u2018", "'")):
+        found = full_text.find(candidate)
+        if found >= 0:
+            return (0, f"{found:09d}")
+    return (1, clause)
+
+
 def store_nodes_for_revisions(
     conn: sqlite3.Connection,
     revision_ids: set[str],
@@ -174,7 +185,7 @@ def store_nodes_for_revisions(
         return {}
     placeholders = ",".join("?" for _ in revision_ids)
     rows = conn.execute(
-        f"""SELECT rn.node_id, rn.requirement, rn.part,
+        f"""SELECT rn.node_id, rn.requirement, rn.part, rn.standard_revision_id,
                    COALESCE(oa.clause_text, '') AS clause_text
             FROM requirement_nodes rn
             LEFT JOIN obligation_atoms oa ON oa.node_id = rn.node_id
@@ -182,9 +193,10 @@ def store_nodes_for_revisions(
             ORDER BY rn.node_id, oa.atom_id""",
         tuple(revision_ids),
     ).fetchall()
+    full_texts: dict[str, str] = {}
     parts: dict[str, dict[str, Any]] = {}
-    for node_id, requirement, part, clause in rows:
-        standard_id = node_id.rsplit(" Part ", 1)[0]
+    for node_id, requirement, part, revision_id, clause in rows:
+        standard_id = str(node_id).split(" ", 1)[0]
         if any(standard_id.startswith(exc) for exc in exclude_standards):
             continue
         entry = parts.setdefault(
@@ -195,11 +207,27 @@ def store_nodes_for_revisions(
                 "requirement": requirement,
                 "part": part,
                 "clauses": [],
+                "revision_id": revision_id,
                 "source": "canonical store decomposition (revision not in the pinned register)",
             },
         )
         if clause:
             entry["clauses"].append(clause)
+    for entry in parts.values():
+        revision_id = str(entry.get("revision_id") or "")
+        if revision_id not in full_texts:
+            row = conn.execute(
+                "SELECT full_text FROM document_texts WHERE revision_id = ?",
+                (revision_id,),
+            ).fetchone()
+            full_texts[revision_id] = str(row[0] or "") if row else ""
+        clauses = sorted(
+            entry["clauses"], key=lambda clause: _clause_order_key(clause, full_texts[revision_id])
+        )
+        entry["clauses"] = clauses
+        entry["verbatim_text"] = " ".join(clauses)
+        if not entry["verbatim_text"]:
+            entry["text_missing"] = True
     return parts
 
 

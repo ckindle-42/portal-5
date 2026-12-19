@@ -224,6 +224,255 @@ def _register_part(
     }
 
 
+_VERSIONED_STANDARD = re.compile(r"^CIP-\d{3}-", re.I)
+
+
+def _named_standard(requirement: str, address: Any) -> str:
+    standard = str(getattr(address, "standard", "") or "")
+    if standard and _VERSIONED_STANDARD.match(standard):
+        return standard
+    match = re.match(r"(CIP-\d{3}-[\w.]+)", requirement.strip(), re.I)
+    return match.group(1) if match else ""
+
+
+def _revision_record(selection: dict[str, Any] | None, version: str) -> dict[str, Any] | None:
+    if not selection or not version:
+        return None
+    for bucket in ("selected", "future", "historical", "unknown_knowledge"):
+        for revision in selection.get(bucket) or []:
+            if isinstance(revision, dict) and str(revision.get("version")) == version:
+                return revision
+    return None
+
+
+def _id_matches(want: str, node_id: str, standard: str = "") -> bool:
+    nid = re.sub(r"\s+", "", node_id).upper()
+    std = re.sub(r"\s+", "", standard).upper()
+    return nid.startswith(want) or bool(std and std.startswith(want))
+
+
+def _temporal_label_for(record: dict[str, Any] | None, when: str, today: str) -> str:
+    status = str((record or {}).get("as_known") or "")
+    if status == "FUTURE":
+        return "future"
+    if status == "SUPERSEDED_OR_RETIRED":
+        return "historical"
+    if status == "SELECTED":
+        return "current"
+    return "historical" if when < today else "current"
+
+
+def _named_revision_note(
+    named: str, record: dict[str, Any] | None, when: str, selected_versions: set[str]
+) -> str:
+    if not named:
+        return ""
+    version = named.rsplit("-", 1)[-1]
+    if version in selected_versions:
+        return ""
+    if record is None:
+        return f"named revision {named} is not recorded in the canonical store"
+    status = str(record.get("as_known") or "")
+    valid_from = record.get("valid_from") or "an unknown date"
+    valid_to = record.get("valid_to")
+    if status == "FUTURE":
+        return (
+            f"{named} is not yet effective on {when}; it becomes effective {valid_from}. "
+            f"Returned parts are {named}."
+        )
+    if status == "SUPERSEDED_OR_RETIRED":
+        closed = f" until {valid_to}" if valid_to else ""
+        return (
+            f"{named} is not the governing revision on {when}; it was effective "
+            f"{valid_from}{closed}. Returned parts are {named}."
+        )
+    if status == "UNKNOWN_KNOWLEDGE":
+        return str(
+            record.get("detail") or f"{named} effectivity is unknown at the requested known_at"
+        )
+    return f"{named} is not the revision selected for {when}. Returned parts are {named}."
+
+
+def _store_part_contract(
+    entry: dict[str, Any],
+    selection: dict[str, Any] | None,
+    when: str,
+    today: str,
+    decompose: Any,
+    expression_for: Any,
+) -> dict[str, Any]:
+    """Deliver a store-fallback node in the same shape as a register part."""
+    text = str(entry.get("verbatim_text") or "")
+    standard = str(entry.get("standard") or "")
+    version = standard.rsplit("-", 1)[-1] if standard else ""
+    record = _revision_record(selection, version)
+    atoms = decompose(str(entry.get("id") or ""), text) if text else []
+    source = str(
+        entry.get("source") or "canonical store decomposition (revision not in the pinned register)"
+    )
+    part = {
+        **entry,
+        "standard": standard,
+        "verbatim_text": text,
+        "text_source": "canonical store",
+        "atoms": [atom.to_record() for atom in atoms],
+        "expression": expression_for(atoms, text),
+        "conditions": "",
+        "effectivity": {
+            "valid_from": (record or {}).get("valid_from"),
+            "valid_to": (record or {}).get("valid_to"),
+            "anchor": "canonical store effectivity_assertions",
+        },
+        "temporal_label": _temporal_label_for(record, when, today),
+        "source": source,
+    }
+    if not text:
+        part["text_missing"] = True
+        part["missing_text_source"] = source
+    return part
+
+
+def _named_revision_ids(
+    conn: Any, family: str, named: str, record: dict[str, Any] | None
+) -> set[str]:
+    revision_ids = set((record or {}).get("revision_ids") or [])
+    if revision_ids or not family or not named:
+        return revision_ids
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT revision_id FROM standard_revisions WHERE family = ? AND version = ?",
+            (family, named.rsplit("-", 1)[-1]),
+        ).fetchall()
+    }
+
+
+def _collect_requirement_parts(
+    conn: Any,
+    reg: Any,
+    requirement: str,
+    when: str,
+    today: str,
+    known_at: str,
+    decompose: Any,
+    expression_for: Any,
+) -> dict[str, Any]:
+    """Resolve the parts a requirement query names, without substituting revisions."""
+    from portal.modules.compliance.core import reading_assembly
+    from portal.modules.compliance.core.engine import effective_parts
+    from portal.modules.compliance.core.temporal_selection import (
+        select_revision_effectivity,
+        store_nodes_for_revisions,
+    )
+
+    family_match = re.match(r"(CIP-\d+)", requirement.strip().upper())
+    family = family_match.group(1) if family_match else ""
+    selection = (
+        select_revision_effectivity(conn, family=family, valid_at=when, known_at=known_at)
+        if family
+        else None
+    )
+    selected_versions = {rev["version"] for rev in selection["selected"]} if selection else set()
+    selected_revision_ids = (
+        {rid for rev in selection["selected"] for rid in rev["revision_ids"]}
+        if selection
+        else set()
+    )
+    address = reading_assembly.parse_ref(requirement)
+    want = re.sub(r"\s+", "", str(address) if address else requirement.strip()).upper()
+    named = _named_standard(requirement, address)
+    named_record = _revision_record(selection, named.rsplit("-", 1)[-1]) if named else None
+    if named:
+        pool = [n for n in reg.nodes if n.standard == named]
+        hits = [n for n in pool if _id_matches(want, n.id, n.standard)]
+    else:
+        active = effective_parts(reg, when)
+        hits = [n for n in active if re.sub(r"\s+", "", n.id).upper().startswith(want)]
+        if not hits:
+            hits = [n for n in active if re.sub(r"\s+", "", n.standard).upper().startswith(want)]
+        if selected_versions:
+            hits = [n for n in hits if n.standard.rsplit("-", 1)[1] in selected_versions]
+    parts = [
+        _register_part(conn, reg, node, decompose, expression_for, when, today) for node in hits
+    ]
+    if named and named_record and named_record.get("as_known") != "SELECTED":
+        label = _temporal_label_for(named_record, when, today)
+        for part in parts:
+            part["temporal_label"] = label
+    revision_ids = (
+        _named_revision_ids(conn, family, named, named_record) if named else selected_revision_ids
+    )
+    if revision_ids:
+        store_parts = store_nodes_for_revisions(
+            conn, revision_ids, exclude_standards={n.standard for n in hits}
+        )
+        for node_id, entry in store_parts.items():
+            if _id_matches(want, node_id, str(entry.get("standard") or "")):
+                parts.append(
+                    _store_part_contract(entry, selection, when, today, decompose, expression_for)
+                )
+    return {
+        "parts": parts,
+        "want": want,
+        "named": named,
+        "named_note": _named_revision_note(named, named_record, when, selected_versions),
+        "selection": selection,
+    }
+
+
+def _missing_named_note(named: str, named_note: str) -> str:
+    if named_note:
+        return named_note
+    if named:
+        return (
+            f"named revision {named} has no matching requirement text in the "
+            "register or the canonical store"
+        )
+    return "no governing revision is enforceable at the requested date"
+
+
+def _maybe_dual_document(
+    response: dict[str, Any], repo: Any, requirement: str, include_dual_document: bool
+) -> None:
+    if not include_dual_document:
+        return
+    try:
+        from portal.modules.compliance.core import dual_document
+
+        response["dual_document"] = dual_document.build(
+            repo, requirement_ref=requirement, **_payload_pricing()
+        )
+    except Exception as e:  # noqa: BLE001 - the atoms stand alone
+        response["dual_document"] = {"resolved": False, "error": str(e)}
+
+
+def _attach_requirement_parts(
+    response: dict[str, Any], parts: list[dict[str, Any]], want: str, max_chars: int
+) -> None:
+    parts, truncation = _ceiling(parts, max_chars)
+    delivery = _parts_delivery(parts, truncation)
+    store_only = all(str(part.get("text_source") or "") == "canonical store" for part in parts)
+    response.update(
+        {
+            "granularity": "exact"
+            if len(parts) == 1 and re.sub(r"\s+", "", parts[0]["id"]).upper() == want
+            else "rollup",
+            **delivery,
+            "readiness": {
+                "complete": delivery["complete"],
+                "missing": delivery["missing"],
+            },
+            "parts": parts,
+            "source": (
+                "canonical store decomposition"
+                if store_only
+                else "NERC CIP Reliability Standards verbatim register"
+            ),
+            "truncation": truncation,
+        }
+    )
+
+
 def _payload_pricing() -> dict[str, Any]:
     """The declared limits and the served ceiling, as the payload guard prices
     them (DATA_TRUTH DD3c: every payload-bearing tool uses this one helper)."""
@@ -263,68 +512,24 @@ def compliance_requirement(
     ONE call returns, shared across the matched parts; every clip is STATED
     in ``truncation``, and a rollup whose budget ran out names where."""
     try:
-        from portal.modules.compliance.core import reading_assembly
         from portal.modules.compliance.core.cip_register import Register
-        from portal.modules.compliance.core.engine import effective_parts, parse_iso_date
+        from portal.modules.compliance.core.engine import parse_iso_date
         from portal.modules.compliance.core.obligations import decompose, expression_for
         from portal.modules.compliance.core.repository import Repository
-        from portal.modules.compliance.core.temporal_selection import (
-            select_revision_effectivity,
-            store_nodes_for_revisions,
-            withhold_unknown_knowledge,
-        )
+        from portal.modules.compliance.core.temporal_selection import withhold_unknown_knowledge
 
         today = datetime.date.today().isoformat()
         when = parse_iso_date(valid_at or today, field="valid_at")
         reg = Register.load()
         repo = Repository()
-        conn = repo._conn
-        family_match = re.match(r"(CIP-\d+)", requirement.strip().upper())
-        family = family_match.group(1) if family_match else ""
-        selection = (
-            select_revision_effectivity(conn, family=family, valid_at=when, known_at=known_at)
-            if family
-            else None
+        resolved = _collect_requirement_parts(
+            repo._conn, reg, requirement, when, today, known_at, decompose, expression_for
         )
-        selected_versions = (
-            {rev["version"] for rev in selection["selected"]} if selection else set()
-        )
-        selected_revision_ids = (
-            {rid for rev in selection["selected"] for rid in rev["revision_ids"]}
-            if selection
-            else set()
-        )
-        active = effective_parts(reg, when)
-        # The register is pinned to current revisions; a selected future or
-        # historical store revision it does not carry still resolves from the
-        # canonical store (requirement_nodes + verbatim atom clauses).
-        # Canonicalize the address spelling first ("Requirement 2" → "R2"):
-        # the register's ids only carry the canonical form.
-        address = reading_assembly.parse_ref(requirement)
-        want = re.sub(r"\s+", "", str(address) if address else requirement.strip()).upper()
-        hits = [n for n in active if re.sub(r"\s+", "", n.id).upper().startswith(want)]
-        if not hits:
-            # Family queries such as CIP-003 select the effective revision at
-            # the requested date; explicit retired version IDs remain exact.
-            hits = [n for n in active if re.sub(r"\s+", "", n.standard).upper().startswith(want)]
-        # drop register nodes whose standard revision the store's sourced
-        # effectivity does not select at this valid_at/known_at
-        if selected_versions:
-            hits = [n for n in hits if n.standard.rsplit("-", 1)[1] in selected_versions]
-        parts = [
-            _register_part(conn, reg, node, decompose, expression_for, when, today) for node in hits
-        ]
-        # canonical-store nodes for selected revisions the register does not
-        # carry (e.g. the future CIP-007-7.1) resolve from the store's own
-        # decompositions — verbatim atom clauses, never invented text.
-        if selected_revision_ids:
-            carried = {n.standard for n in hits}
-            store_parts = store_nodes_for_revisions(
-                conn, selected_revision_ids, exclude_standards=carried
-            )
-            for node_id, entry in store_parts.items():
-                if want in re.sub(r"\s+", "", node_id).upper() or not re.search(r"R\d+", want):
-                    parts.append(entry)
+        parts = resolved["parts"]
+        selection = resolved["selection"]
+        named = resolved["named"]
+        named_note = resolved["named_note"]
+        want = resolved["want"]
         # as-known strictness: a part whose revision's effectivity was not
         # yet recorded at the requested known_at is NOT served as known —
         # the disclosure names it (late-recorded fact, L21).
@@ -347,48 +552,19 @@ def compliance_requirement(
                 }
             if withheld_knowledge:
                 response["withheld_as_unknown_knowledge"] = withheld_knowledge
+            if named_note or (named and not parts):
+                response["note"] = _missing_named_note(named, named_note)
             if parts:
-                parts, truncation = _ceiling(parts, max_chars)
-                delivery = _parts_delivery(parts, truncation)
-                response.update(
-                    {
-                        "granularity": "exact"
-                        if len(parts) == 1 and re.sub(r"\s+", "", parts[0]["id"]).upper() == want
-                        else "rollup",
-                        **delivery,
-                        "readiness": {
-                            "complete": delivery["complete"],
-                            "missing": delivery["missing"],
-                        },
-                        "parts": parts,
-                        "source": "NERC CIP Reliability Standards verbatim register",
-                        "truncation": truncation,
-                    }
-                )
-            if include_dual_document:
-                try:
-                    from portal.modules.compliance.core import dual_document
-
-                    response["dual_document"] = dual_document.build(
-                        repo, requirement_ref=requirement, **_payload_pricing()
-                    )
-                except Exception as e:  # noqa: BLE001 - the atoms stand alone
-                    response["dual_document"] = {"resolved": False, "error": str(e)}
+                _attach_requirement_parts(response, parts, want, max_chars)
+            _maybe_dual_document(response, repo, requirement, include_dual_document)
             return response
         return {
             "requirement": requirement,
             "found": False,
             "valid_at": when,
             "known_at": known_at or "latest recorded knowledge",
-            "revision_selection": {
-                "selected": selection["selected"],
-                "future": selection["future"],
-                "historical": selection["historical"],
-                "unknown_knowledge": selection["unknown_knowledge"],
-            }
-            if selection
-            else None,
-            "note": "no governing revision is enforceable at the requested date",
+            "revision_selection": None,
+            "note": _missing_named_note(named, named_note),
         }
     except Exception as e:  # noqa: BLE001
         return {"error": str(e)}
@@ -419,16 +595,26 @@ def nerc_cip_requirement(
         result = {**result, "crosswalk": _nerc_requirement_crosswalk(requirement_ids)}
     if result.get("found") and result.get("granularity") == "exact" and len(result["parts"]) == 1:
         part = result["parts"][0]
+        effectivity = part.get("effectivity") if isinstance(part.get("effectivity"), dict) else {}
+        label = str(part.get("temporal_label") or "")
+        lifecycle = {"current": "EFFECTIVE", "future": "FUTURE"}.get(label, "HISTORICAL")
+        if not part.get("verbatim_text") or not effectivity:
+            return {
+                **result,
+                "found": False,
+                "note": (
+                    f"{part.get('id') or req_id}: requirement text or effectivity is missing "
+                    f"from {part.get('source') or part.get('text_source') or 'the delivered part'}"
+                ),
+            }
         return {
             **result,
             "req_id": part["id"],
             "verbatim_text": part["verbatim_text"],
             "standard": part["standard"],
             # legacy flat surface kept by this compatibility wrapper
-            "valid_from": part["effectivity"]["valid_from"],
-            "lifecycle_state": (
-                "EFFECTIVE" if part["temporal_label"] == "current" else "HISTORICAL"
-            ),
+            "valid_from": effectivity.get("valid_from"),
+            "lifecycle_state": lifecycle,
         }
     return result
 
@@ -1659,9 +1845,16 @@ def _ceiling(
             clipped.append({"where": where, "kept": 0, "omitted_chars": len(text)})
             return ""
         kept, note = _clip(text, remaining)
-        clipped.append({"where": where, "kept": remaining, "omitted_chars": len(text) - remaining})
+        clipped.append(
+            {
+                "where": where,
+                "kept": remaining,
+                "omitted_chars": len(text) - remaining,
+                **note,
+            }
+        )
         remaining = 0
-        return kept + (f"\n{note}" if note else "")
+        return kept
 
     for part in parts:
         part["verbatim_text"] = _cut(
@@ -1676,7 +1869,7 @@ def _ceiling(
         "max_chars": int(max_chars),
         "stated": True,
         "clipped": clipped,
-        "budget_exhausted_by": clipped[-1]["where"] if clipped else "",
+        "budget_exhausted_by": clipped[0]["where"] if clipped else "",
     }
 
 
