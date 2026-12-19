@@ -25,6 +25,7 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from portal.modules.security.core.casefile.scope import _KINDS, _kind, infer_indicator_kind
 from portal.modules.security.core.investigator import jobs as investigations
 from portal.modules.security.core.investigator import risk_hunt
 from portal.modules.security.core.review.contracts import Verdict, to_plain
@@ -267,13 +268,45 @@ def _require_budget(max_queries: int, limit: int, label: str) -> None:
         )
 
 
+def _resolve_indicator(kind: str, separator: str, indicator: str, bare: str) -> tuple[str, str]:
+    """Resolve a single indicator to (kind, value); raises ValueError on invalid input.
+
+    A 'type:value' prefix is honored only when the type is a recognized kind (after alias
+    normalization). A bare value that merely contains ':' (a URL, a Windows path) is inferred
+    from the whole value rather than misread as an unknown type; an explicit unknown kind tag
+    (e.g. 'bogus:x') still raises.
+    """
+    if separator and kind:
+        normalized = _kind(kind)
+        if normalized in _KINDS:
+            if not indicator:
+                raise ValueError("indicator must be type:value")
+            return (normalized, indicator)
+        # Unrecognized prefix: a bare URL/path containing ':' infers from the full value;
+        # otherwise it is an explicit unknown kind tag and must raise.
+        inferred = infer_indicator_kind(bare)
+        if inferred:
+            return (inferred, bare)
+        raise ValueError(f"unknown kind: {kind}")
+    if separator and not kind:
+        # ':value' — infer from the part after the colon
+        inferred = infer_indicator_kind(indicator)
+        return (inferred, indicator) if inferred else ("account", indicator)
+    # bare value, no separator — infer or default
+    if not bare:
+        raise ValueError("indicator must be type:value")
+    inferred = infer_indicator_kind(bare)
+    return (inferred, bare) if inferred else ("account", bare)
+
+
 def _indicator_pairs(indicators: list[str]) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     for value in indicators:
-        kind, separator, indicator = value.partition(":")
-        if not separator or not kind or not indicator:
+        stripped = value.strip()
+        if not stripped:
             raise ValueError("indicator must be type:value")
-        pairs.append((kind, indicator))
+        kind, separator, indicator = stripped.partition(":")
+        pairs.append(_resolve_indicator(kind, separator, indicator, stripped))
     if not pairs:
         raise ValueError("at least one indicator is required")
     return pairs
