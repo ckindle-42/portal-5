@@ -173,26 +173,25 @@ _MONGO = ServiceLogProfile(
     ),
 )
 
-_ES_SETTINGS = "/_all/_settings"
+# `_all` was removed in ES 7+ and, on a fresh cluster with no indices, `PUT /_all/_settings`
+# raises IndexMissingException (404) and aborts the whole capture before the attack seeds an
+# index. An index template installs cleanly on an empty cluster and is inherited by the index
+# the attack seeds (`_es_seed_document` -> `website`), so the search slowlog is on when queried.
+_ES_TEMPLATE = "/_template/portal5_slowlog"
+_ES_SLOWLOG_ON = '{"template":"*","settings":{"index.search.slowlog.threshold.query.trace":"0ms"}}'
 _ELASTICSEARCH = ServiceLogProfile(
     kind="elasticsearch",
     images=("elasticsearch",),
     log_sourcetype=None,
-    enable=(
-        Http(
-            "PUT",
-            _ES_SETTINGS,
-            '{"index.search.slowlog.threshold.query.trace": "0ms"}',
-        ),
+    enable=(Http("PUT", _ES_TEMPLATE, _ES_SLOWLOG_ON),),
+    # ES 1.x (vulhub/elasticsearch:1.1.1) writes /usr/share/elasticsearch/logs. Target that path
+    # directly: a depth-3 `/*/*/*/logs` wildcard also matches fragile /proc/<pid>/cwd symlinks
+    # that fail to read. Keep a depth-2 wildcard as a fallback for other image layouts.
+    streams=(
+        Stream("/usr/share/elasticsearch/logs/*_index_search_slowlog.log", "elasticsearch:slowlog"),
+        Stream("/*/*/logs/*_index_search_slowlog.log", "elasticsearch:slowlog"),
     ),
-    streams=(Stream("/*/*/logs/*_index_search_slowlog.log", "elasticsearch:slowlog"),),
-    reset=(
-        Http(
-            "PUT",
-            _ES_SETTINGS,
-            '{"index.search.slowlog.threshold.query.trace": null}',
-        ),
-    ),
+    reset=(Http("DELETE", _ES_TEMPLATE),),
 )
 
 # rsync --daemon is PID 1 via the upstream entrypoint, which only starts cron before exec'ing rsync.
