@@ -239,12 +239,12 @@ services:
   # ── Open WebUI — Chat Interface ───────────────────────────────────────────
   open-webui:
     # Daily updates adopt stable releases behind backup/health gates; pins land through origin/main.
-    image: portal5-open-webui:v0.14.2-hardened
+    image: portal5-open-webui:v0.14.3-hardened
     build:
       context: .
       dockerfile: Dockerfile.openwebui
       args:
-        OPENWEBUI_VERSION: v0.14.2
+        OPENWEBUI_VERSION: v0.14.3
     pull_policy: never
     container_name: portal5-open-webui
     restart: unless-stopped
