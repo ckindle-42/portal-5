@@ -273,6 +273,12 @@ PLIST
     launchctl bootout "gui/$(id -u)/com.portal5.music-ace-mcp" 2>/dev/null || true
     launchctl bootout "gui/$(id -u)/com.portal5.acestep-server" 2>/dev/null || true
     _launchd_reload_or_fail com.portal5.music "$PLIST" "http://127.0.0.1:${MUSIC_PORT}/health"
+    # The new service is healthy: remove what the retired music services left on disk.
+    local label
+    for label in music-minimax music-ace-mcp acestep-server; do
+        rm -f "$HOME/Library/LaunchAgents/com.portal5.${label}.plist"
+        rm -rf "${HOME:?}/.portal5/${label}"
+    done
 }
 
 _launch_install_mflux() {
