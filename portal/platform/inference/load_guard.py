@@ -3658,18 +3658,36 @@ class LoadGuard:
         releasable = float(
             sum(size for _, size, reason in omlx_holding if reason in active_reasons)
         )
-        if not waiting or available + releasable < need:
-            return False
-        if not yield_models and not _ADMIT_JOB_WORKSPACE.get():
-            held = await self._arm_parallel_yield(client, need - available)
-            if held:
-                yield_models.update(held)
-                if not _ADMIT_YIELD_PIN.get():
-                    from portal.platform.inference.router.parallel_seat import YIELD
+        if waiting and available + releasable >= need:
+            if not yield_models and not _ADMIT_JOB_WORKSPACE.get():
+                held = await self._arm_parallel_yield(client, need - available)
+                if held:
+                    yield_models.update(held)
+                    if not _ADMIT_YIELD_PIN.get():
+                        from portal.platform.inference.router.parallel_seat import YIELD
 
-                    YIELD.pin()
-                    _ADMIT_YIELD_PIN.set(True)
-        return await self._wait_for_omlx_release(deadline, waiting)
+                        YIELD.pin()
+                        _ADMIT_YIELD_PIN.set(True)
+            return await self._wait_for_omlx_release(deadline, waiting)
+        if any(reason == "foreign traffic" for _, _, reason in omlx_holding):
+            return await self._wait_for_omlx_foreign(client, deadline)
+        return False
+
+    async def _wait_for_omlx_foreign(self, client: httpx.AsyncClient, deadline: float) -> bool:
+        """Wait while oMLX serves work the pipeline did not send."""
+        logger.info("load_guard: waiting for oMLX activity the pipeline did not send")
+        while await self._omlx_foreign_active(client):
+            wait = load_wait_s()
+            if wait > 0:
+                deadline = max(deadline, time.monotonic() + wait)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _admit_waited.set(True)
+            started = time.monotonic()
+            await self._wait_change(min(remaining, max(_POLL_S, 0.01)))
+            _record_wait(OMLX, "in_flight", time.monotonic() - started)
+        return True
 
     async def _check_omlx_ollama_capacity(
         self, client: httpx.AsyncClient, model: str, deadline: float

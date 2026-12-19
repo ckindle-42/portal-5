@@ -16,7 +16,7 @@ from collections.abc import Coroutine
 from typing import Any
 
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from portal.platform.inference.router.metrics import _client_disconnect_cancel_total
 
@@ -46,3 +46,15 @@ async def cancel_on_disconnect(request: Request, work: Coroutine[Any, Any, Any],
     finally:
         if not task.done():
             task.cancel()
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """aclose the body when Starlette stops iterating after a failed send."""
+
+    async def stream_response(self, send: Any) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            close = getattr(self.body_iterator, "aclose", None)
+            if close is not None:
+                await close()
