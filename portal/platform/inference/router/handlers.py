@@ -52,7 +52,10 @@ from portal.platform.inference.router.council import (
     run_council_review,
     stream_council_review,
 )
-from portal.platform.inference.router.disconnect import cancel_on_disconnect
+from portal.platform.inference.router.disconnect import (
+    ClosingStreamingResponse,
+    cancel_on_disconnect,
+)
 from portal.platform.inference.router.eval_gate import (
     apply_backend_pin,
     bind_attached_uploads,
@@ -767,7 +770,7 @@ async def admin_co_resident_lease(
         finally:
             end_lease()
 
-    return StreamingResponse(lease_stream(), media_type="text/event-stream")
+    return ClosingStreamingResponse(lease_stream(), media_type="text/event-stream")
 
 
 async def admin_reclaim_idle_memory(
@@ -1523,7 +1526,7 @@ async def _dispatch_council(
     synth_model = str(council_cfg.get("synthesizer_model", "council"))
     _record_persona(persona, synth_model)
     if stream:
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             stream_council_review(
                 body,
                 council_cfg,
@@ -2196,7 +2199,7 @@ async def _maybe_dispatch_compliance_judgment(
     _record_persona(persona, route_kind)
     route = f"{workspace_id};{route_kind};"
     if stream:
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             _code_owned_compliance_stream(
                 get_correlation_id(),
                 workspace_id,
@@ -2352,7 +2355,7 @@ async def chat_completions(
                 _has_tools,
                 client_tools_only=_client_tools_only,
             )
-            _streaming_response = StreamingResponse(
+            _streaming_response = ClosingStreamingResponse(
                 _DetachedStreamBody(
                     slot,
                     _with_portal_timings(
@@ -2375,7 +2378,7 @@ async def chat_completions(
         remaining = [c for c in candidates if c is not backend]
 
         slot.detach()
-        _streaming_response = StreamingResponse(
+        _streaming_response = ClosingStreamingResponse(
             _DetachedStreamBody(
                 slot,
                 _with_portal_timings(
@@ -2533,6 +2536,6 @@ async def anthropic_messages(
                 async for event in openai_stream_to_anthropic_sse(_lines(), msg_id, model_id):
                     yield event
 
-        return StreamingResponse(_generate(), media_type="text/event-stream")
+        return ClosingStreamingResponse(_generate(), media_type="text/event-stream")
 
     return openai_response_to_anthropic(json.loads(resp.body), model_id)

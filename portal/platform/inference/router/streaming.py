@@ -684,15 +684,16 @@ async def _with_closing_usage(
     """
     seen = False
     pending_done = False
-    async for frame in stream:
-        if pending_done:
-            yield b"data: [DONE]\n\n"
-            pending_done = False
-        if frame.strip() == b"data: [DONE]":
-            pending_done = True
-            continue
-        seen = seen or _frame_usage(frame) is not None
-        yield frame
+    async with _closing_frames(stream) as frames:
+        async for frame in frames:
+            if pending_done:
+                yield b"data: [DONE]\n\n"
+                pending_done = False
+            if frame.strip() == b"data: [DONE]":
+                pending_done = True
+                continue
+            seen = seen or _frame_usage(frame) is not None
+            yield frame
     for closing in _closing_usage(body, engine_reported=seen):
         yield closing
     if pending_done:
@@ -862,17 +863,20 @@ async def _stream_with_tool_loop(
     """
     outcome = "interrupted"
     try:
-        async for chunk in _stream_with_tool_loop_impl(
-            backend_url,
-            body,
-            workspace_id,
-            model,
-            persona,
-            effective_tools,
-            start_time,
-            client_tools_only=client_tools_only,
-        ):
-            yield chunk
+        async with _closing_frames(
+            _stream_with_tool_loop_impl(
+                backend_url,
+                body,
+                workspace_id,
+                model,
+                persona,
+                effective_tools,
+                start_time,
+                client_tools_only=client_tools_only,
+            )
+        ) as frames:
+            async for chunk in frames:
+                yield chunk
         outcome = "complete"
     except Exception:
         outcome = "error"
@@ -1299,8 +1303,11 @@ async def _tool_loop_frames(
         quote_filter=quotes,
     )
     usage_frames = _with_closing_usage(quotes.frames(frames) if quotes else frames, body)
-    async for frame in _with_stream_heartbeats(usage_frames, notice=_TOOL_HOP_HEARTBEAT):
-        yield frame
+    async with _closing_frames(
+        _with_stream_heartbeats(usage_frames, notice=_TOOL_HOP_HEARTBEAT)
+    ) as beat_frames:
+        async for frame in beat_frames:
+            yield frame
 
 
 @dataclass
@@ -1860,8 +1867,11 @@ async def _stream_hop_from_backend(
         hop_state.hop_output = False
         hop_state.retry_hop = False
         try:
-            async for frame in _open_and_stream_hop(engine_body, turn, hop_state):
-                yield frame
+            async with _closing_frames(
+                _open_and_stream_hop(engine_body, turn, hop_state)
+            ) as hop_frames:
+                async for frame in hop_frames:
+                    yield frame
             if hop_state.terminated:
                 return
             if hop_state.retry_hop:
@@ -2342,8 +2352,9 @@ async def _tool_loop_frames_impl(
         hop_state = _new_stream_hop_state(turn)
         for frame in _preamble_frames(turn):
             yield frame
-        async for frame in _stream_hop_from_backend(turn, hop_state):
-            yield frame
+        async with _closing_frames(_stream_hop_from_backend(turn, hop_state)) as hop_frames:
+            async for frame in hop_frames:
+                yield frame
         if hop_state.terminated:
             return
         for frame in await _finalize_hop_stream(turn, hop_state):
@@ -2460,8 +2471,9 @@ async def _stream_from_backend_guarded(
         ),
         body,
     )
-    async for frame in _with_stream_heartbeats(frames):
-        yield frame
+    async with _closing_frames(_with_stream_heartbeats(frames)) as beat_frames:
+        async for frame in beat_frames:
+            yield frame
 
 
 async def _require_backend_done(lines: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -2813,15 +2825,18 @@ async def _stream_from_backend_guarded_impl(
                 workspace_id,
             )
             if action == "retry":
-                async for _f in _stream_from_backend_guarded(
-                    url,
-                    body,
-                    workspace_id=workspace_id,
-                    model=model,
-                    start_time=None,
-                    _capacity_retried=True,
-                ):
-                    yield _f
+                async with _closing_frames(
+                    _stream_from_backend_guarded(
+                        url,
+                        body,
+                        workspace_id=workspace_id,
+                        model=model,
+                        start_time=None,
+                        _capacity_retried=True,
+                    )
+                ) as retry_frames:
+                    async for _f in retry_frames:
+                        yield _f
                 return
         logger.error(
             "Backend %s returned HTTP %d: %s",
@@ -2839,15 +2854,18 @@ async def _stream_from_backend_guarded_impl(
         if not _output_seen and not _capacity_retried:
             action = await _stream_refusal_action(url, model, None, refusal.detail, workspace_id)
             if action == "retry":
-                async for _f in _stream_from_backend_guarded(
-                    url,
-                    body,
-                    workspace_id=workspace_id,
-                    model=model,
-                    start_time=None,
-                    _capacity_retried=True,
-                ):
-                    yield _f
+                async with _closing_frames(
+                    _stream_from_backend_guarded(
+                        url,
+                        body,
+                        workspace_id=workspace_id,
+                        model=model,
+                        start_time=None,
+                        _capacity_retried=True,
+                    )
+                ) as retry_frames:
+                    async for _f in retry_frames:
+                        yield _f
                 return
         for _frame in _in_band_error_frames(
             f"chatcmpl-{workspace_id}", workspace_id, model, refusal.detail
@@ -2934,20 +2952,21 @@ async def _hop_frames(
     """Forward one hop's frames; intermediate finish, ``[DONE]`` and errors belong to the chain."""
     _token = _CASCADE_ERRORS.set(True)
     try:
-        async for chunk in stream:
-            if hop.error is not None:
-                continue
-            if _stream_error(chunk) is not None:
-                hop.error = chunk
-                continue
-            if hold_done and chunk == _DONE:
-                continue
-            if hold_done and _chunk_has_finish_reason(chunk):
-                continue
-            if not hop.started and _chunk_has_output(chunk):
-                hop.started = True
-            _collect_text(chunk, hop.parts)
-            yield chunk
+        async with _closing_frames(stream) as hop_stream:
+            async for chunk in hop_stream:
+                if hop.error is not None:
+                    continue
+                if _stream_error(chunk) is not None:
+                    hop.error = chunk
+                    continue
+                if hold_done and chunk == _DONE:
+                    continue
+                if hold_done and _chunk_has_finish_reason(chunk):
+                    continue
+                if not hop.started and _chunk_has_output(chunk):
+                    hop.started = True
+                _collect_text(chunk, hop.parts)
+                yield chunk
     finally:
         _CASCADE_ERRORS.reset(_token)
 
