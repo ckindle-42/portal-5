@@ -1758,7 +1758,10 @@ def _attack_owncloud_cve_2023_49103(host: str, port: int) -> tuple[int, dict[str
         port,
         "/apps/graphapi/vendor/microsoft/microsoft-graph/tests/GetPhpInfo.php/.css",
         "graphapi_phpinfo_endpoint_disclosure",
-        ("phpinfo()", "PHP Version"),
+        # "phpinfo()" (the page <title>) lands ~1.2k into the response; "PHP Version" sits
+        # ~6.8k in, past the 4096-byte probe capture, so requiring it false-negated a real
+        # disclosure. The phpinfo() title is the definitive signature within range.
+        ("phpinfo()",),
     )
 
 
