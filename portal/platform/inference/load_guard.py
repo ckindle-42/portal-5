@@ -860,6 +860,24 @@ def _release_path(engine: str, model: str) -> Path:
     return _PROCESS_LOCK_DIR / f"release-{engine}-{digest}.json"
 
 
+def _failover_path(engine: str, model: str) -> Path:
+    """One file per failover shield, read by every worker's eviction order."""
+    key = model_key(model) if engine == OLLAMA else model
+    digest = hashlib.sha256(f"{engine}\0{key}".encode()).hexdigest()
+    return _PROCESS_LOCK_DIR / f"failover-{engine}-{digest}.json"
+
+
+def _publish_failover(engine: str, key: str, until: float) -> None:
+    """Publish a failover shield so every worker's eviction sees it, not just this one."""
+    try:
+        _PROCESS_LOCK_DIR.mkdir(parents=True, exist_ok=True)
+        _failover_path(engine, key).write_text(
+            json.dumps({"engine": engine, "model": key, "until": until})
+        )
+    except OSError as e:
+        logger.debug("load_guard: could not publish failover shield for %s: %s", key, e)
+
+
 class LoadGuard:
     def __init__(
         self,
@@ -1062,13 +1080,23 @@ class LoadGuard:
 
         return end
 
+    def _admission_pending(self) -> bool:
+        """A cold-load admission is open or waiting: this worker's lock, or any worker's."""
+        if self._lock.locked():
+            return True
+        for name in ("admissions.lock", "cold-load.lock"):
+            handle = self._try_reserve_process_lock(_PROCESS_LOCK_DIR / name)
+            if handle is None:
+                return True
+            self._release_activity_lock(handle)
+        return False
+
     def has_activity(self) -> bool:
         """Whether any worker is admitting, loading, or serving an inference request."""
-        if self._busy or self._lock.locked():
+        if self._busy or self._admission_pending():
             return True
-        paths = [_PROCESS_LOCK_DIR / "admissions.lock", _PROCESS_LOCK_DIR / "cold-load.lock"]
         try:
-            paths.extend(_PROCESS_LOCK_DIR.glob("active-*.lock"))
+            paths = list(_PROCESS_LOCK_DIR.glob("active-*.lock"))
         except OSError:
             return True
         for path in paths:
@@ -1283,11 +1311,11 @@ class LoadGuard:
         return held
 
     def _sibling_workers_active(self) -> bool:
-        """Another worker holds an activity flock. A lock-dir error is not activity."""
+        """Another worker holds an activity flock; an unreadable lock dir is busy."""
         try:
             paths = list(_PROCESS_LOCK_DIR.glob("active-*.lock"))
         except OSError:
-            return False
+            return True
         for path in paths:
             try:
                 with path.open("a+") as handle:
@@ -1312,7 +1340,9 @@ class LoadGuard:
         protected = self._failover_protected if failover else self._protected
         protected[(engine, model)] = time.monotonic() + span
         if failover:  # it served: it is no longer a failed-hop candidate
-            self._failed.pop((engine, model_key(model) if engine == OLLAMA else model), None)
+            key = model_key(model) if engine == OLLAMA else model
+            self._failed.pop((engine, key), None)
+            _publish_failover(engine, key, time.time() + span)
 
     def protected(self, engine: str) -> set[str]:
         """Models currently in a keeper or failover protection window."""
@@ -1324,14 +1354,37 @@ class LoadGuard:
             if e == engine and until > now
         }
 
+    def _shared_failover(self, engine: str) -> set[str]:
+        """Failover shields any worker published; expired files are dropped on read."""
+        try:
+            paths = list(_PROCESS_LOCK_DIR.glob(f"failover-{engine}-*.json"))
+        except OSError:
+            return set()
+        models: set[str] = set()
+        now = time.time()
+        for path in paths:
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError):
+                record = None
+            until = float(record.get("until") or 0) if isinstance(record, dict) else 0.0
+            if until <= now:
+                self._drop_path(path)
+                continue
+            model = str(record.get("model") or "")
+            if model:
+                models.add(model)
+        return models
+
     def failover_protected(self, engine: str) -> set[str]:
-        """Models currently in a failover protection window."""
+        """Models currently in a failover protection window, on any worker."""
         now = time.monotonic()
-        return {
+        models = {
             model_key(m) if engine == OLLAMA else m
             for (e, m), until in self._failover_protected.items()
             if e == engine and until > now
         }
+        return models | self._shared_failover(engine)
 
     def keeper_protected(self, engine: str) -> set[str]:
         """Models in a keeper (hot-seat) window only; failover shields are not these."""
@@ -1343,6 +1396,7 @@ class LoadGuard:
         for pair in [p for p in self._failover_protected if p[0] == engine]:
             if (model_key(pair[1]) if engine == OLLAMA else pair[1]) == key:
                 del self._failover_protected[pair]
+        self._drop_path(_failover_path(engine, model))
         self._failed[(engine, key)] = time.monotonic() + FAILED_EVICT_S
 
     def failed(self, engine: str) -> set[str]:
@@ -1731,6 +1785,20 @@ class LoadGuard:
             headroom -= sum(self._ollama_size(name, size) for name, size in resident.items())
         return headroom + idle + idle_omlx
 
+    def _omlx_admission_available(
+        self,
+        headroom: float,
+        used: float,
+        resident: dict[str, int],
+        idle_ollama: float = 0.0,
+        freeable_omlx: float = 0.0,
+    ) -> float:
+        """The number ``_check_omlx_ollama_capacity`` would admit an oMLX seat against."""
+        return _omlx_available(
+            self._ollama_available(headroom + used, resident, idle_ollama),
+            max(0.0, used - freeable_omlx),
+        )
+
     async def _omlx_idle_models(
         self,
         client: httpx.AsyncClient,
@@ -1864,8 +1932,8 @@ class LoadGuard:
         return int(st.get("active_requests") or 0) + int(st.get("waiting_requests") or 0) > tracked
 
     async def omlx_engine_busy(self, timeout_s: float = 0.25) -> bool:
-        """Whether pipeline or foreign requests are active or queued on oMLX."""
-        if self._omlx_in_flight() > 0:
+        """oMLX has pipeline or foreign work, or a cold-load admission still pending."""
+        if self._omlx_in_flight() > 0 or self._admission_pending():
             return True
         try:
             async with self._client() as client:
@@ -3857,6 +3925,7 @@ class LoadGuard:
         attempted_omlx: set[str] = set()
         requested_ollama: dict[str, _Free] = {}
         queued_omlx: dict[str, _Free] = {}
+        pending_used = 0.0
         first = True
         try:
             while True:
@@ -3870,12 +3939,22 @@ class LoadGuard:
                 if shortage <= 0 or (not first and time.monotonic() >= settle):
                     return
                 first = False
-                freed, queued, _, _, unloads = await self._free_omlx(
+                waiting, pending_used = await self._omlx_unloads_pending(
+                    client, queued_omlx, pending_used, settle
+                )
+                if waiting:
+                    continue
+                freed, queued, after, posted, unloads = await self._free_omlx(
                     client, shortage, float(used), exclude={model} | attempted_omlx
                 )
                 attempted_omlx.update(str(entry["model"]) for entry in unloads)
                 queued_omlx.update(queued)
-                covered = freed + sum(free.size for free in queued.values())
+                pending_used = self._pending_baseline(float(used), after, posted)
+                covered = (
+                    freed
+                    + sum(free.size for free in queued.values())
+                    + sum(free.size for free in requested_ollama.values())
+                )
                 progress = bool(freed or queued)
                 if covered < shortage:
                     resident = await self._resident(client, base)
@@ -3910,43 +3989,21 @@ class LoadGuard:
                 if st is not None and any(engine != OLLAMA for engine, _ in models)
                 else {}
             )
-            headroom = (
-                None
-                if st is None
-                else (_budget_bytes(st) - float(st.get("current_model_memory") or 0))
+            per_model, need, need_ollama, need_omlx = await self._plan_rows(
+                client, ollama_base, resident, st, offload, models
             )
-            need = 0.0
-            per_model = []
-            for engine, model in models:
-                if engine == OLLAMA:
-                    loaded = lookup_model(resident, model) is not None
-                    footprint = await self._need(client, ollama_base, model)
-                else:
-                    entry = _omlx_entry(st, model) or {}
-                    loaded = bool(entry.get("loaded"))
-                    footprint = offload.get(model) or _omlx_projected_bytes(entry)
-                size = 0.0 if loaded else footprint
-                need += size
-                per_model.append(
-                    {
-                        "engine": engine,
-                        "model": model,
-                        "resident": loaded,
-                        "adds_gib": size / _GIB,
-                        "projected_gib": footprint / _GIB,
-                    }
-                )
             idle_ollama = self._ollama_reclaimable(resident, exclude=names)
             try:
                 _, idle = await self._omlx_idle_models(client, exclude=names, last_resort=True)
             except Exception:
                 idle = []
             freeable_omlx = float(sum(_omlx_admin_bytes(m) for m in idle))
-        available = (
-            None
-            if headroom is None
-            else self._ollama_available(headroom, resident, idle_ollama) + freeable_omlx - _MARGIN
-        )
+            headroom, available, omlx_available = self._fit_available(
+                st, resident, idle_ollama, freeable_omlx
+            )
+        fits = None if available is None else need_ollama <= available
+        if fits is not None and need_omlx > 0 and omlx_available is not None:
+            fits = fits and need_omlx <= omlx_available
         busy_requests = sum(self._busy.values())
         # A loaded oMLX model is the engine's working set for the next seat; a warm
         # Ollama resident must not be loaded into it (2026-11-20 preferred resident).
@@ -3957,15 +4014,73 @@ class LoadGuard:
             "guard_enabled": self.enabled(),
             "busy": busy_requests > 0,
             "busy_requests": busy_requests,
-            "fits": None if available is None else need <= available,
+            "fits": fits,
             "need_gib": need / _GIB,
             "available_gib": None if available is None else available / _GIB,
+            "omlx_available_gib": None if omlx_available is None else omlx_available / _GIB,
             "headroom_gib": None if headroom is None else headroom / _GIB,
             "idle_ollama_gib": idle_ollama / _GIB,
             "freeable_omlx_gib": freeable_omlx / _GIB,
             "omlx_live": omlx_live,
             "models": per_model,
         }
+
+    async def _plan_rows(
+        self,
+        client: httpx.AsyncClient,
+        ollama_base: str,
+        resident: dict[str, int],
+        st: dict[str, Any] | None,
+        offload: dict[str, float],
+        models: list[tuple[str, str]],
+    ) -> tuple[list[dict[str, Any]], float, float, float]:
+        """Per-model rows plus the total bytes and each engine's cold-add share."""
+        need = need_ollama = need_omlx = 0.0
+        per_model = []
+        for engine, model in models:
+            if engine == OLLAMA:
+                loaded = lookup_model(resident, model) is not None
+                footprint = await self._need(client, ollama_base, model)
+            else:
+                entry = _omlx_entry(st, model) or {}
+                loaded = bool(entry.get("loaded"))
+                footprint = offload.get(model) or _omlx_projected_bytes(entry)
+            size = 0.0 if loaded else footprint
+            need += size
+            if engine == OLLAMA:
+                need_ollama += size
+            else:
+                need_omlx += size
+            per_model.append(
+                {
+                    "engine": engine,
+                    "model": model,
+                    "resident": loaded,
+                    "adds_gib": size / _GIB,
+                    "projected_gib": footprint / _GIB,
+                }
+            )
+        return per_model, need, need_ollama, need_omlx
+
+    def _fit_available(
+        self,
+        st: dict[str, Any] | None,
+        resident: dict[str, int],
+        idle_ollama: float,
+        freeable_omlx: float,
+    ) -> tuple[float | None, float | None, float | None]:
+        """(headroom, Ollama budget, oMLX admission budget) from one measurement pass."""
+        if st is None:
+            return None, None, None
+        used = float(st.get("current_model_memory") or 0)
+        headroom = _budget_bytes(st) - used
+        available = (
+            self._ollama_available(headroom, resident, idle_ollama) + freeable_omlx - _MARGIN
+        )
+        omlx_available = self._omlx_admission_available(
+            headroom, used, resident, idle_ollama, freeable_omlx
+        )
+        return headroom, available, omlx_available
 
     async def seat_fit(self, ollama_base: str, seats: list[dict[str, Any]]) -> dict[str, Any]:
         """Every seat's projected footprint beside the standard residents.
@@ -3979,11 +4094,6 @@ class LoadGuard:
         async with self._client() as client:
             resident = await self._resident(client, ollama_base)
             st = await self._omlx_status(client)
-            headroom = (
-                None
-                if st is None
-                else _budget_bytes(st) - float(st.get("current_model_memory") or 0)
-            )
             idle_ollama = self._ollama_reclaimable(resident)
             offload = (
                 await self._omlx_offload_sizes(client)
@@ -3995,17 +4105,21 @@ class LoadGuard:
             except Exception:
                 idle_models = []
             freeable_omlx = float(sum(_omlx_admin_bytes(m) for m in idle_models))
-            available = (
-                None
-                if headroom is None
-                else self._ollama_available(headroom, resident, idle_ollama)
-                + freeable_omlx
-                - _MARGIN
+            headroom, available, omlx_available = self._fit_available(
+                st, resident, idle_ollama, freeable_omlx
             )
             never_budget = _never_fit_budget()
             rows = [
                 await self._seat_row(
-                    client, ollama_base, st, resident, seat, available, never_budget, offload
+                    client,
+                    ollama_base,
+                    st,
+                    resident,
+                    seat,
+                    available,
+                    omlx_available,
+                    never_budget,
+                    offload,
                 )
                 for seat in seats
             ]
@@ -4021,6 +4135,7 @@ class LoadGuard:
             "margin_gib": _MARGIN / _GIB,
             "omlx_prefill_zone": _OMLX_PREFILL_ZONE,
             "available_gib": None if available is None else available / _GIB,
+            "omlx_available_gib": None if omlx_available is None else omlx_available / _GIB,
             "never_fit_basis": _never_fit_basis(never_budget),
             "never_fit_budget_gib": None if never_budget is None else never_budget / _GIB,
             "ollama_residents": {
@@ -4048,6 +4163,7 @@ class LoadGuard:
         resident: dict[str, int],
         seat: dict[str, Any],
         available: float | None,
+        omlx_available: float | None,
         never_budget: float | None,
         offload: dict[str, float],
     ) -> dict[str, Any]:
@@ -4071,7 +4187,11 @@ class LoadGuard:
         fits_ollama = (
             ollama_gib is not None and available is not None and ollama_gib * _GIB <= available
         )
-        fits_omlx = omlx_gib is not None and available is not None and omlx_gib * _GIB <= available
+        fits_omlx = (
+            omlx_gib is not None
+            and omlx_available is not None
+            and omlx_gib * _GIB <= omlx_available
+        )
         fits = resident_now or fits_ollama or fits_omlx
         best = min(gib for gib in (ollama_gib, omlx_gib) if gib is not None) if served else None
         return {
