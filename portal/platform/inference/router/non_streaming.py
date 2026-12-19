@@ -336,6 +336,15 @@ _ENGINE_SPECIFIC_KEYS = (
 )
 
 
+def engine_wire_body(body: dict[str, Any]) -> dict[str, Any]:
+    """Copy of ``body`` with Pipeline-private keys removed before an engine POST."""
+    return {
+        key: value
+        for key, value in body.items()
+        if not (key.startswith("portal_") or key.startswith("_portal_"))
+    }
+
+
 def _with_engine_options(
     body: dict[str, Any], backend_type: str, workspace_id: str
 ) -> dict[str, Any]:
@@ -444,7 +453,7 @@ async def _run_non_streaming_chain(
             async with _http_client.stream(
                 "POST",
                 hop_url,
-                json=hop_body,
+                json=engine_wire_body(hop_body),
                 **workspace_request_kwargs(_http_client, workspace_id),
             ) as resp:
                 resp.raise_for_status()
@@ -1100,8 +1109,7 @@ async def _post_fitted(
         model=str(body.get("model") or ""),
         engine=_backend_type_for_url(url),
     )
-    wire_body = {key: value for key, value in body.items() if key != "_portal_tool_source"}
-    return await _post_with_liveness(client, url, wire_body, timeout, workspace_id)
+    return await _post_with_liveness(client, url, engine_wire_body(body), timeout, workspace_id)
 
 
 #: Last-resort safeguard for a non-streamed socket the engine still reports active (hung-socket).

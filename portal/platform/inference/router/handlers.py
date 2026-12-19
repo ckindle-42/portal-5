@@ -211,10 +211,13 @@ def _json_with_handoff_notice(response: JSONResponse, notice: str) -> JSONRespon
 async def _prefix_handoff_stream(
     source: AsyncIterable[str | bytes | memoryview], notice: str
 ) -> AsyncIterator[bytes]:
-    if notice:
-        yield _content_chunk("chatcmpl-handoff", "auto", notice)
-    async for chunk in source:
-        yield chunk.encode() if isinstance(chunk, str) else bytes(chunk)
+    try:
+        if notice:
+            yield _content_chunk("chatcmpl-handoff", "auto", notice)
+        async for chunk in source:
+            yield chunk.encode() if isinstance(chunk, str) else bytes(chunk)
+    finally:
+        await _close_async_iterator(source)
 
 
 def _response_with_handoff_notice(response: Any) -> Any:
@@ -268,8 +271,6 @@ async def _with_portal_timings(
     timing frame immediately before the SSE terminator."""
     seen = {"usage": False, "done": False}
     notice = take_handoff_notice()
-    if notice:
-        yield _content_chunk("chatcmpl-handoff", "auto", notice)
 
     def _closing_frames() -> Iterator[bytes]:
         if usage_wanted and not seen["usage"]:
@@ -288,6 +289,8 @@ async def _with_portal_timings(
         _stream_with_request_deadline(source, timeout_s), workspace_id, usage_wanted
     )
     try:
+        if notice:
+            yield _content_chunk("chatcmpl-handoff", "auto", notice)
         try:
             async for frame in _forward_stream_until_done(source_iter, _closing_frames, seen):
                 yield frame
@@ -335,9 +338,10 @@ async def _forward_stream_until_done(
         raw = chunk.encode() if isinstance(chunk, str) else bytes(chunk)
         if b'"usage"' in raw:
             seen["usage"] = True
-        marker = b"data: [DONE]"
-        if marker in raw:
-            before, separator, after = raw.partition(marker)
+        done_at = _sse_done_index(raw)
+        if done_at >= 0:
+            marker = b"data: [DONE]"
+            before, separator, after = raw[:done_at], marker, raw[done_at + len(marker) :]
             if before:
                 yield before
             for frame in closing_frames():
@@ -397,10 +401,78 @@ async def _turn_timeout_frames(
     yield frames[-1]
 
 
+def _sse_done_index(raw: bytes) -> int:
+    """Index of a protocol ``data: [DONE]`` line, or ``-1`` when the bytes are content."""
+    marker = b"data: [DONE]"
+    start = 0
+    while True:
+        idx = raw.find(marker, start)
+        if idx < 0:
+            return -1
+        at_line = idx == 0 or raw[idx - 1] == 0x0A
+        rest = raw[idx + len(marker) :]
+        ends_line = not rest or rest[:1] in (b"\n", b"\r")
+        if at_line and ends_line:
+            return idx
+        start = idx + 1
+
+
 async def _close_async_iterator(source: Any) -> None:
+    """Close ``source`` without starting an async generator that never ran."""
     close = getattr(source, "aclose", None)
     if close is not None:
         await close()
+
+
+class _DetachedStreamBody:
+    """Release a detached slot even when the response body never starts."""
+
+    def __init__(
+        self,
+        slot: RequestSlot,
+        source: AsyncIterable[str | bytes | memoryview],
+    ) -> None:
+        self._slot = slot
+        self._source = source
+        self._iterator: AsyncIterator[str | bytes | memoryview] | None = None
+        self._released = False
+
+    def __aiter__(self) -> AsyncIterator[str | bytes | memoryview]:
+        if self._iterator is None:
+            self._iterator = self._iterate()
+        return self._iterator
+
+    async def _iterate(self) -> AsyncIterator[str | bytes | memoryview]:
+        try:
+            async for chunk in self._source:
+                yield chunk
+        finally:
+            try:
+                await _close_async_iterator(self._source)
+            finally:
+                self._release()
+
+    def _release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._slot.release()
+        finalize_trace()
+
+    async def aclose(self) -> None:
+        if self._released:
+            return
+        try:
+            if self._iterator is not None:
+                await _close_async_iterator(self._iterator)
+            else:
+                await _close_async_iterator(self._source)
+        finally:
+            self._release()
+
+    def __del__(self) -> None:
+        if not self._released:
+            self._release()
 
 
 def _is_sse_comment(chunk: str | bytes | memoryview) -> bool:
@@ -533,15 +605,17 @@ def _timed_stream_response(
     workspace_id: str = "unknown",
     start_time: float | None = None,
     timeout_s: float | None = None,
+    slot: RequestSlot | None = None,
 ) -> Any:
     if isinstance(response, StreamingResponse):
-        response.body_iterator = _with_portal_timings(
+        body = _with_portal_timings(
             response.body_iterator,
             usage_wanted=usage_wanted,
             workspace_id=workspace_id,
             start_time=start_time,
             timeout_s=timeout_s,
         )
+        response.body_iterator = _DetachedStreamBody(slot, body) if slot is not None else body
     return response
 
 
@@ -1780,13 +1854,15 @@ async def _dispatch_non_streaming(
                 **({"max_hops": configured_hops} if configured_hops is not None else {}),
             )
         except BackendRequestError as exc:
-            if not is_last and is_omlx_capacity_refusal(exc.status_code, exc.detail):
+            if is_omlx_capacity_refusal(exc.status_code, exc.detail):
                 # An oMLX capacity refusal is curable by the next candidate's engine;
                 # remember it and report it only if no candidate can serve the request.
                 capacity_exc = exc
                 note_capacity_refusal(backend, workspace_id, body)
                 trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
-                continue
+                if not is_last:
+                    continue
+                break
             _record_error(workspace_id, f"backend_http_{exc.status_code}")
             trace_span("backend.attempt", backend=backend.id, outcome=f"http_{exc.status_code}")
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
@@ -2229,6 +2305,7 @@ async def chat_completions(
                 workspace_id=workspace_id,
                 start_time=start_time,
                 timeout_s=_turn_timeout_s(),
+                slot=slot,
             )
 
         backend, target_model, _model_hint, _chain, _secondary_model, _tertiary_model = (
@@ -2276,12 +2353,15 @@ async def chat_completions(
                 client_tools_only=_client_tools_only,
             )
             _streaming_response = StreamingResponse(
-                _with_portal_timings(
-                    _room(backend, backend_body, _stream_fn, workspace_id),
-                    usage_wanted=stream_usage_requested(body),
-                    workspace_id=workspace_id,
-                    start_time=start_time,
-                    timeout_s=_turn_timeout_s(),
+                _DetachedStreamBody(
+                    slot,
+                    _with_portal_timings(
+                        _room(backend, backend_body, _stream_fn, workspace_id),
+                        usage_wanted=stream_usage_requested(body),
+                        workspace_id=workspace_id,
+                        start_time=start_time,
+                        timeout_s=_turn_timeout_s(),
+                    ),
                 ),
                 media_type="text/event-stream",
                 headers=route_headers(workspace_id, backend, target_model),
@@ -2296,29 +2376,32 @@ async def chat_completions(
 
         slot.detach()
         _streaming_response = StreamingResponse(
-            _with_portal_timings(
-                _stream_with_fallback(
-                    backend,
-                    body,
-                    workspace_id,
-                    target_model,
-                    persona,
-                    effective_tools,
-                    start_time,
-                    _has_tools,
-                    _chain,
-                    _portal_no_tools,
-                    _secondary_model,
-                    _tertiary_model,
-                    remaining,
-                    slot,
-                    backend_body,
-                    client_tools_only=_client_tools_only,
+            _DetachedStreamBody(
+                slot,
+                _with_portal_timings(
+                    _stream_with_fallback(
+                        backend,
+                        body,
+                        workspace_id,
+                        target_model,
+                        persona,
+                        effective_tools,
+                        start_time,
+                        _has_tools,
+                        _chain,
+                        _portal_no_tools,
+                        _secondary_model,
+                        _tertiary_model,
+                        remaining,
+                        slot,
+                        backend_body,
+                        client_tools_only=_client_tools_only,
+                    ),
+                    usage_wanted=stream_usage_requested(body),
+                    workspace_id=workspace_id,
+                    start_time=start_time,
+                    timeout_s=_turn_timeout_s(),
                 ),
-                usage_wanted=stream_usage_requested(body),
-                workspace_id=workspace_id,
-                start_time=start_time,
-                timeout_s=_turn_timeout_s(),
             ),
             media_type="text/event-stream",
             headers=route_headers(workspace_id, backend, target_model),
