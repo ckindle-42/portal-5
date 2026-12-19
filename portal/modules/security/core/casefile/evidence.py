@@ -3486,6 +3486,7 @@ def _run_hunt_queries(
     dict[str, list[dict[str, str]]],
     list[str],
     list[str],
+    list[str],
     dict[str, str],
     Window,
     Window,
@@ -3501,6 +3502,7 @@ def _run_hunt_queries(
     )
     output: dict[str, list[dict[str, str]]] = {}
     incomplete: list[str] = []
+    baseline_unavailable: list[str] = []
     no_coverage: list[str] = []
     causes: dict[str, str] = {}
     basis: dict[str, str] = {}
@@ -3521,6 +3523,18 @@ def _run_hunt_queries(
             incomplete.append(key)
         if (_incomplete(now_result) or _incomplete(prior_result)) and key not in incomplete:
             incomplete.append(key)
+        # Distinguish a bounded collection (complete current coverage, no historical baseline) from
+        # genuinely incomplete telemetry coverage. The prior-7d contrast is suppressed either way, but
+        # the analyst/model must not read "no baseline" as "degraded coverage" of the current window.
+        if (pri_no_cov or pri_unk) and now_result.rows and not _incomplete(now_result):
+            if key not in baseline_unavailable:
+                baseline_unavailable.append(key)
+            causes.setdefault(
+                key,
+                "historical baseline unavailable: the prior-7d window has no events (bounded collection) "
+                "while current-window coverage is complete; baseline-dependent contrasts are suppressed and "
+                "within-window analysis remains valid — not degraded telemetry coverage",
+            )
         side_causes: list[str] = []
         if not needs_fallback:
             side_causes = [
@@ -3555,7 +3569,17 @@ def _run_hunt_queries(
             _apply_native_fallback(key, output, incomplete, causes, basis, fallback_result)
         if _within_eligible(key, output, basis, now_result, cur_no_cov, cur_unk, prior_result):
             within.add(key)
-    return output, incomplete, no_coverage, causes, current, prior, basis, frozenset(within)
+    return (
+        output,
+        incomplete,
+        baseline_unavailable,
+        no_coverage,
+        causes,
+        current,
+        prior,
+        basis,
+        frozenset(within),
+    )
 
 
 def _within_eligible(
@@ -4953,9 +4977,17 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector, start, end, window_selection = _hunt_entry(index, start, end, budget)
-    rows, incomplete, no_coverage, causes, current, prior, component_basis, within = (
-        _run_hunt_queries(collector, index, start, end)
-    )
+    (
+        rows,
+        incomplete,
+        baseline_unavailable,
+        no_coverage,
+        causes,
+        current,
+        prior,
+        component_basis,
+        within,
+    ) = _run_hunt_queries(collector, index, start, end)
     leads: dict[tuple[str, str], dict[str, Any]] = {}
     if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
         _host_fallback(collector, index, start, end, current, prior, incomplete, causes, leads)
@@ -5000,9 +5032,17 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "hypothesis_cap": 50,
         "incomplete_components": incomplete,
         "incomplete_causes": causes,
+        "baseline_unavailable_components": baseline_unavailable,
         "no_coverage_components": no_coverage,
         "component_basis": component_basis,
         "within_window_components": sorted(within),
+        "coverage_semantics": (
+            "baseline_unavailable_components have complete current-window coverage but no prior-7d history "
+            "(a bounded collection): baseline-dependent new-vs-prior contrasts are suppressed, within-window "
+            "analysis is valid, and this is NOT degraded telemetry coverage, an acceleration gap, or a search "
+            "failure. incomplete_components lists components whose current or prior query was truncated/errored "
+            "or lacked coverage; read incomplete_causes for the specific reason."
+        ),
         "query_limits": {
             "aggregate_rows": int(casefile_config()["hunt"]["max_aggregate_rows"]),
             "time_cap_seconds": QUERY_TIMEOUT_SECONDS,
