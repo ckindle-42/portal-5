@@ -19,7 +19,13 @@ from typing import Any, cast
 import httpx
 
 from . import reader
-from .evidence import BudgetReachedError, EvidenceCollector, EvidencePack, QueryBudget
+from .evidence import (
+    BudgetReachedError,
+    EvidenceCollector,
+    EvidencePack,
+    EvidenceSection,
+    QueryBudget,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +95,16 @@ _SYSTEM = (
 )
 
 
+def _hypothesis_line(hypothesis: Any) -> str:
+    """Render one lead hypothesis statement-first so the flagged behavior is legible to the model."""
+    if isinstance(hypothesis, dict):
+        statement = str(hypothesis.get("statement") or "").strip()
+        query_id = str(hypothesis.get("query_id") or "").strip()
+        text = f"[{query_id}] {statement}" if query_id else statement
+        return text[:300]
+    return str(hypothesis)[:300]
+
+
 def _lead_text(entity_type: str, entity: str, lead: dict[str, Any] | None) -> str:
     parts = [f"Hunt lead: entity {entity!r} (type {entity_type})."]
     if entity_type == "user" and entity.isdigit():
@@ -107,7 +123,7 @@ def _lead_text(entity_type: str, entity: str, lead: dict[str, Any] | None) -> st
             )
         hyp = lead.get("hypotheses") or []
         if isinstance(hyp, list) and hyp:
-            parts.append("Lead hypotheses: " + " | ".join(str(h)[:300] for h in hyp[:4]))
+            parts.append("Lead hypotheses: " + " | ".join(_hypothesis_line(h) for h in hyp[:4]))
         for key in ("detection_name", "contrast", "seed"):
             if lead.get(key):
                 parts.append(f"{key}: {json.dumps(lead[key], ensure_ascii=False)[:600]}")
@@ -205,6 +221,82 @@ def _compress_history(messages: list[dict[str, Any]], keep_recent: int = 2) -> N
             m["content"] = json.dumps(payload, ensure_ascii=False)
 
 
+def _seed_credential_rows(
+    collector: EvidenceCollector,
+    entity_type: str,
+    entity: str,
+    lead: dict[str, Any] | None,
+    pack: EvidencePack,
+    next_ref: int,
+) -> tuple[EvidenceSection, list[dict[str, str]]] | None:
+    """Read the hunt's flagged credential-access behavior class on this host as q1, before the model.
+
+    A host investigate can anchor on the lead's dominant association and never read the distinct
+    credential-access thread the hunt flagged. Seeding those rows first makes the investigator
+    reconstruct the flagged behavior regardless of which account ran it. None when the lead carries
+    no credential-access hypothesis or the entity is not a host; an errored or empty read is recorded
+    honestly (not-collected vs no-rows), never fabricated.
+    """
+    from .evidence import (
+        CREDENTIAL_ACCESS_QUERY_ID,
+        DISPLAY_LIMIT,
+        credential_access_host_spl,
+        rows_from,
+    )
+
+    if entity_type not in ("host", "ip") or not lead:
+        return None
+    hypotheses = lead.get("hypotheses")
+    if not isinstance(hypotheses, list) or not any(
+        isinstance(item, dict) and item.get("query_id") == CREDENTIAL_ACCESS_QUERY_ID
+        for item in hypotheses
+    ):
+        return None
+    try:
+        result = collector.query(credential_access_host_spl(collector.index, entity))
+        rows = rows_from(result)
+        error = result.error
+    except BudgetReachedError:
+        raise
+    except Exception as exc:  # a failed seed must not block the investigation
+        rows, error = [], str(exc)[:300]
+    section = pack.add_rows("follow_q1", rows[:DISPLAY_LIMIT], next_ref, error=error)
+    return section, rows
+
+
+def _start_collection(
+    collector: EvidenceCollector,
+    entity_type: str,
+    entity: str,
+    lead: dict[str, Any] | None,
+    pack: EvidencePack,
+) -> tuple[list[dict[str, Any]], int, int, dict[int, list[dict[str, str]]]]:
+    """Seed the flagged behavior class as q1 and build the opening messages and read state."""
+    queries = 0
+    next_ref = 1
+    full_rows: dict[int, list[dict[str, str]]] = {}
+    seeded = _seed_credential_rows(collector, entity_type, entity, lead, pack, next_ref)
+    lead_user = _lead_text(entity_type, entity, lead)
+    if seeded is not None:
+        section, rows = seeded
+        queries = 1
+        full_rows[1] = rows
+        next_ref = _pack_next(pack)
+        lead_user += (
+            "\n\nPre-collected flagged behavior-class rows on this host (q1: the hunt's "
+            "credential-access command-line class). Read these first - resolve the account that ran "
+            "them and reconstruct that thread from the raw events; then read the host's "
+            "process-creation command lines broadly enough to place it and catch other accounts' "
+            "threads. Use more(q=1) to read past the first page.\n"
+            + _rows_payload(section, total=len(rows))
+        )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": _SYSTEM},
+        {"role": "user", "content": lead_user},
+    ]
+    return messages, queries, next_ref, full_rows
+
+
 def collect(
     collector: EvidenceCollector,
     entity_type: str,
@@ -217,13 +309,9 @@ def collect(
     from .evidence import DISPLAY_LIMIT, rows_from
 
     pack = EvidencePack(collector.index, entity_type, entity, collector.start, collector.end)
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _SYSTEM},
-        {"role": "user", "content": _lead_text(entity_type, entity, lead)},
-    ]
-    queries = 0
-    next_ref = 1
-    full_rows: dict[int, list[dict[str, str]]] = {}
+    messages, queries, next_ref, full_rows = _start_collection(
+        collector, entity_type, entity, lead, pack
+    )
     for _turn in range(_MAX_TURNS):
         _compress_history(messages)
         try:
