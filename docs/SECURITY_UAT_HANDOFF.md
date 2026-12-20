@@ -14,11 +14,16 @@ Future refinements are driven by UAT usage and operator-reported defects, not
 by planned feature work — the closure format used for Compliance
 (`docs/COMPLIANCE_UAT_HANDOFF.md`).
 
-**UAT readiness: PENDING.** A live re-demonstration of the follow-through
-reconstruction fix (see *Follow-through correction* below) is running and has
-not yet been adjudicated. The orchestrator finalizes this readiness line and
-the requirement-1 closure conclusion after that adjudication. Everything else
-in this document reflects verified records.
+**UAT readiness: recommended for transition (operator approval).** The material
+acceptance gaps are closed or honestly bounded: investigative follow-through is
+re-demonstrated through the product (see *Follow-through correction* below);
+independent structural hunting is demonstrated on representative identity/cloud
+and container/workload telemetry; detection findings are used as complementary
+input; and long investigations deliver usable, recoverable results. Remaining
+items — network long-span ranking/stopping-depth, OT/ICS sub-hour-burst discovery
+resolution, and the minor items listed under *Known limitations* — are
+non-blocking UAT watch items, not planned feature work. Formal transition into
+UAT is the operator's decision.
 
 The analyst reads indexed telemetry and returns evidence-grounded assessments.
 It is an analyst aid: the operator owns the final verdict and every response
@@ -282,7 +287,7 @@ response was lost to a non-streaming client timeout, but the server-side
 receipts persisted and were recovered — the resilience behavior described
 below, observed in practice.
 
-### Follow-through correction — closure conclusion PENDING
+### Follow-through correction — closed (re-demonstrated through the product)
 
 Adjudication of the Windows-domain runs found a material follow-through gap:
 investigations anchored on the lead's account/thread and missed a distinct
@@ -301,11 +306,24 @@ proportionate corrections, all merged to `main`:
   rows are read regardless of account. No new vocabulary, no per-case machinery,
   no safeguard weakening.
 
-Both fixes are **component-verified on real data** (read-only): the seed
-collects the decisive command-line rows, benign parity is unchanged, and the
-bounded listing fits the turn budget. **The live product re-demonstration is
-running and has not been adjudicated. The requirement-1 closure conclusion is
-PENDING that re-demo** — component verification is not product proof.
+Both fixes are **component-verified on real data** (read-only) and were then
+**re-demonstrated live through the product** (application level: Open WebUI API →
+`security-reviewer`, universal estate question, no expected activity supplied).
+On the corrected stack the investigator autonomously pursued multiple distinct
+threads and **reconstructed the previously-missed credential-access thread** on
+the lateral-movement target — the LSASS-injection credential extraction targeting
+the domain krbtgt account, attributed **T1003.001** (not DCSync; no replication
+evidence), with the downstream golden-ticket / pass-the-ticket chain — and
+**delivered the completed assessments to the user** (no tool-result byte-budget
+refusals; the earlier "undetermined everywhere" outcome is gone). Citation,
+decision and grounding gates stayed fail-closed (downgrading unsupported claims);
+benign discrimination and reporting integrity were preserved. **Requirement 1
+(investigative follow-through) is satisfied at application level.** This is
+correction-validation on a known estate; independent generalization is carried by
+the breadth re-evaluations above. Residual non-blocking watch items: a
+citation-format friction on one host case (section names placed in a row-id
+field, correctly downgraded), and the broad host process-census depth remains
+model-guided rather than deterministic.
 
 ### Runtime expectations (measured)
 
