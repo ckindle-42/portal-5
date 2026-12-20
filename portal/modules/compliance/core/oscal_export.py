@@ -18,6 +18,7 @@ REGISTER_SOURCE = "urn:portal5:compliance:requirement-register"
 __all__ = [
     "OSCAL_VERSION",
     "REGISTER_SOURCE",
+    "assessment_plan",
     "assessment_results",
     "component_definition",
 ]
@@ -72,10 +73,41 @@ def _metadata(
 # ── assessment results ──────────────────────────────────────────────────────
 
 
+def assessment_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """One OSCAL assessment-plan document that imports a real System Security Plan.
+
+    ``plan`` is a persisted repository record (``plan_id``, ``plan_href``,
+    ``ssp_href``, ``title``, ``created_at``). The ``import-ssp.href`` names the
+    real SSP the plan assesses and must resolve to an actual SSP document -- it
+    is never invented here.
+    """
+    plan_id = str(plan["plan_id"])
+    ssp_href = str(plan["ssp_href"])
+    title = str(plan.get("title") or "Portal 5 compliance assessment plan")
+    last_modified = str(plan.get("created_at") or "")
+    props = [
+        _prop("export-source", "portal5-compliance"),
+        _prop("plan-id", plan_id),
+    ]
+    document = {
+        "uuid": _uuid("assessment-plan:" + plan_id),
+        "metadata": _metadata(title, last_modified, "1", props),
+        "import-ssp": {
+            "href": ssp_href,
+            "remarks": (
+                "The system security plan this assessment plan imports; its href "
+                "must resolve to the assessed system's SSP."
+            ),
+        },
+    }
+    return {"assessment-plan": document}
+
+
 def assessment_results(
     records: list[dict[str, Any]],
     *,
     source: str,
+    assessment_plan_href: str = "",
     max_evidence_chars: int = 4000,
 ) -> dict[str, Any]:
     """One assessment-results document over ``{"result": dict, "created_at": ISO}`` records."""
@@ -84,6 +116,18 @@ def assessment_results(
     results = [_result(record, max_evidence_chars) for record in records]
     results.sort(key=lambda r: (r["title"], r["uuid"]))
     version = str((records[0].get("result") or {}).get("engine_version") or "1")
+    import_ap_href = assessment_plan_href or source
+    if assessment_plan_href:
+        ap_remarks = (
+            "This reference resolves to the persisted Portal 5 assessment plan "
+            + import_ap_href
+            + "; the plan imports the assessed system's system security plan."
+        )
+    else:
+        ap_remarks = (
+            "Portal records no separate OSCAL assessment plan; this reference "
+            "identifies the persisted assessment or run the results came from."
+        )
     document = {
         "uuid": _uuid("assessment-results:" + source),
         "metadata": _metadata(
@@ -93,11 +137,8 @@ def assessment_results(
             [_prop("export-source", "portal5-compliance")],
         ),
         "import-ap": {
-            "href": source,
-            "remarks": (
-                "Portal records no separate OSCAL assessment plan; this reference "
-                "identifies the persisted assessment or run the results came from."
-            ),
+            "href": import_ap_href,
+            "remarks": ap_remarks,
         },
         "results": results,
     }
