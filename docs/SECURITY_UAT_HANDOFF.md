@@ -14,7 +14,8 @@ Future refinements are driven by UAT usage and operator-reported defects, not
 by planned feature work — the closure format used for Compliance
 (`docs/COMPLIANCE_UAT_HANDOFF.md`).
 
-**UAT readiness: recommended for transition (operator approval).** The material
+**UAT transition: APPROVED (operator, 2026-12-20).** Initial development is
+closed; the Security Analyst enters UAT. The material
 acceptance gaps are closed or honestly bounded: investigative follow-through is
 re-demonstrated through the product (see *Follow-through correction* below);
 independent structural hunting is demonstrated on representative identity/cloud
@@ -22,8 +23,7 @@ and container/workload telemetry; detection findings are used as complementary
 input; and long investigations deliver usable, recoverable results. Remaining
 items — network long-span ranking/stopping-depth, OT/ICS sub-hour-burst discovery
 resolution, and the minor items listed under *Known limitations* — are
-non-blocking UAT watch items, not planned feature work. Formal transition into
-UAT is the operator's decision.
+non-blocking UAT watch items, not planned feature work.
 
 The analyst reads indexed telemetry and returns evidence-grounded assessments.
 It is an analyst aid: the operator owns the final verdict and every response
