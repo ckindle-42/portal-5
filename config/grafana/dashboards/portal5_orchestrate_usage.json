@@ -7,7 +7,7 @@
     "cost"
   ],
   "schemaVersion": 38,
-  "version": 9,
+  "version": 11,
   "editable": true,
   "refresh": "1m",
   "time": {
@@ -18,791 +18,1095 @@
   "description": "The top screen answers the operator's four questions at a glance: every plan window's state with the binding window marked (Q1), projected unused at reset (Q2), running lanes by plan and seat plus the orchestrator's own plan, posture and pace (Q3), and metered spend today/this week against the daily cap (Q4). Runs per seat and kind and burn history with window resets live on the orchestrate drilldown dashboard (Q5, Q6). Colour: red = burning ahead / overspent / exhausted, amber = leaving quota unused, green = on pace.\n\nColour rule: red = bad, green = good. Cost is bad; cash left, saved value and accept rate are good. Pace is coloured by meaning: burning ahead/overspent is red, on pace green, behind even burn amber. Projected unused is waste, so green is zero and red is high. A grey cell is a pure count with no good/bad direction.",
   "panels": [
     {
-      "type": "row",
-      "id": 100,
-      "title": "Top screen \u2014 plan states, who is working, metered spend",
+      "id": 2,
+      "type": "marcusolsson-dynamictext-panel",
+      "title": "",
+      "transparent": true,
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 1
-      },
-      "collapsed": false
-    },
-    {
-      "id": 7,
-      "type": "stat",
-      "title": "Cash Spent (7d)",
-      "description": "Real money across every metered tier in the dashboard window. Red = money leaving the account; zero spend is the only green value. Colour: red = money spent (bad); green = value saved/zero spend (good).",
-      "gridPos": {
-        "x": 0,
-        "y": 1,
-        "w": 3,
-        "h": 4
+        "h": 3
       },
       "targets": [
         {
-          "refId": "A",
-          "expr": "sum(orchestrate_window_cost_usd{window=\"7d\"})",
-          "instant": true
+          "expr": "vector(1)",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 0.01
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "transformations": [],
       "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
+        "renderMode": "allRows",
+        "content": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 Portal 5 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 Portal 5 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\n",
+        "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 13px 20px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px;\n}\n.itd-brand { display: flex; align-items: center; gap: 12px; }\n.itd-mark {\n  height: 32px; width: 32px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n}\n.itd-mark-inner { height: 15px; width: 15px; border: 2px solid #12C9D3; border-radius: 50%; background: #07121D; }\n.itd-eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #12C9D3; }\n.itd-h1 { font-size: 18px; font-weight: 760; letter-spacing: -0.03em; color: #F5F8FA; margin-top: 1px; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 14px 16px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-pillar.err { border-top-color: #F06464; }\n.itd-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }\n.itd-kv { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }\n.itd-k { font-size: 10.5px; color: #8FA6B8; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-v { font-size: 18px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-v.ok { color: #2ED4A7; }\n.itd-v.warn { color: #F5B74F; }\n.itd-v.err { color: #F06464; }\n.itd-v.cyan { color: #12C9D3; }\n",
+        "wrap": false,
+        "editors": [
+          "styles",
+          "helpers",
+          "afterRender"
+        ],
+        "afterRender": "(() => {\n  const id = 'itd-grafana-unified-theme';\n  let el = document.getElementById(id);\n  if (!el) {\n    el = document.createElement('style');\n    el.id = id;\n    document.head.appendChild(el);\n  }\n  el.textContent = `\n    /* Canvas & page chrome */\n    body,\n    .main-view,\n    .grafana-app,\n    [data-testid=\"dashboard-scene-page\"],\n    .scrollbar-view,\n    .react-grid-layout {\n      background-color: #07121D !important;\n      font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif !important;\n    }\n    /* Non-transparent native Grafana panel cards */\n    .panel-container:not(.panel-container--transparent),\n    section[data-testid*=\"Panel\"]:not(.panel-container--transparent) {\n      background: linear-gradient(180deg, #0D2433 0%, #091926 100%) !important;\n      border: 1px solid rgba(43, 87, 100, 0.65) !important;\n      border-radius: 10px !important;\n      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28) !important;\n    }\n    .panel-container--transparent {\n      background: transparent !important;\n      border: none !important;\n      box-shadow: none !important;\n    }\n    /* Panel titles */\n    .panel-title,\n    [data-testid=\"data-testid Panel header\"] h2,\n    [data-testid=\"data-testid Panel header\"] span {\n      color: #F5F8FA !important;\n      font-weight: 700 !important;\n      letter-spacing: -0.015em !important;\n    }\n    /* Collapsed & expanded section rows */\n    .dashboard-row,\n    [data-testid=\"dashboard-row-container\"] {\n      background: #0B1B29 !important;\n      border: 1px solid rgba(43, 87, 100, 0.65) !important;\n      border-left: 3px solid #12C9D3 !important;\n      border-radius: 8px !important;\n      padding: 2px 10px !important;\n    }\n    .dashboard-row__title,\n    [data-testid=\"dashboard-row-title\"] {\n      color: #B7E8ED !important;\n      font-weight: 750 !important;\n      letter-spacing: 0.02em !important;\n    }\n    /* Native Grafana tables */\n    [role=\"table\"],\n    .rdg {\n      background: transparent !important;\n      --rdg-background-color: transparent !important;\n      --rdg-header-background-color: #07121D !important;\n      --rdg-row-hover-background-color: rgba(18, 201, 211, 0.08) !important;\n      --rdg-border-color: rgba(43, 87, 100, 0.45) !important;\n    }\n    [role=\"columnheader\"] {\n      background: #07121D !important;\n      color: #8FA6B8 !important;\n      font-size: 11px !important;\n      font-weight: 800 !important;\n      letter-spacing: 0.06em !important;\n      text-transform: uppercase !important;\n      border-bottom: 1px solid #2B5764 !important;\n    }\n    [role=\"gridcell\"] {\n      color: #E2ECF2 !important;\n      border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;\n    }\n    /* Legend & chart axes */\n    .uplot, .u-wrap { background: transparent !important; }\n  `;\n  return () => {\n    const cur = document.getElementById(id);\n    if (cur) cur.remove();\n  };\n})();"
       }
     },
     {
-      "id": 8,
-      "type": "stat",
-      "title": "Prepaid Value Saved (7d)",
-      "description": "What the prepaid tiers' tokens would have cost at the cheapest metered equivalent's list price. This is the subscriptions earning their keep. Colour: red = money spent (bad); green = value saved/zero spend (good).",
+      "id": 3,
+      "type": "marcusolsson-dynamictext-panel",
+      "title": "",
+      "transparent": true,
       "gridPos": {
-        "x": 3,
-        "y": 1,
-        "w": 3,
-        "h": 4
+        "x": 0,
+        "y": 3,
+        "w": 24,
+        "h": 6
       },
       "targets": [
         {
-          "refId": "A",
           "expr": "sum(orchestrate_window_notional_usd{window=\"7d\"}) - sum(orchestrate_window_cost_usd{window=\"7d\"})",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#8e8e8e",
-                "value": null
-              },
-              {
-                "color": "#199e70",
-                "value": 0.01
-              }
-            ]
-          }
+          "instant": true,
+          "format": "table",
+          "refId": "SAVED"
         },
-        "overrides": []
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 9,
-      "type": "stat",
-      "title": "Dispatches (7d)",
-      "description": "Worker dispatches recorded across all tiers. Grey is deliberate: dispatch volume alone is neither good nor bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 6,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
         {
-          "refId": "A",
+          "expr": "sum(orchestrate_window_cost_usd{window=\"7d\"})",
+          "instant": true,
+          "format": "table",
+          "refId": "CASH"
+        },
+        {
           "expr": "sum(orchestrate_window_runs{window=\"7d\"})",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
-          }
+          "instant": true,
+          "format": "table",
+          "refId": "RUNS"
         },
-        "overrides": []
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 10,
-      "type": "stat",
-      "title": "Accept Rate (7d)",
-      "description": "Share of reviewed dispatches accepted. Routing ranks on cost per ACCEPTED slice, so this is the denominator that matters \u2014 a cheap tier rejected half the time is the expensive one. Denominator is model-fault verdicts only: brief-gap, orchestrator/setup errors, duplicate or obsolete lanes and vendor stops are excluded. Red below 60%, amber to 85%, green at/above 85%. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 9,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
         {
-          "refId": "A",
           "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\"}) / clamp_min(sum(orchestrate_window_judged{window=\"7d\"}), 1)",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "#c98500",
-                "value": 70
-              },
-              {
-                "color": "#199e70",
-                "value": 90
-              }
-            ]
-          }
+          "instant": true,
+          "format": "table",
+          "refId": "ACC"
         },
-        "overrides": []
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 140,
-      "type": "stat",
-      "title": "Metered today, % of daily cap",
-      "description": "Q4: metered cash since local billing midnight over the auto-only daily cap the dispatcher enforces \u2014 both figures are dispatch's own. Green under 70% of the daily cap, amber to 100%, red at/over the cap (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 12,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
         {
-          "refId": "A",
-          "expr": "100 * orchestrate_metered_spend_usd{window=\"today\"} / orchestrate_metered_auto_daily_cap_usd",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "#c98500",
-                "value": 70
-              },
-              {
-                "color": "red",
-                "value": 100
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 141,
-      "type": "stat",
-      "title": "Metered spend, trailing week",
-      "description": "Q4: metered cash over the trailing 7 days, summed over the plans dispatch marks metered. Red = cash spent; green only at zero. The amber band is the low-spend range. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 15,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
+          "expr": "100 * orchestrate_metered_spend_usd{window=\"today\"} / clamp_min(orchestrate_metered_auto_daily_cap_usd, 0.01)",
+          "instant": true,
+          "format": "table",
+          "refId": "MCAP"
+        },
         {
-          "refId": "A",
           "expr": "orchestrate_metered_spend_usd{window=\"week\"}",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "#c98500",
-                "value": 25
-              },
-              {
-                "color": "red",
-                "value": 100
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 129,
-      "type": "stat",
-      "title": "Pools Resetting to Waste",
-      "description": "orchestrate_burn_idle_capacity = 1 for a pool whose projected unused passes the gate with no ready backlog item able to draw it. Each fired once per window to Telegram/pushover (dedup in ~/.claude/orchestrate/idle_capacity.json) \u2014 this panel is the at-a-glance history via the state gauge. Green 0 = nothing resets to waste; any red pool is bad. Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
-      "gridPos": {
-        "x": 18,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(orchestrate_drill_item{kind=\"idle\",state=\"idle\"})"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          },
-          "links": [
-            {
-              "title": "Show items",
-              "url": "/d/portal5-orchestrate-drilldown/items?orgId=1&var-kind=idle&var-state=idle&var-plan=All",
-              "targetBlank": false
-            }
-          ]
+          "instant": true,
+          "format": "table",
+          "refId": "MWEEK"
         },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "background",
-        "graphMode": "area",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "title": "Rate-Limited Pools Now",
-      "type": "stat",
-      "gridPos": {
-        "x": 21,
-        "y": 1,
-        "w": 3,
-        "h": 4
-      },
-      "targets": [
         {
-          "refId": "A",
-          "expr": "sum(orchestrate_drill_item{kind=\"quota_alert\",state=\"rate_limit\"})",
-          "legendFormat": "fenced pools"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "steps": [
-              {
-                "value": 0,
-                "color": "green"
-              },
-              {
-                "value": 1,
-                "color": "red"
-              }
-            ]
-          },
-          "links": [
-            {
-              "title": "Show items",
-              "url": "/d/portal5-orchestrate-drilldown/items?orgId=1&var-kind=quota_alert&var-state=rate_limit&var-plan=All",
-              "targetBlank": false
-            }
-          ]
-        }
-      },
-      "id": 122,
-      "description": "Green 0 = no rate-limited pool; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
-    },
-    {
-      "id": 142,
-      "type": "stat",
-      "title": "Lanes running now",
-      "description": "Q3: live lanes from dispatch's job snapshot (orchestrate_lane_running) \u2014 the table below names them by plan and seat. Grey 0 = no lane running; green 1 or more = work is progressing (good). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 0,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
           "expr": "sum(orchestrate_lane_running) or vector(0)",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#8e8e8e",
-                "value": null
-              },
-              {
-                "color": "#199e70",
-                "value": 1
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 143,
-      "type": "stat",
-      "title": "Orchestrator plan",
-      "description": "Q3: the plan the orchestrator itself runs on, with how dispatch detected it. Grey: the plan name is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 4,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "orchestrate_orchestrator_plan",
           "instant": true,
-          "legendFormat": "{{plan}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "#8e8e8e"
-          }
-        }
-      },
-      "options": {
-        "textMode": "name",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 144,
-      "type": "stat",
-      "title": "Orchestrator posture",
-      "description": "Q3: the orchestrator's posture level \u2014 the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word. Green NORMAL, amber CONSERVE, red RESERVE (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 8,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "orchestrate_orchestrator_posture{level=\"NORMAL\"} * 1",
-          "instant": true,
-          "legendFormat": "{{level}}"
+          "format": "table",
+          "refId": "LANES"
         },
         {
-          "refId": "B",
-          "expr": "orchestrate_orchestrator_posture{level=\"CONSERVE\"} * 2",
+          "expr": "count(orchestrate_orchestrator_plan) or vector(0)",
           "instant": true,
-          "legendFormat": "{{level}}"
+          "format": "table",
+          "refId": "ORCH"
         },
         {
-          "refId": "C",
-          "expr": "orchestrate_orchestrator_posture{level=\"RESERVE\"} * 3",
+          "expr": "count(orchestrate_dispatch_agreement == 1) or vector(0)",
           "instant": true,
-          "legendFormat": "{{level}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "#c98500",
-                "value": 2
-              },
-              {
-                "color": "red",
-                "value": 3
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "name",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 145,
-      "type": "stat",
-      "title": "Orchestrator pace",
-      "description": "Q3: the orchestrator plan's long-pool pace surplus the router reads (fraction; negative = burning ahead, positive = behind an even burn, i.e. wasting). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste).",
-      "gridPos": {
-        "x": 12,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
+          "format": "table",
+          "refId": "AG_OK"
+        },
         {
-          "refId": "A",
-          "expr": "orchestrate_orchestrator_pace",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "decimals": 2,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "#199e70",
-                "value": -0.1
-              },
-              {
-                "color": "#c98500",
-                "value": 0
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 146,
-      "type": "stat",
-      "title": "Overspent windows",
-      "description": "Windows whose vendor-used percent is over 100 \u2014 billing extra usage or capped out. This is the overspend the previous layout read as fine. Green 0 = no window overspent; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 16,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
+          "expr": "count(orchestrate_dispatch_agreement) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_TOT"
+        },
         {
-          "refId": "A",
+          "expr": "count(orchestrate_dispatch_agreement == 0) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_BAD"
+        },
+        {
+          "expr": "sum(orchestrate_drill_item{kind=\"idle\",state=\"idle\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "WASTE_P"
+        },
+        {
+          "expr": "sum(orchestrate_drill_item{kind=\"quota_alert\",state=\"rate_limit\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "RL"
+        },
+        {
           "expr": "count(orchestrate_quota_pct_used > 100) or vector(0)",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "background",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 147,
-      "type": "stat",
-      "title": "Plans burning ahead (binding)",
-      "description": "Plans whose binding window is ahead of even burn or projects exhaust before reset \u2014 dispatch's own binding status (needs the exporter restarted on the binding-window build). Green 0 = no plan burning ahead; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 20,
-        "y": 5,
-        "w": 4,
-        "h": 4
-      },
-      "targets": [
+          "instant": true,
+          "format": "table",
+          "refId": "OVER"
+        },
         {
-          "refId": "A",
-          "expr": "count(orchestrate_plan_binding_pace_status{status=~\"ahead|exhaust before reset\"})",
-          "instant": true
+          "expr": "count(orchestrate_plan_binding_pace_status{status=~\"ahead|exhaust before reset\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AHEAD"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          }
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
         }
-      },
+      ],
       "options": {
-        "textMode": "value",
-        "colorMode": "background",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
+        "renderMode": "allRows",
+        "content": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Prepaid Saved</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Prepaid Saved</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\n",
+        "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 13px 20px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px;\n}\n.itd-brand { display: flex; align-items: center; gap: 12px; }\n.itd-mark {\n  height: 32px; width: 32px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n}\n.itd-mark-inner { height: 15px; width: 15px; border: 2px solid #12C9D3; border-radius: 50%; background: #07121D; }\n.itd-eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #12C9D3; }\n.itd-h1 { font-size: 18px; font-weight: 760; letter-spacing: -0.03em; color: #F5F8FA; margin-top: 1px; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 14px 16px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-pillar.err { border-top-color: #F06464; }\n.itd-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }\n.itd-kv { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }\n.itd-k { font-size: 10.5px; color: #8FA6B8; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-v { font-size: 18px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-v.ok { color: #2ED4A7; }\n.itd-v.warn { color: #F5B74F; }\n.itd-v.err { color: #F06464; }\n.itd-v.cyan { color: #12C9D3; }\n",
+        "wrap": false,
+        "editors": [
+          "styles",
+          "helpers"
+        ]
       }
     },
     {
-      "id": 17,
+      "id": 4,
       "type": "table",
-      "title": "Every plan window \u2014 % left, pace, reset; binding window marked",
-      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset. Used % green below 70, amber to 90, red above (bad). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
+      "title": "Binding Window State, Pace, Admission & Dispatch Parity",
+      "description": "One row per plan, read only from the shared binding series dispatch computes (orchestrate_plan_binding_* and orchestrate_dispatch_agreement): the window that binds admission, elapsed-minus-used pace, the status word burn prints ('ahead', 'behind', 'on pace', 'exhaust before reset'), projected unused at reset, whether new lanes are admitted, and whether the exported binding window is the one burn ranks. A red 'DISAGREES' cell means the dashboard and the controller are reading different windows; `dispatch.py burn --check-exporter` exits non-zero on the same condition. Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
       "gridPos": {
         "x": 0,
         "y": 9,
         "w": 24,
-        "h": 12
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "PLAN",
+          "expr": "orchestrate_plan_binding_window",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "PACE",
+          "expr": "orchestrate_plan_binding_pace_delta_pp",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "STATUS",
+          "expr": "orchestrate_plan_binding_pace_status",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "WASTE",
+          "expr": "100 * orchestrate_plan_binding_projected_unused",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ADMITS",
+          "expr": "orchestrate_plan_binding_admits_new_lanes",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "AGREE",
+          "expr": "orchestrate_dispatch_agreement",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "Value #PLAN": true
+            },
+            "indexByName": {
+              "plan": 0,
+              "window": 1,
+              "status": 2,
+              "Value #PACE": 3,
+              "Value #WASTE": 4,
+              "Value #ADMITS": 5,
+              "Value #AGREE": 6
+            },
+            "renameByName": {
+              "plan": "Plan",
+              "window": "Window",
+              "status": "Status",
+              "Value #PACE": "Pace (pp)",
+              "Value #WASTE": "Waste %",
+              "Value #ADMITS": "Admits",
+              "Value #AGREE": "Parity"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Status",
+                "desc": false
+              },
+              {
+                "field": "Plan",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Window"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ahead": {
+                        "text": "ahead",
+                        "color": "#F06464",
+                        "index": 0
+                      },
+                      "exhaust before reset": {
+                        "text": "exhaust before reset",
+                        "color": "#F06464",
+                        "index": 1
+                      },
+                      "behind": {
+                        "text": "behind",
+                        "color": "#c98500",
+                        "index": 2
+                      },
+                      "on pace": {
+                        "text": "on pace",
+                        "color": "#199e70",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pace (pp)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^-",
+                      "result": {
+                        "text": "ahead",
+                        "color": "#F06464",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^0(?:\\.0+)?$",
+                      "result": {
+                        "text": "on pace",
+                        "color": "#199e70",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^.+$",
+                      "result": {
+                        "text": "behind",
+                        "color": "#c98500",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Waste %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 10
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Admits"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "yes",
+                        "color": "#199e70",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "no",
+                        "color": "#F06464",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Parity"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "agrees",
+                        "color": "#199e70",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "DISAGREES",
+                        "color": "#F06464",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Live Running Lanes",
+      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running \u2014 see the drilldown's items table for them. Green 'running' = healthy; red 'stalled' = bad. A lane not listed is not running. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "orchestrate_lane_running",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "plan": 0,
+              "tier": 1,
+              "kind": 2,
+              "state": 3,
+              "role": 4
+            },
+            "renameByName": {
+              "plan": "Plan",
+              "tier": "Seat",
+              "kind": "Kind",
+              "state": "State",
+              "role": "Role"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Plan",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seat"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "running": {
+                        "text": "running",
+                        "color": "#199e70",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "value",
+                    "options": {
+                      "stalled": {
+                        "text": "stalled",
+                        "color": "#F06464",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Metered Cash & Live Balances",
+      "description": "Q4: authoritative cash per metered plan, one row per plan \u2014 `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles \u2014 plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number. Cash left green above $20, amber to $5, red at/below zero (bad). Spend columns red for money out. Orca's vendor total is a 30-day gauge, not lifetime; DeepSeek's export is topped up with booked spend after its cutoff. A vendor balance drop can understate spend when the account was topped up, so Metered today/week (the booked ledger) is the direct-usage figure. Colour: green = cash left; red = at or below zero (bad).",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "LEFT",
+          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"left\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "SPENT",
+          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"spent\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "LIFE",
+          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"lifetime\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ASOF",
+          "expr": "sum by (plan) (orchestrate_metered_cash_as_of_timestamp) * 1000",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "TODAY",
+          "expr": "sum by (plan) (orchestrate_metered_plan_spend_usd{window=\"today\"})",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "WEEK",
+          "expr": "sum by (plan) (orchestrate_metered_plan_spend_usd{window=\"week\"})",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "plan": 0,
+              "Value #LEFT": 1,
+              "Value #SPENT": 2,
+              "Value #TODAY": 3,
+              "Value #WEEK": 4,
+              "Value #LIFE": 5,
+              "Value #ASOF": 6
+            },
+            "renameByName": {
+              "plan": "Plan",
+              "Value #LEFT": "Cash left",
+              "Value #SPENT": "Spent (anchor / MTD)",
+              "Value #LIFE": "Vendor lifetime",
+              "Value #ASOF": "As of",
+              "Value #TODAY": "Metered today",
+              "Value #WEEK": "Metered week"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Plan",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "right",
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cash left"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#F06464",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 5
+                    },
+                    {
+                      "color": "#199e70",
+                      "value": 20
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Spent (anchor / MTD)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 160
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 0.01
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Vendor lifetime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "As of"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              },
+              {
+                "id": "custom.width",
+                "value": 185
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Metered today"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 0.01
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Metered week"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 0.01
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "All Plan Windows \u2014 Full Matrix",
+      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset. Used % green below 70, amber to 90, red above (bad). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 10
       },
       "targets": [
         {
@@ -909,15 +1213,15 @@
               "plan": "Plan",
               "window": "Window",
               "Value #BINDS": "Binding",
-              "Value #ADMITS": "Admits new lanes",
+              "Value #ADMITS": "Admits",
               "Value #LEFT": "Left %",
               "Value #USED": "Used %",
-              "Value #ELAPSED": "Window elapsed %",
-              "Value #PACE": "Pace vs even (pp)",
-              "Value #DRY": "Early-dry (h)",
-              "Value #WASTE": "Projected unused %",
-              "Value #IN": "Resets in (h)",
-              "Value #AT": "Resets at"
+              "Value #ELAPSED": "Elapsed %",
+              "Value #PACE": "Pace (pp)",
+              "Value #DRY": "Dry (h)",
+              "Value #WASTE": "Waste %",
+              "Value #IN": "Reset (h)",
+              "Value #AT": "Reset At"
             }
           }
         },
@@ -940,7 +1244,8 @@
       "fieldConfig": {
         "defaults": {
           "custom": {
-            "align": "auto"
+            "align": "auto",
+            "minWidth": 75
           }
         },
         "overrides": [
@@ -1012,7 +1317,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Admits new lanes"
+              "options": "Admits"
             },
             "properties": [
               {
@@ -1043,7 +1348,7 @@
                     "options": {
                       "0": {
                         "text": "no",
-                        "color": "red",
+                        "color": "#F06464",
                         "index": 1
                       }
                     }
@@ -1086,7 +1391,7 @@
                   "mode": "absolute",
                   "steps": [
                     {
-                      "color": "red",
+                      "color": "#F06464",
                       "value": null
                     },
                     {
@@ -1158,7 +1463,7 @@
                       "value": 70
                     },
                     {
-                      "color": "red",
+                      "color": "#F06464",
                       "value": 90
                     }
                   ]
@@ -1169,7 +1474,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Window elapsed %"
+              "options": "Elapsed %"
             },
             "properties": [
               {
@@ -1189,7 +1494,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Pace vs even (pp)"
+              "options": "Pace (pp)"
             },
             "properties": [
               {
@@ -1219,7 +1524,7 @@
                       "pattern": "^-(.+)$",
                       "result": {
                         "text": "burning ahead $1 pp",
-                        "color": "red",
+                        "color": "#F06464",
                         "index": 0
                       }
                     }
@@ -1253,7 +1558,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Early-dry (h)"
+              "options": "Dry (h)"
             },
             "properties": [
               {
@@ -1280,7 +1585,7 @@
                   "mode": "absolute",
                   "steps": [
                     {
-                      "color": "red",
+                      "color": "#F06464",
                       "value": null
                     }
                   ]
@@ -1297,7 +1602,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Projected unused %"
+              "options": "Waste %"
             },
             "properties": [
               {
@@ -1332,7 +1637,7 @@
                       "value": 10
                     },
                     {
-                      "color": "red",
+                      "color": "#F06464",
                       "value": 25
                     }
                   ]
@@ -1349,7 +1654,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Resets in (h)"
+              "options": "Reset (h)"
             },
             "properties": [
               {
@@ -1369,7 +1674,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Resets at"
+              "options": "Reset At"
             },
             "properties": [
               {
@@ -1390,995 +1695,25 @@
       }
     },
     {
-      "id": 201,
-      "type": "table",
-      "title": "Plan state \u2014 binding window, pace, admit; dispatch agreement",
-      "description": "One row per plan, read only from the shared binding series dispatch computes (orchestrate_plan_binding_* and orchestrate_dispatch_agreement): the window that binds admission, elapsed-minus-used pace, the status word burn prints ('ahead', 'behind', 'on pace', 'exhaust before reset'), projected unused at reset, whether new lanes are admitted, and whether the exported binding window is the one burn ranks. A red 'DISAGREES' cell means the dashboard and the controller are reading different windows; `dispatch.py burn --check-exporter` exits non-zero on the same condition. Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
-      "gridPos": {
-        "x": 4,
-        "y": 21,
-        "w": 20,
-        "h": 7
-      },
-      "targets": [
-        {
-          "refId": "PLAN",
-          "expr": "orchestrate_plan_binding_window",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "PACE",
-          "expr": "orchestrate_plan_binding_pace_delta_pp",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "STATUS",
-          "expr": "orchestrate_plan_binding_pace_status",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "WASTE",
-          "expr": "100 * orchestrate_plan_binding_projected_unused",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "ADMITS",
-          "expr": "orchestrate_plan_binding_admits_new_lanes",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "AGREE",
-          "expr": "orchestrate_dispatch_agreement",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true
-            }
-          }
-        },
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true,
-              "Value #PLAN": true
-            },
-            "indexByName": {
-              "plan": 0,
-              "window": 1,
-              "status": 2,
-              "Value #PACE": 3,
-              "Value #WASTE": 4,
-              "Value #ADMITS": 5,
-              "Value #AGREE": 6
-            },
-            "renameByName": {
-              "plan": "Plan",
-              "window": "Binding window",
-              "status": "Status",
-              "Value #PACE": "Pace vs even",
-              "Value #WASTE": "Projected unused %",
-              "Value #ADMITS": "Admits new lanes",
-              "Value #AGREE": "Dispatch agreement"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Status",
-                "desc": false
-              },
-              {
-                "field": "Plan",
-                "desc": false
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plan"
-            },
-            "properties": [
-              {
-                "id": "custom.align",
-                "value": "left"
-              },
-              {
-                "id": "custom.width",
-                "value": 150
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Binding window"
-            },
-            "properties": [
-              {
-                "id": "custom.align",
-                "value": "left"
-              },
-              {
-                "id": "custom.width",
-                "value": 130
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Status"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 170
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "ahead": {
-                        "text": "ahead",
-                        "color": "red",
-                        "index": 0
-                      },
-                      "exhaust before reset": {
-                        "text": "exhaust before reset",
-                        "color": "red",
-                        "index": 1
-                      },
-                      "behind": {
-                        "text": "behind",
-                        "color": "#c98500",
-                        "index": 2
-                      },
-                      "on pace": {
-                        "text": "on pace",
-                        "color": "#199e70",
-                        "index": 3
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Pace vs even"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^-",
-                      "result": {
-                        "text": "ahead",
-                        "color": "red",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^0(?:\\.0+)?$",
-                      "result": {
-                        "text": "on pace",
-                        "color": "#199e70",
-                        "index": 1
-                      }
-                    }
-                  },
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^.+$",
-                      "result": {
-                        "text": "behind",
-                        "color": "#c98500",
-                        "index": 2
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Projected unused %"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.width",
-                "value": 140
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#199e70",
-                      "value": null
-                    },
-                    {
-                      "color": "#c98500",
-                      "value": 10
-                    },
-                    {
-                      "color": "red",
-                      "value": 25
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Admits new lanes"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 130
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "yes",
-                        "color": "#199e70",
-                        "index": 0
-                      },
-                      "0": {
-                        "text": "no",
-                        "color": "red",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Dispatch agreement"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 170
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "1": {
-                        "text": "agrees",
-                        "color": "#199e70",
-                        "index": 0
-                      },
-                      "0": {
-                        "text": "DISAGREES",
-                        "color": "red",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 202,
-      "type": "stat",
-      "title": "Plans disagreeing with dispatch",
-      "description": "Count of plans whose exported binding window is not the window burn ranks. Green 0; red on any disagreement. `dispatch.py burn --check-exporter` fails on the same condition. Green 0 = exporter and dispatch agree; red 1 or more is bad. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 0,
-        "y": 21,
-        "w": 4,
-        "h": 7
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "count(orchestrate_dispatch_agreement == 0) or vector(0)",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "overrides": [],
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "#199e70",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
-              }
-            ]
-          }
-        }
-      },
-      "options": {
-        "textMode": "value",
-        "colorMode": "background",
-        "graphMode": "none",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
-    {
-      "id": 148,
-      "type": "table",
-      "title": "Who is working \u2014 running lanes by plan and seat",
-      "description": "Q3: one row per live lane (orchestrate_lane_running, from dispatch's own job snapshot): plan, seat (tier), task kind, state and role. State 'stalled' means the lane's log has gone quiet while its job still runs. Timeout and failed lanes are not running \u2014 see the drilldown's items table for them. Green 'running' = healthy; red 'stalled' = bad. A lane not listed is not running. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-      "gridPos": {
-        "x": 0,
-        "y": 28,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "orchestrate_lane_running",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true
-            },
-            "indexByName": {
-              "plan": 0,
-              "tier": 1,
-              "kind": 2,
-              "state": 3,
-              "role": 4
-            },
-            "renameByName": {
-              "plan": "Plan",
-              "tier": "Seat",
-              "kind": "Kind",
-              "state": "State",
-              "role": "Role"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Plan",
-                "desc": false
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plan"
-            },
-            "properties": [
-              {
-                "id": "custom.align",
-                "value": "left"
-              },
-              {
-                "id": "custom.width",
-                "value": 130
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Seat"
-            },
-            "properties": [
-              {
-                "id": "custom.align",
-                "value": "left"
-              },
-              {
-                "id": "custom.width",
-                "value": 160
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "State"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 100
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "running": {
-                        "text": "running",
-                        "color": "#199e70",
-                        "index": 0
-                      }
-                    }
-                  },
-                  {
-                    "type": "value",
-                    "options": {
-                      "stalled": {
-                        "text": "stalled",
-                        "color": "red",
-                        "index": 1
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
-      }
-    },
-    {
-      "id": 133,
-      "type": "table",
-      "title": "Metered cash, live balances & metered spend per plan",
-      "description": "Q4: authoritative cash per metered plan, one row per plan \u2014 `sum by (plan)` collapses the exporter's source/basis labels so nothing doubles \u2014 plus the metered spend today and over the trailing week per plan. Cash left is the vendor's own balance; Orca's is the anchor-derived wallet. Blank means the vendor publishes no such number. Cash left green above $20, amber to $5, red at/below zero (bad). Spend columns red for money out. Orca's vendor total is a 30-day gauge, not lifetime; DeepSeek's export is topped up with booked spend after its cutoff. A vendor balance drop can understate spend when the account was topped up, so Metered today/week (the booked ledger) is the direct-usage figure. Colour: green = cash left; red = at or below zero (bad).",
-      "gridPos": {
-        "x": 12,
-        "y": 28,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "LEFT",
-          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"left\"})",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "SPENT",
-          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"spent\"})",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "LIFE",
-          "expr": "sum by (plan) (orchestrate_metered_cash_usd{side=\"lifetime\"})",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "ASOF",
-          "expr": "sum by (plan) (orchestrate_metered_cash_as_of_timestamp) * 1000",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "TODAY",
-          "expr": "sum by (plan) (orchestrate_metered_plan_spend_usd{window=\"today\"})",
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "WEEK",
-          "expr": "sum by (plan) (orchestrate_metered_plan_spend_usd{window=\"week\"})",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true
-            }
-          }
-        },
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "__name__": true,
-              "instance": true,
-              "job": true
-            },
-            "indexByName": {
-              "plan": 0,
-              "Value #LEFT": 1,
-              "Value #SPENT": 2,
-              "Value #TODAY": 3,
-              "Value #WEEK": 4,
-              "Value #LIFE": 5,
-              "Value #ASOF": 6
-            },
-            "renameByName": {
-              "plan": "Plan",
-              "Value #LEFT": "Cash left",
-              "Value #SPENT": "Spent (anchor / MTD)",
-              "Value #LIFE": "Vendor lifetime",
-              "Value #ASOF": "As of",
-              "Value #TODAY": "Metered today",
-              "Value #WEEK": "Metered week"
-            }
-          }
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "field": "Plan",
-                "desc": false
-              }
-            ]
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "right"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Plan"
-            },
-            "properties": [
-              {
-                "id": "custom.align",
-                "value": "left"
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Cash left"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "red",
-                      "value": null
-                    },
-                    {
-                      "color": "#c98500",
-                      "value": 5
-                    },
-                    {
-                      "color": "#199e70",
-                      "value": 20
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Spent (anchor / MTD)"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "custom.width",
-                "value": 160
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#199e70",
-                      "value": null
-                    },
-                    {
-                      "color": "red",
-                      "value": 0.01
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Vendor lifetime"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "custom.width",
-                "value": 120
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#8e8e8e"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "As of"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "dateTimeAsLocal"
-              },
-              {
-                "id": "custom.width",
-                "value": 185
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#8e8e8e"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Metered today"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#199e70",
-                      "value": null
-                    },
-                    {
-                      "color": "red",
-                      "value": 0.01
-                    }
-                  ]
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Metered week"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "currencyUSD"
-              },
-              {
-                "id": "decimals",
-                "value": 2
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "color-text"
-                }
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
-              },
-              {
-                "id": "thresholds",
-                "value": {
-                  "mode": "absolute",
-                  "steps": [
-                    {
-                      "color": "#199e70",
-                      "value": null
-                    },
-                    {
-                      "color": "red",
-                      "value": 0.01
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm"
-      }
-    },
-    {
-      "id": 126,
+      "id": 15,
       "type": "row",
-      "title": "Burn Pacing & Capacity Waste",
+      "title": "Burn Pacing, Orchestrator Posture & Capacity Waste",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 33,
         "w": 24,
         "h": 1
       },
       "panels": [
         {
-          "id": 127,
+          "id": 8,
           "type": "timeseries",
           "title": "Projected unused at reset, per pool (waste over time)",
           "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset \u2014 idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history. Colour: green = nothing resets unused; amber/red = capacity wasted (bad). 'even burn' is a grey reference line, not a bad value.",
           "gridPos": {
             "x": 0,
-            "y": 31,
+            "y": 34,
             "w": 12,
             "h": 7
           },
@@ -2419,7 +1754,7 @@
                     "value": 0.05
                   },
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": 0.1
                   }
                 ]
@@ -2465,13 +1800,13 @@
           }
         },
         {
-          "id": 130,
+          "id": 9,
           "type": "bargauge",
           "title": "Work Backlog Supply",
           "description": "orchestrate_backlog_items by state: ready (deps satisfied), assigned (in the current burn proposal), held (a gate or role dependency), reported (orchestrator-run live items; never dispatched). `dispatch.py backlog list` names each item and its seat. Ready backlog green (good), held amber, reported grey/red \u2014 more supply is good. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
-            "y": 31,
+            "y": 34,
             "w": 12,
             "h": 7
           },
@@ -2565,11 +1900,11 @@
           }
         },
         {
-          "id": 16,
+          "id": 10,
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 38,
+            "y": 41,
             "w": 12,
             "h": 7
           },
@@ -2608,7 +1943,7 @@
                     "value": null
                   },
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": 100
                   }
                 ]
@@ -2629,13 +1964,13 @@
           }
         },
         {
-          "id": 136,
+          "id": 11,
           "type": "stat",
           "title": "Argon Shared Gemini Fence (Used / Left)",
           "description": "Argon is escalation-only and fenced inside the SHARED Gemini bucket (the vendor retired the separate argon-week pool, live 2026-11-23). These are pp of gemini-week, from the vendor's own fractions: the allowance Argon may spend per weekly cycle (DISPATCH_ARGON_ALLOWANCE_PP), what its runs have measured so far this cycle, what is left, and the reserve that must remain for Hydrogen/Neon (DISPATCH_ARGON_WORKER_FLOOR_PP). An allowance of the Gemini bucket \u2014 not a vendor pool, no synthetic reset. Absent when no fresh vendor reading exists. Used red (bad), allowance/remaining green, worker reserve amber. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
-            "y": 38,
+            "y": 41,
             "w": 12,
             "h": 7
           },
@@ -2701,7 +2036,7 @@
                           "value": 50
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 80
                         }
                       ]
@@ -2776,30 +2111,202 @@
               "values": false
             }
           }
+        },
+        {
+          "id": 12,
+          "type": "stat",
+          "title": "Orchestrator plans (live)",
+          "description": "Q3: one value per live orchestrator \u2014 the harness the registry last saw dispatching or grading (or grading via the verdict), the plan it runs on, and how it was detected: registry evidence, this exporter's own process (proc), an explicit ORCHESTRATE_ORCHESTRATOR_PLAN override, or the labelled default when there is no evidence at all. Grey: the plan name is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
+          "gridPos": {
+            "x": 0,
+            "y": 48,
+            "w": 8,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "orchestrate_orchestrator_plan",
+              "instant": true,
+              "legendFormat": "{{harness}} \u00b7 {{plan}} \u00b7 {{source}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "overrides": [],
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#8e8e8e"
+              }
+            }
+          },
+          "options": {
+            "textMode": "name",
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 13,
+          "type": "stat",
+          "title": "Orchestrator posture (per live orchestrator)",
+          "description": "Q3: one posture level per live orchestrator plan \u2014 the three extra frames scale CONSERVE to 2 (amber) and RESERVE to 3 (red) so the colour matches the word. Green NORMAL, amber CONSERVE, red RESERVE (bad). The legend names the harness so two live orchestrators read apart.",
+          "gridPos": {
+            "x": 8,
+            "y": 48,
+            "w": 8,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "orchestrate_orchestrator_posture{level=\"NORMAL\"} * 1",
+              "instant": true,
+              "legendFormat": "{{harness}} \u00b7 {{level}}"
+            },
+            {
+              "refId": "B",
+              "expr": "orchestrate_orchestrator_posture{level=\"CONSERVE\"} * 2",
+              "instant": true,
+              "legendFormat": "{{harness}} \u00b7 {{level}}"
+            },
+            {
+              "refId": "C",
+              "expr": "orchestrate_orchestrator_posture{level=\"RESERVE\"} * 3",
+              "instant": true,
+              "legendFormat": "{{harness}} \u00b7 {{level}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "overrides": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#199e70",
+                    "value": null
+                  },
+                  {
+                    "color": "#c98500",
+                    "value": 2
+                  },
+                  {
+                    "color": "#F06464",
+                    "value": 3
+                  }
+                ]
+              }
+            }
+          },
+          "options": {
+            "textMode": "name",
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type": "stat",
+          "title": "Orchestrator pace (per live plan)",
+          "description": "Q3: each live orchestrator plan's long-pool pace surplus the router reads (fraction; negative = burning ahead, positive = behind an even burn, i.e. wasting). The legend names the harness so two live orchestrators read apart. Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste).",
+          "gridPos": {
+            "x": 16,
+            "y": 48,
+            "w": 8,
+            "h": 4
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "orchestrate_orchestrator_pace",
+              "instant": true,
+              "legendFormat": "{{harness}} \u00b7 {{plan}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "decimals": 2,
+              "overrides": [],
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#F06464",
+                    "value": null
+                  },
+                  {
+                    "color": "#199e70",
+                    "value": -0.1
+                  },
+                  {
+                    "color": "#c98500",
+                    "value": 0
+                  }
+                ]
+              }
+            }
+          },
+          "options": {
+            "textMode": "value",
+            "colorMode": "value",
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            }
+          }
         }
-      ],
-      "collapsed": true
+      ]
     },
     {
+      "id": 24,
       "type": "row",
-      "id": 108,
       "title": "Seats, Routing & Local P40 Capacity",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 34,
         "w": 24,
         "h": 1
       },
-      "collapsed": true,
       "panels": [
         {
-          "id": 109,
+          "id": 16,
           "type": "table",
           "title": "Current Routable Seats",
           "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart. Accept % uses the same red<60/amber/green>=85 rule; runs and tokens are grey counts; cash is red (spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 32,
+            "y": 35,
             "w": 24,
             "h": 10
           },
@@ -2905,8 +2412,8 @@
                   "Value #ACC": "Accepted",
                   "Value #JUD": "Judged",
                   "Value #RATE": "Accept %",
-                  "Value #LAST": "Last used",
-                  "Value #TOK": "Tokens 7d",
+                  "Value #LAST": "Last",
+                  "Value #TOK": "Tok 7d",
                   "Value #COST": "Cash 7d"
                 }
               }
@@ -2928,7 +2435,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -3119,7 +2627,7 @@
                       "mode": "absolute",
                       "steps": [
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": null
                         },
                         {
@@ -3144,7 +2652,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Last used"
+                  "options": "Last"
                 },
                 "properties": [
                   {
@@ -3156,7 +2664,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Tokens 7d"
+                  "options": "Tok 7d"
                 },
                 "properties": [
                   {
@@ -3206,7 +2714,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.01
                         }
                       ]
@@ -3325,7 +2833,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Last used"
+                  "options": "Last"
                 },
                 "properties": [
                   {
@@ -3337,7 +2845,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Tokens 7d"
+                  "options": "Tok 7d"
                 },
                 "properties": [
                   {
@@ -3366,13 +2874,13 @@
           }
         },
         {
-          "id": 110,
+          "id": 17,
           "type": "table",
           "title": "Routing Evidence: Family \u00d7 Task Kind",
           "description": "Accepted and judged dispatches pooled by model family and task kind. Routing ranks a family per kind, so this is the evidence behind a choice; a cell with one or two judged runs is noise, not a finding. Families are the model, not the provider \u2014 the same family bought twice pools here. Accept % red<60/amber/green>=85; Accepted and Judged are grey counts. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 42,
+            "y": 45,
             "w": 12,
             "h": 8
           },
@@ -3454,7 +2962,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -3562,7 +3071,7 @@
                       "mode": "absolute",
                       "steps": [
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": null
                         },
                         {
@@ -3652,13 +3161,13 @@
           }
         },
         {
-          "id": 111,
+          "id": 18,
           "type": "table",
           "title": "Provider Reliability & Failures",
           "description": "Every failed dispatch recorded for a seat, split by why it failed: the harness crashed, the run stalled, the provider rate-limited, or it refused on quota \u2014 the four reason columns sum to the seat's failed dispatches. Counts are lifetime (the registry keeps them), so `Failure %` is against lifetime runs. A rate limit or quota refusal is the provider telling the truth late \u2014 the seat was picked when its plan had no headroom; a stall or harness error is the model or the wrapper. Failure % red at/above 10, amber at 3; failure counts red, run counts grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
-            "y": 42,
+            "y": 45,
             "w": 12,
             "h": 8
           },
@@ -3768,7 +3277,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               },
               "links": [
                 {
@@ -3850,7 +3360,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -3894,7 +3404,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -3938,7 +3448,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -3982,7 +3492,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -4026,7 +3536,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -4076,7 +3586,7 @@
                           "value": 3
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 10
                         }
                       ]
@@ -4194,13 +3704,13 @@
           }
         },
         {
-          "id": 103,
+          "id": 19,
           "type": "stat",
           "title": "P40 dispatches (7d)",
           "description": "Worker runs on the thebrain Tesla P40 tiers (brain, brain-ornith, brain-dense). Grey is deliberate: a dispatch count is not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 50,
+            "y": 53,
             "w": 6,
             "h": 4
           },
@@ -4239,13 +3749,13 @@
           }
         },
         {
-          "id": 104,
+          "id": 20,
           "type": "stat",
           "title": "P40 accept rate, current seats (7d)",
           "description": "Accepted at review / judged, P40 tiers. Same denominator as the main accept rate: non-model rejects excluded. Red below 60%, amber to 85%, green at/above 85%. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 6,
-            "y": 50,
+            "y": 53,
             "w": 6,
             "h": 4
           },
@@ -4267,7 +3777,7 @@
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": null
                   },
                   {
@@ -4293,13 +3803,13 @@
           }
         },
         {
-          "id": 105,
+          "id": 21,
           "type": "stat",
           "title": "P40 tokens (7d)",
           "description": "New tokens processed on the P40 (cache reads excluded). Grey is deliberate: token volume is not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
-            "y": 50,
+            "y": 53,
             "w": 6,
             "h": 4
           },
@@ -4338,13 +3848,13 @@
           }
         },
         {
-          "id": 106,
+          "id": 22,
           "type": "stat",
           "title": "Value of free P40 work (7d)",
           "description": "What the same tokens would cost on DeepSeek flash, the metered lane the P40 replaces. Green = free P40 work replaced metered spend (good); grey at zero. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 18,
-            "y": 50,
+            "y": 53,
             "w": 6,
             "h": 4
           },
@@ -4387,12 +3897,12 @@
           }
         },
         {
-          "id": 107,
+          "id": 23,
           "type": "timeseries",
           "title": "P40 Dispatches by Model",
           "gridPos": {
             "x": 0,
-            "y": 54,
+            "y": 57,
             "w": 24,
             "h": 6
           },
@@ -4413,25 +3923,25 @@
       ]
     },
     {
+      "id": 33,
       "type": "row",
-      "id": 101,
       "title": "Cost, Spend & Token Ledger",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 35,
         "w": 24,
         "h": 1
       },
-      "collapsed": true,
       "panels": [
         {
-          "id": 134,
+          "id": 25,
           "type": "table",
           "title": "Lifetime Paid & Vendor Usage",
           "description": "Lifetime money per provider from two independent ledgers: Paid (receipts) is the Gmail receipts ledger with refunds netted out; Vendor usage is the vendor's own lifetime reading where it publishes one (OrcaRouter, OpenRouter, Claude extra usage). The known flags keep every provider row present; a blank cell means no known figure and is never rendered as 0. Deposits anchor the cockpit's wallet math: Orca $100.00 paid \u2212 $91.56 vendor lifetime = $8.44 balance. Vendor usage is spend (red); Paid is a deposit total (grey, not a valence). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 33,
+            "y": 36,
             "w": 12,
             "h": 8
           },
@@ -4515,7 +4025,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -4598,7 +4109,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.01
                         }
                       ]
@@ -4614,11 +4125,11 @@
           }
         },
         {
-          "id": 13,
+          "id": 26,
           "type": "bargauge",
           "gridPos": {
             "x": 12,
-            "y": 33,
+            "y": 36,
             "w": 12,
             "h": 8
           },
@@ -4652,7 +4163,7 @@
                     "value": 25
                   },
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": 100
                   }
                 ]
@@ -4675,13 +4186,13 @@
           }
         },
         {
-          "id": 11,
+          "id": 27,
           "type": "table",
           "title": "Per-Tier Routing Ledger",
           "description": "Cumulative per tier. Cost per accepted slice is the figure `auto` ranks on once a tier has enough judged runs; until then it falls back to priors. This table is also the accessible view of the panels above. Cash and notional columns are spend/potential spend (red); tokens/runs are grey counts; $ / accepted is red (cost). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 41,
+            "y": 44,
             "w": 24,
             "h": 9
           },
@@ -4779,7 +4290,8 @@
                 "mode": "thresholds"
               },
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -4878,7 +4390,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.0001
                         }
                       ]
@@ -4918,7 +4430,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.0001
                         }
                       ]
@@ -4958,7 +4470,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.0001
                         }
                       ]
@@ -5002,17 +4514,18 @@
             "showHeader": true,
             "footer": {
               "show": false
-            }
+            },
+            "cellHeight": "sm"
           }
         },
         {
-          "id": 5,
+          "id": 28,
           "type": "timeseries",
           "title": "New Tokens by Tier",
           "description": "Tokens each tier actually had to ingest or generate, normalised per harness \u2014 codex reports input inclusive of its cached prefix while opencode and grok report cache separately, so raw counts are not comparable. Colour is categorical by tier; token volume is not a good/bad value.",
           "gridPos": {
             "x": 0,
-            "y": 50,
+            "y": 53,
             "w": 24,
             "h": 7
           },
@@ -5133,13 +4646,13 @@
           }
         },
         {
-          "id": 116,
+          "id": 29,
           "type": "timeseries",
           "title": "OrcaRouter Wallet History",
           "description": "The wallet's dollar balance over time, with the operator-recorded anchor it started from and the **$2.00 floor** below which a paid run is refused. A line that only falls means every paid OrcaRouter dispatch is being charged to cash; the distance from the anchor is spend, the distance to the floor is how many paid runs are left. Balance green above zero, red at/below zero (bad); anchor and floor are grey reference lines.",
           "gridPos": {
             "x": 0,
-            "y": 57,
+            "y": 60,
             "w": 12,
             "h": 7
           },
@@ -5180,7 +4693,7 @@
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": null
                   },
                   {
@@ -5271,13 +4784,13 @@
           }
         },
         {
-          "id": 115,
+          "id": 30,
           "type": "table",
           "title": "OrcaRouter Free Buckets & Rung",
           "description": "The free package publishes **caps, never a balance**, so there is no gauge to draw and no remaining figure to trust: what you see is the limit itself. `shared` is the bucket every free model draws on; a model with its own bucket gets its own row (Hy4's allows more requests than the shared one). The rung \u2014 the cap tier \u2014 is set by the account's lifetime paid spend, which no endpoint exposes, so `Lifetime paid` is the operator-recorded reading the rung is computed from (`ORCA_LIFETIME_SPEND_USD`); raise it when the console shows a higher figure. Rung/limits are grey counts; lifetime paid is grey (deposits, not spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 12,
-            "y": 57,
+            "y": 60,
             "w": 12,
             "h": 7
           },
@@ -5363,7 +4876,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -5539,14 +5053,14 @@
           }
         },
         {
-          "id": 117,
+          "id": 31,
           "type": "stat",
           "title": "OrcaRouter Wallet Now",
           "description": "The OrcaRouter wallet right now: $100.00 deposited (receipts ledger) \u2212 $91.56 vendor lifetime spend = $8.44 left. Spent since anchor is the recorded anchor less the current balance, read from OrcaRouter's own workspace spend quota \u2014 it counts every client on the key, so it can exceed what the registry booked. Paid dispatches stop at the $2.00 floor. Colour: green = cash left; red = at or below zero (bad). Paid is grey; spend is red.",
           "gridPos": {
             "x": 0,
-            "y": 64,
-            "w": 6,
+            "y": 67,
+            "w": 8,
             "h": 5
           },
           "targets": [
@@ -5598,7 +5112,7 @@
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": null
                   },
                   {
@@ -5619,7 +5133,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "red"
+                      "fixedColor": "#F06464"
                     }
                   }
                 ]
@@ -5649,7 +5163,7 @@
                     "id": "color",
                     "value": {
                       "mode": "fixed",
-                      "fixedColor": "red"
+                      "fixedColor": "#F06464"
                     }
                   }
                 ]
@@ -5702,14 +5216,14 @@
           }
         },
         {
-          "id": 2,
+          "id": 32,
           "type": "stat",
           "title": "Metered Balances",
           "description": "Cash left on the pay-as-you-go accounts. DeepSeek and Moonshot publish a balance directly, and MiMo's is now read live from the vendor console (`source=\"vendor\"`) \u2014 re-anchor with `usage_exporter.py anchor mimo <usd>` only if the live reading drifts. Orca is the anchor-derived wallet: recorded anchor less OrcaRouter's own workspace spend since the anchor. Green above $20 left, amber to $5, red at/below zero (bad). OpenRouter's row is the account's paid credits left from the same vendor as its lifetime usage. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
-            "x": 6,
-            "y": 64,
-            "w": 9,
+            "x": 8,
+            "y": 67,
+            "w": 16,
             "h": 5
           },
           "targets": [
@@ -5737,7 +5251,7 @@
                 "mode": "absolute",
                 "steps": [
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": null
                   },
                   {
@@ -5767,167 +5281,29 @@
               "values": false
             }
           }
-        },
-        {
-          "id": 15,
-          "type": "stat",
-          "gridPos": {
-            "x": 15,
-            "y": 64,
-            "w": 9,
-            "h": 5
-          },
-          "title": "Extra Usage Past Plan",
-          "description": "Once a window hits 100%, work bills against a monthly extra-usage cap rather than stopping. This is real money. The orchestrator's rule is to STOP and offer the choice at that point \u2014 never to continue silently, and never to refuse a decision that is the operator's. Red = extra usage spent past the plan (bad); green = headroom left (good). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-          "targets": [
-            {
-              "refId": "A",
-              "expr": "orchestrate_extra_usage_used_usd",
-              "legendFormat": "{{plan}} spent",
-              "instant": true
-            },
-            {
-              "refId": "B",
-              "expr": "orchestrate_extra_usage_limit_usd - orchestrate_extra_usage_used_usd",
-              "legendFormat": "{{plan}} left",
-              "instant": true
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "unit": "currencyUSD",
-              "decimals": 2,
-              "color": {
-                "mode": "thresholds"
-              },
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#199e70",
-                    "value": null
-                  },
-                  {
-                    "color": "#c98500",
-                    "value": 25
-                  },
-                  {
-                    "color": "red",
-                    "value": 100
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byRegexp",
-                  "options": ".* spent$"
-                },
-                "properties": [
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
-                  },
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "thresholds"
-                    }
-                  },
-                  {
-                    "id": "thresholds",
-                    "value": {
-                      "mode": "absolute",
-                      "steps": [
-                        {
-                          "color": "#199e70",
-                          "value": null
-                        },
-                        {
-                          "color": "red",
-                          "value": 0.01
-                        }
-                      ]
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byRegexp",
-                  "options": ".* left$"
-                },
-                "properties": [
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
-                  },
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "thresholds"
-                    }
-                  },
-                  {
-                    "id": "thresholds",
-                    "value": {
-                      "mode": "absolute",
-                      "steps": [
-                        {
-                          "color": "red",
-                          "value": null
-                        },
-                        {
-                          "color": "#199e70",
-                          "value": 1
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          "options": {
-            "textMode": "auto",
-            "colorMode": "value",
-            "graphMode": "area",
-            "reduceOptions": {
-              "calcs": [
-                "lastNotNull"
-              ],
-              "fields": "",
-              "values": false
-            }
-          }
         }
       ]
     },
     {
-      "title": "Rate Limits & Exporter Health",
+      "id": 39,
       "type": "row",
+      "title": "Rate Limits & Exporter Health",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 36,
         "w": 24,
         "h": 1
       },
-      "id": 118,
-      "collapsed": true,
       "panels": [
         {
-          "id": 3,
+          "id": 34,
           "type": "stat",
           "title": "Quota Reading Freshness",
           "description": "Age of the cached vendor reading per plan. The exporter re-polls upstream every 15 minutes (launchd --quota-ttl 900); anything over 3 hours is ignored for routing and the local run-count proxy is used instead. For codex an old reading can mean the vendor's own snapshot is old \u2014 its usage endpoint only advances when one of its turns runs \u2014 not that the poll died. Green = a fresh reading; amber/red = a stale reading (bad). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 34,
+            "y": 37,
             "w": 12,
             "h": 7
           },
@@ -5958,7 +5334,7 @@
                     "value": 1800
                   },
                   {
-                    "color": "red",
+                    "color": "#F06464",
                     "value": 10800
                   }
                 ]
@@ -5981,11 +5357,60 @@
           }
         },
         {
+          "id": 35,
+          "type": "table",
+          "title": "Exporter running sha",
+          "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here. Grey: the running sha is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
+          "gridPos": {
+            "x": 12,
+            "y": 37,
+            "w": 12,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "orchestrate_build_info",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "Value": true,
+                  "instance": true,
+                  "job": true
+                },
+                "indexByName": {
+                  "service": 0,
+                  "sha": 1
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "left"
+              }
+            }
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm"
+          }
+        },
+        {
           "title": "Daily Requests vs Published Cap",
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 41,
+            "y": 44,
             "w": 12,
             "h": 8
           },
@@ -6014,18 +5439,24 @@
           ],
           "fieldConfig": {
             "defaults": {
-              "unit": "none"
+              "unit": "none",
+              "custom": {
+                "minWidth": 75
+              }
             }
           },
-          "id": 119,
-          "description": "Colour is categorical per pool; usage against a cap is not coloured by value."
+          "id": 36,
+          "description": "Colour is categorical per pool; usage against a cap is not coloured by value.",
+          "options": {
+            "cellHeight": "sm"
+          }
         },
         {
           "title": "RPM High-Water vs Per-Minute Cap",
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 41,
+            "y": 44,
             "w": 12,
             "h": 8
           },
@@ -6050,7 +5481,7 @@
               }
             }
           },
-          "id": 120,
+          "id": 37,
           "description": "High-water and cap lines are categorical by pool; a higher high-water is worse."
         },
         {
@@ -6058,8 +5489,8 @@
           "type": "table",
           "gridPos": {
             "x": 0,
-            "y": 49,
-            "w": 16,
+            "y": 52,
+            "w": 24,
             "h": 7
           },
           "targets": [
@@ -6085,7 +5516,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "auto"
+                "align": "auto",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -6157,7 +5589,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 1
                         }
                       ]
@@ -6199,7 +5631,7 @@
               }
             ]
           },
-          "id": 121,
+          "id": 38,
           "transformations": [
             {
               "id": "organize",
@@ -6258,78 +5690,29 @@
             "cellHeight": "sm"
           },
           "description": "Event count red (bad), timestamps grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
-        },
-        {
-          "id": 137,
-          "type": "table",
-          "title": "Exporter running sha",
-          "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here. Grey: the running sha is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
-          "gridPos": {
-            "x": 16,
-            "y": 49,
-            "w": 8,
-            "h": 7
-          },
-          "targets": [
-            {
-              "refId": "A",
-              "expr": "orchestrate_build_info",
-              "instant": true,
-              "format": "table"
-            }
-          ],
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "Time": true,
-                  "__name__": true,
-                  "Value": true,
-                  "instance": true,
-                  "job": true
-                },
-                "indexByName": {
-                  "service": 0,
-                  "sha": 1
-                }
-              }
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "custom": {
-                "align": "left"
-              }
-            }
-          },
-          "options": {
-            "showHeader": true,
-            "cellHeight": "sm"
-          }
         }
       ]
     },
     {
+      "id": 42,
       "type": "row",
-      "id": 112,
       "title": "Archive & Data Notes",
+      "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 37,
         "w": 24,
         "h": 1
       },
-      "collapsed": true,
       "panels": [
         {
-          "id": 113,
+          "id": 40,
           "type": "table",
           "title": "Retired Seats (History Only)",
           "description": "Seats and models that are no longer in the roster (removed, or retired at a known date) but still have recorded dispatches. They are kept so a verdict and its cost stay attributable after the seat is gone; nothing here can be picked by auto or by an explicit --tier. `Last used` is the last dispatch the registry recorded, not the model's deprecation date. Runs/tokens are grey counts; cash is red (spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
           "gridPos": {
             "x": 0,
-            "y": 35,
+            "y": 38,
             "w": 24,
             "h": 7
           },
@@ -6426,7 +5809,7 @@
                   "Value #RUNS": "Runs (life)",
                   "Value #ACC": "Accepted",
                   "Value #JUD": "Judged",
-                  "Value #LAST": "Last used",
+                  "Value #LAST": "Last",
                   "Value #TOK": "Tokens (life)",
                   "Value #COST": "Cash (life)"
                 }
@@ -6447,7 +5830,8 @@
           "fieldConfig": {
             "defaults": {
               "custom": {
-                "align": "right"
+                "align": "right",
+                "minWidth": 75
               }
             },
             "overrides": [
@@ -6571,7 +5955,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Last used"
+                  "options": "Last"
                 },
                 "properties": [
                   {
@@ -6633,7 +6017,7 @@
                           "value": null
                         },
                         {
-                          "color": "red",
+                          "color": "#F06464",
                           "value": 0.01
                         }
                       ]
@@ -6728,7 +6112,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Last used"
+                  "options": "Last"
                 },
                 "properties": [
                   {
@@ -6769,12 +6153,12 @@
           }
         },
         {
-          "id": 12,
+          "id": 41,
           "type": "text",
           "title": "Dashboard Scope & Data Notes",
           "gridPos": {
             "x": 0,
-            "y": 42,
+            "y": 45,
             "w": 24,
             "h": 6
           },
@@ -6784,6 +6168,32 @@
           }
         }
       ]
+    }
+  ],
+  "links": [
+    {
+      "title": "Executive Command",
+      "type": "link",
+      "url": "/d/portal5-exec-abyssal",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "keepTime": true
+    },
+    {
+      "title": "Boardroom Scorecard",
+      "type": "link",
+      "url": "/d/portal5-exec-boardroom",
+      "icon": "doc",
+      "targetBlank": false,
+      "keepTime": true
+    },
+    {
+      "title": "Engineering Debugger",
+      "type": "link",
+      "url": "/d/portal5-orchestrate-usage",
+      "icon": "bolt",
+      "targetBlank": false,
+      "keepTime": true
     }
   ]
 }

@@ -1,0 +1,1899 @@
+{
+  "uid": "portal5-exec-boardroom",
+  "title": "InTooDeep \u00b7 Boardroom Scorecard",
+  "description": "Three-pillar InTooDeep Solutions boardroom scorecard built natively in Grafana with Business Text cards + full-width detail ledgers.",
+  "tags": [
+    "portal5",
+    "orchestrate",
+    "executive",
+    "intoodeep"
+  ],
+  "style": "dark",
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 38,
+  "version": 4,
+  "refresh": "30s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Executive Command",
+      "type": "link",
+      "url": "/d/portal5-exec-abyssal",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "keepTime": true
+    },
+    {
+      "title": "Boardroom Scorecard",
+      "type": "link",
+      "url": "/d/portal5-exec-boardroom",
+      "icon": "doc",
+      "targetBlank": false,
+      "keepTime": true
+    },
+    {
+      "title": "Engineering Debugger",
+      "type": "link",
+      "url": "/d/portal5-orchestrate-usage",
+      "icon": "bolt",
+      "targetBlank": false,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 101,
+      "type": "marcusolsson-dynamictext-panel",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "targets": [
+        {
+          "expr": "count(orchestrate_dispatch_agreement == 1) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_OK"
+        },
+        {
+          "expr": "count(orchestrate_dispatch_agreement) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_TOT"
+        },
+        {
+          "expr": "sum(orchestrate_lane_running) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "LANES"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        }
+      ],
+      "options": {
+        "renderMode": "allRows",
+        "content": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 AI Fleet Executive Command</div>\n        <div class=\"itd-h1\">Boardroom <span>Executive Scorecard</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      {{#with data.[0]}}\n        <span class=\"itd-pill ok\"><span class=\"itd-dot\"></span>Dispatch Parity: {{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</span>\n        <span class=\"itd-pill\"><span class=\"itd-dot\"></span>Active Lanes: {{int [Value #LANES]}}</span>\n      {{/with}}\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-orchestrate-usage\">Engineering Debugger \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 AI Fleet Executive Command</div>\n        <div class=\"itd-h1\">Boardroom <span>Executive Scorecard</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      {{#with data.[0]}}\n        <span class=\"itd-pill ok\"><span class=\"itd-dot\"></span>Dispatch Parity: {{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</span>\n        <span class=\"itd-pill\"><span class=\"itd-dot\"></span>Active Lanes: {{int [Value #LANES]}}</span>\n      {{/with}}\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-orchestrate-usage\">Engineering Debugger \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('signed', (v) => { const n = Number(v || 0); return (n > 0 ? '+' : '') + n.toFixed(1) + 'pp'; });\ncontext.handlebars.registerHelper('hrs', (v) => { const n = Number(v || 0); return n >= 48 ? (n/24).toFixed(1) + 'd' : n.toFixed(1) + 'h'; });\ncontext.handlebars.registerHelper('barColor', (left, pace, waste) => {\n  const l = Number(left || 0), w = Number(waste || 0);\n  if (l <= 15) return '#F06464';\n  if (w >= 25) return '#F5B74F';\n  return '#12C9D3';\n});\ncontext.handlebars.registerHelper('barW', (left) => Math.max(2, Math.min(100, Number(left || 0))).toFixed(1) + '%');\ncontext.handlebars.registerHelper('isAdmit', (v) => Number(v || 0) >= 0.5);\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\ncontext.handlebars.registerHelper('eq', (a, b) => String(a || '') === String(b || ''));\ncontext.handlebars.registerHelper('planLabel', (p) => ({\n  'claude-pro': 'Claude Pro', 'codex': 'ChatGPT Plus / Codex', 'grok': 'SuperGrok',\n  'glm-lite': 'Z.ai Coding Plan (Lite)', 'gemini-pro': 'Gemini Pro (Antigravity)',\n  'alibaba-tp': 'Alibaba Token Plan', 'opencode-go': 'OpenCode Go', 'or-free': 'OpenRouter Free',\n  'deepseek': 'DeepSeek API', 'mimo': 'MiMo API', 'kimi': 'Kimi API', 'orca': 'OrcaRouter Wallet'\n}[p] || p));\n",
+        "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 22px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 14px;\n  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);\n}\n.itd-brand { display: flex; align-items: center; gap: 14px; }\n.itd-mark {\n  height: 36px; width: 36px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n  box-shadow: 0 0 16px rgba(18, 201, 211, 0.24);\n}\n.itd-mark-inner {\n  height: 17px; width: 17px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  background: #07121D;\n}\n.itd-eyebrow {\n  font-size: 11px; font-weight: 800; letter-spacing: 0.16em;\n  text-transform: uppercase; color: #12C9D3;\n}\n.itd-h1 { font-size: 20px; font-weight: 760; letter-spacing: -0.03em; margin-top: 2px; color: #F5F8FA; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;\n  border: 1px solid #2B5764; background: rgba(7, 18, 29, 0.72); color: #B7E8ED;\n}\n.itd-pill.ok { border-color: rgba(46, 212, 167, 0.5); color: #A6F4DE; }\n.itd-pill.warn { border-color: rgba(245, 183, 79, 0.55); color: #FCE1AC; }\n.itd-pill.err { border-color: rgba(240, 100, 100, 0.55); color: #FBC2C2; }\n.itd-dot { width: 7px; height: 7px; border-radius: 50%; background: #12C9D3; }\n.itd-pill.ok .itd-dot { background: #2ED4A7; }\n.itd-pill.warn .itd-dot { background: #F5B74F; }\n.itd-pill.err .itd-dot { background: #F06464; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }\n.itd-kpi {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);\n}\n.itd-kpi.ok { border-top-color: #2ED4A7; }\n.itd-kpi.warn { border-top-color: #F5B74F; }\n.itd-kpi.err { border-top-color: #F06464; }\n.itd-kpi-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #A7B8C5; }\n.itd-kpi-val { font-size: 32px; font-weight: 780; letter-spacing: -0.035em; margin: 7px 0 4px; color: #F5F8FA; line-height: 1.05; }\n.itd-kpi-sub { font-size: 12px; color: #8FA6B8; }\n.itd-card {\n  background: #0B1B29;\n  border: 1px solid rgba(43, 87, 100, 0.55);\n  border-radius: 10px;\n  padding: 16px 18px;\n  height: 100%;\n  box-sizing: border-box;\n  overflow-y: auto;\n}\n.itd-card-head {\n  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;\n  padding-bottom: 10px; margin-bottom: 12px;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08);\n}\n.itd-card-title { font-size: 14px; font-weight: 750; color: #F5F8FA; letter-spacing: -0.02em; }\n.itd-card-sub { font-size: 11.5px; color: #738A9B; }\n.itd-pool {\n  background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07);\n  border-radius: 8px; padding: 11px 14px; margin-bottom: 9px;\n}\n.itd-pool:last-child { margin-bottom: 0; }\n.itd-pool-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; flex-wrap: wrap; }\n.itd-pool-name { font-size: 13.5px; font-weight: 720; color: #F5F8FA; display: flex; align-items: center; gap: 7px; }\n.itd-win { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid #2B5764; color: #B7E8ED; background: rgba(7, 18, 29, 0.6); }\n.itd-chip { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }\n.itd-chip.admit { background: rgba(18, 201, 211, 0.16); color: #55E2E9; border: 1px solid rgba(18, 201, 211, 0.45); }\n.itd-chip.hold { background: rgba(167, 184, 197, 0.10); color: #A7B8C5; border: 1px solid rgba(167, 184, 197, 0.25); }\n.itd-bar-bg { height: 7px; border-radius: 999px; background: rgba(7, 18, 29, 0.85); overflow: hidden; margin-bottom: 7px; }\n.itd-bar { height: 100%; border-radius: 999px; }\n.itd-pool-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #A7B8C5; }\n.itd-pool-meta b { color: #F5F8FA; font-weight: 650; }\n.itd-lane {\n  background: #0D2433; border: 1px solid rgba(18, 201, 211, 0.24);\n  border-left: 3px solid #12C9D3; border-radius: 8px;\n  padding: 10px 13px; margin-bottom: 8px;\n}\n.itd-lane:last-child { margin-bottom: 0; }\n.itd-lane-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: #F5F8FA; }\n.itd-lane-sub { font-size: 11.5px; color: #A7B8C5; margin-top: 3px; }\n.itd-quiet {\n  padding: 16px; text-align: center; border: 1px dashed #2B5764;\n  border-radius: 8px; color: #8FA6B8; font-size: 12.5px;\n}\n.itd-wallets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }\n.itd-wallet { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 12px; }\n.itd-w-lbl { font-size: 11px; color: #A7B8C5; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-w-val { font-size: 20px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }\n.itd-qbox { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 8px; text-align: center; }\n.itd-qbox b { display: block; font-size: 17px; color: #F5F8FA; }\n.itd-qbox span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #A7B8C5; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-p-row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #A7B8C5; }\n.itd-p-row b { color: #F5F8FA; font-weight: 700; }\n",
+        "wrap": false,
+        "editors": [
+          "styles",
+          "helpers",
+          "afterRender"
+        ],
+        "afterRender": "(() => {\n  const id = 'itd-grafana-unified-theme';\n  let el = document.getElementById(id);\n  if (!el) {\n    el = document.createElement('style');\n    el.id = id;\n    document.head.appendChild(el);\n  }\n  el.textContent = `\n    /* Canvas & page chrome */\n    body,\n    .main-view,\n    .grafana-app,\n    [data-testid=\"dashboard-scene-page\"],\n    .scrollbar-view,\n    .react-grid-layout {\n      background-color: #07121D !important;\n      font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif !important;\n    }\n    /* Non-transparent native Grafana panel cards */\n    .panel-container:not(.panel-container--transparent),\n    section[data-testid*=\"Panel\"]:not(.panel-container--transparent) {\n      background: linear-gradient(180deg, #0D2433 0%, #091926 100%) !important;\n      border: 1px solid rgba(43, 87, 100, 0.65) !important;\n      border-radius: 10px !important;\n      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28) !important;\n    }\n    .panel-container--transparent {\n      background: transparent !important;\n      border: none !important;\n      box-shadow: none !important;\n    }\n    /* Panel titles */\n    .panel-title,\n    [data-testid=\"data-testid Panel header\"] h2,\n    [data-testid=\"data-testid Panel header\"] span {\n      color: #F5F8FA !important;\n      font-weight: 700 !important;\n      letter-spacing: -0.015em !important;\n    }\n    /* Collapsed & expanded section rows */\n    .dashboard-row,\n    [data-testid=\"dashboard-row-container\"] {\n      background: #0B1B29 !important;\n      border: 1px solid rgba(43, 87, 100, 0.65) !important;\n      border-left: 3px solid #12C9D3 !important;\n      border-radius: 8px !important;\n      padding: 2px 10px !important;\n    }\n    .dashboard-row__title,\n    [data-testid=\"dashboard-row-title\"] {\n      color: #B7E8ED !important;\n      font-weight: 750 !important;\n      letter-spacing: 0.02em !important;\n    }\n    /* Native Grafana tables */\n    [role=\"table\"],\n    .rdg {\n      background: transparent !important;\n      --rdg-background-color: transparent !important;\n      --rdg-header-background-color: #07121D !important;\n      --rdg-row-hover-background-color: rgba(18, 201, 211, 0.08) !important;\n      --rdg-border-color: rgba(43, 87, 100, 0.45) !important;\n    }\n    [role=\"columnheader\"] {\n      background: #07121D !important;\n      color: #8FA6B8 !important;\n      font-size: 11px !important;\n      font-weight: 800 !important;\n      letter-spacing: 0.06em !important;\n      text-transform: uppercase !important;\n      border-bottom: 1px solid #2B5764 !important;\n    }\n    [role=\"gridcell\"] {\n      color: #E2ECF2 !important;\n      border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;\n    }\n    /* Legend & chart axes */\n    .uplot, .u-wrap { background: transparent !important; }\n  `;\n  return () => {\n    const cur = document.getElementById(id);\n    if (cur) cur.remove();\n  };\n})();"
+      }
+    },
+    {
+      "id": 102,
+      "type": "marcusolsson-dynamictext-panel",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "sum(orchestrate_window_notional_usd{window=\"7d\"}) - sum(orchestrate_window_cost_usd{window=\"7d\"})",
+          "instant": true,
+          "format": "table",
+          "refId": "SAVED"
+        },
+        {
+          "expr": "sum(orchestrate_window_cost_usd{window=\"7d\"})",
+          "instant": true,
+          "format": "table",
+          "refId": "CASH"
+        },
+        {
+          "expr": "sum(orchestrate_window_notional_usd{window=\"7d\",tier=~\"brain.*\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "P40"
+        },
+        {
+          "expr": "100 * orchestrate_metered_spend_usd{window=\"today\"} / clamp_min(orchestrate_metered_auto_daily_cap_usd, 0.01)",
+          "instant": true,
+          "format": "table",
+          "refId": "MCAP"
+        },
+        {
+          "expr": "count(orchestrate_plan_binding_pace_status{status=\"behind\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "BEHIND"
+        },
+        {
+          "expr": "count(orchestrate_quota_pct_used > 100) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "OVER"
+        },
+        {
+          "expr": "sum(orchestrate_drill_item{kind=\"quota_alert\",state=\"rate_limit\"}) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "RL"
+        },
+        {
+          "expr": "count(orchestrate_dispatch_agreement == 1) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_OK"
+        },
+        {
+          "expr": "count(orchestrate_dispatch_agreement) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "AG_TOT"
+        },
+        {
+          "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\"}) / clamp_min(sum(orchestrate_window_judged{window=\"7d\"}), 1)",
+          "instant": true,
+          "format": "table",
+          "refId": "ACC"
+        },
+        {
+          "expr": "sum(orchestrate_window_runs{window=\"7d\"})",
+          "instant": true,
+          "format": "table",
+          "refId": "RUNS"
+        },
+        {
+          "expr": "sum(orchestrate_lane_running) or vector(0)",
+          "instant": true,
+          "format": "table",
+          "refId": "LANES"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        }
+      ],
+      "options": {
+        "renderMode": "allRows",
+        "content": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 Economics &amp; ROI</div>\n      <div class=\"itd-kpi-val\">{{usd [Value #SAVED]}}</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Prepaid Value Captured (7d)</div>\n      <div class=\"itd-p-row\"><span>Cash Spent (7d)</span><b>{{usd [Value #CASH]}}</b></div>\n      <div class=\"itd-p-row\"><span>Free Local P40 Value (7d)</span><b>{{usd [Value #P40]}}</b></div>\n      <div class=\"itd-p-row\"><span>Metered Daily Cap Used</span><b>{{pct [Value #MCAP]}}</b></div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #BEHIND] 0)}}warn{{else}}ok{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Even-Burn Pacing</div>\n      <div class=\"itd-kpi-val\">{{int [Value #BEHIND]}} Behind</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Pools with unused runway before reset</div>\n      <div class=\"itd-p-row\"><span>Overspent Windows</span><b>{{int [Value #OVER]}}</b></div>\n      <div class=\"itd-p-row\"><span>Rate-Limited Pools Now</span><b>{{int [Value #RL]}}</b></div>\n      <div class=\"itd-p-row\"><span>Dispatch \u2194 Dashboard Parity</span><b>{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</b></div>\n    </div>\n    <div class=\"itd-pillar ok\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Quality &amp; Live Ops</div>\n      <div class=\"itd-kpi-val\">{{pct [Value #ACC]}}</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Fleet Acceptance Rate (7d)</div>\n      <div class=\"itd-p-row\"><span>Dispatches Completed (7d)</span><b>{{int [Value #RUNS]}}</b></div>\n      <div class=\"itd-p-row\"><span>Active Worker Lanes Now</span><b>{{int [Value #LANES]}}</b></div>\n      <div class=\"itd-p-row\"><span>Routing Mode</span><b style=\"color:#12C9D3\">Auto \u00b7 Even-Burn</b></div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 Economics &amp; ROI</div>\n      <div class=\"itd-kpi-val\">{{usd [Value #SAVED]}}</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Prepaid Value Captured (7d)</div>\n      <div class=\"itd-p-row\"><span>Cash Spent (7d)</span><b>{{usd [Value #CASH]}}</b></div>\n      <div class=\"itd-p-row\"><span>Free Local P40 Value (7d)</span><b>{{usd [Value #P40]}}</b></div>\n      <div class=\"itd-p-row\"><span>Metered Daily Cap Used</span><b>{{pct [Value #MCAP]}}</b></div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #BEHIND] 0)}}warn{{else}}ok{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Even-Burn Pacing</div>\n      <div class=\"itd-kpi-val\">{{int [Value #BEHIND]}} Behind</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Pools with unused runway before reset</div>\n      <div class=\"itd-p-row\"><span>Overspent Windows</span><b>{{int [Value #OVER]}}</b></div>\n      <div class=\"itd-p-row\"><span>Rate-Limited Pools Now</span><b>{{int [Value #RL]}}</b></div>\n      <div class=\"itd-p-row\"><span>Dispatch \u2194 Dashboard Parity</span><b>{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</b></div>\n    </div>\n    <div class=\"itd-pillar ok\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Quality &amp; Live Ops</div>\n      <div class=\"itd-kpi-val\">{{pct [Value #ACC]}}</div>\n      <div class=\"itd-kpi-sub\" style=\"margin-bottom:10px;\">Fleet Acceptance Rate (7d)</div>\n      <div class=\"itd-p-row\"><span>Dispatches Completed (7d)</span><b>{{int [Value #RUNS]}}</b></div>\n      <div class=\"itd-p-row\"><span>Active Worker Lanes Now</span><b>{{int [Value #LANES]}}</b></div>\n      <div class=\"itd-p-row\"><span>Routing Mode</span><b style=\"color:#12C9D3\">Auto \u00b7 Even-Burn</b></div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('signed', (v) => { const n = Number(v || 0); return (n > 0 ? '+' : '') + n.toFixed(1) + 'pp'; });\ncontext.handlebars.registerHelper('hrs', (v) => { const n = Number(v || 0); return n >= 48 ? (n/24).toFixed(1) + 'd' : n.toFixed(1) + 'h'; });\ncontext.handlebars.registerHelper('barColor', (left, pace, waste) => {\n  const l = Number(left || 0), w = Number(waste || 0);\n  if (l <= 15) return '#F06464';\n  if (w >= 25) return '#F5B74F';\n  return '#12C9D3';\n});\ncontext.handlebars.registerHelper('barW', (left) => Math.max(2, Math.min(100, Number(left || 0))).toFixed(1) + '%');\ncontext.handlebars.registerHelper('isAdmit', (v) => Number(v || 0) >= 0.5);\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\ncontext.handlebars.registerHelper('eq', (a, b) => String(a || '') === String(b || ''));\ncontext.handlebars.registerHelper('planLabel', (p) => ({\n  'claude-pro': 'Claude Pro', 'codex': 'ChatGPT Plus / Codex', 'grok': 'SuperGrok',\n  'glm-lite': 'Z.ai Coding Plan (Lite)', 'gemini-pro': 'Gemini Pro (Antigravity)',\n  'alibaba-tp': 'Alibaba Token Plan', 'opencode-go': 'OpenCode Go', 'or-free': 'OpenRouter Free',\n  'deepseek': 'DeepSeek API', 'mimo': 'MiMo API', 'kimi': 'Kimi API', 'orca': 'OrcaRouter Wallet'\n}[p] || p));\n",
+        "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 22px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 14px;\n  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);\n}\n.itd-brand { display: flex; align-items: center; gap: 14px; }\n.itd-mark {\n  height: 36px; width: 36px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n  box-shadow: 0 0 16px rgba(18, 201, 211, 0.24);\n}\n.itd-mark-inner {\n  height: 17px; width: 17px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  background: #07121D;\n}\n.itd-eyebrow {\n  font-size: 11px; font-weight: 800; letter-spacing: 0.16em;\n  text-transform: uppercase; color: #12C9D3;\n}\n.itd-h1 { font-size: 20px; font-weight: 760; letter-spacing: -0.03em; margin-top: 2px; color: #F5F8FA; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;\n  border: 1px solid #2B5764; background: rgba(7, 18, 29, 0.72); color: #B7E8ED;\n}\n.itd-pill.ok { border-color: rgba(46, 212, 167, 0.5); color: #A6F4DE; }\n.itd-pill.warn { border-color: rgba(245, 183, 79, 0.55); color: #FCE1AC; }\n.itd-pill.err { border-color: rgba(240, 100, 100, 0.55); color: #FBC2C2; }\n.itd-dot { width: 7px; height: 7px; border-radius: 50%; background: #12C9D3; }\n.itd-pill.ok .itd-dot { background: #2ED4A7; }\n.itd-pill.warn .itd-dot { background: #F5B74F; }\n.itd-pill.err .itd-dot { background: #F06464; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }\n.itd-kpi {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);\n}\n.itd-kpi.ok { border-top-color: #2ED4A7; }\n.itd-kpi.warn { border-top-color: #F5B74F; }\n.itd-kpi.err { border-top-color: #F06464; }\n.itd-kpi-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #A7B8C5; }\n.itd-kpi-val { font-size: 32px; font-weight: 780; letter-spacing: -0.035em; margin: 7px 0 4px; color: #F5F8FA; line-height: 1.05; }\n.itd-kpi-sub { font-size: 12px; color: #8FA6B8; }\n.itd-card {\n  background: #0B1B29;\n  border: 1px solid rgba(43, 87, 100, 0.55);\n  border-radius: 10px;\n  padding: 16px 18px;\n  height: 100%;\n  box-sizing: border-box;\n  overflow-y: auto;\n}\n.itd-card-head {\n  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;\n  padding-bottom: 10px; margin-bottom: 12px;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08);\n}\n.itd-card-title { font-size: 14px; font-weight: 750; color: #F5F8FA; letter-spacing: -0.02em; }\n.itd-card-sub { font-size: 11.5px; color: #738A9B; }\n.itd-pool {\n  background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07);\n  border-radius: 8px; padding: 11px 14px; margin-bottom: 9px;\n}\n.itd-pool:last-child { margin-bottom: 0; }\n.itd-pool-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; flex-wrap: wrap; }\n.itd-pool-name { font-size: 13.5px; font-weight: 720; color: #F5F8FA; display: flex; align-items: center; gap: 7px; }\n.itd-win { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid #2B5764; color: #B7E8ED; background: rgba(7, 18, 29, 0.6); }\n.itd-chip { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }\n.itd-chip.admit { background: rgba(18, 201, 211, 0.16); color: #55E2E9; border: 1px solid rgba(18, 201, 211, 0.45); }\n.itd-chip.hold { background: rgba(167, 184, 197, 0.10); color: #A7B8C5; border: 1px solid rgba(167, 184, 197, 0.25); }\n.itd-bar-bg { height: 7px; border-radius: 999px; background: rgba(7, 18, 29, 0.85); overflow: hidden; margin-bottom: 7px; }\n.itd-bar { height: 100%; border-radius: 999px; }\n.itd-pool-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #A7B8C5; }\n.itd-pool-meta b { color: #F5F8FA; font-weight: 650; }\n.itd-lane {\n  background: #0D2433; border: 1px solid rgba(18, 201, 211, 0.24);\n  border-left: 3px solid #12C9D3; border-radius: 8px;\n  padding: 10px 13px; margin-bottom: 8px;\n}\n.itd-lane:last-child { margin-bottom: 0; }\n.itd-lane-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: #F5F8FA; }\n.itd-lane-sub { font-size: 11.5px; color: #A7B8C5; margin-top: 3px; }\n.itd-quiet {\n  padding: 16px; text-align: center; border: 1px dashed #2B5764;\n  border-radius: 8px; color: #8FA6B8; font-size: 12.5px;\n}\n.itd-wallets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }\n.itd-wallet { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 12px; }\n.itd-w-lbl { font-size: 11px; color: #A7B8C5; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-w-val { font-size: 20px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }\n.itd-qbox { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 8px; text-align: center; }\n.itd-qbox b { display: block; font-size: 17px; color: #F5F8FA; }\n.itd-qbox span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #A7B8C5; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-p-row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #A7B8C5; }\n.itd-p-row b { color: #F5F8FA; font-weight: 700; }\n",
+        "wrap": false,
+        "editors": [
+          "styles",
+          "helpers"
+        ]
+      }
+    },
+    {
+      "id": 103,
+      "type": "marcusolsson-dynamictext-panel",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "expr": "(100 * orchestrate_quota_remaining / clamp_min(orchestrate_quota_limit, 1)) * on(plan, window) group_left orchestrate_plan_binding_window",
+          "instant": true,
+          "format": "table",
+          "refId": "LEFT"
+        },
+        {
+          "expr": "orchestrate_plan_binding_pace_delta_pp",
+          "instant": true,
+          "format": "table",
+          "refId": "PACE"
+        },
+        {
+          "expr": "100 * orchestrate_plan_binding_projected_unused",
+          "instant": true,
+          "format": "table",
+          "refId": "WASTE"
+        },
+        {
+          "expr": "orchestrate_plan_binding_admits_new_lanes",
+          "instant": true,
+          "format": "table",
+          "refId": "ADMITS"
+        },
+        {
+          "expr": "((orchestrate_quota_reset_timestamp - time()) / 3600) * on(plan, window) group_left orchestrate_plan_binding_window",
+          "instant": true,
+          "format": "table",
+          "refId": "RST"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Value #ADMITS",
+                "desc": true
+              },
+              {
+                "field": "Value #WASTE",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "renderMode": "allRows",
+        "content": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Prepaid Pool Burn Runway</div>\n    <div class=\"itd-card-sub\">Binding window \u00b7 % left \u00b7 pace vs clock \u00b7 admission</div>\n  </div>\n  {{#each data}}\n  <div class=\"itd-pool\">\n    <div class=\"itd-pool-top\">\n      <div class=\"itd-pool-name\">{{planLabel plan}} <span class=\"itd-win\">{{window}}</span></div>\n      <div style=\"display:flex;align-items:center;gap:8px;font-size:12px;\">\n        <span style=\"font-weight:760;color:#F5F8FA\">{{pct [Value #LEFT]}} left</span>\n        {{#if (isAdmit [Value #ADMITS])}}<span class=\"itd-chip admit\">Admits</span>{{else}}<span class=\"itd-chip hold\">Hold</span>{{/if}}\n      </div>\n    </div>\n    <div class=\"itd-bar-bg\"><div class=\"itd-bar\" style=\"width:{{barW [Value #LEFT]}};background:{{barColor [Value #LEFT] [Value #PACE] [Value #WASTE]}}\"></div></div>\n    <div class=\"itd-pool-meta\">\n      <span>Pace: <b>{{signed [Value #PACE]}}</b></span>\n      <span>Projected unused: <b>{{int [Value #WASTE]}}pp</b></span>\n      <span>Resets in: <b>{{hrs [Value #RST]}}</b></span>\n    </div>\n  </div>\n  {{/each}}\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Prepaid Pool Burn Runway</div>\n    <div class=\"itd-card-sub\">Binding window \u00b7 % left \u00b7 pace vs clock \u00b7 admission</div>\n  </div>\n  {{#each data}}\n  <div class=\"itd-pool\">\n    <div class=\"itd-pool-top\">\n      <div class=\"itd-pool-name\">{{planLabel plan}} <span class=\"itd-win\">{{window}}</span></div>\n      <div style=\"display:flex;align-items:center;gap:8px;font-size:12px;\">\n        <span style=\"font-weight:760;color:#F5F8FA\">{{pct [Value #LEFT]}} left</span>\n        {{#if (isAdmit [Value #ADMITS])}}<span class=\"itd-chip admit\">Admits</span>{{else}}<span class=\"itd-chip hold\">Hold</span>{{/if}}\n      </div>\n    </div>\n    <div class=\"itd-bar-bg\"><div class=\"itd-bar\" style=\"width:{{barW [Value #LEFT]}};background:{{barColor [Value #LEFT] [Value #PACE] [Value #WASTE]}}\"></div></div>\n    <div class=\"itd-pool-meta\">\n      <span>Pace: <b>{{signed [Value #PACE]}}</b></span>\n      <span>Projected unused: <b>{{int [Value #WASTE]}}pp</b></span>\n      <span>Resets in: <b>{{hrs [Value #RST]}}</b></span>\n    </div>\n  </div>\n  {{/each}}\n</div>\n",
+        "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('signed', (v) => { const n = Number(v || 0); return (n > 0 ? '+' : '') + n.toFixed(1) + 'pp'; });\ncontext.handlebars.registerHelper('hrs', (v) => { const n = Number(v || 0); return n >= 48 ? (n/24).toFixed(1) + 'd' : n.toFixed(1) + 'h'; });\ncontext.handlebars.registerHelper('barColor', (left, pace, waste) => {\n  const l = Number(left || 0), w = Number(waste || 0);\n  if (l <= 15) return '#F06464';\n  if (w >= 25) return '#F5B74F';\n  return '#12C9D3';\n});\ncontext.handlebars.registerHelper('barW', (left) => Math.max(2, Math.min(100, Number(left || 0))).toFixed(1) + '%');\ncontext.handlebars.registerHelper('isAdmit', (v) => Number(v || 0) >= 0.5);\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\ncontext.handlebars.registerHelper('eq', (a, b) => String(a || '') === String(b || ''));\ncontext.handlebars.registerHelper('planLabel', (p) => ({\n  'claude-pro': 'Claude Pro', 'codex': 'ChatGPT Plus / Codex', 'grok': 'SuperGrok',\n  'glm-lite': 'Z.ai Coding Plan (Lite)', 'gemini-pro': 'Gemini Pro (Antigravity)',\n  'alibaba-tp': 'Alibaba Token Plan', 'opencode-go': 'OpenCode Go', 'or-free': 'OpenRouter Free',\n  'deepseek': 'DeepSeek API', 'mimo': 'MiMo API', 'kimi': 'Kimi API', 'orca': 'OrcaRouter Wallet'\n}[p] || p));\n",
+        "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 22px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 14px;\n  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);\n}\n.itd-brand { display: flex; align-items: center; gap: 14px; }\n.itd-mark {\n  height: 36px; width: 36px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n  box-shadow: 0 0 16px rgba(18, 201, 211, 0.24);\n}\n.itd-mark-inner {\n  height: 17px; width: 17px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  background: #07121D;\n}\n.itd-eyebrow {\n  font-size: 11px; font-weight: 800; letter-spacing: 0.16em;\n  text-transform: uppercase; color: #12C9D3;\n}\n.itd-h1 { font-size: 20px; font-weight: 760; letter-spacing: -0.03em; margin-top: 2px; color: #F5F8FA; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;\n  border: 1px solid #2B5764; background: rgba(7, 18, 29, 0.72); color: #B7E8ED;\n}\n.itd-pill.ok { border-color: rgba(46, 212, 167, 0.5); color: #A6F4DE; }\n.itd-pill.warn { border-color: rgba(245, 183, 79, 0.55); color: #FCE1AC; }\n.itd-pill.err { border-color: rgba(240, 100, 100, 0.55); color: #FBC2C2; }\n.itd-dot { width: 7px; height: 7px; border-radius: 50%; background: #12C9D3; }\n.itd-pill.ok .itd-dot { background: #2ED4A7; }\n.itd-pill.warn .itd-dot { background: #F5B74F; }\n.itd-pill.err .itd-dot { background: #F06464; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }\n.itd-kpi {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);\n}\n.itd-kpi.ok { border-top-color: #2ED4A7; }\n.itd-kpi.warn { border-top-color: #F5B74F; }\n.itd-kpi.err { border-top-color: #F06464; }\n.itd-kpi-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #A7B8C5; }\n.itd-kpi-val { font-size: 32px; font-weight: 780; letter-spacing: -0.035em; margin: 7px 0 4px; color: #F5F8FA; line-height: 1.05; }\n.itd-kpi-sub { font-size: 12px; color: #8FA6B8; }\n.itd-card {\n  background: #0B1B29;\n  border: 1px solid rgba(43, 87, 100, 0.55);\n  border-radius: 10px;\n  padding: 16px 18px;\n  height: 100%;\n  box-sizing: border-box;\n  overflow-y: auto;\n}\n.itd-card-head {\n  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;\n  padding-bottom: 10px; margin-bottom: 12px;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08);\n}\n.itd-card-title { font-size: 14px; font-weight: 750; color: #F5F8FA; letter-spacing: -0.02em; }\n.itd-card-sub { font-size: 11.5px; color: #738A9B; }\n.itd-pool {\n  background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07);\n  border-radius: 8px; padding: 11px 14px; margin-bottom: 9px;\n}\n.itd-pool:last-child { margin-bottom: 0; }\n.itd-pool-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; flex-wrap: wrap; }\n.itd-pool-name { font-size: 13.5px; font-weight: 720; color: #F5F8FA; display: flex; align-items: center; gap: 7px; }\n.itd-win { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid #2B5764; color: #B7E8ED; background: rgba(7, 18, 29, 0.6); }\n.itd-chip { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }\n.itd-chip.admit { background: rgba(18, 201, 211, 0.16); color: #55E2E9; border: 1px solid rgba(18, 201, 211, 0.45); }\n.itd-chip.hold { background: rgba(167, 184, 197, 0.10); color: #A7B8C5; border: 1px solid rgba(167, 184, 197, 0.25); }\n.itd-bar-bg { height: 7px; border-radius: 999px; background: rgba(7, 18, 29, 0.85); overflow: hidden; margin-bottom: 7px; }\n.itd-bar { height: 100%; border-radius: 999px; }\n.itd-pool-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #A7B8C5; }\n.itd-pool-meta b { color: #F5F8FA; font-weight: 650; }\n.itd-lane {\n  background: #0D2433; border: 1px solid rgba(18, 201, 211, 0.24);\n  border-left: 3px solid #12C9D3; border-radius: 8px;\n  padding: 10px 13px; margin-bottom: 8px;\n}\n.itd-lane:last-child { margin-bottom: 0; }\n.itd-lane-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: #F5F8FA; }\n.itd-lane-sub { font-size: 11.5px; color: #A7B8C5; margin-top: 3px; }\n.itd-quiet {\n  padding: 16px; text-align: center; border: 1px dashed #2B5764;\n  border-radius: 8px; color: #8FA6B8; font-size: 12.5px;\n}\n.itd-wallets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }\n.itd-wallet { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 12px; }\n.itd-w-lbl { font-size: 11px; color: #A7B8C5; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-w-val { font-size: 20px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }\n.itd-qbox { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 8px; text-align: center; }\n.itd-qbox b { display: block; font-size: 17px; color: #F5F8FA; }\n.itd-qbox span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #A7B8C5; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-p-row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #A7B8C5; }\n.itd-p-row b { color: #F5F8FA; font-weight: 700; }\n",
+        "wrap": false,
+        "editors": [
+          "styles",
+          "helpers"
+        ]
+      }
+    },
+    {
+      "id": 104,
+      "type": "timeseries",
+      "title": "Burn Trajectory \u2014 Projected Unused Waste (7d)",
+      "description": "Q2: orchestrate_burn_projected_unused per prepaid/free pool (fraction; 0.1 = 10pp). Above the dashed zero line is capacity the current burn rate will leave unspent at reset \u2014 idle prepaid. The plan table's 'Projected unused %' column is the current value; this is its history. Colour: green = nothing resets unused; amber/red = capacity wasted (bad). 'even burn' is a grey reference line, not a bad value.",
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "orchestrate_burn_projected_unused",
+          "legendFormat": "{{plan}} {{window}}"
+        },
+        {
+          "refId": "ZERO",
+          "expr": "vector(0)",
+          "legendFormat": "even burn"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth"
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#199e70",
+                "value": null
+              },
+              {
+                "color": "#c98500",
+                "value": 0.05
+              },
+              {
+                "color": "#F06464",
+                "value": 0.1
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "even burn"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "dash": [
+                    10,
+                    10
+                  ],
+                  "fill": "dash"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 105,
+      "type": "table",
+      "title": "Complete Plan & Window Ledger",
+      "description": "Q1: one row per quota window that publishes a vendor reading. The binding window \u2014 the one that decides admission, from dispatch's own binding constraint \u2014 is marked on its row, so multi-window plans (OpenCode Go: 5h, week, month) show all windows with the binding one flagged. Pace is dispatch burn's own pace figure: red 'burning ahead' = the pool runs dry before reset (Early-dry > 0h makes that explicit), amber 'unused (behind)' = the window resets with quota left, green 'on pace'. Used % over 100 is overspent. Projected unused % is the waste at reset (Q2). Sorted: binding first, then soonest reset. Used % green below 70, amber to 90, red above (bad). Colour: red = burning ahead or overspent (bad); green = on pace; amber = behind even burn (idle/waste). Colour: green = nothing resets unused; amber/red = capacity wasted (bad).",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "LEFT",
+          "expr": "100 * orchestrate_quota_remaining / clamp_min(orchestrate_quota_limit, 1)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "USED",
+          "expr": "orchestrate_quota_pct_used",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ELAPSED",
+          "expr": "orchestrate_pool_elapsed_pct",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "PACE",
+          "expr": "orchestrate_pool_pace_delta_pp",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "DRY",
+          "expr": "orchestrate_burn_hours_early > 0",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "WASTE",
+          "expr": "100 * orchestrate_burn_projected_unused",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "IN",
+          "expr": "(orchestrate_quota_reset_timestamp - time()) / 3600 and orchestrate_quota_reset_timestamp > 0",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "AT",
+          "expr": "orchestrate_quota_reset_timestamp * 1000 > 0",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "BINDS",
+          "expr": "orchestrate_plan_binding_window",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ADMITS",
+          "expr": "orchestrate_plan_binding_admits_new_lanes",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "indexByName": {
+              "plan": 0,
+              "window": 1,
+              "Value #BINDS": 2,
+              "Value #ADMITS": 3,
+              "Value #LEFT": 4,
+              "Value #USED": 5,
+              "Value #ELAPSED": 6,
+              "Value #PACE": 7,
+              "Value #DRY": 8,
+              "Value #WASTE": 9,
+              "Value #IN": 10,
+              "Value #AT": 11
+            },
+            "renameByName": {
+              "plan": "Plan",
+              "window": "Window",
+              "Value #BINDS": "Binding",
+              "Value #ADMITS": "Admits",
+              "Value #LEFT": "Left %",
+              "Value #USED": "Used %",
+              "Value #ELAPSED": "Elapsed %",
+              "Value #PACE": "Pace (pp)",
+              "Value #DRY": "Dry (h)",
+              "Value #WASTE": "Waste %",
+              "Value #IN": "Reset (h)",
+              "Value #AT": "Reset At"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Binding",
+                "desc": true
+              },
+              {
+                "field": "Resets in (h)",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Window"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Binding"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "\u25c0 binding",
+                        "color": "#5794F2",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Admits"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "yes",
+                        "color": "#199e70",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "no",
+                        "color": "#F06464",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Left %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#F06464",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 15
+                    },
+                    {
+                      "color": "#199e70",
+                      "value": 35
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient",
+                  "valueDisplayMode": "color"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 220
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 70
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 90
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Elapsed %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pace (pp)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^-(.+)$",
+                      "result": {
+                        "text": "burning ahead $1 pp",
+                        "color": "#F06464",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^0(?:\\.0+)?$",
+                      "result": {
+                        "text": "on pace",
+                        "color": "#199e70",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(.+)$",
+                      "result": {
+                        "text": "unused (behind $1 pp)",
+                        "color": "#c98500",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dry (h)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#F06464",
+                      "value": null
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Waste %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 145
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 10
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 25
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reset (h)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Reset At"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 175
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 106,
+      "type": "table",
+      "title": "Active Seat Leaderboard & Acceptance",
+      "description": "Every seat `auto` or an explicit `--tier` can still pick, sorted so one model family reads as one stack across providers. `Status` is how the seat is reached: auto (the router may choose it) or explicit (only on request). Runs, accepted and judged are lifetime totals from the dispatcher registry, so `Accept %` compares like with like; it is blank until a seat has a verdict, which is the honest reading: no evidence. `Last used` and the token/cash columns answer what is in use now, and none of these depend on Prometheus history, so they survive a Prometheus restart. Accept % uses the same red<60/amber/green>=85 rule; runs and tokens are grey counts; cash is red (spend). Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "INFO",
+          "expr": "orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "RUNS",
+          "expr": "sum by (seat) (orchestrate_seat_runs{window=\"lifetime\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "ACC",
+          "expr": "sum by (seat) (orchestrate_seat_accepted) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "JUD",
+          "expr": "sum by (seat) (orchestrate_seat_judged) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "RATE",
+          "expr": "((100 * sum by (seat) (orchestrate_seat_accepted) / clamp_min(sum by (seat) (orchestrate_seat_judged), 1)) and on(seat) (sum by (seat) (orchestrate_seat_judged) > 0)) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "LAST",
+          "expr": "sum by (seat) (orchestrate_seat_last_used_timestamp * 1000 > 0) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "TOK",
+          "expr": "sum by (seat) (orchestrate_seat_tokens{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "COST",
+          "expr": "sum by (seat) (orchestrate_seat_cost_usd{window=\"7d\"}) * on(seat) group_left(family,provider,plan,harness,role,status) orchestrate_seat_info{status=~\"auto|explicit\"}",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            }
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "Value #INFO": true,
+              "role": true,
+              "harness": true
+            },
+            "indexByName": {
+              "family": 0,
+              "seat": 1,
+              "provider": 2,
+              "plan": 3,
+              "status": 4,
+              "Value #RUNS": 5,
+              "Value #ACC": 6,
+              "Value #JUD": 7,
+              "Value #RATE": 8,
+              "Value #LAST": 9,
+              "Value #TOK": 10,
+              "Value #COST": 11
+            },
+            "renameByName": {
+              "family": "Family",
+              "seat": "Seat",
+              "provider": "Provider",
+              "plan": "Plan",
+              "status": "Status",
+              "Value #RUNS": "Runs",
+              "Value #ACC": "Accepted",
+              "Value #JUD": "Judged",
+              "Value #RATE": "Accept %",
+              "Value #LAST": "Last",
+              "Value #TOK": "Tok 7d",
+              "Value #COST": "Cash 7d"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Family"
+              },
+              {
+                "field": "Seat"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "right",
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Family"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seat"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Provider"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.align",
+                "value": "left"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "auto": {
+                        "color": "#199e70",
+                        "index": 1
+                      },
+                      "explicit": {
+                        "color": "#c98500",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accepted"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Judged"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accept %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#F06464",
+                      "value": null
+                    },
+                    {
+                      "color": "#c98500",
+                      "value": 60
+                    },
+                    {
+                      "color": "#199e70",
+                      "value": 85
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tok 7d"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e8e8e"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cash 7d"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#199e70",
+                      "value": null
+                    },
+                    {
+                      "color": "#F06464",
+                      "value": 0.01
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Family"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seat"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 186
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Provider"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 138
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 108
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accepted"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Judged"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Accept %"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 200
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tok 7d"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cash 7d"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 111,
+      "type": "row",
+      "title": "Deep Audit \u00b7 Live Lanes, Metered Wallets, Rate Limits & Exporter SHA",
+      "collapsed": true,
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "id": 107,
+          "type": "marcusolsson-dynamictext-panel",
+          "title": "",
+          "transparent": true,
+          "gridPos": {
+            "x": 0,
+            "y": 40,
+            "w": 12,
+            "h": 6
+          },
+          "targets": [
+            {
+              "expr": "orchestrate_lane_running > 0",
+              "instant": true,
+              "format": "table",
+              "refId": "A"
+            }
+          ],
+          "transformations": [],
+          "options": {
+            "renderMode": "allRows",
+            "content": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Live Fleet Activity</div>\n    <div class=\"itd-card-sub\">Active worker lanes right now</div>\n  </div>\n  {{#if data.length}}\n    {{#each data}}\n    <div class=\"itd-lane\">\n      <div class=\"itd-lane-top\">\n        <span>{{role}}</span>\n        <span style=\"color:#12C9D3\">{{tier}}</span>\n      </div>\n      <div class=\"itd-lane-sub\">plan={{plan}} \u00b7 kind={{kind}}</div>\n    </div>\n    {{/each}}\n  {{else}}\n    <div class=\"itd-quiet\">All quiet \u2014 no worker lanes currently running.</div>\n  {{/if}}\n</div>\n",
+            "defaultContent": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Live Fleet Activity</div>\n    <div class=\"itd-card-sub\">Active worker lanes right now</div>\n  </div>\n  <div class=\"itd-quiet\">All quiet \u2014 no worker lanes currently running.</div>\n</div>\n",
+            "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('signed', (v) => { const n = Number(v || 0); return (n > 0 ? '+' : '') + n.toFixed(1) + 'pp'; });\ncontext.handlebars.registerHelper('hrs', (v) => { const n = Number(v || 0); return n >= 48 ? (n/24).toFixed(1) + 'd' : n.toFixed(1) + 'h'; });\ncontext.handlebars.registerHelper('barColor', (left, pace, waste) => {\n  const l = Number(left || 0), w = Number(waste || 0);\n  if (l <= 15) return '#F06464';\n  if (w >= 25) return '#F5B74F';\n  return '#12C9D3';\n});\ncontext.handlebars.registerHelper('barW', (left) => Math.max(2, Math.min(100, Number(left || 0))).toFixed(1) + '%');\ncontext.handlebars.registerHelper('isAdmit', (v) => Number(v || 0) >= 0.5);\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\ncontext.handlebars.registerHelper('eq', (a, b) => String(a || '') === String(b || ''));\ncontext.handlebars.registerHelper('planLabel', (p) => ({\n  'claude-pro': 'Claude Pro', 'codex': 'ChatGPT Plus / Codex', 'grok': 'SuperGrok',\n  'glm-lite': 'Z.ai Coding Plan (Lite)', 'gemini-pro': 'Gemini Pro (Antigravity)',\n  'alibaba-tp': 'Alibaba Token Plan', 'opencode-go': 'OpenCode Go', 'or-free': 'OpenRouter Free',\n  'deepseek': 'DeepSeek API', 'mimo': 'MiMo API', 'kimi': 'Kimi API', 'orca': 'OrcaRouter Wallet'\n}[p] || p));\n",
+            "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 22px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 14px;\n  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);\n}\n.itd-brand { display: flex; align-items: center; gap: 14px; }\n.itd-mark {\n  height: 36px; width: 36px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n  box-shadow: 0 0 16px rgba(18, 201, 211, 0.24);\n}\n.itd-mark-inner {\n  height: 17px; width: 17px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  background: #07121D;\n}\n.itd-eyebrow {\n  font-size: 11px; font-weight: 800; letter-spacing: 0.16em;\n  text-transform: uppercase; color: #12C9D3;\n}\n.itd-h1 { font-size: 20px; font-weight: 760; letter-spacing: -0.03em; margin-top: 2px; color: #F5F8FA; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;\n  border: 1px solid #2B5764; background: rgba(7, 18, 29, 0.72); color: #B7E8ED;\n}\n.itd-pill.ok { border-color: rgba(46, 212, 167, 0.5); color: #A6F4DE; }\n.itd-pill.warn { border-color: rgba(245, 183, 79, 0.55); color: #FCE1AC; }\n.itd-pill.err { border-color: rgba(240, 100, 100, 0.55); color: #FBC2C2; }\n.itd-dot { width: 7px; height: 7px; border-radius: 50%; background: #12C9D3; }\n.itd-pill.ok .itd-dot { background: #2ED4A7; }\n.itd-pill.warn .itd-dot { background: #F5B74F; }\n.itd-pill.err .itd-dot { background: #F06464; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }\n.itd-kpi {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);\n}\n.itd-kpi.ok { border-top-color: #2ED4A7; }\n.itd-kpi.warn { border-top-color: #F5B74F; }\n.itd-kpi.err { border-top-color: #F06464; }\n.itd-kpi-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #A7B8C5; }\n.itd-kpi-val { font-size: 32px; font-weight: 780; letter-spacing: -0.035em; margin: 7px 0 4px; color: #F5F8FA; line-height: 1.05; }\n.itd-kpi-sub { font-size: 12px; color: #8FA6B8; }\n.itd-card {\n  background: #0B1B29;\n  border: 1px solid rgba(43, 87, 100, 0.55);\n  border-radius: 10px;\n  padding: 16px 18px;\n  height: 100%;\n  box-sizing: border-box;\n  overflow-y: auto;\n}\n.itd-card-head {\n  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;\n  padding-bottom: 10px; margin-bottom: 12px;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08);\n}\n.itd-card-title { font-size: 14px; font-weight: 750; color: #F5F8FA; letter-spacing: -0.02em; }\n.itd-card-sub { font-size: 11.5px; color: #738A9B; }\n.itd-pool {\n  background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07);\n  border-radius: 8px; padding: 11px 14px; margin-bottom: 9px;\n}\n.itd-pool:last-child { margin-bottom: 0; }\n.itd-pool-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; flex-wrap: wrap; }\n.itd-pool-name { font-size: 13.5px; font-weight: 720; color: #F5F8FA; display: flex; align-items: center; gap: 7px; }\n.itd-win { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid #2B5764; color: #B7E8ED; background: rgba(7, 18, 29, 0.6); }\n.itd-chip { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }\n.itd-chip.admit { background: rgba(18, 201, 211, 0.16); color: #55E2E9; border: 1px solid rgba(18, 201, 211, 0.45); }\n.itd-chip.hold { background: rgba(167, 184, 197, 0.10); color: #A7B8C5; border: 1px solid rgba(167, 184, 197, 0.25); }\n.itd-bar-bg { height: 7px; border-radius: 999px; background: rgba(7, 18, 29, 0.85); overflow: hidden; margin-bottom: 7px; }\n.itd-bar { height: 100%; border-radius: 999px; }\n.itd-pool-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #A7B8C5; }\n.itd-pool-meta b { color: #F5F8FA; font-weight: 650; }\n.itd-lane {\n  background: #0D2433; border: 1px solid rgba(18, 201, 211, 0.24);\n  border-left: 3px solid #12C9D3; border-radius: 8px;\n  padding: 10px 13px; margin-bottom: 8px;\n}\n.itd-lane:last-child { margin-bottom: 0; }\n.itd-lane-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: #F5F8FA; }\n.itd-lane-sub { font-size: 11.5px; color: #A7B8C5; margin-top: 3px; }\n.itd-quiet {\n  padding: 16px; text-align: center; border: 1px dashed #2B5764;\n  border-radius: 8px; color: #8FA6B8; font-size: 12.5px;\n}\n.itd-wallets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }\n.itd-wallet { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 12px; }\n.itd-w-lbl { font-size: 11px; color: #A7B8C5; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-w-val { font-size: 20px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }\n.itd-qbox { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 8px; text-align: center; }\n.itd-qbox b { display: block; font-size: 17px; color: #F5F8FA; }\n.itd-qbox span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #A7B8C5; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-p-row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #A7B8C5; }\n.itd-p-row b { color: #F5F8FA; font-weight: 700; }\n",
+            "wrap": false,
+            "editors": [
+              "styles",
+              "helpers"
+            ]
+          }
+        },
+        {
+          "id": 108,
+          "type": "marcusolsson-dynamictext-panel",
+          "title": "",
+          "transparent": true,
+          "gridPos": {
+            "x": 12,
+            "y": 40,
+            "w": 12,
+            "h": 6
+          },
+          "targets": [
+            {
+              "expr": "orchestrate_balance_usd",
+              "instant": true,
+              "format": "table",
+              "refId": "BAL"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "sortBy",
+              "options": {
+                "fields": {},
+                "sort": [
+                  {
+                    "field": "Value",
+                    "desc": true
+                  }
+                ]
+              }
+            }
+          ],
+          "options": {
+            "renderMode": "allRows",
+            "content": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Metered Wallets</div>\n    <div class=\"itd-card-sub\">Live vendor balances (USD)</div>\n  </div>\n  <div class=\"itd-wallets\">\n    {{#each data}}\n    <div class=\"itd-wallet\">\n      <div class=\"itd-w-lbl\">{{planLabel plan}}</div>\n      <div class=\"itd-w-val\">{{usd Value}}</div>\n    </div>\n    {{/each}}\n  </div>\n</div>\n",
+            "defaultContent": "\n<div class=\"itd-card\">\n  <div class=\"itd-card-head\">\n    <div class=\"itd-card-title\">Metered Wallets</div>\n    <div class=\"itd-card-sub\">Live vendor balances (USD)</div>\n  </div>\n  <div class=\"itd-wallets\">\n    {{#each data}}\n    <div class=\"itd-wallet\">\n      <div class=\"itd-w-lbl\">{{planLabel plan}}</div>\n      <div class=\"itd-w-val\">{{usd Value}}</div>\n    </div>\n    {{/each}}\n  </div>\n</div>\n",
+            "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('signed', (v) => { const n = Number(v || 0); return (n > 0 ? '+' : '') + n.toFixed(1) + 'pp'; });\ncontext.handlebars.registerHelper('hrs', (v) => { const n = Number(v || 0); return n >= 48 ? (n/24).toFixed(1) + 'd' : n.toFixed(1) + 'h'; });\ncontext.handlebars.registerHelper('barColor', (left, pace, waste) => {\n  const l = Number(left || 0), w = Number(waste || 0);\n  if (l <= 15) return '#F06464';\n  if (w >= 25) return '#F5B74F';\n  return '#12C9D3';\n});\ncontext.handlebars.registerHelper('barW', (left) => Math.max(2, Math.min(100, Number(left || 0))).toFixed(1) + '%');\ncontext.handlebars.registerHelper('isAdmit', (v) => Number(v || 0) >= 0.5);\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\ncontext.handlebars.registerHelper('eq', (a, b) => String(a || '') === String(b || ''));\ncontext.handlebars.registerHelper('planLabel', (p) => ({\n  'claude-pro': 'Claude Pro', 'codex': 'ChatGPT Plus / Codex', 'grok': 'SuperGrok',\n  'glm-lite': 'Z.ai Coding Plan (Lite)', 'gemini-pro': 'Gemini Pro (Antigravity)',\n  'alibaba-tp': 'Alibaba Token Plan', 'opencode-go': 'OpenCode Go', 'or-free': 'OpenRouter Free',\n  'deepseek': 'DeepSeek API', 'mimo': 'MiMo API', 'kimi': 'Kimi API', 'orca': 'OrcaRouter Wallet'\n}[p] || p));\n",
+            "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 22px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 14px;\n  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);\n}\n.itd-brand { display: flex; align-items: center; gap: 14px; }\n.itd-mark {\n  height: 36px; width: 36px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n  box-shadow: 0 0 16px rgba(18, 201, 211, 0.24);\n}\n.itd-mark-inner {\n  height: 17px; width: 17px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  background: #07121D;\n}\n.itd-eyebrow {\n  font-size: 11px; font-weight: 800; letter-spacing: 0.16em;\n  text-transform: uppercase; color: #12C9D3;\n}\n.itd-h1 { font-size: 20px; font-weight: 760; letter-spacing: -0.03em; margin-top: 2px; color: #F5F8FA; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-pill {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;\n  border: 1px solid #2B5764; background: rgba(7, 18, 29, 0.72); color: #B7E8ED;\n}\n.itd-pill.ok { border-color: rgba(46, 212, 167, 0.5); color: #A6F4DE; }\n.itd-pill.warn { border-color: rgba(245, 183, 79, 0.55); color: #FCE1AC; }\n.itd-pill.err { border-color: rgba(240, 100, 100, 0.55); color: #FBC2C2; }\n.itd-dot { width: 7px; height: 7px; border-radius: 50%; background: #12C9D3; }\n.itd-pill.ok .itd-dot { background: #2ED4A7; }\n.itd-pill.warn .itd-dot { background: #F5B74F; }\n.itd-pill.err .itd-dot { background: #F06464; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }\n.itd-kpi {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);\n}\n.itd-kpi.ok { border-top-color: #2ED4A7; }\n.itd-kpi.warn { border-top-color: #F5B74F; }\n.itd-kpi.err { border-top-color: #F06464; }\n.itd-kpi-lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #A7B8C5; }\n.itd-kpi-val { font-size: 32px; font-weight: 780; letter-spacing: -0.035em; margin: 7px 0 4px; color: #F5F8FA; line-height: 1.05; }\n.itd-kpi-sub { font-size: 12px; color: #8FA6B8; }\n.itd-card {\n  background: #0B1B29;\n  border: 1px solid rgba(43, 87, 100, 0.55);\n  border-radius: 10px;\n  padding: 16px 18px;\n  height: 100%;\n  box-sizing: border-box;\n  overflow-y: auto;\n}\n.itd-card-head {\n  display: flex; justify-content: space-between; align-items: baseline; gap: 10px;\n  padding-bottom: 10px; margin-bottom: 12px;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.08);\n}\n.itd-card-title { font-size: 14px; font-weight: 750; color: #F5F8FA; letter-spacing: -0.02em; }\n.itd-card-sub { font-size: 11.5px; color: #738A9B; }\n.itd-pool {\n  background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07);\n  border-radius: 8px; padding: 11px 14px; margin-bottom: 9px;\n}\n.itd-pool:last-child { margin-bottom: 0; }\n.itd-pool-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; flex-wrap: wrap; }\n.itd-pool-name { font-size: 13.5px; font-weight: 720; color: #F5F8FA; display: flex; align-items: center; gap: 7px; }\n.itd-win { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid #2B5764; color: #B7E8ED; background: rgba(7, 18, 29, 0.6); }\n.itd-chip { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }\n.itd-chip.admit { background: rgba(18, 201, 211, 0.16); color: #55E2E9; border: 1px solid rgba(18, 201, 211, 0.45); }\n.itd-chip.hold { background: rgba(167, 184, 197, 0.10); color: #A7B8C5; border: 1px solid rgba(167, 184, 197, 0.25); }\n.itd-bar-bg { height: 7px; border-radius: 999px; background: rgba(7, 18, 29, 0.85); overflow: hidden; margin-bottom: 7px; }\n.itd-bar { height: 100%; border-radius: 999px; }\n.itd-pool-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #A7B8C5; }\n.itd-pool-meta b { color: #F5F8FA; font-weight: 650; }\n.itd-lane {\n  background: #0D2433; border: 1px solid rgba(18, 201, 211, 0.24);\n  border-left: 3px solid #12C9D3; border-radius: 8px;\n  padding: 10px 13px; margin-bottom: 8px;\n}\n.itd-lane:last-child { margin-bottom: 0; }\n.itd-lane-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: #F5F8FA; }\n.itd-lane-sub { font-size: 11.5px; color: #A7B8C5; margin-top: 3px; }\n.itd-quiet {\n  padding: 16px; text-align: center; border: 1px dashed #2B5764;\n  border-radius: 8px; color: #8FA6B8; font-size: 12.5px;\n}\n.itd-wallets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }\n.itd-wallet { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 10px 12px; }\n.itd-w-lbl { font-size: 11px; color: #A7B8C5; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-w-val { font-size: 20px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }\n.itd-qbox { background: #0D2433; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 8px; text-align: center; }\n.itd-qbox b { display: block; font-size: 17px; color: #F5F8FA; }\n.itd-qbox span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #A7B8C5; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 16px 18px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-p-row { display: flex; justify-content: space-between; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #A7B8C5; }\n.itd-p-row b { color: #F5F8FA; font-weight: 700; }\n",
+            "wrap": false,
+            "editors": [
+              "styles",
+              "helpers"
+            ]
+          }
+        },
+        {
+          "title": "Rate-Limit Events (24h)",
+          "type": "table",
+          "gridPos": {
+            "x": 0,
+            "y": 46,
+            "w": 14,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "EV",
+              "expr": "sum by (plan, pool) (orchestrate_rate_limit_events)",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "LAST",
+              "expr": "orchestrate_rate_limit_last_timestamp * 1000 > 0",
+              "instant": true,
+              "format": "table"
+            },
+            {
+              "refId": "RETRY",
+              "expr": "orchestrate_rate_limit_retry_timestamp * 1000 > 0",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "minWidth": 75
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Plan"
+                },
+                "properties": [
+                  {
+                    "id": "custom.align",
+                    "value": "left"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 120
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Pool"
+                },
+                "properties": [
+                  {
+                    "id": "custom.align",
+                    "value": "left"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 100
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Events (24h)"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "decimals",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#199e70",
+                          "value": null
+                        },
+                        {
+                          "color": "#F06464",
+                          "value": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Last event"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dateTimeAsIso"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 175
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Retry at"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dateTimeAsIso"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 175
+                  }
+                ]
+              }
+            ]
+          },
+          "id": 109,
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                }
+              }
+            },
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "instance": true,
+                  "job": true
+                },
+                "indexByName": {
+                  "plan": 0,
+                  "pool": 1,
+                  "Value #EV": 2,
+                  "Value #LAST": 3,
+                  "Value #RETRY": 4
+                },
+                "renameByName": {
+                  "plan": "Plan",
+                  "pool": "Pool",
+                  "Value #EV": "Events (24h)",
+                  "Value #LAST": "Last event",
+                  "Value #RETRY": "Retry at"
+                }
+              }
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "sort": [
+                  {
+                    "field": "Events (24h)",
+                    "desc": true
+                  }
+                ]
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm"
+          },
+          "description": "Event count red (bad), timestamps grey. Colour: red = bad, green = good; grey = a pure count with no good/bad direction."
+        },
+        {
+          "id": 110,
+          "type": "table",
+          "title": "Exporter running sha",
+          "description": "orchestrate_build_info label sha is the git revision the exporter process loaded at start. It equals orchestrate main HEAD only after that process has restarted; a merge that has not restarted the job leaves the old sha here. Grey: the running sha is an identity, not a good/bad number. Colour: red = bad, green = good; grey = a pure count with no good/bad direction.",
+          "gridPos": {
+            "x": 14,
+            "y": 46,
+            "w": 10,
+            "h": 7
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "orchestrate_build_info",
+              "instant": true,
+              "format": "table"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true,
+                  "__name__": true,
+                  "Value": true,
+                  "instance": true,
+                  "job": true
+                },
+                "indexByName": {
+                  "service": 0,
+                  "sha": 1
+                }
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "left"
+              }
+            }
+          },
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm"
+          }
+        }
+      ]
+    }
+  ]
+}
