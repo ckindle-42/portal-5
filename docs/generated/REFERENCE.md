@@ -252,7 +252,7 @@ Package version: **8.0.0**
 
 - Config files (`config/*.yaml`): 20
 - Dockerfiles (`Dockerfile*`): 9
-- Environment variables (`.env.example`): 307
+- Environment variables (`.env.example`): 293
 - Validation checks (`scripts/validation/`): 224
 
 Config files: `arm_job_env_allowlist.yaml`, `backends.yaml`, `bench_workspaces.yaml`, `challenge_classes.yaml`, `complexity_budget.yaml`, `engine_contract.yaml`, `lab_purple_sweep.yaml`, `lab_targets.yaml`, `live_check_map.yaml`, `model_card_expectations.yaml`, `modules.generated.yaml`, `ollama_direct_allowlist.yaml`, `orchestration_arm.yaml`, `owui_tool_servers.yaml`, `portal.yaml`, `qat_landing_cases.yaml`, `qat_landing_map.yaml`, `security_corpus.yaml`, `tool_catalog.yaml`, `workspace_retention.yaml`
