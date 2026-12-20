@@ -394,14 +394,49 @@ def review_verdict(
     return _guard("review_verdict", record_verdict)
 
 
+_QUEUE_DEFAULT_LIMIT = 20
+_QUEUE_MAX_LIMIT = 50
+_QUEUE_ENTITY_CAP = 4
+
+
+def _compact_concern(concern: Any) -> dict[str, Any]:
+    """One queue row: identity, kind, severity, entities and a short summary, no verbatim events."""
+    payload = concern.payload if isinstance(concern.payload, dict) else {}
+    judge = payload.get("judge")
+    judge = judge if isinstance(judge, dict) else {}
+    evidence = payload.get("evidence")
+    entities = payload.get("entities")
+    entities = list(entities) if isinstance(entities, (list, tuple)) else []
+    return {
+        "concern_id": concern.concern_id,
+        "run_id": concern.run_id,
+        "level": payload.get("level"),
+        "outcome": concern.outcome,
+        "priority_p": concern.priority_p,
+        "entities": _truncate_cell(entities[:_QUEUE_ENTITY_CAP]),
+        "brief": _truncate_cell(payload.get("brief") or ""),
+        "card": _truncate_cell(concern.card or ""),
+        "judge_verdict": judge.get("verdict"),
+        "defense_response": payload.get("defense_response"),
+        "evidence_count": len(evidence) if isinstance(evidence, (list, tuple)) else 0,
+    }
+
+
 @mcp.tool()
 def review_queue(limit: int | None = None) -> dict[str, Any]:
-    """List concerns that still need an analyst decision."""
+    """Compact listing of concerns that still need an analyst decision: id, kind, severity, entity
+    and a short summary, WITHOUT the verbatim cited-event text. Use review_explain(concern_id) for
+    the claims and full cited events. limit defaults to 20 and is capped at 50; more_available says
+    whether further concerns await a decision."""
 
     def get_queue() -> dict[str, Any]:
         runtime = _get_runtime()
-        concerns = runtime.queue() if limit is None else runtime.queue(limit=limit)
-        return {"count": len(concerns), "concerns": to_plain(concerns)}
+        wanted = limit if limit is not None else _QUEUE_DEFAULT_LIMIT
+        effective = min(max(1, wanted), _QUEUE_MAX_LIMIT)
+        concerns = runtime.queue(limit=effective + 1)
+        more = len(concerns) > effective
+        rows = [_compact_concern(concern) for concern in concerns[:effective]]
+        return {"count": len(rows), "more_available": more, "concerns": rows}
 
     return _guard("review_queue", get_queue)
 
