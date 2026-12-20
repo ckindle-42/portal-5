@@ -2678,7 +2678,8 @@ def investigate(
     collector.start, collector.end = start, end
     packs: list[EvidencePack] = []
     pivots_executed: list[dict[str, Any]] = []
-    questions_seeded = 0
+    lead_hypotheses = (lead or {}).get("hypotheses")
+    questions_seeded = len(lead_hypotheses) if isinstance(lead_hypotheses, list) else 0
     try:
         pack = follow.collect(collector, entity_type, entity, seed, lead, budget)
         packs.append(pack)

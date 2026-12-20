@@ -981,6 +981,42 @@ def _resolve_hunt_lead(
     return resolved_index, resolved_entity_type, resolved_entity, start_epoch, end_epoch, lead_ref
 
 
+def _matching_hunt_lead(index: str, entity: str, entity_type: str | None) -> tuple[str, int] | None:
+    """Newest recent persisted hunt lead for this index whose entity matches; (run_id, rank) or None.
+
+    Scans completed hunts newest-first so a focused investigate inherits the flagged behavior even
+    when the caller passes index+entity instead of hunt_run_id+hunt_rank. Bounded by the progress cap.
+    """
+    folded = entity.casefold()
+    for row in reversed(_read_progress()):
+        if (
+            row.get("tool") != "casefile_hunt"
+            or row.get("index") != index
+            or row.get("status") != "complete"
+        ):
+            continue
+        run_id = str(row.get("run_id") or "")
+        try:
+            result = _casefile_reference(run_id, "hypothesis_cap")
+        except ValueError:
+            continue
+        for lead in result.get("hypotheses") or []:
+            if not isinstance(lead, dict):
+                continue
+            if entity_type is not None and entity_type != lead.get("entity_type"):
+                continue
+            names = [str(lead.get("entity") or "")]
+            aliases = lead.get("aliases")
+            if isinstance(aliases, list):
+                names.extend(str(alias) for alias in aliases)
+            if folded not in {name.casefold() for name in names if name}:
+                continue
+            rank = lead.get("rank")
+            if isinstance(rank, int) and rank >= 1:
+                return run_id, rank
+    return None
+
+
 @mcp.tool(annotations=_READ_ONLY)
 def casefile_investigate(
     index: str | None = None,
@@ -992,7 +1028,7 @@ def casefile_investigate(
     hunt_run_id: str | None = None,
     hunt_rank: int = 1,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit. When hunt_run_id is omitted but index and entity match a lead from a recent persisted hunt of the same index, that lead is inherited automatically under the same conflict rules; an explicit argument that disagrees falls back to the caller's own index, entity and window."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -1013,6 +1049,15 @@ def casefile_investigate(
                 raise ValueError("index and entity are required when no hunt_run_id is given")
             index_name, kind, value = index, entity_type or "host", entity
             start_epoch, end_epoch = _window(start or "-24h", end or "now")
+            match = _matching_hunt_lead(index, entity, entity_type)
+            if match is not None:
+                try:
+                    index_name, kind, value, start_epoch, end_epoch, lead_ref = _resolve_hunt_lead(
+                        match[0], match[1], index, entity, entity_type, start, end
+                    )
+                except ValueError:
+                    # Explicit index/entity/window disagree with the lead: keep the caller's framing.
+                    lead_ref = None
         if kind not in ENTITY_TYPES:
             raise ValueError(f"entity_type must be one of {', '.join(ENTITY_TYPES)}")
         require_investigation_entity(value)

@@ -4665,6 +4665,16 @@ def _credential_access_leads(
         lead["rank_signals"][2] += _count(row)
 
 
+def credential_access_host_spl(index: str, host: str) -> str:
+    """The hunt's credential-access behavior-class query scoped to one host's raw events.
+
+    Reuses the same unambiguous dumping-tooling term catalog as the hunt lead source, so a focused
+    host investigate reads the flagged behavior-class command lines regardless of which account ran
+    them. No new vocabulary; index-confined and guard-safe like the hunt query.
+    """
+    return f"index={_quote(index)} host={_quote(host)} ({_CREDENTIAL_ACCESS_TERMS})"
+
+
 def _detection_findings_leads(
     collector: EvidenceCollector,
     index: str,
