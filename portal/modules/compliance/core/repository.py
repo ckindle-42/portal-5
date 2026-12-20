@@ -995,6 +995,7 @@ class Repository:
         run_id: str = "",
         status: str = "QUEUED",
         org_id: str = "default",
+        assessment_plan_id: str = "",
     ) -> str:
         if status not in self.RUN_STATES:
             raise ValueError(f"unknown run status: {status!r}")
@@ -1003,8 +1004,9 @@ class Repository:
             self._conn.execute(
                 """INSERT INTO analysis_runs(
                        run_id, context_json, created_at, org_id, status, request_json,
-                       progress_json, cancel_requested, started_at, finished_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                       progress_json, cancel_requested, started_at, finished_at,
+                       updated_at, assessment_plan_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     run_id,
                     json.dumps(request),
@@ -1017,9 +1019,59 @@ class Repository:
                     None,
                     None,
                     now_iso(),
+                    assessment_plan_id,
                 ),
             )
         return run_id
+
+    # ── assessment plans (P5-COMP-OSCAL-AP-001) ─────────────────────────
+    def record_assessment_plan(
+        self,
+        *,
+        plan_id: str,
+        plan_href: str,
+        ssp_href: str,
+        title: str,
+        org_id: str = "default",
+    ) -> str:
+        """Persist one Assessment Plan tied to a real System Security Plan.
+
+        ``ssp_href`` is the operator's own system security plan reference -- it
+        must resolve to an actual SSP document, never an invented one.
+        ``plan_href`` is the stable reference the OSCAL exporter's ``import-ap``
+        resolves to. Idempotent on ``plan_id``.
+        """
+        with self._lock, self._conn:
+            self._conn.execute(
+                """INSERT INTO assessment_plans(plan_id, plan_href, ssp_href, title,
+                       created_at, org_id)
+                   VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(plan_id) DO UPDATE SET
+                       plan_href=excluded.plan_href, ssp_href=excluded.ssp_href,
+                       title=excluded.title, created_at=excluded.created_at""",
+                (plan_id, plan_href, ssp_href, title, now_iso(), org_id),
+            )
+        return plan_id
+
+    def get_assessment_plan(self, plan_id: str) -> dict[str, Any] | None:
+        """The persisted Assessment Plan record for ``plan_id``, if any."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM assessment_plans WHERE plan_id = ?", (plan_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_assessment_plan_for_run(self, run_id: str) -> dict[str, Any] | None:
+        """The Assessment Plan an analysis run was produced under, if any."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT p.plan_id, p.plan_href, p.ssp_href, p.title, p.created_at
+                   FROM analysis_runs r
+                   JOIN assessment_plans p ON p.plan_id = r.assessment_plan_id
+                  WHERE r.run_id = ? AND r.assessment_plan_id <> ''""",
+                (run_id,),
+            ).fetchone()
+        return dict(row) if row else None
 
     def update_run(
         self,

@@ -1282,17 +1282,25 @@ def _export_results(
         if run_id and repo.get_run(run_id) is None:
             raise ValueError(f"unknown run_id: {run_id}")
         records = repo.assessment_records(assessment_id=assessment_id, run_id=run_id)
+        plan_href = ""
+        if run_id:
+            plan = repo.get_assessment_plan_for_run(run_id)
+            if plan:
+                plan_href = str(plan.get("plan_href") or "")
     finally:
         repo.close()
     if not records:
         raise ValueError(f"no persisted assessment results for {run_id or assessment_id}")
-    source = (
+    source = plan_href or (
         "urn:portal5:compliance:assessment-run:" + run_id
         if run_id
         else "urn:portal5:compliance:assessment:" + assessment_id
     )
     document = oscal_export.assessment_results(
-        records, source=source, max_evidence_chars=max_evidence_chars
+        records,
+        source=source,
+        assessment_plan_href=plan_href,
+        max_evidence_chars=max_evidence_chars,
     )
     return document["assessment-results"], len(records)
 

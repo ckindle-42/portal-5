@@ -1041,4 +1041,29 @@ MIGRATIONS: list[tuple[int, str, str]] = [
         CREATE INDEX ix_gap_records_requirement ON gap_records(requirement_id, element);
         """,
     ),
+    (
+        22,
+        "OSCAL assessment plan tied to a real system security plan (P5-COMP-OSCAL-AP-001)",
+        """
+        -- P5-COMP-OSCAL-AP-001: persist a real Assessment Plan tied to a real
+        -- System Security Plan so the OSCAL exporter's ``import-ap`` resolves to
+        -- an actual plan and the plan's ``import-ssp`` resolves to an actual SSP.
+        -- Neither href is invented here: ``ssp_href`` is the operator's own system
+        -- security plan reference, recorded by :func:`Repository.record_assessment_plan`.
+        CREATE TABLE assessment_plans (
+            plan_id    TEXT PRIMARY KEY,
+            plan_href  TEXT NOT NULL UNIQUE,
+            ssp_href   TEXT NOT NULL,
+            title      TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            org_id     TEXT NOT NULL DEFAULT 'default'
+        );
+        CREATE INDEX ix_assessment_plans_org ON assessment_plans(org_id);
+
+        -- Link an analysis run to the assessment plan its results were produced
+        -- under, so the exporter can resolve ``import-ap`` to that plan.
+        ALTER TABLE analysis_runs ADD COLUMN assessment_plan_id TEXT NOT NULL DEFAULT '';
+        CREATE INDEX ix_analysis_runs_plan ON analysis_runs(assessment_plan_id);
+    """,
+    ),
 ]

@@ -186,6 +186,15 @@ All notable changes to Portal 5 will be documented in this file.
   repeated rejections walked `MAX_CONCURRENT_REQUESTS` down to a permanent 503 "Server busy". All
   tiers (global, api-key, user, workspace) are now acquired inside the guarded block. Found while
   adding the per-user tier, which is the tier designed to trip under load.
+- **OSCAL Assessment Results now reference a resolvable Assessment Plan (P5-COMP-OSCAL-AP-001).**
+  `oscal_export.assessment_results` previously set `import-ap.href` to an invented Portal URN that
+  resolved to no Assessment Plan. The compliance repository now persists an Assessment Plan tied to
+  a real System Security Plan (``assessment_plans`` table, ``analysis_runs.assessment_plan_id``,
+  :func:`Repository.record_assessment_plan`), :func:`oscal_export.assessment_plan` exports the plan
+  with an ``import-ssp.href`` naming the real SSP, and ``import-ap.href`` resolves to the plan the
+  run was produced under (wired through :mod:`portal.modules.compliance.tools.compliance_mcp`).
+  Neither the plan nor the SSP is invented: ``ssp_href`` is the operator's own system security plan
+  reference, recorded at runtime. Resolves P5-COMP-OSCAL-AP-001 in `KNOWN_LIMITATIONS.md`.
 
 ## [8.0.0] — 2026-07-29
 
