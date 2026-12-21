@@ -39,15 +39,15 @@ brh intake --project router_fw --answer "..." --json  # → next question, or RE
 At **READY** the harness pauses. Place the binaries and make the oracles real:
 
 ```bash
-cp firmware.bin ~/binresearch/router_fw/artifacts/
-# edit ~/binresearch/router_fw/verifiers/*.sh into real pass/fail checks
+cp firmware.bin ~/AI_Output/binresearch/router_fw/artifacts/
+# edit ~/AI_Output/binresearch/router_fw/verifiers/*.sh into real pass/fail checks
 ```
 
 Then confirm — the skill runs the loop (or run it yourself):
 
 ```bash
 brh run --project router_fw            # model: Qwen3.8-27B default, or a MoE lane
-cat ~/binresearch/router_fw/05_report.md
+cat ~/AI_Output/binresearch/router_fw/05_report.md
 ```
 
 `brh` = `python -m portal.modules.binary_research.harness`. `run` requires a ready project
