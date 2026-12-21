@@ -38,7 +38,7 @@ routing when unreachable, and `get_backend_candidates` shuffles healthy
 same-group backends so traffic balances across both nodes.
 
 ```bash
-docker compose restart portal-pipeline
+./launch.sh up
 ```
 
 ## Why
@@ -85,7 +85,7 @@ the nonstandard topology a YAML-only edit.
 Specialized nodes pin capacity to a routing group. Every backend entry carries
 a `group:`, and `workspace_routing:` in the same file maps each workspace id to
 an ordered list of groups: `auto-coding` lists `coding` before `general`, and
-`auto-creative` lists `creative` first. `get_backend_candidates` walks those
+`auto-reasoning` lists `reasoning` first. `get_backend_candidates` walks those
 groups in YAML order, so a `group: coding` node is preferred by `auto-coding`
 traffic while still serving as fallback for everything else. A vLLM-hosted node
 should declare `type: openai_compatible`. Because `config/backends.yaml` is

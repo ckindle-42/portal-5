@@ -63,10 +63,12 @@ list, and which modules are on right now live there, not here (`portal config sh
 |---|---|---|
 | general | Everyday chat, math, routing | — |
 | coding | Code generation, repo work | `execution` code sandbox :8914 |
-| documents | Parsing, extraction, OCR | `documents` :8913 |
-| research | Retrieval, RAG, web research | `rag` :8921, `research` :8922 |
+| council | Multi-model advisor synthesis | — |
+| documents | Parsing, extraction, diagrams | `documents` :8913, `diagram` :8951 |
+| ocr | Dedicated OCR service (opt-in) | `ocr` :8940 |
+| research | Retrieval, RAG, web research | `rag` :8921, `research` :8922, `browser` :8923 |
 | media | Speech, transcription, TTS | `whisper` :8915, `tts` :8916 |
-| security | Blue/red lanes, MITRE, detections | `security` :8919, `mitre` :8929, `detections` :8932, `review` :8943 |
+| security | Blue/red lanes, MITRE, detections | `security` :8919, `proxmox` :8927, `mitre` :8929, `detections` :8932, `review` :8943 |
 | compliance | NERC CIP reasoning, control registers | `compliance` :8937 |
 | data | Analytics, dataframes, charting | `data` :8939 |
 | cad | Parametric CAD, printability checks | `cad_render` :8926 |
@@ -78,14 +80,15 @@ list, and which modules are on right now live there, not here (`portal config sh
 | music | Music generation (ACE-Step XL-Turbo) | `music` :8912 |
 | video | LTX-2 video generation (MLX) | `video_mlx` :8935 |
 | eval | Benchmark apparatus, bench workspaces | — |
-| orchestration | Local verified task arm | — |
+| extractor_ab | Document extractor A/B harness (eval) | — |
+| orchestration | Local verified task arm | `unifi` :8949, `git` :8950 |
 | security_redteam | Offensive-generation variants (campaign-scoped) | — |
 
 Always-on platform services ride alongside these: `memory` :8920 (temporal knowledge
 graph), `pipeline` :8928 (stack introspection), `wiki` :8931 (canonical knowledge),
 `mlx_transcribe` :8924, plus host-native embedding and reranking services. A second set
-of servers — filesystem, fetch, git, docker, context7, browser, proxmox,
-binresearch — serves coding agents over IDE integrations rather than the chat pipeline.
+of servers — filesystem, fetch, docker, context7, binresearch — serves coding agents
+over IDE integrations rather than the chat pipeline.
 
 ## Quick start
 
@@ -148,8 +151,9 @@ generated docs refreshed.
 - Inference, memory and tools run locally; the chat path has no cloud calls. The only
   outbound traffic is model downloads from the Ollama and Hugging Face registries (and
   `HF_TOKEN` authentication if you use gated repos).
-- One generated key (`PIPELINE_API_KEY`) gates the pipeline, UI and bots. The chat UI
-  binds to loopback unless you opt into LAN exposure.
+- One generated key (`PIPELINE_API_KEY`) gates the pipeline, UI and bots. The shipped
+  `.env.example` sets `ENABLE_REMOTE_ACCESS=true` (`WEBUI_LISTEN_ADDR=0.0.0.0`); set
+  `ENABLE_REMOTE_ACCESS=false` to bind the chat UI strictly to loopback (`127.0.0.1`).
 - Security and offensive-capability workspaces exist but are user-selected: the `auto`
   router declines security work and names the workspace to pick rather than routing it
   silently.
