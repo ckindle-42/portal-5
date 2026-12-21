@@ -1891,21 +1891,32 @@ async def _dispatch_non_streaming(
 _PART_ADDRESS_IN_TEXT = re.compile(
     r"\b(?P<standard>CIP-\d{3}(?:-[\w.]+)?)\s+"
     r"(?:Req(?:uirements?)?|R)\.?\s*(?P<req>\d+)"
-    r"(?:\s+Part\s+(?P<part>\d+(?:\.\d+)*)|\.(?P<sub>\d+(?:\.\d+)*))\b",
+    r"(?:\s+(?P<label>Parts?)\s+(?P<part>\d+(?:\.\d+)*)|\.(?P<sub>\d+(?:\.\d+)*))?\b",
+    re.IGNORECASE,
+)
+_PART_CONTINUATION = re.compile(
+    r"\s*(?:,\s*(?:and\s+)?|and\s+|through\s+|to\s+|[-–—]\s*)"
+    r"(?:Parts?\s+)?\d+(?:\.\d+)+\b",
     re.IGNORECASE,
 )
 
 
 def _named_part_addresses(text: str) -> list[str]:
-    """Return explicit Part addresses in the current question, canonical spelling
-    ``CIP-007-6 R2 Part 2.2``. Parsed here: the Pipeline image carries no module code."""
-    refs = set()
+    """Return canonical requirement or part addresses in the current question."""
+    refs: dict[str, set[str]] = {}
     for match in _PART_ADDRESS_IN_TEXT.finditer(text):
         standard = re.sub(r"^cip", "CIP", match.group("standard"), flags=re.IGNORECASE)
         req = match.group("req")
-        part = match.group("part") or f"{req}.{match.group('sub')}"
-        refs.add(f"{standard} R{req} Part {part}")
-    return sorted(refs)
+        address = f"{standard} R{req}"
+        part = match.group("part") or (
+            f"{req}.{match.group('sub')}" if match.group("sub") else None
+        )
+        plural = (match.group("label") or "").lower() == "parts"
+        if not part or plural or _PART_CONTINUATION.match(text, match.end()):
+            refs[address] = set()
+        elif address not in refs or refs[address]:
+            refs.setdefault(address, set()).add(f"{address} Part {part}")
+    return sorted(ref for address, parts in refs.items() for ref in (parts or {address}))
 
 
 _COMPLIANCE_JUDGMENT_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
@@ -2147,7 +2158,7 @@ async def _maybe_dispatch_compliance_judgment(
     internal = bool(body.pop("portal_compliance_judgment", False))
     if (
         internal
-        or workspace_id.split("::", maxsplit=1)[0] != "auto-compliance"
+        or workspace_id != "auto-compliance"
         or "portal_bite_tools" in body
         or body.get("tool_choice") not in (None, "auto")
     ):
