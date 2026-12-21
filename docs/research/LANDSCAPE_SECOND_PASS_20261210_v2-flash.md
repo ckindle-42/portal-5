@@ -245,7 +245,7 @@ Items found in window:
 | **EmbeddingGemma 2 technical report** (incumbent embedder) | 2026-11-17 (model announced 10-06, in window) | Apache-2.0 (moved from Gemma terms), 8,192-token input, one 768-d space for text/code/image/video/audio; 270M text backbone / 740M with all encoders | **keep + one ops check** — the card warns it **returns NaN or silently degraded embeddings in float16; run bf16/float32**. Verify `:8946` loads bf16 (it is the single embedder for memory, RAG, compliance and Bully, so a dtype slip would corrupt everything downstream) |
 | **EmbeddingGemma 2 leaderboard reality** | boards read 11-07/11-23 | on MTEB's own runs it sits **below v1** (Eng v2 #60 at 0.6753 vs v1 #35 at 0.6967; English retrieval column 0.5133 vs 0.5569) — Google's card numbers are higher than the board's | **needs an A/B** — the seated choice was made by TASK_EG2_CUTOVER_V1 with a live instrument; the board-vs-card gap does not move it, but the float16 caveat above is checkable today |
 | **Qwen3-Embedding-8B → RTEB #1** | board move during Nov (15th→1st; maximem 11-23) | Apache 2.0, 32K ctx, 4096-d Matryoshka; Qwen3-Reranker-4B is within 0.2 of the 8B reranker and leads multilingual/professional/structured retrieval in Jina's single-run table | **needs an A/B** — the strongest permissive challenger to the seated embedder; the 0.6B tier fits the :8946 memory budget trivially. Cost: index rebuild (dimension change) + a live retrieval A/B |
-| **harrier-oss-v1 (27b / 0.6b, Microsoft, MIT)** | on boards 11-07 | #1 MTEB Multilingual v2 (74.27) at 27B; the 0.6b beats Qwen3-0.6B multilingual (69.01 vs 64.34) | **trial (low)** — the 0.6b as an A/B challenger on the same seat |
+| **harrier-oss-v1 (27b / 0.6b, Microsoft, MIT)** | on boards 11-07 | #1 MTEB Multilingual v2 (74.27) at 27B; the 0.6b beats Qwen3-0.6B multilingual (69.01 vs 64.34) | **trial (low)** as written 2026-12-10. **Resolved 2026-12-20:** keep EmbeddingGemma 2; do not trial. See "Item 20 outcome" at the end of this file. |
 | **Nemotron-3.5-Embed-8B** | 2026-10-20 | text **and image-document** embeddings in one model (text vectors identical to Nemotron-3-Embed-8B), OpenMDW-1.1 | **trial (low)** — a single-model answer to what Portal does with EG2-VL + Qwen3-VL today; needs an MLX path |
 | **opensearch-neural-embed-v1** (598M) | 2026-11-06 | MTEB Eng v2 #6 — trained on ~half the board's tasks (contamination caveat, maximem) | **trial (low)** |
 | **UltraBERT-Embed-150M** | 2026-10-10 | 151M, 768-d, 32K ctx, Apache 2.0 | **trial (low)** — micro tier |
@@ -505,6 +505,7 @@ personal local use. Requiring a different engine/runtime is **trial cost**, neve
 18. Fibo 2.0 / MOSS-Image / Krea 2 mflux-native screens vs `flux3-klein` — [MFLUX 0.24.0](https://github.com/mflux-community/mflux/releases/tag/v.0.24.0). Cost: one command each; AA open-board ranks are the prior (Fibo 1035, others unranked).
 19. Nemotron 3.5 Bolt E4B router-classifier A/B — [llm-releases](https://www.llm-releases.com/changelog). Files: classifier default + `config/backends.yaml`.
 20. harrier-oss-v1-0.6b embedder A/B — [gpuwerk MTEB](https://gpuwerk.com/blog/best-open-embedding-models/). File: `:8946` model config.
+    Resolved 2026-12-20: keep `google/embeddinggemma-2` on `:8946`. Do not trial and do not repoint the seat. Evidence is the "Item 20 outcome" section at the end of this file. The title of this entry is unchanged so the backlog key stays put.
 
 **Ignore** (criterion named):
 
@@ -567,3 +568,41 @@ the fix each one implies for the daily brief:
   public, sizes, licences as they read them); their benchmark omissions are preserved, not filled.
 - No weights were downloaded, no model was run, and no Portal service was touched: every verdict
   above is a desk judgement from the cited pages, and the live instrument stays the operator's.
+
+## Item 20 outcome (2026-12-20)
+
+Resolution of shortlist item 20. The 2026-12-10 lines above stay as the proposal. This section replaces "trial (low) — the 0.6b as an A/B challenger on the same seat." Nothing was installed or downloaded. No seat, route, or model file was edited. Vendor and blog numbers are publisher or third-party figures, not Portal results.
+
+**Verdict: keep `google/embeddinggemma-2` on `:8946`. Do not trial. Do not repoint the seat.**
+
+The four ignore criteria at the top of this note do not fire. The 0.6B has local MIT weights and fits a 64 GB Mac. Closing the item is not a cost-based ignore. The same-seat A/B is the wrong instrument, and the weights are the retired predecessor, not an in-window release.
+
+The shortlist's reason is the [gpuwerk MTEB table](https://gpuwerk.com/blog/best-open-embedding-models/) (Samuel Seidel, published and sources-checked 2026-11-07). That article averages `embeddings-benchmark/results` (push dated 2026-11-05 there) over mteb 2.27.1 task lists: harrier-oss-v1-0.6b multilingual 69.01 / English 70.64, Qwen3-Embedding-0.6B 64.34 / 70.47, embeddinggemma-2 60.52 (card 61.36) / 67.53 (card 68.46). The same page's per-language retrieval slice does not put the 0.6B ahead of EmbeddingGemma 2 on the Wikipedia tasks it printed (nDCG@10): Wikipedia cs 84.0 vs 90.4, Wikipedia de 87.5 vs 90.4, Belebele pl 90.2 vs 92.0, Belebele cs 90.7 vs 92.2. MIRACL hard-negatives de/fr go the other way (56.4 vs 55.2, 57.9 vs 54.6). gpuwerk also says Harrier metadata lists 27 of 131 MMTEB task names in its training data. That count was not re-opened in the results repo for this section. The Microsoft card's own multilingual figure is 69.0, not 69.01.
+
+Those means are not a Portal recall number. `docs/MODEL_SEAT_PROCESS.md` rule 9 keeps an unproven incumbent. Rule 1: a run exists only for a named seat decision.
+
+The seat the line would move is not a swappable text encoder. `POST /v1/embeddings` forwards to `platform_embedder` and applies no prefixes (`portal/platform/inference/router/embeddings.py:1-6,31-32`). The only accepted model is `google/embeddinggemma-2` (`config/backends.yaml:1381-1396`). Optional `dimensions` must be one of `(768, 512, 256, 128)` (`portal/platform/inference/router/embeddings.py:167-173`; `portal/platform/embedding/contract.py:24-27`). The load guard treats that name as a non-evictable resident tag (`portal/platform/inference/load_guard.py:286-298`). The host job is `com.portal5.eg2-embedding` on port 8946 (`config/portal.yaml:702-705`). The server is text, image, audio, and video in one 768-d space, bfloat16 or float32 (`scripts/eg2-embedding-server.py:1-30,65-76`). Prefixes are the EmbeddingGemma 2 card strings (`portal/platform/embedding/contract.py:1-13,73-84`). Stored vectors are stamped `model@revision:dim` (`portal/platform/embedding/contract.py:127-143`). Fusion τ=0.88 was measured for EmbeddingGemma 2 (`portal/platform/retrieval/fusion.py:27-33`). `embedding_candidates` has no Harrier id (`config/backends.yaml:1398-1410`).
+
+Hugging Face API `microsoft/harrier-oss-v1-0.6b`, read 2026-12-20: `createdAt` and `lastModified` both `2026-03-30T08:00:59.000Z`, sha `f9b9dc8d367d443f2479d27aa5d8d2850c0774ee`, license mit, ungated, `pipeline_tag` feature-extraction, `library_name` sentence-transformers, architecture `Qwen3Model`, safetensors BF16 596,049,920 parameters, file size 1,192,133,232 bytes. Tags are text languages. The card README says text embeddings, last-token pooling, L2 normalization, 1,024 dimensions, 32,768 tokens, and that queries need `Instruct:` / `Query:` (or `web_search_query`, `sts_query`, `bitext_query`). The Transformers snippet calls `model.cuda()`. The release is before this sweep's window (2026-09-11 → 2026-12-10). The November blog restates March weights.
+
+This repo already retired that model. CHANGELOG 7.1.0 (2026-05-28) recorded incumbent Harrier as competitive on the wider MTEB v2 field (`CHANGELOG.md:464-465`). `reports/embedding_consumers/PHASE0_LIVE_TRUTH.md:6` (2026-10-07): the Harrier server was not serving; `:8917` was MLX Qwen3-Embedding-0.6B. `reports/embedding_consumers/EG2_CUTOVER.md` (2026-10-08) moved memory, Open WebUI RAG, and RAG/compliance retrieval to EmbeddingGemma 2 on paired runs and retired `:8917`. On blind `bully_projection` V3, EG2 was not worse than Qwen3-Embedding-0.6B (53 vs 68 discordant, p=0.20). The shortlist's reason is that Harrier beats that same Qwen3-0.6B on a multilingual mean. `docs/WFE_LANDSCAPE_BULLY_20261018.md:11,37,108` (2026-10-18) says keep EmbeddingGemma 2, do not cut over, do not repoint `:8946`, and names Harrier-0.6B as the retired `:8917` default. B1.4 compared distance bands with old Harrier constants (`portal/modules/security/core/bully/embedding_spaces.py:1-42`), which is not a recall bake-off. `KNOWN_LIMITATIONS.md` `P5-FUT-EMBED-001` is obsolete (`KNOWN_LIMITATIONS.md:946`).
+
+A `:8946` swap would have to serve 1,024-d text vectors with a different prefix through a route that rejects any other dimension, stamps identity into every stored table, and also embeds images, audio, and video. The 27B checkpoint (card: 5,376 dimensions, MTEB v2 74.3; gpuwerk: 74.27 and about 54 GB BF16) is a different model and is not item 20. [MTEB issue 4871](https://github.com/embeddings-benchmark/mteb/issues/4871) was still open on 2026-12-20: an independent RTEB(deu/fra) request, with a 2026-07-13 note that the 27B loader was broken under Sentence Transformers v5.4. It is not a Portal result for the 0.6B.
+
+What would reopen it: a named miss on a real Portal corpus, then a shadow index that does not share Lance tables with `:8946`, scored only on that miss. A win would still not be a `:8946` cutover unless dimension, prefixes, modalities, the fusion knee, and the identity stamp are redesigned under their own seat decision. This section does not authorize that run.
+
+Live read from this lane, 2026-12-20, lane HEAD `bad301822`. `GET http://127.0.0.1:8946/health` does not load the model (`scripts/eg2-embedding-server.py:9`):
+
+```text
+{"status":"ok","service":"eg2-embedding","model":"google/embeddinggemma-2","modalities":["text","image","audio","video"],"loaded":true,"ready":true}
+```
+
+`GET http://127.0.0.1:8946/ready` on that already-loaded process re-ran the canned readiness probe (`scripts/eg2-embedding-server.py:335-362`):
+
+```text
+{"ready":true,"identity":{"model":"google/embeddinggemma-2","revision":"914f7f89142e33e77833254d9c9b90c3cef7303b","native_dim":768,"dtype":"bfloat16","device":"mps","backend":"sentence-transformers","modalities":["text","image","audio","video"]},"version_tag":"google/embeddinggemma-2@914f7f89142e:768d","checks":{"native_dim":true,"nan_free":true,"prefix_asymmetry":true,"mrl_renormalized":true},"prefix_asymmetry_cosine":0.965543}
+```
+
+`GET http://127.0.0.1:8946/vl/health` returned `embed_model` `google/embeddinggemma-2:768d`, `embedding_dim` 768, reranker upstream `http://localhost:8942`.
+
+Sources for this section: the Microsoft README at `https://huggingface.co/microsoft/harrier-oss-v1-0.6b/raw/main/README.md`, the Hugging Face model API at `https://huggingface.co/api/models/microsoft/harrier-oss-v1-0.6b`, the gpuwerk article above, MTEB issue 4871, `docs/MODEL_SEAT_PROCESS.md`, `docs/WFE_LANDSCAPE_BULLY_20261018.md`, `reports/embedding_consumers/EG2_CUTOVER.md`, and `reports/embedding_consumers/PHASE0_LIVE_TRUTH.md`. `docs/research/LANDSCAPE_20261218.md:13` still lists this backlog id as pending; that file was not edited.
