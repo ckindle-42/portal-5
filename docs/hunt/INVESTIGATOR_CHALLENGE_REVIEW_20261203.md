@@ -789,12 +789,18 @@ the named ones:
 
 ```python
 def _bears(case, cited):  # the claim's named words that no cited row or cited question contains
-    seen = " ".join([str(c) for r in cited for row in r["answer"]["rows"] for c in row]
-                    + [str(r.get("question", "")) for r in cited])
+    seen = " ".join(
+        [str(c) for r in cited for row in r["answer"]["rows"] for c in row]
+        + [str(r.get("question", "")) for r in cited]
+    )
     text = " ".join([case["claim"], *case.get("facts", {}).values()])
-    return [t for v in values_in(text) for t in re.split(r"[^A-Za-z0-9_.]+", v)
-            if any(ch.isalpha() for ch in t)
-            and not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", seen, re.I)]
+    return [
+        t
+        for v in values_in(text)
+        for t in re.split(r"[^A-Za-z0-9_.]+", v)
+        if any(ch.isalpha() for ch in t)
+        and not re.search(rf"(?<!\w){re.escape(t)}(?!\w)", seen, re.I)
+    ]
 ```
 
 and in `_record_case`, before appending: `if missed := _bears({**args, **facts}, cited): return f"[case not
