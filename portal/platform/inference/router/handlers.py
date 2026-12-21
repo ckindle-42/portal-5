@@ -2000,6 +2000,11 @@ async def _dispatch_code_owned_compliance_judgment(
         return None
     answer = str(result.get("answer") or "").strip()
     verdict = str(result.get("verdict") or "UNRESOLVED")
+    if result.get("read_mode") in {"direct", "extract"} and answer and not result.get("failed"):
+        conclusion = re.search(r"CONCLUSION:\s*([A-Z0-9_/-]+)", answer)
+        verdict = str(
+            result.get("verdict") or (conclusion.group(1) if conclusion else "CURATED_READ")
+        )
     _trace_compliance_guidance(ref, result.get("guidance_trace"), result.get("window_fit"))
     if not answer or result.get("failed") or verdict == "UNRESOLVED":
         trace_span(
@@ -2154,17 +2159,19 @@ async def _maybe_dispatch_compliance_judgment(
         trace_note(compliance_explicit_tools=named)
         return None
     refs = _named_part_addresses(question)
-    is_judgment = False
-    if refs:
-        is_judgment = bool(
-            await cancel_on_disconnect(
-                request,
-                _classify_compliance_judgment(
-                    question, body, workspace_id, persona, candidates, start_time
-                ),
-                "compliance_judgment_classifier",
-            )
-        )
+    if not refs:
+        return None
+    classification = await cancel_on_disconnect(
+        request,
+        _classify_compliance_judgment(
+            question, body, workspace_id, persona, candidates, start_time
+        ),
+        "compliance_judgment_classifier",
+    )
+    if isinstance(classification, Response):
+        slot.release()
+        return classification
+    is_judgment = bool(classification)
     if not is_judgment:
         trace_note(compliance_judgment_route="conversation")
 
@@ -2176,6 +2183,8 @@ async def _maybe_dispatch_compliance_judgment(
             dispatch = _dispatch_code_owned_compliance_judgment(question, ref, workspace_id)
             op_name = "compliance_judgment"
             answer = await cancel_on_disconnect(request, dispatch, op_name)
+            if isinstance(answer, Response):
+                return answer
             if answer is None:
                 await slot.reacquire(
                     request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
@@ -2186,12 +2195,14 @@ async def _maybe_dispatch_compliance_judgment(
                 return None
             answers.append(answer)
     else:
-        ref = refs[0] if refs else ""
+        ref = refs[0]
         answer = await cancel_on_disconnect(
             request,
             _dispatch_code_owned_compliance_conversation(question, ref, workspace_id),
             "compliance_reading",
         )
+        if isinstance(answer, Response):
+            return answer
         answers.append(answer or "ABSTAIN — the compliance evidence packet could not be assembled.")
     answer = "\n\n".join(answers)
     route_kind = "compliance-judgment" if is_judgment else "compliance-reading"
