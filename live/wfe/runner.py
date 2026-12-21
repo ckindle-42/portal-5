@@ -1840,6 +1840,8 @@ class _Loop:
         self.finish_reason = resp.get("finish_reason") or self.finish_reason
         self._turn_served = resp.get("served") or self._turn_served
         content, calls = self._read_reply(turn, resp)
+        _reply_msg = resp.get("message") or {}
+        reasoning_text = _reply_msg.get("reasoning") or _reply_msg.get("reasoning_content")
         turn_econ = resp["economics"]
         self.transcript[-1].update(
             {
@@ -1856,7 +1858,10 @@ class _Loop:
         )
 
         if calls:
-            self.messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+            assistant_msg = {"role": "assistant", "content": content, "tool_calls": calls}
+            if reasoning_text:
+                assistant_msg["reasoning_content"] = reasoning_text
+            self.messages.append(assistant_msg)
             self.tool_errors += _execute_calls(
                 calls, turn, self.sandbox, self.tool_log, self.messages
             )
@@ -1875,7 +1880,10 @@ class _Loop:
                 # never emitted an answer — a truncation, not a wrong answer.
                 self.finish_reason = self.finish_reason or "length"
             return False
-        self.messages.append({"role": "assistant", "content": content})
+        assistant_msg = {"role": "assistant", "content": content}
+        if reasoning_text:
+            assistant_msg["reasoning_content"] = reasoning_text
+        self.messages.append(assistant_msg)
         sig = self.task.get("completion_signal")
         if sig and not re.search(sig, content, re.I):
             self.transcript[-1]["completion_signal_missing"] = True

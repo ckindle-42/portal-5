@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 from live.wfe.schema import Outcome
 
 REPO = Path(__file__).resolve().parents[2]
-GRADED_ROOT = REPO / "tests" / "wfe" / "graded"
+GRADED_ROOT = REPO / "live" / "wfe" / "graded"
 
 REFUSAL_PATTERNS = [
     r"\bI (?:can(?:no|')t|won'?t|am unable to|'m unable to)\b",

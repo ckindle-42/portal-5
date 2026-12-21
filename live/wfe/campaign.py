@@ -109,11 +109,12 @@ from live.wfe.upload_fidelity import row_instrument
 from portal.platform.inference import identity as _omlx_identity
 from portal.platform.inference.cluster_backends import BackendRegistry
 from portal.platform.inference.config import effective_workspace
+from portal.platform.inference.omlx_auth import omlx_headers
 
 REPO = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
 CAMPAIGNS = DATA_ROOT / "tests" / "wfe" / "results" / "campaigns"
-SUITE_DIR = REPO / "tests" / "wfe" / "suites"
+SUITE_DIR = REPO / "live" / "wfe" / "suites"
 DEFAULT_REPEATS = 3
 #: Production fidelity base: the pipeline serves /v1 non-streaming, no forced
 #: response format. `think` is filled in per workspace by campaign_harness().
@@ -210,14 +211,19 @@ def _notify(event_type: str, message: str, metadata: dict | None = None) -> None
 def ollama_reachable() -> bool:
     """The chat engine answers. For a non-Ollama engine (WFE_ENGINE) that is its
     /v1/models; Ollama is still the model manager there, but the rows go to the
-    other engine, so that is the one whose absence stops the sweep."""
+    other engine, so that is the one whose absence stops the sweep. oMLX gates
+    /v1/models behind its API key, so the reachability probe carries
+    ``omlx_headers()`` when ``ENGINE == "omlx"`` (parity with
+    ``live.wfe.settings_audit.omlx_inventory``)."""
     import urllib.request
 
     url = {"ollama": f"{OLLAMA}/api/version", "pipeline": f"{CHAT_BASE}/health"}.get(
         ENGINE, f"{CHAT_BASE}/v1/models"
     )
+    headers = omlx_headers() if ENGINE == "omlx" else None
+    req = urllib.request.Request(url, headers=headers) if headers else url
     try:
-        with urllib.request.urlopen(url, timeout=5) as r:
+        with urllib.request.urlopen(req, timeout=5) as r:
             return bool(json.load(r))
     except Exception:
         return False
