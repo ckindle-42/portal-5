@@ -23,7 +23,7 @@ set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MCP_URL="${BINRESEARCH_MCP_URL:-http://127.0.0.1:8930}"
-PROJECTS_ROOT="${AI_OUTPUT_DIR:-${HOME}/AI_Output}/binresearch"
+PROJECTS_ROOT="${HOME}/.portal5/binresearch"
 PROJECT_NAME="uat_smoke_$$"
 SAMPLE_DIR="$ROOT_DIR/portal/modules/binary_research/examples/sample_project"
 

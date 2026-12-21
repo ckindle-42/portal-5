@@ -1,7 +1,7 @@
 # Binary Research Harness — config.example.yaml
 # Copy to config.yaml (in a project dir or the projects root) and edit.
 
-projects_root: ~/AI_Output/binresearch   # each research item is a subfolder here (or set BINRESEARCH_PROJECTS_ROOT)
+projects_root: ~/.portal5/binresearch   # each research item is a subfolder here (or set BINRESEARCH_PROJECTS_ROOT)
 
 llm:
   base_url: http://127.0.0.1:11434/v1

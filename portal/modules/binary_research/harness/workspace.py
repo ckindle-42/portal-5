@@ -2,7 +2,8 @@
 
 Each research item is a directory with a static structure. Projects live under
 a standard root (BINRESEARCH_PROJECTS_ROOT, default
-${AI_OUTPUT_DIR:-~/AI_Output}/binresearch). The harness
+~/.portal5/binresearch). It stays outside AI_OUTPUT_DIR because verifiers run on
+the host and other containers can write to the shared workspace. The harness
 works out of the current project dir; the MCP mounts it by name.
 
 Resolution:
@@ -31,8 +32,7 @@ _MARKER = ".binresearch"  # written at project root so CWD auto-detect works
 
 def projects_root() -> Path:
     return Path(
-        os.getenv("BINRESEARCH_PROJECTS_ROOT")
-        or Path(os.getenv("AI_OUTPUT_DIR") or Path.home() / "AI_Output") / "binresearch"
+        os.getenv("BINRESEARCH_PROJECTS_ROOT", str(Path.home() / ".portal5" / "binresearch"))
     ).expanduser()
 
 

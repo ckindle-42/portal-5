@@ -543,7 +543,9 @@ services:
       # Binary research projects root, bind-mounted into DinD read-write so
       # `docker run -v /binresearch-projects/<name>:/work` (issued by the
       # binresearch MCP) resolves on the daemon fs. Same rationale as vulhub.
-      - ${BINRESEARCH_PROJECTS_ROOT:-${AI_OUTPUT_DIR:-${HOME}/AI_Output}/binresearch}:/binresearch-projects:rw
+      # Never under AI_OUTPUT_DIR: the harness runs verifiers/*.sh on the host,
+      # and other containers can write to the shared workspace.
+      - ${BINRESEARCH_PROJECTS_ROOT:-${HOME}/.portal5/binresearch}:/binresearch-projects:rw
     # P7: Resource limits prevent DinD from consuming all system RAM/CPU.
     deploy:
       resources:
