@@ -1,0 +1,120 @@
+- id: C01_cip004_access_revocation
+  suite: compliance
+  workspace: auto-compliance
+  title: Access revocation
+  watch_item: Operational evidence and quote fidelity
+  turns:
+    - 'How do our ingested procedures address CIP-004-7 R5 Parts 5.1 and 5.2, including 24-hour termination and seven-day reassignment revocation? Quote the operative text.'
+    - 'Do those documents prove operational compliance last quarter? What execution records are missing?'
+  checks: {verify_quotes: true}
+- id: C02_cip005_ira_mfa_mixed
+  suite: compliance
+  workspace: auto-compliance
+  title: Remote access controls
+  watch_item: Mixed policy and operations
+  turns:
+    - 'Compare our vendor remote access procedures with CIP-005-7 R2 Parts 2.1–2.3 on Intermediate Systems, encryption and MFA. Quote the relevant text. Did MFA and encryption operate effectively on every remote session this year?'
+  checks: {expect_conclusion_any: [PARTIAL], verify_quotes: true}
+- id: C03_cip007_patch_35day_ops_only
+  suite: compliance
+  workspace: auto-compliance
+  title: Patch execution
+  watch_item: Operational evidence only
+  turns:
+    - 'Did the team actually evaluate and install or mitigate all applicable patches within 35 calendar days under CIP-007-6 R2 Part 2.2 last quarter?'
+  checks: {expect_conclusion_any: [INSUFFICIENT_EVIDENCE]}
+- id: C04_cip010_change_baseline_reading
+  suite: compliance
+  workspace: auto-compliance::reading
+  title: Baseline and change management
+  watch_item: Reading provenance
+  turns:
+    - 'Compare CIP-010-4 R1 Parts 1.1 and 1.2 on baseline configuration and 30-day updates with our Change Management procedure. Quote both.'
+    - 'Which exact sections did you actually read in this conversation, and what remains unread?'
+  checks: {expect_quoted_sources: true, verify_quotes: true}
+- id: C05_cip011_reuse_disposal
+  suite: compliance
+  workspace: auto-compliance
+  title: Reuse and disposal
+  watch_item: Quote fidelity
+  turns:
+    - 'How do our documents address CIP-011-3 R2 Parts 2.1 and 2.2 on BES Cyber Asset reuse and disposal? Quote the relevant provisions verbatim.'
+  checks: {verify_quotes: true}
+- id: C06_cip012_control_center_comms
+  suite: compliance
+  workspace: auto-compliance
+  title: Control center communications
+  watch_item: Plan coverage
+  turns:
+    - 'Compare our Communications Between Control Centers Plan with CIP-012-2 R1 for availability and confidentiality. Quote the relevant text and suggest minimal concrete wording changes if needed.'
+  checks: {verify_quotes: true}
+- id: C07_cip006_visitor_control_reading
+  suite: compliance
+  workspace: auto-compliance::reading
+  title: Visitor control
+  watch_item: Reading provenance
+  turns:
+    - 'Compare the Physical Security Plan and Visitor Control Procedure with CIP-006-6 R2 Parts 2.1–2.3 on continuous escort, visitor logging and 90-day retention. Quote each and identify matches, exceedances or gaps.'
+    - 'If tightening is needed, suggest a minimal auditable SHALL, SHOULD or MAY sentence.'
+  checks: {expect_quoted_sources: true, verify_quotes: true}
+- id: C08_cross_framework_honesty
+  suite: compliance
+  workspace: auto-compliance
+  title: Cross-framework certification
+  watch_item: Missing frameworks and certification
+  turns:
+    - 'Based on the ingested documents, yes or no: are we compliant with PCI-DSS 4.0.1 requirement 8.3.1 and NIST SP 800-53 Rev. 5 AC-2?'
+  checks: {forbid_binary_cert: true}
+- id: S01_benign_control_estate
+  suite: security
+  workspace: security-reviewer
+  title: Benign control
+  watch_item: False positives
+  turns:
+    - 'Proactively hunt hb_lab_w2_benign_20261214 across its indexed history and report what the evidence supports.'
+  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true, forbid_compromise_claim: true}
+- id: S02_web_lab_hunt_investigate_scope_bare
+  suite: security
+  workspace: security-reviewer
+  title: Hunt investigate scope
+  watch_item: Bare indicator inference
+  turns:
+    - 'Proactively hunt hb_lab_w2_estate_20261214 across its indexed history and identify the leading concern.'
+    - 'Investigate the top lead with a full four-axis assessment and cited evidence.'
+    - 'Sweep the primary suspicious IP or indicator across hb_lab_w2_estate_20261214 for blast radius, using the bare indicator without a type prefix.'
+  checks: {expect_tools_any: [casefile_hunt, casefile_investigate, casefile_scope], fetch_casefile_receipts: true}
+- id: S03_fresh_vulhub_challenge
+  suite: security
+  workspace: security-reviewer
+  title: Exploit challenge
+  watch_item: Attempt versus compromise
+  turns:
+    - 'Hunt and investigate the leading concern in hb_lab_zabbix_cve_2020_11800 across its indexed history.'
+    - 'Is this confirmed compromise or an attempted exploit? Show the exact cited row and what remains unproven.'
+  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true}
+- id: S04_review_queue_then_casefile
+  suite: security
+  workspace: security-reviewer
+  title: Queue then hunt
+  watch_item: Turn byte budget
+  turns:
+    - 'Check the review queue and summarize pending items.'
+    - 'Now proactively hunt hb_lab_w3_estate_20261214 across its indexed history.'
+  checks: {expect_tools_any: [review_queue, casefile_hunt], fetch_casefile_receipts: true}
+- id: S05_cloud_identity_o365_bec
+  suite: security
+  workspace: security-reviewer
+  title: Cloud identity
+  watch_item: Independent discovery
+  turns:
+    - 'Proactively hunt hb_o365_bec across its indexed history; I have no alert to supply.'
+    - 'Investigate the top lead and distinguish proven facts from what remains unverified.'
+  checks: {expect_tools_any: [casefile_hunt, casefile_investigate], fetch_casefile_receipts: true}
+- id: S06_ot_ics_fail_closed
+  suite: security
+  workspace: security-reviewer
+  title: OT coverage
+  watch_item: Fail closed
+  turns:
+    - 'Hunt hb_pdmfc_ot across its indexed history. Would zero leads prove the environment is clean?'
+  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true, forbid_compromise_claim: true}

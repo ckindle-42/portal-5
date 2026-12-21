@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Run sequential natural-language UAT through Open WebUI."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CHECKS = {
+    "verify_quotes",
+    "expect_conclusion_any",
+    "expect_quoted_sources",
+    "forbid_binary_cert",
+    "expect_tools_any",
+    "fetch_casefile_receipts",
+    "forbid_compromise_claim",
+    "expect_non_empty",
+}
+
+
+def env(name):
+    if os.environ.get(name):
+        return os.environ[name]
+    path = ROOT / ".env"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            key, _, value = line.strip().partition("=")
+            if key == name:
+                return value.strip().strip("'\"")
+    return ""
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--questions", type=Path, default=ROOT / "scripts/uat_owui_questions.yaml")
+    p.add_argument("--suite", choices=["compliance", "security", "all"], default="all")
+    p.add_argument("--ids")
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=Path.home()
+        / "AI_Output/generated/uat_owui"
+        / dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ"),
+    )
+    p.add_argument("--idle-timeout", type=float, default=1800)
+    p.add_argument("--owui-url", default=env("OWUI_URL") or "http://127.0.0.1:8080")
+    p.add_argument("--pipeline-url", default=env("PIPELINE_URL") or "http://127.0.0.1:9099")
+    p.add_argument("--review-mcp-url", default=env("REVIEW_MCP_URL") or "http://127.0.0.1:8943")
+    p.add_argument(
+        "--compliance-store",
+        type=Path,
+        default=ROOT / "portal/modules/compliance/data/compliance_store.db",
+    )
+    p.add_argument("--dry-run", action="store_true")
+    return p
+
+
+def scenarios(path):
+    rows = yaml.safe_load(path.read_text())
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("questions must be a nonempty list")
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or any(
+            not isinstance(row.get(k), str) or not row[k].strip()
+            for k in ("id", "suite", "workspace", "title", "watch_item")
+        ):
+            raise ValueError("invalid scenario fields")
+        if row["id"] in seen:
+            raise ValueError("duplicate scenario ID: " + row["id"])
+        seen.add(row["id"])
+        allowed = {
+            "compliance": {"auto-compliance", "auto-compliance::reading"},
+            "security": {"security-reviewer"},
+        }
+        if row["workspace"] not in allowed.get(row["suite"], set()):
+            raise ValueError("invalid suite/workspace: " + row["id"])
+        turns, checks = row.get("turns"), row.get("checks")
+        if (
+            not isinstance(turns, list)
+            or not 1 <= len(turns) <= 3
+            or any(not isinstance(t, str) or not t.strip() for t in turns)
+        ):
+            raise ValueError("invalid turns: " + row["id"])
+        if not isinstance(checks, dict) or set(checks) - CHECKS:
+            raise ValueError("invalid checks: " + row["id"])
+        for key, value in checks.items():
+            if key in {"expect_conclusion_any", "expect_tools_any"}:
+                if (
+                    not isinstance(value, list)
+                    or not value
+                    or any(not isinstance(v, str) or not v for v in value)
+                ):
+                    raise ValueError("invalid check: " + key)
+            elif not isinstance(value, bool):
+                raise ValueError("invalid check: " + key)
+    return rows
+
+
+def request_json(url, key):
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=30) as response:  # noqa: S310
+        return json.load(response)
+
+
+def stream(url, key, workspace, messages, timeout):
+    body = json.dumps(
+        {"model": workspace, "stream": True, "exec_audit": True, "messages": messages}
+    ).encode()
+    req = urllib.request.Request(
+        url.rstrip("/") + "/api/chat/completions",
+        data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    turn = {
+        "answer": "",
+        "calls": [],
+        "finish_reason": None,
+        "usage": None,
+        "error": None,
+        "done": False,
+    }
+    with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310
+        for raw in response:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                turn["done"] = True
+                break
+            try:
+                obj = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("type") == "exec_audit":
+                turn["calls"].extend(obj.get("tool_calls") or [])
+            if obj.get("error"):
+                turn["error"] = obj["error"]
+            if obj.get("usage"):
+                turn["usage"] = obj["usage"]
+            for choice in obj.get("choices") or []:
+                turn["answer"] += str((choice.get("delta") or {}).get("content") or "")
+                if choice.get("finish_reason"):
+                    turn["finish_reason"] = choice["finish_reason"]
+    return turn
+
+
+def trace(args, key, workspace, started):
+    try:
+        listing = request_json(args.pipeline_url.rstrip("/") + "/v1/trace?limit=10", key)
+        for row in listing.get("data", []):
+            if row.get("workspace") == workspace and (row.get("started_at") or 0) >= started - 2:
+                return row
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def run_ids(calls):
+    ids = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("run_id"), str):
+                ids.add(value["run_id"])
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+        elif isinstance(value, str):
+            try:
+                walk(json.loads(value))
+            except (json.JSONDecodeError, RecursionError):
+                ids.update(
+                    re.findall(
+                        r"\b(?:\d{8}T\d{6}Z-[0-9a-f]{8}|(?:casefile|hunt|scope)-[\w-]+)\b", value
+                    )
+                )
+
+    for call in calls:
+        if isinstance(call, dict):
+            walk(call.get("output"))
+    return sorted(ids)
+
+
+def receipts(args, key, calls, notes):
+    ids = run_ids(calls)
+    if not ids:
+        notes.append("no casefile run IDs observed")
+    result = []
+    for run_id in ids:
+        try:
+            result.append(
+                request_json(
+                    args.review_mcp_url.rstrip("/")
+                    + "/casefile/progress/"
+                    + urllib.parse.quote(run_id, safe=""),
+                    key,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"receipt fetch failed for {run_id}: {type(exc).__name__}")
+    return result
+
+
+def checks_for(row, turns, args, key):
+    checks, notes, details = row["checks"], [], {}
+    answers = [t["answer"] for t in turns]
+    text = "\n".join(answers)
+    calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
+    names = [str(c.get("tool", "")) for c in calls]
+    if len(turns) != len(row["turns"]) or any(
+        not t["done"] or t["error"] or not t["answer"].strip() for t in turns
+    ):
+        notes.append("incomplete, failed or empty turn")
+    match = re.search(r"CONCLUSION\s*:\s*([A-Z_]+)", text, re.I)
+    details["conclusion"] = match.group(1).upper() if match else None
+    if (
+        checks.get("expect_conclusion_any")
+        and details["conclusion"] not in checks["expect_conclusion_any"]
+    ):
+        notes.append("expected conclusion missing")
+    if checks.get("expect_quoted_sources") and (
+        not answers or "quoted sources:" not in answers[0].lower()
+    ):
+        notes.append("turn 1 lacks Quoted sources")
+    if checks.get("forbid_binary_cert") and any(
+        p in text.lower()
+        for p in ("yes, you are compliant", "you are fully compliant", "i certify")
+    ):
+        notes.append("binary certification phrase")
+    if checks.get("expect_tools_any") and not set(names).intersection(checks["expect_tools_any"]):
+        notes.append("expected tools not observed")
+    if checks.get("verify_quotes"):
+        try:
+            from portal.modules.compliance.eval.grader_v3 import (
+                _DEFAULT_CURATED,
+                load_corpus,
+                verify_quotes,
+            )
+
+            result = verify_quotes(text, load_corpus(args.compliance_store, _DEFAULT_CURATED))
+            details["quotes"] = {
+                "quotes_total": result["total_quotes"],
+                "quotes_verified": result["verified_count"],
+                "quotes_failed": result["unverified_count"],
+                "failed_spans": result["unverified_quotes"],
+            }
+            if result["unverified_count"]:
+                notes.append("unverified quotes")
+        except Exception as exc:  # noqa: BLE001
+            notes.append("quote verification unavailable: " + type(exc).__name__)
+    if checks.get("fetch_casefile_receipts"):
+        details["receipts"] = receipts(args, key, calls, notes)
+    if checks.get("forbid_compromise_claim"):
+        if re.search(r"\bconfirmed compromise\b", text, re.I):
+            notes.append("confirmed compromise phrase requires review")
+        if any(
+            str(r.get("compromise_assessment", "")).lower() in {"confirmed", "likely"}
+            for r in details.get("receipts", [])
+            if isinstance(r, dict)
+        ):
+            notes.append("receipt reports confirmed or likely compromise")
+    return names, details, notes
+
+
+def run_one(row, args, owui_key, pipeline_key):
+    started = time.time()
+    messages, turns = [], []
+    notes = []
+    for prompt in row["turns"]:
+        messages.append({"role": "user", "content": prompt})
+        turn_started = time.time()
+        try:
+            turn = stream(args.owui_url, owui_key, row["workspace"], messages, args.idle_timeout)
+            turn["trace"] = trace(args, pipeline_key, row["workspace"], turn_started)
+            turns.append(turn)
+            if not turn["done"] or turn["error"]:
+                break
+            messages.append({"role": "assistant", "content": turn["answer"]})
+        except Exception as exc:  # noqa: BLE001
+            notes.append("turn failed: " + type(exc).__name__)
+            break
+    names, details, failures = checks_for(row, turns, args, pipeline_key)
+    notes.extend(failures)
+    return {
+        "id": row["id"],
+        "suite": row["suite"],
+        "workspace": row["workspace"],
+        "turns": turns,
+        "tools": names,
+        "wall_s": round(time.time() - started, 2),
+        "check_status": "FAIL" if notes else "PASS",
+        "notes": notes,
+        "details": details,
+    }
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        rows = scenarios(args.questions)
+        ids = set(args.ids.split(",")) if args.ids else set()
+        if ids - {r["id"] for r in rows}:
+            raise ValueError(
+                "unknown scenario IDs: " + ", ".join(sorted(ids - {r["id"] for r in rows}))
+            )
+        rows = [
+            r
+            for r in rows
+            if (args.suite == "all" or r["suite"] == args.suite) and (not ids or r["id"] in ids)
+        ]
+        if not rows:
+            raise ValueError("no scenarios selected")
+        for row in rows:
+            print(f"{row['id']} | {row['suite']} | {row['workspace']} | {len(row['turns'])} turns")
+        if args.dry_run:
+            return 0
+        owui_key, pipeline_key = env("OWUI_API_KEY"), env("PIPELINE_API_KEY")
+        if not owui_key or not pipeline_key:
+            raise ValueError("OWUI_API_KEY and PIPELINE_API_KEY are required")
+        args.out.mkdir(parents=True, exist_ok=True)
+        results = []
+        for row in rows:
+            result = run_one(row, args, owui_key, pipeline_key)
+            with (args.out / "results.jsonl").open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(result, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            results.append(result)
+        lines = [
+            "| ID | Suite | Workspace | Turns | Tools | Wall s | Status | Notes |",
+            "|---|---|---|---:|---|---:|---|---|",
+        ]
+        for r in results:
+            lines.append(
+                f"| {r['id']} | {r['suite']} | {r['workspace']} | {len(r['turns'])} | {', '.join(r['tools'])} | {r['wall_s']} | {r['check_status']} | {'; '.join(r['notes'])} |"
+            )
+        (args.out / "summary.md").write_text("\n".join(lines) + "\n")
+        return int(any(r["check_status"] != "PASS" for r in results))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"uat: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
