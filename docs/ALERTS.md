@@ -18,7 +18,7 @@ A test endpoint exists because alert wiring has too many silent-failure modes �
 
 ---
 
-# 1. Enable notifications
+### 1. Enable notifications
 
 Notifications are disabled by default. The dispatcher reads `NOTIFICATIONS_ENABLED` at construction and refuses to register any channel while it is false, and the pipeline lifespan never even imports the notifications package unless the variable is truthy. Setting it to true in `.env` and restarting the pipeline container activates the subsystem; every channel is then independently optional, and a channel without its own variables stays silent.
 
@@ -28,9 +28,9 @@ A master switch means an operator who wants only Slack does not have to reason a
 
 ---
 
-# 3. Restart the pipeline
+### 2. Restart the pipeline
 
-The notification subsystem reads its entire configuration from environment variables during process startup, so editing `.env` has no effect until the pipeline container is recreated. The compose file at deploy/portal-5/docker-compose.yml defines the service as `portal-pipeline` and forwards every alert variable, so `docker compose restart portal-pipeline`, run from the compose directory, is the documented refresh path; `./launch.sh up` also recreates containers whose configuration changed.
+The notification subsystem reads its entire configuration from environment variables during process startup, so editing `.env` has no effect until the pipeline container is recreated. Run `./launch.sh up` to recreate `portal-pipeline` with the updated `.env` values and host oMLX memory-guard settings (avoid bare `docker compose restart`, which does not re-propagate host engine settings).
 
 ## Why
 
@@ -108,7 +108,7 @@ A generic webhook is the escape hatch of the alert layer: PagerDuty, SIEM collec
 
 ---
 
-# Optional: JSON object for additional headers (e.g. auth tokens)
+#### `WEBHOOK_HEADERS` (Optional JSON Headers)
 
 `WEBHOOK_HEADERS` lets a webhook receiver demand authentication. The channel parses the variable as JSON, merges the result into a base header set that already carries `Content-Type: application/json`, and logs a warning and skips the merge when the value is not valid JSON — the request still proceeds without the extra headers. The alert payload posted by `send_alert` includes event, message, backend id, workspace, timestamp, and metadata; the summary payload additionally includes request totals, per-workspace counts, backend health, uptime, and extended metrics.
 
@@ -128,7 +128,7 @@ Thresholds exist to suppress flapping: a single missed health check should not p
 
 ---
 
-# Fire BACKEND_DOWN after this many consecutive failures per backend (default: 3)
+#### `ALERT_BACKEND_DOWN_THRESHOLD` (default: 3)
 
 `ALERT_BACKEND_DOWN_THRESHOLD` defaults to three consecutive failures. On every health-cycle callback the dispatcher bumps a per-backend failure counter for each unhealthy check and fires `backend_down` only when the counter equals the threshold; a healthy check resets the counter, and if the threshold had previously been reached it also emits `backend_recovered`. Resetting on recovery is what makes each alert fire once per transition rather than on every check.
 
@@ -138,7 +138,7 @@ Counting consecutive failures rather than firing on the first missed check absor
 
 ---
 
-# Fire ALL_BACKENDS_DOWN immediately when all backends fail (default: true)
+#### `ALL_BACKENDS_DOWN` (always enabled)
 
 The all-backends-down alert fires the first time a health cycle finds every registered backend unhealthy, and only once: the `_alerted_all_down` latch holds until any backend recovers, then clears. Notably, `ALERT_NO_HEALTHY_BACKENDS` — the variable documented in `.env.example` and forwarded by the compose service — is never read anywhere; the checker's `alert_all_down` parameter defaults to true and the lifespan health callback always invokes it that way. Behavior is therefore fixed, not configurable.
 
@@ -158,7 +158,7 @@ Summaries are time-triggered, not threshold-triggered, because they report pipel
 
 ---
 
-# Enable/disable daily summary (default: true)
+#### `ALERT_SUMMARY_ENABLED` (default: true)
 
 `ALERT_SUMMARY_ENABLED` gates the scheduler independently of the alert path. When the variable is false, the scheduler logs that summaries are disabled via env and never registers the cron job; when it is unset entirely, the code defaults to true. The gate stacks on top of the master `NOTIFICATIONS_ENABLED` switch, so both must be truthy for a summary to actually be dispatched.
 
@@ -168,7 +168,7 @@ The summary is the one notification operators routinely want to silence without 
 
 ---
 
-# Hour to send summary (0-23, .env.example default: 8, code fallback: 9)
+#### `ALERT_SUMMARY_HOUR` (.env.example default: 8, code fallback: 9)
 
 `ALERT_SUMMARY_HOUR` selects the hour at which the daily summary fires; the scheduler plugs it into a `CronTrigger` with the minute fixed at zero. The example environment ships 8 and the compose service forwards a default of 8, so the effective send time is eight in the configured timezone. Only if the variable is stripped entirely does the in-process fallback of nine apply, which is why the shipped default and the code default differ.
 
@@ -178,7 +178,7 @@ Two defaults exist because the shipped environment and the code's resilience are
 
 ---
 
-# Timezone for the schedule (default: UTC)
+#### `ALERT_SUMMARY_TIMEZONE` (.env.example default: America/Chicago, code fallback: UTC)
 
 `ALERT_SUMMARY_TIMEZONE` names the tzinfo passed to the summary cron trigger and used to assign requests to calendar-day buckets. The example environment and the compose service both ship `America/Chicago`, so the shipped default hour of eight means eight in the morning Central time, while the in-process fallback is UTC when the variable is absent. Changing the value shifts the send moment and the reporting-day boundary.
 

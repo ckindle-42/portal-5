@@ -172,7 +172,7 @@ Secret hygiene is automated here because a shared default is the realistic failu
 
 ## Network Exposure
 
-Bindings are per-service in `deploy/portal-5/docker-compose.yml`. Open WebUI publishes `${WEBUI_LISTEN_ADDR:-127.0.0.1}:8080` — localhost unless `ENABLE_REMOTE_ACCESS=true`, and the shipped `.env.example` sets that flag true, so a fresh install listens on `0.0.0.0`. The Docker MCP servers (8910-8926), SearXNG (8088), and Prometheus (9090) bind `127.0.0.1`. The pipeline API binds `0.0.0.0:9099` and Grafana binds `0.0.0.0:3000` (its `grafana-image-renderer` sidecar is compose-internal — no host binding). Host-native MCP servers default to `0.0.0.0` — `scripts/mlx-speech.py`, `scripts/mlx-transcribe.py`, `portal/platform/mcp_host/pipeline_mcp.py`, and the security/wiki MCPs. The external boundary is therefore the firewall plus the tunnel/proxy path, not a universal loopback guarantee.
+Bindings are per-service in `deploy/portal-5/docker-compose.yml`. Open WebUI publishes `${WEBUI_LISTEN_ADDR:-127.0.0.1}:8080` — localhost unless `ENABLE_REMOTE_ACCESS=true`, and the shipped `.env.example` sets that flag true, so a fresh install listens on `0.0.0.0`. The Docker MCP servers (8913–8930), SearXNG (8088), and Prometheus (9090) bind `127.0.0.1`. The pipeline API binds `0.0.0.0:9099` and Grafana binds `0.0.0.0:3000` (its `grafana-image-renderer` sidecar is compose-internal — no host binding). Host-native MCP servers default to `0.0.0.0` — `scripts/mlx-speech.py`, `scripts/mlx-transcribe.py`, `portal/platform/mcp_host/pipeline_mcp.py`, and the security/wiki MCPs. The external boundary is therefore the firewall plus the tunnel/proxy path, not a universal loopback guarantee.
 
 ### Why
 
@@ -206,11 +206,11 @@ The backup is only as good as the volume inventory behind it. Personal data is c
 
 ## Inference Health Monitoring
 
-The inference tier is a single Ollama backend on port 11434, reached by the pipeline through `OLLAMA_URL` (default `http://host.docker.internal:11434`) and by the router through `LLM_ROUTER_OLLAMA_URL`. The MLX chat-inference proxy (ports 8081/18081/18082) was retired in commit 75c24a9; its code remains only under `scripts/_archive/mlx-retired-3a0c58e/`. MLX survives strictly outside chat inference (speech, transcription, embeddings, reranking). Health monitoring is therefore `_cmd_status` in scripts/lib/util.sh: the `OLLAMA` row confirms the native server responds, and the pipeline block reports `backends_healthy` / `backends_total`.
+The inference tier runs two host-native engines behind one Pipeline: **Ollama** (GGUF, port 11434, reached via `OLLAMA_URL`, default `http://host.docker.internal:11434`) and **oMLX** (MLX/Metal, port 8085), each serving its own backend groups in `config/backends.yaml` behind the Pipeline's unified-memory LoadGuard. The older custom MLX chat-inference proxy (ports 8081/18081/18082) was retired in commit 75c24a9 and its code remains only under `scripts/_archive/mlx-retired-3a0c58e/`. Other host-native MLX services cover speech (:8918), transcription (:8924), and VL reranking (:8942), alongside the EmbeddingGemma 2 embedder (:8946). Health monitoring is `_cmd_status` in scripts/lib/util.sh: it checks both native inference engines (`OLLAMA` on `:11434` and `oMLX` on `:8085`) and the pipeline health block (`backends_healthy` / `backends_total`).
 
 ### Why
 
-With a single backend there is no proxy layer to supervise between the router and the models — health monitoring collapses to "is Ollama up and are the models resident." That simplification is exactly why the retired proxy's watchdog code was archived rather than maintained: supervision complexity scales with tier count, and the single-tier design removed the need for it.
+Both engines draw from the same unified-memory pool and are managed as one candidate ladder by the Pipeline, so health monitoring checks both host engines and the Pipeline's aggregate backend view rather than treating either engine in isolation. Retiring the old custom proxy in favour of oMLX kept supervision at the engine level (`com.portal5.ollama` and `com.portal5.omlx`) while letting the Pipeline own routing, fallback, and admission control.
 
 ### Debugging crashes
 
@@ -276,7 +276,7 @@ endpoints are grounded in the router app that mounts them and the
 
 ### How the LLM Router Works
 
-Every `auto` request goes through three layers in routing.py, after the deterministic gates. Layer 1.5 `_route_with_embeddings` embeds the message and the workspace descriptions in `config/routing_descriptions.json` through the resident platform embedder (`config/backends.yaml` `platform_embedder`, port 8946) and answers only when the nearest description clears `EMBED_ROUTER_MIN_SCORE` and leads the runner-up by `EMBED_ROUTER_MIN_MARGIN`; `auto` and the `posture: harmful` examples from `routing_examples.json` are never answers, so posture-sensitive or generic text falls through. Layer 1 `_route_with_llm` sends the last user message to Ollama `/api/generate` with `format: _ROUTER_JSON_SCHEMA` — grammar-enforced JSON returning `{"workspace": ..., "confidence": ...}` — and accepts the result only when confidence is at least `LLM_ROUTER_CONFIDENCE_THRESHOLD`. Layer 2 `_detect_workspace` runs weighted keyword scoring over `_WORKSPACE_ROUTING` and fires on timeout, low confidence, or error. Ahead of all layers sits the `router: false` hand-off gate (`detect_router_handoff`): a workspace the operator selects explicitly is never chosen by any layer, and a request that is plainly its work goes to the workspace's `router_fallback` lane, which declines and names the workspace to select — see [[unit-routing-security-operator-selected]]. Variant recovery (`_infer_variant`) applies on Layers 1 and 1.5 and covers `auto-coding`. lifespan.py pre-warms the router model with `keep_alive: -1` and caches the lane's intent prototypes (a failed cache build only costs abstentions).
+Every `auto` request goes through three layers in routing.py, after the deterministic gates. Layer 1.5 `_route_with_embeddings` embeds the message and the workspace descriptions in `config/routing_descriptions.json` through the resident platform embedder (`config/backends.yaml` `platform_embedder`, port 8946) and answers only when the nearest description clears `EMBED_ROUTER_MIN_SCORE` and leads the runner-up by `EMBED_ROUTER_MIN_MARGIN`; `auto` and the `posture: harmful` examples from `routing_examples.json` are never answers, so posture-sensitive or generic text falls through. Layer 1 `_route_with_llm` sends the last user message to Ollama `/api/generate` with `format: _ROUTER_JSON_SCHEMA` — grammar-enforced JSON returning `{"workspace": ..., "confidence": ...}` — and accepts the result only when confidence is at least `LLM_ROUTER_CONFIDENCE_THRESHOLD`. Layer 2 `_detect_workspace` runs weighted keyword scoring over `_WORKSPACE_ROUTING` and fires on timeout, low confidence, or error. Ahead of all layers sits the `router: false` hand-off gate (`detect_router_handoff`): a workspace the operator selects explicitly is never chosen by any layer, and a request that is plainly its work goes to the workspace's `router_fallback` lane, which declines and names the workspace to select. Variant recovery (`_infer_variant`) applies on Layers 1 and 1.5 and covers `auto-coding`. lifespan.py pre-warms the router model with `keep_alive: -1` and caches the lane's intent prototypes (a failed cache build only costs abstentions).
 
 #### Why
 
@@ -300,10 +300,10 @@ The slot count is a memory-versus-availability trade, not a throughput knob: eac
 
 ### Changing the Router Model
 
-The router model is chosen through `.env`: `LLM_ROUTER_MODEL` (default `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M`), `LLM_ROUTER_TIMEOUT_MS` (1000 for the primary, 500 for standby/fallback), plus `LLM_ROUTER_CONFIDENCE_THRESHOLD` and `LLM_ROUTER_ENABLED`. routing.py reads these into `_LLM_ROUTER_MODEL` and `_LLM_ROUTER_TIMEOUT_MS` at startup, and lifespan.py's `_warmup_llm_router` pre-loads the configured model with `keep_alive: -1`. Apply a change by editing `.env` and restarting only the pipeline container:
+The router model is chosen through `.env`: `LLM_ROUTER_MODEL` (default `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M`), `LLM_ROUTER_TIMEOUT_MS` (1000 for the primary, 500 for standby/fallback), plus `LLM_ROUTER_CONFIDENCE_THRESHOLD` and `LLM_ROUTER_ENABLED`. routing.py reads these into `_LLM_ROUTER_MODEL` and `_LLM_ROUTER_TIMEOUT_MS` at startup, and lifespan.py's `_warmup_llm_router` pre-loads the configured model with `keep_alive: -1`. Apply a change by editing `.env` and recreating the pipeline through `./launch.sh` (never bare `docker compose restart`, which omits the host oMLX memory-guard env vars):
 
 ```bash
-docker compose -f deploy/portal-5/docker-compose.yml restart portal-pipeline
+./launch.sh up
 ```
 
 Ollama needs no restart because the router model is an ordinary Ollama model.
@@ -458,9 +458,7 @@ Router quality is a measured property, not an assumption — the bench pins the 
 `engine: true` (the in-container build123d engine is up), `arch: aarch64`, `openscad_backend:
 manifold`, `build123d: true`. If `engine` is false, `cad_*` calls return `engine unreachable` while
 `generate_scad`/`render_*` keep working; check the container logs and `CAD_B3D_*` in `.env`
-(`.env.example` has the knobs). Rebuild after any CAD code or `config/` change:
-`cd deploy/portal-5 && docker compose build mcp-cad-render && docker compose up -d --no-deps
-mcp-cad-render`. Evaluate CAD changes with `live/benchmarks/bench_cad_gauntlet_v2.py --arm
+(`.env.example` has the knobs). Rebuild after any CAD code or `config/` change with `./launch.sh rebuild && ./launch.sh up`. Evaluate CAD changes with `live/benchmarks/bench_cad_gauntlet_v2.py --arm
 key=workspace` (sealed grader; run one at a time). Details: `portal/modules/cad/PLATFORM.md`.
 
 ## Live Config References

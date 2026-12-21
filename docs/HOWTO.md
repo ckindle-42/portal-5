@@ -518,15 +518,15 @@ Exposing the same router as a plain HTTP API is what lets Open WebUI, the Telegr
 
 ---
 
-## 22. MLX Acceleration (Apple Silicon) — RETIRED
+## 22. MLX Chat Inference (Apple Silicon) — oMLX (Legacy Proxy Retired)
 
-**Retired (commit 75c24a9).** The MLX inference proxy was removed; all chat inference now runs through Ollama (port 11434) with its native MLX Metal backend on Apple Silicon. This is a standing decision, not a gap: Ollama 0.32.4+ carries the Metal-residency fix that keeps pinned router and inference models loaded together, reaching parity with standalone `mlx_lm` throughput while removing the dual-stack operational overhead. The Ollama-only inference tier is recorded in `config/backends.yaml` (every backend is `type: ollama`) and enforced as a project rule; see the MLX notes in `KNOWN_LIMITATIONS.md`.
+**Legacy proxy retired (commit 75c24a9); MLX chat inference now runs on oMLX (:8085).** The older custom MLX inference proxy (ports 8081/18081/18082) was removed and archived under `scripts/_archive/mlx-retired-3a0c58e/`. Today Portal 5 runs two host-native chat inference engines behind the Pipeline — **oMLX** (`:8085`, `type: omlx` backends in `config/backends.yaml`, installed via `./launch.sh install-omlx`) and **Ollama** (`:11434`, `type: ollama` backends) — coordinated by the Pipeline's unified-memory LoadGuard with automatic fallback across engines.
 
-The MLX speech (port 8918), transcription (port 8924), and VL reranking (port 8942) servers documented elsewhere in this guide are unaffected and remain in use — MLX is not gone from the project, only from chat inference. `COMPUTE_BACKEND=mps` in `.env.example` records the Apple Silicon Metal target.
+The host-native MLX speech (port 8918), transcription (port 8924), and VL reranking (port 8942) servers documented elsewhere in this guide run alongside oMLX. `COMPUTE_BACKEND=mps` in `.env.example` records the Apple Silicon Metal target.
 
 ### Why
 
-Retiring the proxy kept one inference tier instead of two, which removed a whole class of admission-control and thread-patch maintenance at the cost of a hardware-accelerated fallback that no longer outperformed the native path. The distinction matters for future work: a regression in Ollama Metal performance is a reason to revisit, not evidence that the retired proxy should return, and the audio and retrieval runtimes legitimately keep using MLX.
+Retiring the custom proxy removed bespoke admission-control and thread-patch maintenance, while adopting oMLX as a standard host-native engine alongside Ollama gave Apple Silicon seats MLX throughput under the Pipeline's shared LoadGuard and cross-engine fallback ladder.
 
 ---
 
@@ -663,7 +663,7 @@ Checklists for extending Portal 5 with a new MCP tool server, persona, workspace
 
 #### New Cluster Node
 1. Edit `config/backends.yaml` — add backend entry, assign to group.
-2. `docker compose restart portal-pipeline`.
+2. Run `./launch.sh up` to recreate the pipeline with updated backend config and host memory-guard env vars.
 3. Done. No code changes.
 
 #### Why
