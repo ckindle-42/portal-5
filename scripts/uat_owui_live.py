@@ -193,7 +193,7 @@ def run_ids(calls):
                 )
 
     for call in calls:
-        if isinstance(call, dict):
+        if isinstance(call, dict) and str(call.get("tool", "")).startswith("casefile_"):
             walk(call.get("output"))
     return sorted(ids)
 
@@ -268,7 +268,14 @@ def checks_for(row, turns, args, key):
     if checks.get("fetch_casefile_receipts"):
         details["receipts"] = receipts(args, key, calls, notes)
     if checks.get("forbid_compromise_claim"):
-        if re.search(r"\bconfirmed compromise\b", text, re.I):
+        if any(
+            not re.search(
+                r"\b(?:no|not|none|never|neither|without|unconfirmed|does not prove|cannot confirm)\b[^.!?;\n]{0,40}$",
+                text[max(0, match.start() - 60) : match.start()],
+                re.I,
+            )
+            for match in re.finditer(r"\bconfirmed compromise\b", text, re.I)
+        ):
             notes.append("confirmed compromise phrase requires review")
         if any(
             str(r.get("compromise_assessment", "")).lower() in {"confirmed", "likely"}
