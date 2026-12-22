@@ -163,15 +163,56 @@ def _call(
     return cast("dict[str, Any]", payload["choices"][0]["message"])
 
 
+_FIELD_CHARS = 500
+# Pack renders _raw to this cap before the section stores it (evidence.RENDERED_RAW_CHARS).
+_PACK_RAW_CAP = 1_500
+
+
+def _cut(text: str, limit: int) -> str:
+    """Trim a value and mark the cut with the original length."""
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}…[cut: showing {limit} of {len(text)} chars]"
+
+
+def _raw_for_model(raw: str) -> str:
+    """Return raw text for the model, marking it when it was cut."""
+    if len(raw) > _ROW_CHARS:
+        return _cut(raw, _ROW_CHARS)
+    if len(raw) >= _PACK_RAW_CAP:
+        # Already cut by the pack renderer; original length is not stored on the section row.
+        return f"{raw}…[cut: showing {len(raw)} chars; original length not recorded]"
+    return raw
+
+
+def _row_for_model(row_id: str, row: dict[str, Any]) -> dict[str, Any]:
+    raw = row.get("_raw")
+    raw_text = raw if isinstance(raw, str) else ""
+    out: dict[str, Any] = {
+        "row_id": row_id,
+        "host": row.get("host", ""),
+        "sourcetype": row.get("sourcetype", ""),
+    }
+    if raw_text:
+        out["raw"] = _raw_for_model(raw_text)
+    fields: dict[str, str] = {}
+    for key, value in row.items():
+        if key in {"_raw", "host", "sourcetype"} or value is None:
+            continue
+        text = str(value)
+        if not text or (raw_text and len(text) > 3 and text in raw_text):
+            continue
+        fields[key] = _cut(text, _FIELD_CHARS)
+    if fields:
+        out["fields"] = fields
+    return out
+
+
 def _rows_payload(section: Any, total: int | None = None, frm: int = 0) -> str:
-    rows = []
-    for row_id, row in zip(section.row_ids, section.rows, strict=True):
-        raw = row.get("_raw", "")
-        host = row.get("host", "")
-        sourcetype = row.get("sourcetype", "")
-        rows.append(
-            {"row_id": row_id, "host": host, "sourcetype": sourcetype, "raw": raw[:_ROW_CHARS]}
-        )
+    rows = [
+        _row_for_model(row_id, row)
+        for row_id, row in zip(section.row_ids, section.rows, strict=True)
+    ]
     count = total if total is not None else len(section.row_ids)
     payload: dict[str, Any] = {"rows": rows[:_ROWS_RETURNED], "count": count}
     match = re.match(r"follow_q(\d+)", str(section.name))
@@ -188,12 +229,18 @@ def _rows_payload(section: Any, total: int | None = None, frm: int = 0) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _compress_history(messages: list[dict[str, Any]], keep_recent: int = 2) -> None:
-    """Compact already-processed tool results so the growing history does not dominate the prompt.
+def _compress_text(text: str, limit: int = 300) -> str:
+    """Shorten a value for history, keeping enough to know what it was."""
+    if len(text) <= limit or "earlier read compressed" in text:
+        return text
+    return f"{text[:limit]}…[cut: showing {limit} of {len(text)} chars; earlier read compressed, use more/re-query for full text]"
 
-    The model's own reasoning retains what it found and the full decisive rows stay in the pack for
-    assessment; only the raw text of older results is shortened (the latest reads stay full, and any
-    result can be re-read in full via 'more'). This removes redundant re-transmission, not evidence.
+
+def _compress_history(messages: list[dict[str, Any]], keep_recent: int = 2) -> None:
+    """Compact older tool results so history does not dominate the prompt.
+
+    The model's reasoning retains what it found and full rows stay in the pack for assessment; only
+    older result text is shortened (recent reads stay full, and any result can be re-read via 'more').
     """
     tool_idx = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     older = tool_idx[:-keep_recent] if keep_recent else tool_idx
@@ -212,11 +259,19 @@ def _compress_history(messages: list[dict[str, Any]], keep_recent: int = 2) -> N
         changed = False
         for row in rows:
             raw = row.get("raw")
-            if isinstance(raw, str) and len(raw) > 300:
-                row["raw"] = (
-                    raw[:300] + "…[earlier read compressed; use more/re-query for full text]"
-                )
-                changed = True
+            if isinstance(raw, str):
+                compressed = _compress_text(raw)
+                if compressed is not raw:
+                    row["raw"] = compressed
+                    changed = True
+            fields = row.get("fields")
+            if isinstance(fields, dict):
+                for key, value in list(fields.items()):
+                    if isinstance(value, str):
+                        compressed = _compress_text(value)
+                        if compressed is not value:
+                            fields[key] = compressed
+                            changed = True
         if changed:
             m["content"] = json.dumps(payload, ensure_ascii=False)
 
