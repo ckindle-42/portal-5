@@ -2127,11 +2127,12 @@ def _maybe_retry_ungrounded_answer(
     """Retry once when an ungrounded or document-owing answer bypassed tool calls."""
     if hop_state.held_frames is None:
         return False, []
+    # A no-answer hop still owes the turn's one tool-call retry (held_frames is armed only then).
+    no_answer = not hop_state.content_emitted and not hop_state.tool_calls_buf
     if (
         hop_state.finish_reason != "tool_calls"
-        and hop_state.finish_reason != "length"
         and not hop_state.tool_calls_buf
-        and hop_state.content_emitted
+        and (no_answer or (hop_state.content_emitted and hop_state.finish_reason != "length"))
     ):
         document_stop = bool(turn.pending_documents and turn.repeat_guard.dispatched)
         ask = (

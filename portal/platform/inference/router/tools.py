@@ -465,7 +465,17 @@ def cad_pending_delivery(
         not _CAD_NO_DELIVERY_RE.search(text[max(0, match.start() - 48) : match.start()])
         for match in _CAD_DELIVERY_RE.finditer(text)
     )
-    return ("cad_finalize",) if wanted else ()
+    if not wanted:
+        return ()
+    # A named cad_build export delivers the files itself; finalize is owed only if also requested.
+    if (
+        re.search(r"\bexport\b", text)
+        and _explicitly_requested_tool(text, "cad_build")
+        and not _explicitly_requested_tool(text, "cad_finalize")
+        and not _explicitly_requested_tool(text, "cad_render")
+    ):
+        return ()
+    return ("cad_finalize",)
 
 
 _CASEFILE_WORKFLOW_TOOLS = frozenset({"casefile_hunt", "casefile_investigate", "casefile_scope"})
@@ -965,6 +975,11 @@ async def attach_workspace_tools(
         req_body.get("tool_choice"),
         select_required_fn,
     )
+    owed_cad = cad_pending_delivery(
+        req_body.get("messages", []), set(effective_tools), workspace_id
+    )
+    if owed_cad:
+        offer_tools = list(dict.fromkeys([*offer_tools, *owed_cad]))
     if required_tools:
         req_body["tool_choice"] = "required"
         logger.info(
@@ -995,6 +1010,11 @@ async def attach_workspace_tools(
         )
     req_body["tools"] = tools_array
     req_body["tool_choice"] = req_body.get("tool_choice") or default_tool_choice or "auto"
+    choice = req_body["tool_choice"]
+    if isinstance(choice, dict):
+        named = (choice.get("function") or {}).get("name")
+        if named not in {(tool.get("function") or {}).get("name") for tool in tools_array}:
+            req_body["tool_choice"] = "required"
     if target_model is not None:
         logger.info(
             "%s: workspace=%s persona=%s model=%s exposed %d tools (merged)",
