@@ -954,6 +954,9 @@ backends:
     # Same base template as oQ4e-mtp → same parity default (P5-OMLX-QWEN38-MTP-001).
     reasoning_effort_default: medium
     keep_reason: "DFlash2 speculative-decoding seat (qwen38coder-dflash) — oMLX-only by measurement, no GGUF fallback exists for this combo"
+  # BENCH-ONLY laguna-seat challenger; production auto-coding::laguna untouched.
+  - id: Nemotron-Labs-Cascade-3-30B-A3B-oQ4e
+    supports_tools: true  # oMLX parsed its qwen3_coder calls 2026-12-22; canary confirms stop behavior
   priority: 10
   aliases:
     qwen3-coder:30b-a3b-q4_K_M-ctx16k: Qwen3-Coder-30B-A3B-Instruct-4bit

@@ -98,6 +98,19 @@ models:
     prompt_contract: "Lineage: bartowski GGUF (and the txgsync oQ4e-mtp MLX checkpoint, deregistered 2026-12-04) are quants of nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16."
     max_context: {pending_research: true}
 
+  nemotron-labs-cascade-3:
+    status: verified-card
+    verified: true
+    source: "https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B (card sampling temperature 1.0 / top_p 0.95 / top_k -1), read 2026-12-21 and recorded in docs/research/NEMOTRON_CASCADE3_30B_EVAL_PLAN_20261221.md §2"
+    # Card top_k -1 -> oMLX top_k 0; explicit neutrals override the laguna seat's top_k/min_p/repeat.
+    recommended_sampling: {temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0, repeat_penalty: 1.0}
+    max_context: 262144
+    tools: true
+    prompt_contract: "nemotron_h hybrid (Mamba-2 + MoE + attention); ChatML with qwen3_coder XML tool calls; enable_thinking defaults true, truncate_history_thinking false (multi-turn keeps prior reasoning). Covers the dsif2012 oQ4e oMLX build and the bartowski GGUF. Card native window 1,048,576; the deployment serves 262144 (oMLX global max_context_window)."
+    harness_policy:
+      think: "true"
+      notes: "Thinking-capable (enable_thinking default true). Bench-only laguna-seat challenger; the canary must confirm tool-loop stop behavior (the XS.2 failure mode) before rows count."
+
   # ---- families owing Phase-0.6 card research (registry coverage debt) ----
   # Each needs: card URL, recommended sampling, max context, tools claim,
   # template review. Fill from the model card, then flip verified: true.

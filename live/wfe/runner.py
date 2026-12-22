@@ -409,18 +409,21 @@ class Sandbox:
             return f"ERROR: {e}"
 
     def dispatch(self, name: str, args: dict) -> str:
-        fn = {
+        tools = {
             "file_read": self.file_read,
             "file_list": self.file_list,
             "repo_search": self.repo_search,
             "pytest_run": self.pytest_run,
             "file_write": self.file_write,
             "http_get": self.http_get,
-        }.get(name)
+        }
+        fn = tools.get(name)
         if fn is None:
             if name in self.proxy:
                 return self.proxy[name](args)
-            return f"ERROR: unknown tool {name}"
+            # Name the offered surface so a wrong-tool call can recover instead of looping.
+            avail = ", ".join(sorted(tools))
+            return f"ERROR: unknown tool {name}. Available tools: {avail}. Use one of these."
         try:
             return fn(**args)
         except TypeError as e:
@@ -1638,6 +1641,10 @@ def _text_chars(content) -> int:
     return len(str(content or ""))
 
 
+#: Consecutive identical all-failing tool-call turns before the loop is cut as degenerate.
+REPEAT_TOOL_BREAK = 3
+
+
 class _Loop:
     """Mutable state threaded through the turn loop, kept out of run_task's
     branch/statement count."""
@@ -1664,6 +1671,8 @@ class _Loop:
         self.finish_reason: str | None = None
         self.outcome_override: Outcome | None = None
         self.tool_errors = 0
+        self._last_call_sig: tuple | None = None
+        self._repeat_fails = 0
         self.upload_turns: list[dict] = []
         self.upload_chunks = 0
         self.upload_ranked = False
@@ -1814,6 +1823,39 @@ class _Loop:
         self.transcript.append({"turn": turn, "malformed_tool_call": str(e)[-300:]})
         return True
 
+    def _cut_degenerate_loop(self, calls: list, turn: int) -> bool:
+        """Cut REPEAT_TOOL_BREAK consecutive identical all-failing call turns (a loop, not work)."""
+        errs = sum(1 for e in self.tool_log[-len(calls) :] if e.get("error"))
+        sig = tuple(
+            sorted(
+                (
+                    (c.get("function") or {}).get("name"),
+                    str((c.get("function") or {}).get("arguments")),
+                )
+                for c in calls
+            )
+        )
+        all_failed = bool(calls) and errs == len(calls)
+        if all_failed and sig == self._last_call_sig:
+            self._repeat_fails += 1
+        else:
+            self._repeat_fails = 1 if all_failed else 0
+        self._last_call_sig = sig
+        if self._repeat_fails < REPEAT_TOOL_BREAK:
+            return False
+        self.outcome_override = Outcome.BUDGET_EXHAUSTED
+        name = (calls[0].get("function") or {}).get("name")
+        self.transcript.append(
+            {
+                "turn": turn,
+                "degenerate_tool_loop": (
+                    f"{self._repeat_fails} consecutive identical failing tool call turns "
+                    f"({name}) — loop cut"
+                ),
+            }
+        )
+        return True
+
     def step(self, turn: int, remaining: int) -> bool:
         """One turn. Returns True to continue the loop, False to stop."""
         sent_chars = sum(
@@ -1865,7 +1907,7 @@ class _Loop:
             self.tool_errors += _execute_calls(
                 calls, turn, self.sandbox, self.tool_log, self.messages
             )
-            return True
+            return not self._cut_degenerate_loop(calls, turn)
 
         self.final_text = content
         if not content:
