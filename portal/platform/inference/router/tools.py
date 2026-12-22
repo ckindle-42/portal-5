@@ -420,6 +420,8 @@ _NEGATED_TOOL_PREFIX_RE = re.compile(
 _MAX_EXPLICIT_REQUIRED_TOOLS = 5
 # Measure/render/finalize read the request's build123d session, which starts empty.
 _CAD_SESSION_TOOLS = frozenset({"cad_measure", "cad_find_holes", "cad_render", "cad_finalize"})
+#: The user asked for the built solid to be delivered as files (export/deliver/download).
+_CAD_DELIVERY_RE = re.compile(r"\b(?:export|deliver|download|cad_finalize)\b")
 
 
 def _explicitly_requested_tool(text: str, name: str) -> bool:
@@ -439,6 +441,22 @@ def cad_session_companions(names: list[str], effective_tools: set[str]) -> list[
     if not _CAD_SESSION_TOOLS.intersection(names):
         return names
     return ["cad_build", *names]
+
+
+def cad_pending_delivery(
+    messages: list[dict[str, Any]],
+    seat_tools: set[str],
+    workspace_id: str,
+) -> tuple[str, ...]:
+    """``cad_finalize`` a CAD turn still owes when the user asked for files."""
+    if not str(workspace_id).endswith("::cad"):
+        return ()
+    if "cad_finalize" not in seat_tools:
+        return ()
+    text = _own_user_text(messages).lower()
+    if not _CAD_DELIVERY_RE.search(text):
+        return ()
+    return ("cad_finalize",)
 
 
 _CASEFILE_WORKFLOW_TOOLS = frozenset({"casefile_hunt", "casefile_investigate", "casefile_scope"})

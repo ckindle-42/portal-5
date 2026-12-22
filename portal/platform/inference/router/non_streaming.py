@@ -97,6 +97,7 @@ from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
     _select_explicit_required_tools,
     attach_workspace_tools,
+    cad_pending_delivery,
     dispatch_guarded_tool_calls,
     format_tool_result_carry,
     partition_tool_calls,
@@ -1565,7 +1566,8 @@ def _init_ns_loop_state(
             set(ns_tools),
             req_body.get("tool_choice"),
             _select_explicit_required_tools,
-        ),
+        )
+        + cad_pending_delivery(list(req_body.get("messages") or []), set(ns_tools), workspace_id),
         quote_filter=ComplianceQuotes() if is_compliance_workspace(workspace_id) else None,
     )
 
