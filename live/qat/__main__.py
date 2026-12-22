@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import report
+from . import model_sections, report
 from .config import Settings
 from .models import Status
 from .runner import RunnerOptions, run_selected
@@ -21,6 +21,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--stage", help="stages to run: 0,1,2,3,4,5/uat (comma list) or 'all'", default="all"
+    )
+    parser.add_argument(
+        "--section",
+        help="model-makeup sections to run: S0..S9 (comma list) or 'all'",
+        default="all",
+    )
+    parser.add_argument(
+        "--order",
+        choices=("model", "stage"),
+        default="model",
+        help="execution order: 'model' (unified zero-thrash S0-S9, default) or 'stage' (legacy 0-5)",
     )
     parser.add_argument("--phase", action="append", help="restrict to phase (repeatable)")
     parser.add_argument("--scenario", action="append", help="restrict to scenario id (repeatable)")
@@ -85,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         stages=parse_stages(args.stage),
         phases=set(args.phase or ()),
         only_scenarios=set(args.scenario or ()),
+        sections=model_sections.parse_sections(args.section),
+        order=args.order,
         browser_only=args.browser_only,
         api_only=args.api_only,
         dry_run=args.dry_run,

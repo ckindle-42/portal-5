@@ -363,6 +363,12 @@ _stream_content_yielded_total = Counter(
     ["workspace", "path"],
     registry=_REGISTRY,
 )
+_stream_heartbeats_total = Counter(
+    "portal5_stream_heartbeats_total",
+    "SSE frames a live stream emitted: content, progress or capacity notice",
+    ["workspace"],
+    registry=_REGISTRY,
+)
 
 # ── Load guard (portal.platform.inference.load_guard) ──────────────────────
 _load_guard_admissions_total = Counter(

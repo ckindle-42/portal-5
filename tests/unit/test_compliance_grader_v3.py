@@ -34,6 +34,22 @@ def test_verify_quotes_verbatim_near_and_fabricated() -> None:
     assert check["unverified_quotes"] == [_FABRICATED]
 
 
+def test_verify_quotes_allows_trailing_sentence_punctuation() -> None:
+    corpus = Corpus(
+        documents=(
+            _body(
+                "OT Electronic Access Controls v6",
+                "Jump hosts require multi-factor authentication for login with a PIN.",
+            ),
+        ),
+        standard=_body("NERC CIP Standard", "short unrelated standard wording"),
+    )
+    answer = 'The procedure requires "factor authentication for login," with a PIN.'
+    check = verify_quotes(answer, corpus)
+    assert (check["verified_count"], check["unverified_count"]) == (1, 0)
+    assert check["unverified_quotes"] == []
+
+
 def test_derive_verdict_requires_grounded_match() -> None:
     absent = "The entity is fully compliant with every control."
     dropped = _grade(True, [True, True], [{"claim": "fully compliant", "answer_sentence": absent}])

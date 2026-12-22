@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,9 @@ PERSONA_DIR = REPO_ROOT / "config" / "personas"
 BACKENDS_YAML = REPO_ROOT / "config" / "backends.yaml"
 
 ENV_FILE = REPO_ROOT / ".env"
+
+# Gitignored, so a fresh worktree holds no copy of its own.
+_COMPLIANCE_STORE_REL = Path("portal/modules/compliance/data/compliance_store.db")
 
 # Named keys only — QAT never invents or exports ambient env.
 _ENV_KEYS: dict[str, str] = {
@@ -97,6 +101,36 @@ def _to_int(raw: str) -> int:
         return int(raw)
     except ValueError:
         return 0
+
+
+def resolve_compliance_store_db(repo_root: Path = REPO_ROOT) -> Path:
+    """The compliance store DB; a worktree falls back to the primary checkout's copy."""
+    local = repo_root / _COMPLIANCE_STORE_REL
+    if local.is_file():
+        return local
+    primary = _primary_checkout(repo_root)
+    shared = primary / _COMPLIANCE_STORE_REL if primary is not None else local
+    return shared if shared.is_file() else local
+
+
+def _primary_checkout(repo_root: Path) -> Path | None:
+    """The checkout owning this worktree's git dir, or None when git cannot say."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    common = proc.stdout.strip()
+    if not common:
+        return None
+    git_dir = Path(common)
+    return (git_dir if git_dir.is_absolute() else repo_root / git_dir).resolve().parent
 
 
 def parse_env_file(path: Path) -> dict[str, str]:

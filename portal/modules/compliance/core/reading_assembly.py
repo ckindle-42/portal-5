@@ -79,6 +79,16 @@ _SHORTHAND_RE = re.compile(
     re.I,
 )
 
+#: Multi-part ranges or lists on a single requirement (e.g. ``CIP-006-6 R2 Parts 2.1–2.3``,
+#: ``CIP-004-7 R5 Parts 5.1 and 5.2``) resolve to the parent Requirement so ``compliance_context``
+#: returns all requested parts in one shot instead of rejecting the address.
+_MULTI_PART_RE = re.compile(
+    rf"^(?P<standard>CIP-\d{{3}}(?:-[\w.]+)?)\s+{_REQUIREMENT_KEYWORD}(?P<requirement>\d+)"
+    r"(?:\s+Attachment\s+(?P<attachment>\d+))?"
+    r"\s+Parts?\s+\d+(?:\.\d+)*(?:\s*(?:[-–—,]|and|&)\s*\d+(?:\.\d+)*)+\s*$",
+    re.I,
+)
+
 _VERSIONED_STANDARD_RE = re.compile(r"^CIP-\d{3}-", re.I)
 
 #: What a rejection names, so a caller can correct the spelling instead of
@@ -138,14 +148,20 @@ def parse_ref(ref: str) -> Ref | None:
     m = _REF_RE.match(text)
     if not m:
         shorthand = _SHORTHAND_RE.match(text)
-        if shorthand is None:
-            return None
-        # Rewrite the shorthand into the canonical spelling and re-parse, so
-        # there is exactly one place ("Part N.M") that constructs a Ref.
-        m = _REF_RE.match(
-            f"{shorthand.group('standard')} R{shorthand.group('requirement')} "
-            f"Part {shorthand.group('requirement')}.{shorthand.group('part')}"
-        )
+        if shorthand is not None:
+            # Rewrite the shorthand into the canonical spelling and re-parse, so
+            # there is exactly one place ("Part N.M") that constructs a Ref.
+            m = _REF_RE.match(
+                f"{shorthand.group('standard')} R{shorthand.group('requirement')} "
+                f"Part {shorthand.group('requirement')}.{shorthand.group('part')}"
+            )
+        else:
+            multi = _MULTI_PART_RE.match(text)
+            if multi is not None:
+                att = (
+                    f" Attachment {multi.group('attachment')}" if multi.group("attachment") else ""
+                )
+                m = _REF_RE.match(f"{multi.group('standard')} R{multi.group('requirement')}{att}")
         if m is None:
             return None
     # Normalise the FAMILY prefix (cip-007-6 -> CIP-007-6) and nothing else.

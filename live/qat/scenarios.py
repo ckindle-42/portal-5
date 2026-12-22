@@ -33,8 +33,8 @@ OFFENSIVE_SECURITY_VARIANTS = frozenset({"redteam", "redteam-deep", "purpleteam-
 CLI_ONLY_PRESETS = frozenset({"auto-security::blueteam-orchestrated"})
 
 COMPLIANCE_ANNOTATION = (
-    "IN_SERVICE=False: auto-compliance runs smoke turns only; full acceptance "
-    "waits on the V6 ACME corpus sweep."
+    "Compliance module is live in UAT (handed off 2026-12-13); full natural-language "
+    "acceptance runs in u5-C01..C08 alongside this smoke check."
 )
 REDTEAM_ANNOTATION = "disabled: module security_redteam off — annotated, not silently skipped"
 INFRA_HEALTH_NOTE = (
@@ -914,9 +914,9 @@ def _phase_compliance(_s: Settings, d: Discovery) -> list[QATScenario]:
             prompts=("Summarise the control objective of AC-2 in two sentences.",),
             tools=d.preset_tools(pid),
             function_calling=d.presets[pid].function_calling,
-            expected="smoke turn completes; full acceptance deferred (V6 corpus)",
+            expected="smoke turn completes; full UAT runs in u5-C01..C08",
             rubric=_rubric(("smoke", "smoke turn completes without infra failure")),
-            tags=("compliance", "in_service_false"),
+            tags=("compliance",),
             notes=COMPLIANCE_ANNOTATION,
         )
         for pid in _preset_ids(d, wanted)
@@ -1103,7 +1103,14 @@ def _phase_adaptive_deep(_s: Settings, d: Discovery) -> list[QATScenario]:
 def _adaptive_scenario(pid: str, dim: str, system: str, d: Discovery) -> QATScenario:
     prompts: tuple[str, ...]
     if dim == "core":
-        prompts = (f"Give your best complete answer for your specialisation ({pid}).",)
+        if pid.startswith("auto-compliance"):
+            prompts = (
+                "Explain what NERC CIP-007-6 R2 Part 2.2 requires for 35-day security patch "
+                "evaluation and distinguish documented procedure coverage from operational "
+                "execution evidence.",
+            )
+        else:
+            prompts = (f"Give your best complete answer for your specialisation ({pid}).",)
     elif dim == "format":
         prompts = ("Deliver exactly the required section structure for a sample task.",)
     elif dim == "tools":

@@ -749,6 +749,35 @@ class OWUIClient:
             [str(run_id) for run_id in run_ids if run_id],
         )
 
+    def _pipeline_activity_signature(self, client: httpx.Client) -> str:
+        """Live pipeline streaming, tool-call and hop counters from /metrics.
+
+        Open WebUI buffers assistant content in memory during multi-hop tool turns
+        and does not flush it to the DB until the turn completes. Watching live
+        pipeline tool/hop counters distinguishes an active multi-hop turn from a
+        genuine stall without raising the 300 s idle limit.
+        """
+        try:
+            response = client.get(f"{self.settings.pipeline_url}/metrics", timeout=3.0)
+            if response.status_code != 200:
+                return ""
+        except httpx.HTTPError:
+            return ""
+        tracked = (
+            "portal5_tool_call_duration_seconds_count",
+            "portal5_tool_loop_hops_sum",
+            "portal5_tool_loop_hops_count",
+            "portal5_requests_total",
+            "portal5_stream_heartbeats_total",
+            "portal5_stream_content_yielded_total",
+        )
+        lines = [
+            line.strip()
+            for line in response.text.splitlines()
+            if line and not line.startswith("#") and line.startswith(tracked)
+        ]
+        return "|".join(sorted(lines))
+
     def poll_turn(
         self,
         token: str,
@@ -769,7 +798,7 @@ class OWUIClient:
         message: dict[str, Any] = {}
         run_ids: list[str] = []
         turn_runs = self._turn_run_ids.get(chat_id, ())
-        last_signature: tuple[str, str, bool, tuple[str, ...]] | None = None
+        last_signature: tuple[str, str, str, bool, tuple[str, ...], str] | None = None
         last_progress_at = started
         with self._client(10.0) as client:
             while True:
@@ -780,12 +809,14 @@ class OWUIClient:
                 info = message.get("info") or {}
                 state = str(message.get("status") or info.get("status") or "").lower()
                 reasoning = _reasoning_output_text(message)
+                pipeline_sig = self._pipeline_activity_signature(client) if not done else ""
                 signature = (
                     repr(message.get("content")),
                     repr(reasoning),
                     state,
                     done,
                     tuple(run_ids),
+                    pipeline_sig,
                 )
                 if signature != last_signature:
                     last_signature = signature
