@@ -39,8 +39,8 @@
       "transformations": [],
       "options": {
         "renderMode": "allRows",
-        "content": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 Portal 5 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
-        "defaultContent": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">intoodeep solutions \u00b7 Portal 5 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "content": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">Portal 5 \u00b7 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  <div class=\"itd-hero\">\n    <div class=\"itd-brand\">\n      <div class=\"itd-mark\"><div class=\"itd-mark-inner\"></div></div>\n      <div>\n        <div class=\"itd-eyebrow\">Portal 5 \u00b7 Engineering Telemetry</div>\n        <div class=\"itd-h1\">Orchestrated Worker Usage &amp; <span>Cost Debugger</span></div>\n      </div>\n    </div>\n    <div class=\"itd-pills\">\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-abyssal\">Executive Command \u2197</a>\n      <a class=\"itd-btn\" href=\"/d/portal5-exec-boardroom\">Boardroom Scorecard \u2197</a>\n    </div>\n  </div>\n</div>\n",
         "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\n",
         "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 13px 20px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px;\n}\n.itd-brand { display: flex; align-items: center; gap: 12px; }\n.itd-mark {\n  height: 32px; width: 32px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n}\n.itd-mark-inner { height: 15px; width: 15px; border: 2px solid #12C9D3; border-radius: 50%; background: #07121D; }\n.itd-eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #12C9D3; }\n.itd-h1 { font-size: 18px; font-weight: 760; letter-spacing: -0.03em; color: #F5F8FA; margin-top: 1px; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 14px 16px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-pillar.err { border-top-color: #F06464; }\n.itd-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }\n.itd-kv { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }\n.itd-k { font-size: 10.5px; color: #8FA6B8; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-v { font-size: 18px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-v.ok { color: #2ED4A7; }\n.itd-v.warn { color: #F5B74F; }\n.itd-v.err { color: #F06464; }\n.itd-v.cyan { color: #12C9D3; }\n",
         "wrap": false,
@@ -83,13 +83,13 @@
           "refId": "RUNS"
         },
         {
-          "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\"}) / clamp_min(sum(orchestrate_window_judged{window=\"7d\"}), 1)",
+          "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\"}) / (sum(orchestrate_window_judged{window=\"7d\"}) > 0)",
           "instant": true,
           "format": "table",
           "refId": "ACC"
         },
         {
-          "expr": "100 * orchestrate_metered_spend_usd{window=\"today\"} / clamp_min(orchestrate_metered_auto_daily_cap_usd, 0.01)",
+          "expr": "100 * orchestrate_metered_spend_usd{window=\"today\"} / ignoring(window) clamp_min(orchestrate_metered_auto_daily_cap_usd, 0.01)",
           "instant": true,
           "format": "table",
           "refId": "MCAP"
@@ -101,55 +101,55 @@
           "refId": "MWEEK"
         },
         {
-          "expr": "sum(orchestrate_lane_running) or vector(0)",
+          "expr": "sum(orchestrate_lane_running) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "LANES"
         },
         {
-          "expr": "count(orchestrate_orchestrator_plan) or vector(0)",
+          "expr": "count(orchestrate_orchestrator_plan) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "ORCH"
         },
         {
-          "expr": "count(orchestrate_dispatch_agreement == 1) or vector(0)",
+          "expr": "count(orchestrate_dispatch_agreement == 1) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "AG_OK"
         },
         {
-          "expr": "count(orchestrate_dispatch_agreement) or vector(0)",
+          "expr": "count(orchestrate_dispatch_agreement) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "AG_TOT"
         },
         {
-          "expr": "count(orchestrate_dispatch_agreement == 0) or vector(0)",
+          "expr": "count(orchestrate_dispatch_agreement == 0) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "AG_BAD"
         },
         {
-          "expr": "sum(orchestrate_drill_item{kind=\"idle\",state=\"idle\"}) or vector(0)",
+          "expr": "sum(orchestrate_drill_item{kind=\"idle\",state=\"idle\"}) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "WASTE_P"
         },
         {
-          "expr": "sum(orchestrate_drill_item{kind=\"quota_alert\",state=\"rate_limit\"}) or vector(0)",
+          "expr": "sum(orchestrate_drill_item{kind=\"quota_alert\",state=\"rate_limit\"}) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "RL"
         },
         {
-          "expr": "count(orchestrate_quota_pct_used > 100) or vector(0)",
+          "expr": "count(orchestrate_quota_pct_used > 100) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "OVER"
         },
         {
-          "expr": "count(orchestrate_plan_binding_pace_status{status=~\"ahead|exhaust before reset\"}) or vector(0)",
+          "expr": "count(orchestrate_plan_binding_pace_status{status=~\"ahead|exhaust before reset\"}) or (0 * count(orchestrate_exporter_scrape_timestamp))",
           "instant": true,
           "format": "table",
           "refId": "AHEAD"
@@ -163,8 +163,8 @@
       ],
       "options": {
         "renderMode": "allRows",
-        "content": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Prepaid Saved</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
-        "defaultContent": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Prepaid Saved</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "content": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">List-Price Notional Value (excl. sub fee)</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
+        "defaultContent": "\n<div class=\"itd-wrap\">\n  {{#with data.[0]}}\n  <div class=\"itd-pillars\">\n    <div class=\"itd-pillar\">\n      <div class=\"itd-eyebrow\">01 \u00b7 7d Economics &amp; Throughput</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">List-Price Notional Value (excl. sub fee)</div><div class=\"itd-v cyan\">{{usd [Value #SAVED]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Cash Spent</div><div class=\"itd-v\">{{usd [Value #CASH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatches</div><div class=\"itd-v\">{{int [Value #RUNS]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Accept Rate</div><div class=\"itd-v ok\">{{pct [Value #ACC]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Today</div><div class=\"itd-v\">{{pct [Value #MCAP]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Metered Week</div><div class=\"itd-v\">{{usd [Value #MWEEK]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">\n      <div class=\"itd-eyebrow\">02 \u00b7 Live Fleet &amp; Orchestrator</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Lanes Running</div><div class=\"itd-v cyan\">{{int [Value #LANES]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Live Orchestrators</div><div class=\"itd-v\">{{int [Value #ORCH]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Dispatch Parity</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_OK]}}/{{int [Value #AG_TOT]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Disagreements</div><div class=\"itd-v {{#if (gt [Value #AG_BAD] 0)}}err{{else}}ok{{/if}}\">{{int [Value #AG_BAD]}}</div></div>\n      </div>\n    </div>\n    <div class=\"itd-pillar {{#if (gt [Value #OVER] 0)}}err{{else}}{{#if (gt [Value #RL] 0)}}err{{else}}{{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}{{/if}}{{/if}}\">\n      <div class=\"itd-eyebrow\">03 \u00b7 Burn &amp; Risk Alerts</div>\n      <div class=\"itd-grid2\">\n        <div class=\"itd-kv\"><div class=\"itd-k\">Pools \u2192 Waste</div><div class=\"itd-v {{#if (gt [Value #WASTE_P] 0)}}warn{{else}}ok{{/if}}\">{{int [Value #WASTE_P]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Rate-Limited</div><div class=\"itd-v {{#if (gt [Value #RL] 0)}}err{{else}}ok{{/if}}\">{{int [Value #RL]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Overspent</div><div class=\"itd-v {{#if (gt [Value #OVER] 0)}}err{{else}}ok{{/if}}\">{{int [Value #OVER]}}</div></div>\n        <div class=\"itd-kv\"><div class=\"itd-k\">Burning Ahead</div><div class=\"itd-v\">{{int [Value #AHEAD]}}</div></div>\n      </div>\n    </div>\n  </div>\n  {{/with}}\n</div>\n",
         "helpers": "\ncontext.handlebars.registerHelper('usd', (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}));\ncontext.handlebars.registerHelper('pct', (v) => Number(v || 0).toFixed(1) + '%');\ncontext.handlebars.registerHelper('int', (v) => Math.round(Number(v || 0)).toLocaleString());\ncontext.handlebars.registerHelper('gt', (a, b) => Number(a || 0) > Number(b || 0));\n",
         "styles": "\n& {\n  font-family: Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Arial, sans-serif;\n  font-variant-numeric: tabular-nums;\n  color: #F5F8FA;\n  padding: 0 !important;\n}\n.itd-wrap { width: 100%; height: 100%; box-sizing: border-box; }\n.itd-hero {\n  background: linear-gradient(115deg, #081522 18%, #102C3E 100%);\n  border: 1px solid #2B5764;\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 13px 20px;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px;\n}\n.itd-brand { display: flex; align-items: center; gap: 12px; }\n.itd-mark {\n  height: 32px; width: 32px;\n  border: 2px solid #12C9D3; border-radius: 50%;\n  display: grid; place-items: center; flex-shrink: 0;\n}\n.itd-mark-inner { height: 15px; width: 15px; border: 2px solid #12C9D3; border-radius: 50%; background: #07121D; }\n.itd-eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #12C9D3; }\n.itd-h1 { font-size: 18px; font-weight: 760; letter-spacing: -0.03em; color: #F5F8FA; margin-top: 1px; }\n.itd-h1 span { color: #B7E8ED; font-weight: 600; }\n.itd-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.itd-btn {\n  padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;\n  border: 1px solid #2B5764; color: #B7E8ED; text-decoration: none;\n  background: rgba(13, 36, 51, 0.75);\n}\n.itd-btn:hover { background: #12C9D3; color: #07121D; border-color: #12C9D3; }\n.itd-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }\n.itd-pillar {\n  background: linear-gradient(180deg, #0D2433 0%, #091926 100%);\n  border: 1px solid rgba(43, 87, 100, 0.65);\n  border-top: 3px solid #12C9D3;\n  border-radius: 10px;\n  padding: 14px 16px;\n}\n.itd-pillar.ok { border-top-color: #2ED4A7; }\n.itd-pillar.warn { border-top-color: #F5B74F; }\n.itd-pillar.err { border-top-color: #F06464; }\n.itd-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }\n.itd-kv { border-top: 1px solid rgba(255,255,255,0.07); padding-top: 6px; }\n.itd-k { font-size: 10.5px; color: #8FA6B8; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }\n.itd-v { font-size: 18px; font-weight: 760; color: #F5F8FA; margin-top: 2px; }\n.itd-v.ok { color: #2ED4A7; }\n.itd-v.warn { color: #F5B74F; }\n.itd-v.err { color: #F06464; }\n.itd-v.cyan { color: #12C9D3; }\n",
         "wrap": false,
@@ -2899,7 +2899,7 @@
             },
             {
               "refId": "RATE",
-              "expr": "100 * sum by (family, kind) (orchestrate_family_kind_accepted) / clamp_min(sum by (family, kind) (orchestrate_family_kind_judged), 1)",
+              "expr": "100 * sum by (family, kind) (orchestrate_family_kind_accepted) / (sum by (family, kind) (orchestrate_family_kind_judged) > 0)",
               "instant": true,
               "format": "table"
             }
@@ -3186,7 +3186,7 @@
             },
             {
               "refId": "PCT",
-              "expr": "100 * sum by (seat) (orchestrate_provider_failures) / clamp_min(sum by (seat) (orchestrate_seat_runs{window=\"lifetime\"}), 1)",
+              "expr": "100 * sum by (seat) (orchestrate_provider_failures) / (sum by (seat) (orchestrate_seat_runs{window=\"lifetime\"}) > 0)",
               "instant": true,
               "format": "table"
             },
@@ -3762,7 +3762,7 @@
           "targets": [
             {
               "refId": "A",
-              "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\",tier=~\"brain.*\",tier!=\"brain-retired\"}) / clamp_min(sum(orchestrate_window_judged{window=\"7d\",tier=~\"brain.*\",tier!=\"brain-retired\"}),1)",
+              "expr": "100 * sum(orchestrate_window_accepted{window=\"7d\",tier=~\"brain.*\",tier!=\"brain-retired\"}) / (sum(orchestrate_window_judged{window=\"7d\",tier=~\"brain.*\",tier!=\"brain-retired\"}) > 0)",
               "instant": true
             }
           ],
@@ -4229,7 +4229,7 @@
             },
             {
               "refId": "CPA",
-              "expr": "orchestrate_cost_usd_total / clamp_min(orchestrate_accepted_total, 1)",
+              "expr": "orchestrate_cost_usd_total / (orchestrate_accepted_total > 0)",
               "instant": true,
               "format": "table"
             }
