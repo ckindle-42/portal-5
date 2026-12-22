@@ -32,7 +32,14 @@ from .artifacts import (
 )
 from .browser_ui import BrowserUI, PlaywrightUnavailable
 from .cad_geometry import Heatsink, heatsink_mesh_deviations
-from .config import PERSONA_DIR, REPO_ROOT, Discovery, Settings, workspace_tools_for
+from .config import (
+    PERSONA_DIR,
+    REPO_ROOT,
+    Discovery,
+    Settings,
+    resolve_compliance_store_db,
+    workspace_tools_for,
+)
 from .models import DefectClass, QATResult, QATScenario, Status, classify_defect
 from .owui_client import (
     DEFAULT_TURN_IDLE_TIMEOUT_S,
@@ -2949,13 +2956,14 @@ def _quotes_resolved_by_store(quotes: list[str]) -> set[str]:
         return set()
     try:
         from portal.modules.compliance.core.citation_by_quote import resolve_quote
-        from portal.modules.compliance.core.repository import DEFAULT_DB_PATH, Repository
+        from portal.modules.compliance.core.repository import Repository
         from scripts.compliance.truth.citation_integrity import _is_doc_name_or_ref, _quote_record
     except ImportError:
         return set()
-    if not DEFAULT_DB_PATH.exists():
+    db_path = resolve_compliance_store_db()
+    if not db_path.is_file():
         return set()
-    store = Repository(DEFAULT_DB_PATH)
+    store = Repository(db_path)
     try:
         grounded: set[str] = set()
         for quote in quotes:

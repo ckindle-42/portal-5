@@ -12,13 +12,10 @@ from typing import Any
 
 import yaml
 
-from .config import REPO_ROOT, Discovery, Settings
+from .config import REPO_ROOT, Discovery, Settings, resolve_compliance_store_db
 from .models import QATResult, QATScenario, RubricCriterion, Status, classify_defect
 
 OWUI_QUESTIONS_YAML = REPO_ROOT / "scripts" / "uat_owui_questions.yaml"
-COMPLIANCE_STORE_DB = (
-    REPO_ROOT / "portal" / "modules" / "compliance" / "data" / "compliance_store.db"
-)
 ARM_ACCEPTANCE_SCRIPT = REPO_ROOT / "scripts" / "orchestration_acceptance.py"
 
 
@@ -153,7 +150,7 @@ def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
         owui_url=settings.owui_url,
         pipeline_url=settings.pipeline_url,
         review_mcp_url=uat_live.env("REVIEW_MCP_URL") or "http://127.0.0.1:8943",
-        compliance_store=COMPLIANCE_STORE_DB,
+        compliance_store=resolve_compliance_store_db(),
         idle_timeout=scenario.timeout_s,
     )
     started = time.monotonic()
