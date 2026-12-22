@@ -1964,6 +1964,12 @@ async def _classify_compliance_judgment(
             tried={},
             max_hops=1,
         )
+        if response is not None:
+            # The code-owned answer has no backend hop; record the seat that served this turn.
+            route = response.headers.get("x-portal-route", "").split(";")
+            if len(route) >= 3 and route[1] and route[2]:
+                trace_note(backend=route[1], model=route[2])
+                trace_span("backend.selected", backend=route[1], model=route[2])
         payload = json.loads(bytes(response.body)) if response is not None else {}
         content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
         intent = str(json.loads(content).get("intent") or "").strip().lower()
