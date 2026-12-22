@@ -26,6 +26,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import plistlib
 import re
 import sys
 import urllib.request
@@ -52,6 +53,70 @@ PRIOR_AUDIT_DOCS = ["config/UNUSED_MODELS_20260721.md", "config/UNUSED_MODELS_20
 # evidence would make a model's "never evaluated" finding self-poison into
 # fake "evaluated" evidence on the very next run. Excluded, not just ignored.
 SELF_OUTPUT_RELPATHS = {"reports/model_cleanup_audit.md", "config/PENDING_MODEL_VERDICTS.md"}
+
+
+OLLAMA_PLIST = Path("/Library/LaunchDaemons/com.portal5.ollama.plist")
+
+
+def ollama_store() -> Path:
+    """The model store the running daemon uses, from its LaunchDaemon."""
+    try:
+        env = plistlib.loads(OLLAMA_PLIST.read_bytes()).get("EnvironmentVariables", {})
+    except OSError:
+        env = {}
+    return Path(env.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models")
+
+
+def hidden_builds(store: Path) -> list[dict]:
+    """Engine builds under library/llamacpp, which ``ollama list`` never shows.
+
+    Owners are the installed tags sharing the build's weights, else the tag its manifest names.
+    """
+    builds: list[dict] = []
+    owners: dict[str, set[str]] = {}
+    for tree in ("manifests", "manifests-v2"):
+        for path in sorted((store / tree).rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                layers = json.loads(path.read_text()).get("layers") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            weights = {
+                layer["digest"]: layer.get("size", 0)
+                for layer in layers
+                if layer.get("mediaType") == "application/vnd.ollama.image.model"
+            }
+            parts = path.relative_to(store / tree).parts
+            if "llamacpp" in parts:
+                named = {str(layer["from"]) for layer in layers if layer.get("from")}
+                builds.append({"tree": tree, "id": parts[-1], "weights": weights, "named": named})
+                continue
+            tag = f"{'/'.join(parts[:-1])}:{parts[-1]}".removeprefix("registry.ollama.ai/")
+            for digest in weights:
+                owners.setdefault(digest, set()).add(tag.removeprefix("library/"))
+    for build in builds:
+        build["installed"] = sorted(set().union(*(owners.get(d, ()) for d in build["weights"])))
+    return builds
+
+
+def render_hidden_builds(builds: list[dict]) -> list[str]:
+    lines = [
+        "",
+        f"## Hidden engine builds in the Ollama store ({len(builds)})",
+        "",
+        "Not shown by `ollama list`. Listed for information; an unknown owner is not proof of disuse.",
+        "",
+    ]
+    for build in builds:
+        owner = ", ".join(build["installed"])
+        if not owner and build["named"]:
+            owner = f"unknown (manifest names {', '.join(sorted(build['named']))})"
+        lines.append(
+            f"- {gb(sum(build['weights'].values())):.1f} GB  `{build['tree']}/{build['id'][:12]}`"
+            f" — {owner or 'unknown'}"
+        )
+    return lines if builds else [*lines, "(none)"]
 
 
 def base(tag: str) -> str:
@@ -640,6 +705,7 @@ def main() -> int:
     if disp is not None:
         live_refs = removed_closed_live_refs(disp, live_config_model_ids(REPO_ROOT))
         report = render_disposition_report(disp, on_disk, live_refs)
+        report += "\n".join(render_hidden_builds(hidden_builds(ollama_store()))) + "\n"
         out_path = DATA_ROOT / "reports" / "model_cleanup_audit.md"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(report)

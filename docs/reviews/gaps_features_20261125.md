@@ -1,5 +1,8 @@
 # Stability gaps and missing features vs current state — 2026-11-25
 
+> Status 2026-12-21: §1 (relate budget crash) was fixed on 2026-11-28 by `0a70ce184`. §2 (cleanup audit
+> misses hidden builds) was fixed on 2026-12-21. Every other claim needs re-checking against main before use.
+
 Scope per brief: `KNOWN_LIMITATIONS.md`, the RESUME docs in `coding_task/`, and recent incident
 receipts in `docs/receipts` and `docs/reports`. Reviewed on lane `lane/BRIEF_REVIEW_GAPS_FEATURES`
 at HEAD `98821d053` (branched from `origin/main`). Offline only — the live stack was not
