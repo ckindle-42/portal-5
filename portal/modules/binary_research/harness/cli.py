@@ -382,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Run verifiers standalone")
     p_verify.add_argument("--project")
+    p_verify.add_argument("--config")
     p_verify.set_defaults(func=cmd_verify)
 
     p_status = sub.add_parser("status", help="Project phase (for the skill)")
