@@ -750,7 +750,7 @@ class OWUIClient:
         )
 
     def _pipeline_activity_signature(self, client: httpx.Client) -> str:
-        """Live pipeline tool-call and hop counters from /metrics.
+        """Live pipeline streaming, tool-call and hop counters from /metrics.
 
         Open WebUI buffers assistant content in memory during multi-hop tool turns
         and does not flush it to the DB until the turn completes. Watching live
@@ -768,6 +768,8 @@ class OWUIClient:
             "portal5_tool_loop_hops_sum",
             "portal5_tool_loop_hops_count",
             "portal5_requests_total",
+            "portal5_stream_heartbeats_total",
+            "portal5_stream_content_yielded_total",
         )
         lines = [
             line.strip()

@@ -85,6 +85,7 @@ from portal.platform.inference.router.metrics import (
     _answer_without_tool_retried,
     _hint_fallback_total,
     _record_response_time,
+    _stream_heartbeats_total,
     _tool_calls_recovered,
     _tool_loop_hops,
 )
@@ -2565,6 +2566,7 @@ async def _with_stream_heartbeats(
     ctx = contextvars.copy_context()
     task: asyncio.Task[bytes] | None = None
     beats = 0
+    live = _stream_heartbeats_total.labels(workspace=workspace_id or "unknown")
 
     async def next_frame() -> bytes:
         return await iterator.__anext__()
@@ -2589,16 +2591,19 @@ async def _with_stream_heartbeats(
                 done, _ = await asyncio.wait({task}, timeout=_STREAM_HEARTBEAT_S)
                 if not done:
                     beats += 1
+                    live.inc()
                     yield notice
                     if beats % _PROGRESS_EVERY_BEATS == 0:
                         frame = _progress_frame(beats * int(_STREAM_HEARTBEAT_S))
                         if frame is not None:
+                            live.inc()
                             yield frame
             try:
                 frame = task.result()
             except StopAsyncIteration:
                 return
             beats = 0
+            live.inc()
             yield frame
     finally:
         if task is not None and not task.done():
