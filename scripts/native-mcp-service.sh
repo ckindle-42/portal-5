@@ -165,7 +165,7 @@ case "$SERVICE" in
         exec "$PY" -m portal.modules.vulnintel.tools.vulnintel_mcp
         ;;
     icsot-mcp)
-        _host_dotenv ICSOT_MCP_PORT MCP_PORT
+        _host_dotenv ICSOT_MCP_PORT MCP_PORT AI_OUTPUT_DIR
         export ICSOT_MCP_PORT="${ICSOT_MCP_PORT:-8936}"
         exec "$PY" -m portal.modules.icsot.tools.icsot_mcp
         ;;
@@ -203,8 +203,8 @@ case "$SERVICE" in
         exec "$PY" -m portal.modules.data.tools.data_mcp
         ;;
     netforensics-mcp)
-        _host_dotenv NETFORENSICS_MCP_PORT MCP_PORT NETFORENSICS_ROOT NETFORENSICS_RECON_ENABLED \
-            NETFORENSICS_TSHARK_TIMEOUT PORTAL_LAB_CIDR
+        _host_dotenv NETFORENSICS_MCP_PORT MCP_PORT NETFORENSICS_RECON_ENABLED \
+            NETFORENSICS_TSHARK_TIMEOUT PORTAL_LAB_CIDR AI_OUTPUT_DIR
         export NETFORENSICS_MCP_PORT="${NETFORENSICS_MCP_PORT:-8941}"
         # tshark ships CLI tools under this path on macOS
         export PATH="/opt/homebrew/bin:/usr/local/bin:/Applications/Wireshark.app/Contents/MacOS:$PATH"
