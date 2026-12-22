@@ -118,7 +118,7 @@ def compile_yara(rule_text: str) -> dict[str, Any]:
     try:
         import yara
 
-        yara.compile(source=rule_text)
+        yara.compile(source=rule_text, includes=False)
         return {"valid": True}
     except Exception as e:  # noqa: BLE001
         return {"valid": False, "error": str(e)}
@@ -139,7 +139,7 @@ def scan_yara(rule_text: str, target_path: str) -> dict[str, Any]:
             return {"error": f"target escapes sandbox root {_YARA_ROOT}"}
         import yara
 
-        rules = yara.compile(source=rule_text)
+        rules = yara.compile(source=rule_text, includes=False)
         matches = rules.match(str(p))
         return {
             "target": str(p),
