@@ -26,7 +26,8 @@ from mcp.server import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.eval_scope import TOOL_TIMEOUT_META_KEY, bind_native_context
+from portal.platform.mcp_host.workspace import get_uploads_dir, resolve_upload_path
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("DETECTION_MCP_PORT") or os.environ.get("MCP_PORT", "8938"))
@@ -127,17 +128,17 @@ def compile_yara(rule_text: str) -> dict[str, Any]:
 def scan_yara(rule_text: str, target_path: str) -> dict[str, Any]:
     """Compile a YARA rule and scan a file under the sandboxed root; return matches."""
     try:
-        import yara
-
-        p = (
-            Path(target_path).resolve()
-            if os.path.isabs(target_path)
-            else (_YARA_ROOT / target_path).resolve()
-        )
+        uploaded = resolve_upload_path(target_path)
+        if uploaded is None:
+            return {"error": f"target is not an uploaded file: {target_path}"}
+        p = uploaded.resolve()
+        uploads = get_uploads_dir().resolve()
+        if uploads not in p.parents or not p.is_file():
+            return {"error": f"target is not a file under uploads: {target_path}"}
         if p != _YARA_ROOT and _YARA_ROOT not in p.parents:
             return {"error": f"target escapes sandbox root {_YARA_ROOT}"}
-        if not p.is_file():
-            return {"error": f"not a file: {p}"}
+        import yara
+
         rules = yara.compile(source=rule_text)
         matches = rules.match(str(p))
         return {
@@ -189,7 +190,7 @@ def query_splunk(
         return {"error": f"live Splunk unavailable ({e}); requires the lab SIEM reachable"}
 
 
-@mcp.tool()
+@mcp.tool(meta={TOOL_TIMEOUT_META_KEY: 95})
 def query_windows_events(
     event_ids: list[int] | None = None, max_records: int = 50
 ) -> dict[str, Any]:

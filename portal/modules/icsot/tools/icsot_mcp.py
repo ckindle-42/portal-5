@@ -13,6 +13,8 @@ import logging
 import os
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+from itertools import islice
+from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
@@ -20,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.workspace import get_uploads_dir, resolve_upload_path
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +76,17 @@ def _scapy() -> tuple[Any, Any]:
     return s, modbus
 
 
+def _resolve_pcap_upload(reference: str) -> Path | None:
+    path = resolve_upload_path(reference)
+    if path is None:
+        return None
+    resolved = path.resolve()
+    uploads = get_uploads_dir().resolve()
+    if uploads not in resolved.parents or not resolved.is_file():
+        return None
+    return resolved
+
+
 def _modbus_ttp_for_fc(fc: int) -> tuple[str, str] | None:
     """Map a Modbus function code to its ATT&CK-for-ICS behavior tag."""
     if fc in (5, 15):
@@ -105,47 +119,51 @@ def dissect_pcap(pcap_path: str, max_packets: int = 5000) -> dict[str, Any]:
         pcap_path: path to a .pcap/.pcapng file on the host.
         max_packets: cap on packets to read.
     """
+    path = _resolve_pcap_upload(pcap_path)
+    if path is None:
+        return {"error": "pcap not found in uploads or path is outside uploads"}
+    return _dissect_pcap_file(path, pcap_path, max_packets)
+
+
+def _dissect_pcap_file(path: Path, pcap_path: str, max_packets: int) -> dict[str, Any]:
     try:
         s, modbus = _scapy()
     except Exception as e:  # noqa: BLE001
         return {"error": f"scapy unavailable ({e}); install the icsot module dependencies"}
-    try:
-        pkts = s.rdpcap(pcap_path)
-    except FileNotFoundError:
-        return {"error": f"pcap not found: {pcap_path}"}
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"scapy read failed: {e}"}
-
     proto_counts: defaultdict[str, int] = defaultdict(int)
     modbus_funcs: defaultdict[int, int] = defaultdict(int)
     endpoints: defaultdict[str, int] = defaultdict(int)
     ttps: set[tuple[str, str]] = set()
     n = 0
-    for pkt in pkts:
-        if n >= max_packets:
-            break
-        n += 1
-        if not pkt.haslayer(s.TCP) and not pkt.haslayer(s.UDP):
-            continue
-        l4 = pkt[s.TCP] if pkt.haslayer(s.TCP) else pkt[s.UDP]
-        dport, sport = int(l4.dport), int(l4.sport)
-        hit = _ICS_PORTS.get(dport) or _ICS_PORTS.get(sport)
-        if not hit:
-            continue
-        name, _tier = hit
-        proto_counts[name] += 1
-        if pkt.haslayer(s.IP):
-            endpoints[f"{pkt[s.IP].src}->{pkt[s.IP].dst}"] += 1
-        if name.startswith("Modbus") and pkt.haslayer(modbus.ModbusADURequest):
-            fc = int(getattr(pkt[modbus.ModbusADURequest], "funcCode", 0))
-            modbus_funcs[fc] += 1
-            ttp = _modbus_ttp_for_fc(fc)
-            if ttp:
-                ttps.add(ttp)
-        elif name == "DNP3":
-            ttps.add(_ICS_BEHAVIOR_TTP["dnp3_traffic"])
-        elif name.startswith("S7"):
-            ttps.add(_ICS_BEHAVIOR_TTP["s7comm_traffic"])
+    try:
+        with s.PcapReader(str(path)) as pkts:
+            for pkt in islice(pkts, max(0, max_packets)):
+                n += 1
+                if not pkt.haslayer(s.TCP) and not pkt.haslayer(s.UDP):
+                    continue
+                l4 = pkt[s.TCP] if pkt.haslayer(s.TCP) else pkt[s.UDP]
+                dport, sport = int(l4.dport), int(l4.sport)
+                hit = _ICS_PORTS.get(dport) or _ICS_PORTS.get(sport)
+                if not hit:
+                    continue
+                name, _tier = hit
+                proto_counts[name] += 1
+                if pkt.haslayer(s.IP):
+                    endpoints[f"{pkt[s.IP].src}->{pkt[s.IP].dst}"] += 1
+                if name.startswith("Modbus") and pkt.haslayer(modbus.ModbusADURequest):
+                    fc = int(getattr(pkt[modbus.ModbusADURequest], "funcCode", 0))
+                    modbus_funcs[fc] += 1
+                    ttp = _modbus_ttp_for_fc(fc)
+                    if ttp:
+                        ttps.add(ttp)
+                elif name == "DNP3":
+                    ttps.add(_ICS_BEHAVIOR_TTP["dnp3_traffic"])
+                elif name.startswith("S7"):
+                    ttps.add(_ICS_BEHAVIOR_TTP["s7comm_traffic"])
+    except FileNotFoundError:
+        return {"error": f"pcap not found: {pcap_path}"}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"scapy read failed: {e}"}
     return {
         "pcap": pcap_path,
         "packets_read": n,
@@ -167,38 +185,39 @@ def asset_inventory(pcap_path: str, max_packets: int = 5000) -> dict[str, Any]:
     Heuristic role inference: a host that answers on an ICS port is a likely
     device/PLC endpoint; a host that initiates reads/writes is a likely HMI/EWS.
     """
+    path = _resolve_pcap_upload(pcap_path)
+    if path is None:
+        return {"error": "pcap not found in uploads or path is outside uploads"}
     try:
         s, _ = _scapy()
     except Exception as e:  # noqa: BLE001
         return {"error": f"scapy unavailable ({e}); install the icsot module dependencies"}
-    try:
-        pkts = s.rdpcap(pcap_path)
-    except FileNotFoundError:
-        return {"error": f"pcap not found: {pcap_path}"}
-    except Exception as e:  # noqa: BLE001
-        return {"error": f"scapy read failed: {e}"}
     assets: defaultdict[str, dict[str, set[str]]] = defaultdict(
         lambda: {"protocols": set(), "role_hints": set()}
     )
     n = 0
-    for pkt in pkts:
-        if n >= max_packets:
-            break
-        n += 1
-        if not pkt.haslayer(s.IP) or not (pkt.haslayer(s.TCP) or pkt.haslayer(s.UDP)):
-            continue
-        l4 = pkt[s.TCP] if pkt.haslayer(s.TCP) else pkt[s.UDP]
-        for host, port, initiating in (
-            (pkt[s.IP].dst, int(l4.dport), True),
-            (pkt[s.IP].src, int(l4.sport), False),
-        ):
-            hit = _ICS_PORTS.get(port)
-            if not hit:
-                continue
-            assets[host]["protocols"].add(hit[0])
-            assets[host]["role_hints"].add(
-                "HMI/EWS (initiator)" if initiating else "device/PLC (responder)"
-            )
+    try:
+        with s.PcapReader(str(path)) as pkts:
+            for pkt in islice(pkts, max(0, max_packets)):
+                n += 1
+                if not pkt.haslayer(s.IP) or not (pkt.haslayer(s.TCP) or pkt.haslayer(s.UDP)):
+                    continue
+                l4 = pkt[s.TCP] if pkt.haslayer(s.TCP) else pkt[s.UDP]
+                for host, port, initiating in (
+                    (pkt[s.IP].dst, int(l4.dport), True),
+                    (pkt[s.IP].src, int(l4.sport), False),
+                ):
+                    hit = _ICS_PORTS.get(port)
+                    if not hit:
+                        continue
+                    assets[host]["protocols"].add(hit[0])
+                    assets[host]["role_hints"].add(
+                        "HMI/EWS (initiator)" if initiating else "device/PLC (responder)"
+                    )
+    except FileNotFoundError:
+        return {"error": f"pcap not found: {pcap_path}"}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"scapy read failed: {e}"}
     return {
         "pcap": pcap_path,
         "asset_count": len(assets),

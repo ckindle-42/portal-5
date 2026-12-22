@@ -22,7 +22,8 @@ from mcp.server import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.eval_scope import TOOL_TIMEOUT_META_KEY, bind_native_context
+from portal.platform.mcp_host.workspace import get_uploads_dir, resolve_upload_path
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("NETFORENSICS_MCP_PORT") or os.environ.get("MCP_PORT", "8941"))
@@ -42,7 +43,6 @@ _route: Callable[
     Callable[[Callable[..., Awaitable[Response]]], Callable[..., Awaitable[Response]]],
 ] = mcp.custom_route
 
-_ROOT = Path(os.environ.get("NETFORENSICS_ROOT", os.path.expanduser("~/AI_Output"))).resolve()
 _RECON_ENABLED = os.environ.get("NETFORENSICS_RECON_ENABLED", "0") == "1"
 _ICS_PORTS = {502, 20000, 102, 44818, 2222, 47808, 1911, 9600}
 _TIMEOUT = int(os.environ.get("NETFORENSICS_TSHARK_TIMEOUT", "120"))
@@ -59,12 +59,14 @@ def _lab_cidr() -> ipaddress.IPv4Network | ipaddress.IPv6Network:
 
 
 def _resolve(path: str) -> Path:
-    p = Path(path).resolve() if os.path.isabs(path) else (_ROOT / path).resolve()
-    if p != _ROOT and _ROOT not in p.parents:
-        raise ValueError(f"path escapes root {_ROOT}: {path}")
-    if not p.exists():
-        raise FileNotFoundError(path)
-    return p
+    p = resolve_upload_path(path)
+    if p is None:
+        raise FileNotFoundError(f"no uploaded file matches reference: {path}")
+    resolved = p.resolve()
+    uploads = get_uploads_dir().resolve()
+    if uploads not in resolved.parents or not resolved.is_file():
+        raise ValueError(f"path does not resolve to a file under uploads: {path}")
+    return resolved
 
 
 def _tshark() -> str:
@@ -95,7 +97,7 @@ def _target_in_lab(target: str, cidr: ipaddress.IPv4Network | ipaddress.IPv6Netw
     return None
 
 
-@mcp.tool()
+@mcp.tool(meta={TOOL_TIMEOUT_META_KEY: 2 * _TIMEOUT + 5})
 def protocol_hierarchy(pcap_path: str) -> dict[str, Any]:
     """tshark protocol hierarchy (-qz io,phs) for a PCAP; flags ICS ports for icsot."""
     try:
@@ -130,7 +132,7 @@ def protocol_hierarchy(pcap_path: str) -> dict[str, Any]:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(meta={TOOL_TIMEOUT_META_KEY: _TIMEOUT + 5})
 def extract_fields(pcap_path: str, display_filter: str, fields: list[str]) -> dict[str, Any]:
     """Extract chosen tshark fields under a display filter (e.g. dns.qry.name, http.host)."""
     try:
@@ -151,7 +153,7 @@ def extract_fields(pcap_path: str, display_filter: str, fields: list[str]) -> di
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(meta={TOOL_TIMEOUT_META_KEY: _TIMEOUT + 5})
 def conversations(pcap_path: str, kind: str = "tcp") -> dict[str, Any]:
     """tshark conversation statistics (-qz conv,<kind>) — top talkers."""
     try:
@@ -169,7 +171,7 @@ def conversations(pcap_path: str, kind: str = "tcp") -> dict[str, Any]:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(meta={TOOL_TIMEOUT_META_KEY: 605})
 def recon_scan(target: str, ports: str = "top-1000") -> dict[str, Any]:
     """[GATED] Structured nmap scan. Refused unless recon is enabled AND target is in the lab CIDR."""
     try:
