@@ -64,8 +64,8 @@ def check_printability(mesh: Any, limits: dict[str, Any] | None = None) -> list[
         # Down-facing faces touching the build plate are supported by the bed.
         candidates = (normals[:, 2] < -1e-6) & (centers[:, 2] > min_z + 1e-4)
         if candidates.any():
-            measured = np.degrees(np.arcsin(np.clip(-normals[candidates, 2], 0.0, 1.0)))
-            worst = float(measured.max())
+            overhangs = np.degrees(np.arcsin(np.clip(-normals[candidates, 2], 0.0, 1.0)))
+            worst = float(overhangs.max())
             if worst > max_overhang:
                 warnings.append(
                     {
