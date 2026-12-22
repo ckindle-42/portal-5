@@ -420,8 +420,13 @@ _NEGATED_TOOL_PREFIX_RE = re.compile(
 _MAX_EXPLICIT_REQUIRED_TOOLS = 5
 # Measure/render/finalize read the request's build123d session, which starts empty.
 _CAD_SESSION_TOOLS = frozenset({"cad_measure", "cad_find_holes", "cad_render", "cad_finalize"})
-#: The user asked for the built solid to be delivered as files (export/deliver/download).
-_CAD_DELIVERY_RE = re.compile(r"\b(?:export|deliver|download|cad_finalize)\b")
+#: The user asked for the built solid as files. "step" alone is a common word, so it needs "file".
+_CAD_DELIVERY_RE = re.compile(
+    r"\b(?:export|deliver|download|cad_finalize|stl|3mf|step\s+files?)\b|\.step\b"
+)
+_CAD_NO_DELIVERY_RE = re.compile(
+    r"\b(?:do\s+not|don't|never|not|no|without|skip|avoid)\s+(?:\w+\s+){0,2}$"
+)
 
 
 def _explicitly_requested_tool(text: str, name: str) -> bool:
@@ -454,9 +459,13 @@ def cad_pending_delivery(
     if "cad_finalize" not in seat_tools:
         return ()
     text = _own_user_text(messages).lower()
-    if not _CAD_DELIVERY_RE.search(text):
+    if "convert" in text:  # convert_cad writes its own file; there is no build to finalize
         return ()
-    return ("cad_finalize",)
+    wanted = any(
+        not _CAD_NO_DELIVERY_RE.search(text[max(0, match.start() - 48) : match.start()])
+        for match in _CAD_DELIVERY_RE.finditer(text)
+    )
+    return ("cad_finalize",) if wanted else ()
 
 
 _CASEFILE_WORKFLOW_TOOLS = frozenset({"casefile_hunt", "casefile_investigate", "casefile_scope"})
