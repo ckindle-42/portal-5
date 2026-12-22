@@ -434,7 +434,7 @@ _PIPELINE_ERROR_NOTICE = "\n\n[Pipeline stream error — the reply ended early: 
 _IN_BAND_ERROR_NOTICE = "\n\n[Backend stream error — the reply ended early: "
 
 _STREAM_HEARTBEAT_S = 10.0
-#: Progress cadence on a silent tool hop: 6 x 10s heartbeats = 1 minute; tool-hop waits only.
+#: Progress cadence on a silent wait: 6 x 10s heartbeats = 1 minute.
 _PROGRESS_EVERY_BEATS = 6
 
 
@@ -1320,6 +1320,7 @@ async def _tool_loop_frames(
             usage_frames,
             notice=_TOOL_HOP_HEARTBEAT,
             tool_of=lambda: _tool_progress_tool(cell),
+            engine_open_of=lambda: bool(cell.get("engine_open")),
             request_id=request_id,
             workspace_id=workspace_id,
         )
@@ -1825,19 +1826,26 @@ async def _open_and_stream_hop(
     """Open one backend HTTP stream for this hop and yield SSE frames."""
     trace_capture(backend_request=engine_body)
     note_stream_engine(turn.backend_url, str(engine_body.get("model") or turn.model))
-    async with _http_client.stream(  # type: ignore[union-attr]
-        "POST",
-        turn.backend_url,
-        json=engine_wire_body(engine_body),
-        **workspace_request_kwargs(_http_client, turn.workspace_id),
-    ) as resp:
-        if resp.status_code != 200:
-            raise _StatusRefusalError(resp.status_code, await resp.aread())
-        async for frame in _stream_hop_response_lines(resp, turn, hop_state):
-            yield frame
-        if hop_state.terminated:
-            return
-    clear_stream_engine()
+    cell = turn.tool_wait_cell
+    if cell is not None:
+        cell["engine_open"] = True
+    try:
+        async with _http_client.stream(  # type: ignore[union-attr]
+            "POST",
+            turn.backend_url,
+            json=engine_wire_body(engine_body),
+            **workspace_request_kwargs(_http_client, turn.workspace_id),
+        ) as resp:
+            if resp.status_code != 200:
+                raise _StatusRefusalError(resp.status_code, await resp.aread())
+            async for frame in _stream_hop_response_lines(resp, turn, hop_state):
+                yield frame
+            if hop_state.terminated:
+                return
+        clear_stream_engine()
+    finally:
+        if cell is not None:
+            cell.pop("engine_open", None)
 
 
 async def _recover_hop_stream_refusal(
@@ -2475,7 +2483,12 @@ async def _stream_with_preamble(
 
         async with _closing_frames(
             _stream_from_backend_guarded(
-                url, body, workspace_id=workspace_id, model=model, start_time=start_time
+                url,
+                body,
+                workspace_id=workspace_id,
+                model=model,
+                start_time=start_time,
+                request_id=request_id,
             )
         ) as frames:
             async for chunk in frames:
@@ -2498,15 +2511,32 @@ async def _stream_from_backend_guarded(
     model: str = "unknown",
     start_time: float | None = None,
     _capacity_retried: bool = False,
+    *,
+    request_id: str = "",
 ) -> AsyncIterator[bytes]:
     """The backend stream, closed with the usage frame the client asked for."""
+    engine_open: dict[str, bool] = {}
+    rid = request_id or f"chatcmpl-p5-{int(time.time())}"
     frames = _with_closing_usage(
         _stream_from_backend_guarded_impl(
-            url, body, workspace_id, model, start_time, _capacity_retried
+            url,
+            body,
+            workspace_id,
+            model,
+            start_time,
+            _capacity_retried,
+            engine_open=engine_open,
         ),
         body,
     )
-    async with _closing_frames(_with_stream_heartbeats(frames)) as beat_frames:
+    async with _closing_frames(
+        _with_stream_heartbeats(
+            frames,
+            engine_open_of=lambda: bool(engine_open.get("open")),
+            request_id=rid,
+            workspace_id=workspace_id,
+        )
+    ) as beat_frames:
         async for frame in beat_frames:
             yield frame
 
@@ -2526,10 +2556,11 @@ async def _with_stream_heartbeats(
     notice: bytes = b": waiting for model capacity\n\n",
     *,
     tool_of: Callable[[], str] = lambda: "",
+    engine_open_of: Callable[[], bool] = lambda: False,
     request_id: str = "",
     workspace_id: str = "",
 ) -> AsyncIterator[bytes]:
-    """Keep a queued stream open with SSE comments while its next frame is pending; on a tool-hop wait emits one reasoning_content progress delta per minute of silence (tool, elapsed) -- wire-only, never answer, later-hop context, or stored receipt."""
+    """Keep a queued stream open with SSE comments while its next frame is pending; on a silent wait emits one reasoning_content progress delta per minute (tool name, or model-working while the engine request is open) -- wire-only, never answer, later-hop context, or stored receipt."""
     iterator = frames.__aiter__()
     ctx = contextvars.copy_context()
     task: asyncio.Task[bytes] | None = None
@@ -2539,15 +2570,17 @@ async def _with_stream_heartbeats(
         return await iterator.__anext__()
 
     def _progress_frame(elapsed_s: int) -> bytes | None:
-        """One reasoning_content progress line for a silent tool hop, else None."""
-        if notice is not _TOOL_HOP_HEARTBEAT:
+        """One reasoning_content progress line for a silent wait, else None."""
+        if not request_id:
             return None
         name = tool_of()
-        if not name:
-            return None
-        return _reasoning_chunk(
-            request_id, workspace_id, f"\n\nStill working on {name} ({elapsed_s}s)."
-        )
+        if name:
+            return _reasoning_chunk(
+                request_id, workspace_id, f"\n\nStill working on {name} ({elapsed_s}s)."
+            )
+        if engine_open_of():
+            return _reasoning_chunk(request_id, workspace_id, f"\n\nStill working ({elapsed_s}s).")
+        return None
 
     try:
         while True:
@@ -2572,6 +2605,9 @@ async def _with_stream_heartbeats(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
                 await task
+        elif task is not None and not task.cancelled():
+            with contextlib.suppress(Exception):
+                task.exception()  # mark retrieved (GeneratorExit may skip result())
         close = getattr(iterator, "aclose", None)
         if close is not None:
             await asyncio.create_task(close(), context=ctx)
@@ -2640,6 +2676,8 @@ async def _stream_from_backend_guarded_impl(
     model: str = "unknown",
     start_time: float | None = None,
     _capacity_retried: bool = False,
+    *,
+    engine_open: dict[str, bool] | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream from backend; pass-through OpenAI SSE; record metrics.
 
@@ -2703,6 +2741,8 @@ async def _stream_from_backend_guarded_impl(
         _usage_recorded = False  # guard: only record TPS once per request
         trace_capture(backend_request=body)
         note_stream_engine(url, str(body.get("model") or model))
+        if engine_open is not None:
+            engine_open["open"] = True
         async with _http_client.stream(
             "POST",
             url,
@@ -2976,6 +3016,8 @@ async def _stream_from_backend_guarded_impl(
         ):
             yield _f
     finally:
+        if engine_open is not None:
+            engine_open.pop("open", None)
         if start_time is not None:
             _record_response_time(model, workspace_id, time.monotonic() - start_time)
 
