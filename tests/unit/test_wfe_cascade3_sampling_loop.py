@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest.mock as mock
 
+import yaml
+
 import live.wfe.campaign as camp
 import live.wfe.runner as runner
 from live.wfe.schema import Economics
@@ -12,6 +14,34 @@ from portal.platform.inference import model_cards
 CASCADE = "Nemotron-Labs-Cascade-3-30B-A3B-oQ4e"
 LAGUNA = "Laguna-XS-2.1-4bit"
 SEAT = "auto-coding::laguna"
+ONE_SHOT = "HARD CONSTRAINT — YOUR RESPONSE IS INCOMPLETE"
+
+
+def test_laguna_prompt_is_agentic_not_one_shot() -> None:
+    from portal.platform.inference.config import effective_workspace
+
+    spaces = yaml.safe_load((runner.REPO / "config/portal.yaml").read_text())["workspaces"]
+    laguna = effective_workspace(spaces, SEAT)
+    base = effective_workspace(spaces, "auto-coding")
+    assert ONE_SHOT in base["owui_system_prompt"]
+    assert ONE_SHOT not in laguna["owui_system_prompt"]
+    assert "STOP" in laguna["owui_system_prompt"]
+    assert "STOP CONDITION" in laguna["system_prompt_append"]
+    northmini = effective_workspace(spaces, "auto-coding::northmini")
+    assert northmini["owui_system_prompt"] == base["owui_system_prompt"]
+    assert laguna["model_hint"] == "portal5/laguna-xs21:q4_K_M-ctx128k"
+    assert laguna["client_tools_only"] is True
+    assert {"explore_repository", "read_text_file", "write_file", "execute_bash"} <= set(
+        laguna["tools"]
+    )
+
+
+def test_laguna_workspace_context_serves_agentic_prompt() -> None:
+    wsc = runner.workspace_context(SEAT)
+    assert ONE_SHOT not in wsc["system_prompt_base"]
+    assert ONE_SHOT not in wsc["system_prompt_pipeline"]
+    assert "STOP CONDITION" in wsc["system_prompt_append"]
+    assert ONE_SHOT in runner.workspace_context("auto-coding")["system_prompt_base"]
 
 
 def test_cascade_card_sampling_and_incumbent_untouched() -> None:
