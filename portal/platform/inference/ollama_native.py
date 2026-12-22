@@ -297,7 +297,7 @@ def _content_logprobs(entries: list[Any], content: str) -> list[Any]:
     """Last token window equal to the answer, so a leading channel marker drops."""
     items = [entry for entry in entries if isinstance(entry, dict)]
     if not content:
-        return items
+        return []
     best: tuple[int, int] | None = None
     for start in range(len(items)):
         acc = ""
