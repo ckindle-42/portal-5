@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 from typing import Any, cast
 
 from .policy import Policy
@@ -117,11 +118,22 @@ def tool_read(policy: Policy, *, path: str, offset: int = 0, limit: int = 200) -
     )
 
 
+def _verifier_write_error(policy: Policy, resolved: Path) -> str | None:
+    """The scripts that grade the model are the operator's; the model never edits them."""
+    verifiers = policy.job_root.resolve() / "verifiers"
+    # casefold: macOS volumes are case-insensitive, so Verifiers/ is the same folder.
+    if Path(str(resolved).casefold()).is_relative_to(str(verifiers).casefold()):
+        return "ERROR: verifiers/ is read-only: it grades this work."
+    return None
+
+
 def tool_write(policy: Policy, *, path: str, content: str) -> str:
     try:
         resolved = policy.resolve_path(path)
     except PermissionError as exc:
         return f"ERROR: {exc}"
+    if error := _verifier_write_error(policy, resolved):
+        return error
     resolved.parent.mkdir(parents=True, exist_ok=True)
     resolved.write_text(content)
     return f"OK: wrote {len(content)} chars to {path}"
@@ -132,6 +144,8 @@ def tool_edit(policy: Policy, *, path: str, old_text: str, new_text: str) -> str
         resolved = policy.resolve_path(path)
     except PermissionError as exc:
         return f"ERROR: {exc}"
+    if error := _verifier_write_error(policy, resolved):
+        return error
     if not resolved.is_file():
         return f"ERROR: {path!r} does not exist."
     text = resolved.read_text()

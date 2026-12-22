@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,13 +75,13 @@ def discover_verifiers(job_dir: Path) -> list[Path]:
 
 
 def _container_command(script: Path, job_dir: Path) -> str:
-    """`bash /work/<rel>` inside the container with JOB_DIR=/work only."""
-
+    """`bash` or `python3` on /work/<rel> inside the container, with JOB_DIR=/work only."""
     try:
         rel = script.relative_to(job_dir).as_posix()
     except ValueError:
         rel = script.name
-    return f"JOB_DIR=/work bash -lc 'exec bash /work/{rel}'"
+    interpreter = "python3" if script.suffix == ".py" else "bash"
+    return f"JOB_DIR=/work {interpreter} {shlex.quote(f'/work/{rel}')}"
 
 
 def run_verifier(
