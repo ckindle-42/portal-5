@@ -367,10 +367,16 @@ def tools_for_owed_document(
 def pin_owed_document(
     body: dict[str, Any], tools: list[dict[str, Any]] | None, pending: tuple[str, ...]
 ) -> None:
-    """Point one retry at the document create that has not run."""
+    """Point one retry at the owed create that is offered; an absent name falls back to required."""
     if not pending:
         return
-    choice = {"type": "function", "function": {"name": pending[0]}}
+    offered = {(tool.get("function") or {}).get("name") for tool in tools or []}
+    owed = next((name for name in pending if name in offered), None)
+    if owed is None:
+        if tools:
+            body["tool_choice"] = "required"
+        return
+    choice = {"type": "function", "function": {"name": owed}}
     body["tool_choice"] = choice
     pinned = tools_for_owed_document(tools, choice, pending)
     if pinned is not None:

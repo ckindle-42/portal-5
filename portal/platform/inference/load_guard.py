@@ -2820,6 +2820,32 @@ class LoadGuard:
                 return False
             await asyncio.sleep(_OMLX_SETTLE_STEP_S)
 
+    async def _omlx_headroom_settles(
+        self, client: httpx.AsyncClient, headroom: float, deadline: float
+    ) -> bool:
+        """Whether host headroom grows within the settle window after an async oMLX unload."""
+        settle_at = time.monotonic() + min(_OMLX_SETTLE_S, max(0.0, deadline - time.monotonic()))
+        started = time.monotonic()
+        while True:
+            try:
+                capacity = await asyncio.wait_for(
+                    self._headroom(client), timeout=max(0.01, settle_at - time.monotonic())
+                )
+            except TimeoutError:
+                capacity = None
+            if capacity is not None and capacity[0] > headroom:
+                _admit_waited.set(True)
+                logger.info(
+                    "load_guard: host headroom settling (%.1f -> %.1f GiB); re-measuring",
+                    headroom / _GIB,
+                    capacity[0] / _GIB,
+                )
+                _record_wait(OMLX, "omlx_settle", time.monotonic() - started)
+                return True
+            if time.monotonic() + _OMLX_SETTLE_STEP_S > settle_at:
+                return False
+            await asyncio.sleep(_OMLX_SETTLE_STEP_S)
+
     # ── the cold-load lock ───────────────────────────────────────────────
 
     async def _acquire(self, engine: str, deadline: float, what: str) -> _Release:
@@ -3538,6 +3564,7 @@ class LoadGuard:
         omlx_held: list[tuple[str, int, str]] | None = None,
         last_models: set[str] | None = None,
         exclude: frozenset[str] | set[str] = frozenset(),
+        omlx_freed: bool = False,
     ) -> None:
         """Free each idle resident once, or wait when busy residents can still cover the gap."""
         if await self._ollama_frees_pending(pending, resident, host_ceiling, deadline):
@@ -3581,6 +3608,10 @@ class LoadGuard:
             return
         if await self._wait_for_foreign_omlx_if_covers(
             client, omlx_held, need, available, deadline
+        ):
+            return
+        if (omlx_freed or freed or pending) and await self._omlx_headroom_settles(
+            client, headroom, deadline
         ):
             return
         self._refuse_blocked_omlx(
@@ -3851,6 +3882,7 @@ class LoadGuard:
                 omlx_holding,
                 self._counterpart_models(OMLX, model),
                 exclude=self._counterpart_models(OMLX, model),
+                omlx_freed=bool(attempted_omlx),
             )
 
     async def admit_omlx(self, model: str, *, workspace_id: str = "") -> Callable[[], None] | None:
