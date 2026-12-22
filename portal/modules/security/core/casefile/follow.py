@@ -164,6 +164,12 @@ def _call(
 
 
 _FIELD_CHARS = 500
+# Names and values together per row: a wide `table *` row must not crowd out the other rows.
+_ROW_FIELDS_CHARS = 4_000
+_FIELD_NAME_CHARS = 100
+_HISTORY_CHARS = 300
+# Room for the cut note, so an already shortened value is recognised by length, never by its text.
+_HISTORY_NOTE_CHARS = 150
 # Pack renders _raw to this cap before the section stores it (evidence.RENDERED_RAW_CHARS).
 _PACK_RAW_CAP = 1_500
 
@@ -196,15 +202,23 @@ def _row_for_model(row_id: str, row: dict[str, Any]) -> dict[str, Any]:
     if raw_text:
         out["raw"] = _raw_for_model(raw_text)
     fields: dict[str, str] = {}
+    used = omitted = 0
     for key, value in row.items():
         if key in {"_raw", "host", "sourcetype"} or value is None:
             continue
         text = str(value)
         if not text or (raw_text and len(text) > 3 and text in raw_text):
             continue
-        fields[key] = _cut(text, _FIELD_CHARS)
+        name, shown = _cut(str(key), _FIELD_NAME_CHARS), _cut(text, _FIELD_CHARS)
+        if used + len(name) + len(shown) > _ROW_FIELDS_CHARS:
+            omitted += 1
+            continue
+        used += len(name) + len(shown)
+        fields[name] = shown
     if fields:
         out["fields"] = fields
+    if omitted:
+        out["fields_omitted"] = f"{omitted} more fields not shown; name them in a table search"
     return out
 
 
@@ -229,9 +243,9 @@ def _rows_payload(section: Any, total: int | None = None, frm: int = 0) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _compress_text(text: str, limit: int = 300) -> str:
+def _compress_text(text: str, limit: int = _HISTORY_CHARS) -> str:
     """Shorten a value for history, keeping enough to know what it was."""
-    if len(text) <= limit or "earlier read compressed" in text:
+    if len(text) <= limit + _HISTORY_NOTE_CHARS:
         return text
     return f"{text[:limit]}…[cut: showing {limit} of {len(text)} chars; earlier read compressed, use more/re-query for full text]"
 
