@@ -246,13 +246,13 @@ Package version: **8.0.0**
 
 ## Operator commands
 
-`./launch.sh` subcommands: `add-user`, `apply-model-params`, `apply-mtp-drafts`, `backup`, `build-binresearch`, `build-lab-attack`, `clean`, `clean-all`, `down`, `import-gguf`, `install-arm-queue`, `install-diagram`, `install-mflux`, `install-music`, `install-ollama`, `install-omlx`, `install-powermetrics`, `install-video-mlx`, `lab-down`, `lab-status`, `lab-up`, `list-users`, `logs`, `promptfoo`, `prune`, `pull-asr-models`, `pull-mflux-models`, `pull-models`, `pull-video-mlx-models`, `rebuild`, `rebuild-mcp`, `refresh-models`, `reseed`, `restart-mcp`, `restore`, `route-sweep`, `seed`, `start-mflux`, `start-speech`, `start-transcribe`, `start-video-mlx`, `status`, `stop-mflux`, `stop-speech`, `stop-transcribe`, `stop-video-mlx`, `sync-config`, `test`, `uninstall-arm-queue`, `uninstall-powermetrics`, `up`, `up-channels`, `up-slack`, `up-telegram`, `update`, `workspace-clean`, `workspace-init`, `workspace-show`, `workspace-status`
+`./launch.sh` subcommands: `add-user`, `apply-model-params`, `apply-mtp-drafts`, `backup`, `build-binresearch`, `build-lab-attack`, `clean`, `clean-all`, `down`, `import-gguf`, `install-arm-queue`, `install-diagram`, `install-mflux`, `install-music`, `install-netforensics`, `install-ollama`, `install-omlx`, `install-powermetrics`, `install-video-mlx`, `lab-down`, `lab-status`, `lab-up`, `list-users`, `logs`, `promptfoo`, `prune`, `pull-asr-models`, `pull-mflux-models`, `pull-models`, `pull-video-mlx-models`, `rebuild`, `rebuild-mcp`, `refresh-models`, `reseed`, `restart-mcp`, `restore`, `route-sweep`, `seed`, `start-mflux`, `start-speech`, `start-transcribe`, `start-video-mlx`, `status`, `stop-mflux`, `stop-speech`, `stop-transcribe`, `stop-video-mlx`, `sync-config`, `test`, `uninstall-arm-queue`, `uninstall-powermetrics`, `up`, `up-channels`, `up-slack`, `up-telegram`, `update`, `workspace-clean`, `workspace-init`, `workspace-show`, `workspace-status`
 
 ## Repository surfaces
 
 - Config files (`config/*.yaml`): 20
 - Dockerfiles (`Dockerfile*`): 9
-- Environment variables (`.env.example`): 293
+- Environment variables (`.env.example`): 292
 - Validation checks (`scripts/validation/`): 224
 
 Config files: `arm_job_env_allowlist.yaml`, `backends.yaml`, `bench_workspaces.yaml`, `challenge_classes.yaml`, `complexity_budget.yaml`, `engine_contract.yaml`, `lab_purple_sweep.yaml`, `lab_targets.yaml`, `live_check_map.yaml`, `model_card_expectations.yaml`, `modules.generated.yaml`, `ollama_direct_allowlist.yaml`, `orchestration_arm.yaml`, `owui_tool_servers.yaml`, `portal.yaml`, `qat_landing_cases.yaml`, `qat_landing_map.yaml`, `security_corpus.yaml`, `tool_catalog.yaml`, `workspace_retention.yaml`
