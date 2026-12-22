@@ -77,7 +77,8 @@
      "question",
      "ref"
     ]
-   }
+   },
+   "timeout_s": 1800
   }
  },
  {
@@ -664,7 +665,8 @@
       "type": "string"
      }
     }
-   }
+   },
+   "timeout_s": 1800
   }
  },
  {

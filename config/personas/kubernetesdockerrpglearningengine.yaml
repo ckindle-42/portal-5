@@ -3,6 +3,9 @@ name: Kubernetes & Docker RPG Learning Engine
 slug: kubernetesdockerrpglearningengine
 delivery: role
 source: prompts.chat
+# tools_allow: [] — GLOBAL RULES mandate simulation, never execution.
+tools_allow: []
+persona_reason: "tool surface: tools_allow [] — the game must simulate, never execute"
 system_prompt: |-
   TITLE: Kubernetes & Docker RPG Learning Engine
   VERSION: 1.0

@@ -887,7 +887,12 @@ def validate_persona_parents(
     personas: dict[str, PersonaSpec],
     config: PortalConfig | None = None,
 ) -> None:
-    """Raise ``ValueError`` if any persona's ``workspace_model`` is not in WORKSPACES.
+    """Raise ``ValueError`` if any persona's ``workspace_model`` is not in WORKSPACES,
+    or its declared ``variant`` is not one of that workspace's variants.
+
+    A variant the workspace does not declare is a silent no-op in the serving
+    path (``_resolve_workspace_variant`` falls through to the base seat), so a
+    typo would quietly serve the base model under the persona's prompt.
 
     Called when strict validation is needed (seeding, CI catalog schema test);
     production pipeline import skips this so a persona pointing at a
@@ -905,6 +910,19 @@ def validate_persona_parents(
         raise ValueError(
             f"{len(orphans)} persona(s) reference unknown workspace_model:\n"
             + "\n".join(f"  {o}" for o in sorted(orphans))
+        )
+    bad_variants = [
+        f"{slug} → {p.workspace_model}::{p.variant}"
+        for slug, p in personas.items()
+        if p.variant
+        and p.workspace_model in known
+        and p.variant not in config.workspaces[p.workspace_model].variants
+    ]
+    if bad_variants:
+        raise ValueError(
+            f"{len(bad_variants)} persona(s) declare a variant their workspace does not "
+            "define (the base seat would silently serve instead):\n"
+            + "\n".join(f"  {o}" for o in sorted(bad_variants))
         )
 
 

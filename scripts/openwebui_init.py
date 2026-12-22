@@ -1324,8 +1324,12 @@ def configure_tool_settings(client: httpx.Client, token: str) -> None:
 # --- Main ---------------------------------------------------------------------
 
 
-def _validate_personas(personas_dir: Path, valid_workspace_ids: set[str]) -> list[str]:
-    """Validate every persona YAML's workspace_model resolves.
+def _validate_personas(
+    personas_dir: Path, valid_workspace_ids: set[str], workspace_variants: dict[str, set[str]]
+) -> list[str]:
+    """Validate every persona YAML's workspace_model resolves, and any declared
+    variant is one that workspace declares (an undeclared variant is a silent
+    no-op in the router — the base seat would serve instead).
 
     Returns a list of error strings. Empty list = all valid.
     """
@@ -1348,6 +1352,17 @@ def _validate_personas(personas_dir: Path, valid_workspace_ids: set[str]) -> lis
             errors.append(
                 f"{f.name}: workspace_model={wm!r} not in WORKSPACES — "
                 f"persona will fail to route. Use one of the auto-* IDs."
+            )
+            continue
+        variant = (d or {}).get("variant", "")
+        if (
+            variant
+            and workspace_variants.get(wm) is not None
+            and variant not in workspace_variants[wm]
+        ):
+            errors.append(
+                f"{f.name}: variant={variant!r} not declared by {wm} "
+                f"({sorted(workspace_variants[wm])}) — the base seat would serve silently"
             )
     return errors
 
@@ -1378,15 +1393,20 @@ async def main() -> int:
     # Validate persona workspace_model values before creating presets
     if PERSONAS_DIR.exists():
         try:
+            from portal.platform.inference.config import load_portal_config  # noqa: PLC0415
             from portal.platform.inference.router_pipe import (
                 WORKSPACES as _WORKSPACES,  # noqa: PLC0415
             )
 
             valid_ws = set(_WORKSPACES.keys())
+            ws_variants = {
+                wid: set(spec.variants) for wid, spec in load_portal_config().workspaces.items()
+            }
         except Exception:
             valid_ws = set()
+            ws_variants = {}
         if valid_ws:
-            persona_errors = _validate_personas(PERSONAS_DIR, valid_ws)
+            persona_errors = _validate_personas(PERSONAS_DIR, valid_ws, ws_variants)
             if persona_errors:
                 for e in persona_errors:
                     print(f"[seed] PERSONA ERROR: {e}", file=sys.stderr)

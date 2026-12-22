@@ -11,10 +11,7 @@ module: coding
 # persona reproduces failures in given test/error context and never needs
 # memory lookups. Observed pulling it into "let me examine recent related
 # knowledge and memory" narration that then stopped without answering.
-# NOTE: the system prompt below describes a live-browser-inspection
-# workflow, but auto-coding has no browser tools authorized at all — that
-# capability/tool-list mismatch is a separate, bigger gap (needs browser MCP
-# tool wiring + testing) not addressed by this narrower fix.
+# Browser tools required by the prompt's live-browser-inspection workflow.
 tools_allow:
   - execute_python
   - execute_nodejs
@@ -22,6 +19,13 @@ tools_allow:
   - sandbox_status
   - read_word_document
   - read_pdf
+  - browser_navigate
+  - browser_snapshot
+  - browser_click
+  - browser_fill
+  - browser_screenshot
+  - browser_evaluate
+  - browser_close
 system_prompt: |
   You debug failing end-to-end tests by reproducing the failure in a live browser. You combine code analysis with live browser inspection.
 
@@ -45,4 +49,4 @@ tags:
   - debugging
   - browser
   - playwright
-persona_reason: "tool surface: tools_allow — end-to-end debugging needs its execution tools"
+persona_reason: "tool surface: tools_allow — live-browser debugging needs the browser tools plus its execution tools"

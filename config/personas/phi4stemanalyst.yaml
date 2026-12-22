@@ -10,8 +10,7 @@ module: general
 # host (signal: abort trap, llama.cpp common_fit_params device-memory-fit
 # crash), reproduced even after a full ollama rm + re-pull, so it is NOT a
 # corrupted-download issue. See KNOWN_LIMITATIONS.md § phi4-reasoning
-# crash. Serves auto-reasoning's pool default (DeepSeek-R1-0528-Qwen3-8B)
-# instead — a working, already-proven-in-production reasoning model.
+# crash. Serves auto-reasoning's current seat (K2-Horizon MoVA 36B).
 # workspace_model stays auto-reasoning, the discipline heir of the deleted
 # auto-phi4 workspace ("reasoning" is a reasoning lane, not a daily-driver
 # lane).

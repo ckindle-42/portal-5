@@ -44,6 +44,13 @@ from portal.platform.inference.router.workspaces import (
 logger = logging.getLogger(__name__)
 _DEPRECATED_ALIAS_LOGGED: set[str] = set()
 _AUTO_DEFAULT_LANE: str = os.environ.get("AUTO_DEFAULT_LANE", "auto-daily")
+_VISION_TOOL_INTENT = re.compile(
+    r"\b(?:generate|create|make|draw|paint)\b.{0,80}\b(?:image|picture|illustration|artwork|photo|poster)\b"
+    r"|\b(?:image|picture|illustration|artwork|photo|poster)\b.{0,80}\b(?:generate|create|make|draw|paint)\b"
+    r"|\btranscrib(?:e|es|ing)\b.{0,80}\b(?:audio|recording|speech|voice|clip)\b"
+    r"|\b(?:audio|recording|speech|voice|clip)\b.{0,80}\btranscrib(?:e|es|ing)\b",
+    re.IGNORECASE | re.DOTALL,
+)
 # User-visible redirect for this turn. The system note is not the redirect:
 # a fallback model can ignore it, and the reply must still name the workspace.
 _handoff_notice: ContextVar[str] = ContextVar("portal_handoff_notice", default="")
@@ -480,6 +487,8 @@ def _resolve_vision_fallback(workspace_id: str, body: dict[str, Any]) -> tuple[s
         return workspace_id, body
     messages = body.get("messages", [])
     if not _has_image_part(messages):
+        if _VISION_TOOL_INTENT.search(own_user_text(messages)):
+            return workspace_id, body
         logger.info(
             "auto-vision: no image_url in request — rerouting to auto-reasoning "
             "with vision system context injected"

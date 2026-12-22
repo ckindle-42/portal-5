@@ -90,6 +90,7 @@ logger = logging.getLogger("mlx-transcribe")
 
 PORT = int(os.getenv("MLX_TRANSCRIBE_PORT", "8924"))
 HOST = os.getenv("MLX_TRANSCRIBE_HOST", "0.0.0.0")
+TRANSCRIBE_TOOL_TIMEOUT_S = 1800
 
 # ASR (transcript + word-level timestamps) — Parakeet-TDT-v3. Used by both tools.
 PARAKEET_MODEL = os.getenv("MLX_PARAKEET_MODEL", "mlx-community/parakeet-tdt-0.6b-v3")
@@ -1372,7 +1373,7 @@ from portal.platform.mcp_host.tool_support import align_native_tools  # noqa: E4
 mcp = MCPServer("mlx-transcribe")
 
 
-@mcp.tool()
+@mcp.tool(meta={"portal5/timeout_s": TRANSCRIBE_TOOL_TIMEOUT_S})
 async def transcribe_audio(file: str | None = None, language: str | None = None) -> dict[str, Any]:
     """
     Fast transcription (Parakeet-TDT-v3, word-level timestamps, no speaker labels).
@@ -1404,7 +1405,7 @@ async def transcribe_audio(file: str | None = None, language: str | None = None)
             return {"error": _transcription_error(path, e)}
 
 
-@mcp.tool()
+@mcp.tool(meta={"portal5/timeout_s": TRANSCRIBE_TOOL_TIMEOUT_S})
 async def transcribe_with_speakers(
     file: str | None = None,
     num_speakers: int | None = None,

@@ -2915,7 +2915,7 @@ workspaces:
     engine_reason: vision engine
     enable_web_search: false
     owui_system_prompt: |-
-      You analyze images and handle multimodal tasks. Describe what you observe in detail. For image generation requests, call image_start first and poll image_status(job_id) until 'done' (MLX-native MFLUX, default flux2-klein); pass model='qwen-2.1' when the image needs legible text. Use edit_image with image_url set to modify an existing image by instruction.
+      You analyze images and handle multimodal tasks. Describe what you observe in detail. For image generation requests, call image_start first; it returns a job id while generation continues in the background. Return the job id and end this turn; do not call image_status yet. In a later turn, call image_status(job_id, wait_s=20) to check progress or retrieve the download link. If the job is still running, report progress and ask the user to check again later. Use MLX-native MFLUX with flux2-klein by default; pass model='qwen-2.1' when the image needs legible text. Use edit_image with image_url set to modify an existing image by instruction.
     variants:
       gemma4jangvision:
         module: "general"

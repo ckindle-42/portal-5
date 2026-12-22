@@ -39,18 +39,49 @@ class TraceContext:
     timeout_s: float
 
 
+def _primary_root() -> Path | None:
+    """The checkout that owns this worktree's ``.git`` (a lane worktree carries no ``.env``)."""
+    root = Path(__file__).resolve().parents[5]
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    discovered = result.stdout.strip()
+    if result.returncode != 0 or not discovered:
+        return None
+    common = Path(discovered)
+    return (common if common.is_absolute() else root / common).resolve().parent
+
+
+def _env_files() -> list[Path]:
+    """The checkout's own ``.env`` first, then the primary checkout's."""
+    root = Path(__file__).resolve().parents[5]
+    files = [root / ".env"]
+    primary = _primary_root()
+    if primary is not None and primary != root:
+        files.append(primary / ".env")
+    return files
+
+
 def env_value(name: str, default: str = "") -> str:
-    """``name`` from the environment, else from the repo ``.env``. Never printed."""
+    """``name`` from the environment, else from a repo ``.env``. Never printed."""
     value = os.environ.get(name)
     if value:
         return value
-    env_file = Path(__file__).resolve().parents[5] / ".env"
-    if not env_file.is_file():
-        return default
-    for raw in env_file.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if line.startswith(f"{name}="):
-            return line.partition("=")[2].strip().strip("\"'") or default
+    for env_file in _env_files():
+        if not env_file.is_file():
+            continue
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line.startswith(f"{name}="):
+                found = line.partition("=")[2].strip().strip("\"'")
+                if found:
+                    return found
     return default
 
 
