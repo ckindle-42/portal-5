@@ -779,7 +779,14 @@ class OWUIClient:
                 )
                 info = message.get("info") or {}
                 state = str(message.get("status") or info.get("status") or "").lower()
-                signature = (repr(message.get("content")), state, done, tuple(run_ids))
+                reasoning = _reasoning_output_text(message)
+                signature = (
+                    repr(message.get("content")),
+                    repr(reasoning),
+                    state,
+                    done,
+                    tuple(run_ids),
+                )
                 if signature != last_signature:
                     last_signature = signature
                     last_progress_at = time.monotonic()
@@ -1112,6 +1119,26 @@ def visible_text(message: dict) -> str:
             if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
                 visible.append(str(part.get("text", "")))
     return "\n".join(visible)
+
+
+def _reasoning_output_text(message: dict[str, Any]) -> str:
+    """Text of the message's reasoning output items (OWUI files reasoning_content as separate type-reasoning output items, never answer text); growth counts as QAT turn progress."""
+    parts: list[str] = []
+    for item in message.get("output") or []:
+        if not isinstance(item, dict) or item.get("type") != "reasoning":
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    text = part.get("text")
+                    if text:
+                        parts.append(str(text))
+                elif isinstance(part, str):
+                    parts.append(part)
+    return "".join(parts)
 
 
 def served_model(message: dict) -> str:

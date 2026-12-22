@@ -434,6 +434,8 @@ _PIPELINE_ERROR_NOTICE = "\n\n[Pipeline stream error — the reply ended early: 
 _IN_BAND_ERROR_NOTICE = "\n\n[Backend stream error — the reply ended early: "
 
 _STREAM_HEARTBEAT_S = 10.0
+#: Progress cadence on a silent tool hop: 6 x 10s heartbeats = 1 minute; tool-hop waits only.
+_PROGRESS_EVERY_BEATS = 6
 
 
 def _error_text(value: Any) -> str:
@@ -1273,10 +1275,16 @@ async def _stream_with_tool_loop_impl(
     yield _DONE
 
 
-#: SSE comment keeping the wire alive while a tool hop runs: the pipeline owns
-#: tool dispatch and suppresses tool_calls deltas, so a nested call (e.g.
-#: compliance_ask's own inference) is otherwise minutes of zero bytes to OWUI.
+#: Tool-hop socket keepalive; progress is reasoning_content and wire-only.
 _TOOL_HOP_HEARTBEAT = b": portal tool hop in progress\n\n"
+
+
+def _tool_progress_tool(cell: dict[str, Any]) -> str:
+    """Tool name(s) being waited on now, or ``""`` when no tool wait is open (cell cleared after each dispatch)."""
+    names = cell.get("names")
+    if not names:
+        return ""
+    return ", ".join(str(name) for name in names if name)
 
 
 async def _tool_loop_frames(
@@ -1291,6 +1299,8 @@ async def _tool_loop_frames(
     client_tools_only: bool = False,
 ) -> AsyncGenerator[bytes, None]:
     """The tool loop's frames, closed with the usage frame the client asked for."""
+    request_id = _corr_id() or f"chatcmpl-p5-{int(time.time())}"
+    cell: dict[str, Any] = {}
     quotes = ComplianceQuotes() if is_compliance_workspace(workspace_id) else None
     frames = _tool_loop_frames_impl(
         backend_url,
@@ -1302,10 +1312,17 @@ async def _tool_loop_frames(
         start_time,
         client_tools_only=client_tools_only,
         quote_filter=quotes,
+        tool_wait_cell=cell,
     )
     usage_frames = _with_closing_usage(quotes.frames(frames) if quotes else frames, body)
     async with _closing_frames(
-        _with_stream_heartbeats(usage_frames, notice=_TOOL_HOP_HEARTBEAT)
+        _with_stream_heartbeats(
+            usage_frames,
+            notice=_TOOL_HOP_HEARTBEAT,
+            tool_of=lambda: _tool_progress_tool(cell),
+            request_id=request_id,
+            workspace_id=workspace_id,
+        )
     ) as beat_frames:
         async for frame in beat_frames:
             yield frame
@@ -1341,6 +1358,7 @@ class _StreamToolLoopState:
     required_choice: bool
     pending_documents: tuple[str, ...]
     offered_tools: Any
+    tool_wait_cell: dict[str, Any] | None = None
     hop: int = 0
     finalizer_pending: bool = False
     tool_result_bytes: int = 0
@@ -2285,16 +2303,27 @@ async def _handle_hop_tool_calls(
             yield frame
         hop_state.terminated = True
         return
-    assistant_msg, dispatch_results = await _dispatch_hop_tool_calls(
-        action.calls,
-        turn.effective_tools,
-        turn.workspace_id,
-        turn.persona,
-        turn.request_id,
-        turn.hop,
-        turn.hop_limit,
-        turn.repeat_guard,
-    )
+    cell = turn.tool_wait_cell
+    if cell is not None:
+        cell["names"] = [
+            str((tc.get("function") or {}).get("name", ""))
+            for tc in action.calls
+            if (tc.get("function") or {}).get("name")
+        ]
+    try:
+        assistant_msg, dispatch_results = await _dispatch_hop_tool_calls(
+            action.calls,
+            turn.effective_tools,
+            turn.workspace_id,
+            turn.persona,
+            turn.request_id,
+            turn.hop,
+            turn.hop_limit,
+            turn.repeat_guard,
+        )
+    finally:
+        if cell is not None:
+            cell.clear()
     for frame in _apply_dispatched_tool_results(
         turn, hop_state, action, assistant_msg, dispatch_results
     ):
@@ -2337,6 +2366,7 @@ async def _tool_loop_frames_impl(
     *,
     client_tools_only: bool = False,
     quote_filter: ComplianceQuotes | None = None,
+    tool_wait_cell: dict[str, Any] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Stream-and-tool-loop implementation (no semaphore ownership)."""
     turn = _init_stream_tool_loop(
@@ -2350,6 +2380,7 @@ async def _tool_loop_frames_impl(
         client_tools_only=client_tools_only,
         quote_filter=quote_filter,
     )
+    turn.tool_wait_cell = tool_wait_cell
     while turn.hop < turn.hop_limit or turn.finalizer_pending:
         turn.hop += 1
         turn.finalizer_pending = False
@@ -2491,15 +2522,32 @@ async def _require_backend_done(lines: AsyncIterator[str]) -> AsyncIterator[str]
 
 
 async def _with_stream_heartbeats(
-    frames: AsyncIterator[bytes], notice: bytes = b": waiting for model capacity\n\n"
+    frames: AsyncIterator[bytes],
+    notice: bytes = b": waiting for model capacity\n\n",
+    *,
+    tool_of: Callable[[], str] = lambda: "",
+    request_id: str = "",
+    workspace_id: str = "",
 ) -> AsyncIterator[bytes]:
-    """Keep a queued stream open with SSE comments while its next frame is pending."""
+    """Keep a queued stream open with SSE comments while its next frame is pending; on a tool-hop wait emits one reasoning_content progress delta per minute of silence (tool, elapsed) -- wire-only, never answer, later-hop context, or stored receipt."""
     iterator = frames.__aiter__()
     ctx = contextvars.copy_context()
     task: asyncio.Task[bytes] | None = None
+    beats = 0
 
     async def next_frame() -> bytes:
         return await iterator.__anext__()
+
+    def _progress_frame(elapsed_s: int) -> bytes | None:
+        """One reasoning_content progress line for a silent tool hop, else None."""
+        if notice is not _TOOL_HOP_HEARTBEAT:
+            return None
+        name = tool_of()
+        if not name:
+            return None
+        return _reasoning_chunk(
+            request_id, workspace_id, f"\n\nStill working on {name} ({elapsed_s}s)."
+        )
 
     try:
         while True:
@@ -2507,11 +2555,17 @@ async def _with_stream_heartbeats(
             while not task.done():
                 done, _ = await asyncio.wait({task}, timeout=_STREAM_HEARTBEAT_S)
                 if not done:
+                    beats += 1
                     yield notice
+                    if beats % _PROGRESS_EVERY_BEATS == 0:
+                        frame = _progress_frame(beats * int(_STREAM_HEARTBEAT_S))
+                        if frame is not None:
+                            yield frame
             try:
                 frame = task.result()
             except StopAsyncIteration:
                 return
+            beats = 0
             yield frame
     finally:
         if task is not None and not task.done():
