@@ -1116,7 +1116,7 @@ def _select_source_bursts(
     limit: int,
     span_seconds: int = BEHAVIOUR_BURST_SPAN_SECONDS,
 ) -> dict[str, list[tuple[float, float]]]:
-    """Top residual-z four-hour bursts per source, filled with remaining raw-z peaks."""
+    """Top residual-z bursts of ``span_seconds`` per source, filled with remaining raw-z peaks."""
     half = max(1, limit // 2)
     selected: dict[str, list[tuple[float, float]]] = {}
     for sourcetype, scored in per_source_z.items():
