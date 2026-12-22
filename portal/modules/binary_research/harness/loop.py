@@ -182,7 +182,7 @@ def run(
                 )
             continue
 
-        verdict = run_verifiers(job_dir)
+        verdict = run_verifiers(job_dir, re_client=re_client, project=project)
         trace.log("verdict", {"label": verdict.label, "details": str(verdict)})
 
         if verdict.all_pass:

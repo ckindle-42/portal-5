@@ -276,7 +276,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    verdict = run_all(resolve_project(args.project))
+    cfg = _load_config(Path(args.config) if args.config else None)
+    project_dir = resolve_project(args.project)
+    project_name = project_dir.name
+    re_url = cfg.get("re_mcp", {}).get("base_url", "http://127.0.0.1:8930")
+    re_client = REClient(base_url=re_url)
+    verdict = run_all(project_dir, re_client=re_client, project=project_name)
     print(str(verdict))
     return 0 if verdict.all_pass else 1
 

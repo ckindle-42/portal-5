@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -79,11 +80,15 @@ def _docker_env() -> dict[str, str]:
     return env
 
 
+# Project names become mount sources: dull alnum/dot/dash/underscore names, 64 chars max.
+_SAFE_PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
 def _safe_project(name: str) -> str:
-    """Reject path traversal in the project name (mounted into the container)."""
+    """Return name if it is a safe project/mount name, else raise ValueError."""
     if not name:
         return ""
-    if "/" in name or "\\" in name or name.startswith(".."):
+    if not _SAFE_PROJECT.fullmatch(name):
         raise ValueError(f"unsafe project name: {name!r}")
     return name
 
@@ -120,6 +125,8 @@ async def _docker_run(inner: list[str], timeout: int, project: str | None) -> di
     if project:
         src = f"{BINRESEARCH_JOBS_DIR}/{project}"
         run_args += ["-v", f"{src}:/work:rw", "-w", "/work"]
+        # Verifiers grade the model: mount them read-only so the container session cannot alter them.
+        run_args += ["-v", f"{src}/verifiers:/work/verifiers:ro"]
     run_args += [BINRESEARCH_IMAGE, *inner]
 
     try:

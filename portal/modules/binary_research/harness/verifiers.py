@@ -1,11 +1,11 @@
-"""Verifier framework. Discover scripts in verifiers/, run each, grade the aggregate."""
+"""Verifier framework: run each verifiers/ script inside the network-less RE container, never on the host, with JOB_DIR only."""
 
 from __future__ import annotations
 
-import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from .re_client import REClient, REClientError
 
 
 @dataclass
@@ -73,29 +73,60 @@ def discover_verifiers(job_dir: Path) -> list[Path]:
     ]
 
 
-def run_verifier(script: Path, job_dir: Path, *, timeout: int = 30) -> VerifierResult:
-    if not os.access(script, os.X_OK):
-        os.chmod(script, 0o755)
+def _container_command(script: Path, job_dir: Path) -> str:
+    """`bash /work/<rel>` inside the container with JOB_DIR=/work only."""
+
     try:
-        proc = subprocess.run(
-            [str(script)],
-            cwd=str(job_dir),
-            capture_output=True,
-            text=True,
+        rel = script.relative_to(job_dir).as_posix()
+    except ValueError:
+        rel = script.name
+    return f"JOB_DIR=/work bash -lc 'exec bash /work/{rel}'"
+
+
+def run_verifier(
+    script: Path,
+    job_dir: Path,
+    *,
+    timeout: int = 30,
+    re_client: REClient | None = None,
+    project: str = "",
+) -> VerifierResult:
+    """Run one verifier in the RE container (never host); exit 0 = PASS."""
+    if re_client is None or not project:
+        return VerifierResult(
+            script.stem,
+            False,
+            "ERROR: verifiers run in the RE container; pass an RE client and project",
+            -1,
+        )
+    try:
+        res = re_client.exec(
+            command=_container_command(script, job_dir),
+            project=project,
             timeout=timeout,
-            env={**os.environ, "JOB_DIR": str(job_dir)},
         )
         return VerifierResult(
             name=script.stem,
-            passed=proc.returncode == 0,
-            output=(proc.stdout + proc.stderr).strip(),
-            exit_code=proc.returncode,
+            passed=res.get("exit_code") == 0,
+            output=(res.get("stdout", "") + res.get("stderr", "")).strip(),
+            exit_code=res.get("exit_code", -1),
         )
-    except subprocess.TimeoutExpired:
-        return VerifierResult(script.stem, False, f"TIMEOUT after {timeout}s", -1)
+    except REClientError as exc:
+        return VerifierResult(script.stem, False, f"ERROR: {exc}", -1)
     except Exception as exc:  # noqa: BLE001
         return VerifierResult(script.stem, False, f"ERROR: {exc}", -1)
 
 
-def run_all(job_dir: Path, *, timeout: int = 30) -> Verdict:
-    return Verdict([run_verifier(s, job_dir, timeout=timeout) for s in discover_verifiers(job_dir)])
+def run_all(
+    job_dir: Path,
+    *,
+    timeout: int = 30,
+    re_client: REClient | None = None,
+    project: str = "",
+) -> Verdict:
+    return Verdict(
+        [
+            run_verifier(s, job_dir, timeout=timeout, re_client=re_client, project=project)
+            for s in discover_verifiers(job_dir)
+        ]
+    )
