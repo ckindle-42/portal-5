@@ -2033,6 +2033,16 @@ XS.2 could not stop after a tool call on this stack: it chained invented calls t
 
 ---
 
+### `Nemotron-Labs-Cascade-3-30B-A3B-oQ4e`
+
+`Nemotron-Labs-Cascade-3-30B-A3B-oQ4e` is the dsif2012 oQ4e 4-bit MLX conversion of nvidia/Nemotron-Labs-Cascade-3-30B-A3B (30B total, 3B active; 52-layer Mamba-2/Attention hybrid with 6 attention layers and 2 KV heads; native 1M context, served at 262,144 — the oMLX global cap), served by oMLX. `config/backends.yaml` registers it in the live `omlx-coding` entry (group `coding`, `priority: 10`) with `supports_tools: true` (oMLX parsed its qwen3_coder XML tool calls 2026-12-22; the canary confirmed stop behavior). It is the `model_hint` of the `auto-coding` `cascade3` variant — an optional long-context agentic coding lane selectable as `auto-coding::cascade3` or the `codingcascade3` persona; `auto-coding::laguna` remains the default. No GGUF/Ollama fallback is registered for this checkpoint, so the hint is oMLX-only (`keep_reason`), same pattern as `Qwen3.8-27B-4bit` below.
+
+## Why
+
+2026-12-22 paired evaluation (`laguna_cascade3_eval_20261222_v3`): home:coding 3/3 vs laguna 3/3 with 22% fewer turns (21 vs 27), 54% fewer median tokens (13,221 vs 28,988) and 27% lower median latency (22.4s vs 30.6s); the 12-file ch4-longctx-billing-bugs challenge passed 10/10 vs laguna's 4/10. disc:compliance_agentic went the other way (5/9 vs 9/10), so laguna keeps the production seat. The hybrid's KV cache is the long-context advantage: ~0.75 GiB FP16 at 128K vs laguna's ~20 GiB (~26x smaller) at the same ~17.5 GiB on-disk weight.
+
+---
+
 ## oMLX daily-fleet backends (TASK_OMLX_FULL_PIPELINE_COVERAGE_V1)
 
 ### `gemma-4-26b-a4b-it-QAT-4bit`

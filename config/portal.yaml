@@ -1361,6 +1361,43 @@ workspaces:
         - recall
         mode: agentic
         guardrail: default
+      cascade3:
+        name: ⚡ Portal Agentic Coder (Cascade-3 Long-Context)
+        description: 'Optional long-context agentic coding variant — Nemotron-Labs-Cascade-3-30B-A3B-oQ4e (NVIDIA, 30B-A3B MoE, 52-layer Mamba-2/Attention hybrid, ~17.6 GiB oQ4e MLX, native 1M ctx served at 262K; ~0.75 GiB FP16 KV cache at 128K vs ~20 GiB for laguna). 2026-12-22 paired eval (laguna_cascade3_eval_20261222_v3): home:coding 3/3 with 22% fewer turns (21 vs 27), 54% fewer median tokens (13,221 vs 28,988), 27% lower median latency (22.4s vs 30.6s); ch4-longctx-billing-bugs 12-file challenge 10/10 vs laguna 4/10; disc:compliance_agentic 5/9 vs laguna 9/10 — auto-coding::laguna remains the default.'
+        client_tools_only: true
+        # Card sampling (nemotron-labs-cascade-3): top_k -1 -> 0; neutrals override the base seat.
+        model_hint: Nemotron-Labs-Cascade-3-30B-A3B-oQ4e
+        context_limit: 262144
+        keep_alive: 15m
+        temperature: 1.0
+        top_p: 0.95
+        top_k: 0
+        min_p: 0.0
+        repeat_penalty: 1.0
+        presence_penalty: null
+        # Card enable_thinking defaults true (harness_policy.think "true") — pinned explicitly.
+        think: true
+        predict_limit: 16384
+        owui_system_prompt: "You are an expert agentic programmer working in a multi-turn read-edit-verify loop. Inspect and read the relevant files with your tools before changing anything. Make targeted edits in place: write the code to the files, do not paste complete implementations into chat instead of editing. Verify every change by running the tests or linters, and iterate only while verification reports failures or a requirement is unmet. Once verification passes with zero failures and the task's requirements are met, STOP: call no more tools and return a concise summary of what changed and what passed. Never re-read, re-edit, or re-run tests after a clean pass."
+        system_prompt_append: "\n\nAGENTIC CODING LOOP — follow this pattern every turn:\n1. EXPLORE: call explore_repository('what you need to find') first.\n   It returns exact file paths and line numbers — use these, do not guess paths.\n2. READ: call read_text_file(path=...) to read those specific files before editing.\n   NEVER use execute_bash cat/head/tail to read project files —\n   execute_bash runs inside an isolated Docker container with NO access to the\n   host filesystem. read_text_file/list_directory/search_files are the only way\n   to read project files.\n3. PLAN: state the minimal change needed and which files are affected\n4. EDIT: call write_file(path=..., content=...) — do not rewrite whole files\n5. VERIFY: run tests or linters with execute_bash after every change\n   (pytest tests/unit/ -q; ruff check <file>)\n6. REPORT: state what changed, what passed, and what remains\n\nSTOP CONDITION: once verification passes with zero failures and the task's requirements are met, stop calling tools and give the final report. Do not repeat the loop after a clean pass — no further reads, edits, or test runs.\n\nTOOL ROUTING:\n- read_text_file, write_file, search_files, list_directory:\n  host-native pipeline tools — call these directly by name for ALL file I/O\n- execute_bash / execute_python / execute_nodejs:\n  isolated sandbox container — use ONLY for running code, tests, and linters\n\nHARD CONSTRAINTS:\n- Never hardcode model names, backend URLs, or credentials\n- Never modify Open WebUI source — use extension points only\n- Never commit .env or add cloud dependencies\n- Run pytest before declaring a fix complete\n- Keep portal.platform.inference lean — no ML framework imports\n- Changes to workspace routing must pass the Rule 6 consistency check:\n  python3 -c \"from portal.platform.inference.router_pipe import WORKSPACES; import yaml; cfg=yaml.safe_load(open('config/backends.yaml')); assert set(WORKSPACES)==set(cfg['workspace_routing']), 'mismatch'\""
+        tools:
+        - explore_repository
+        - read_text_file
+        - list_directory
+        - search_files
+        - write_file
+        - execute_bash
+        - execute_python
+        - execute_nodejs
+        - sandbox_status
+        - list_sessions
+        - reset_session
+        - read_word_document
+        - read_pdf
+        - remember
+        - recall
+        mode: agentic
+        guardrail: default
       northmini:
         name: 💻 Portal Code Expert (North-Mini)
         description: 'Additional code generation option for model diversity — North-Mini-Code-1.0-QAD (Cohere Labs, Apache 2.0, ~19.3GB NVFP4 W4A16, cohere2moe arch, 256K ctx, 64K out, 30B-A3B MoE 128 experts top-8). Agentic-coding RL with verifiable rewards; QAD claims >99% accuracy recovery vs unquantized. PROMOTED 2026-06-30 from bench-north-mini-code (V10 candidate eval): 4/5 tool-chain + 4/5 SWE-handoff markers, cohere2moe smoke-loaded cleanly on this Ollama build. This is an *option*, not a replacement for auto-coding (Qwen3-Coder-30B remains primary) — pick this lane when you specifically want lineage diversity from the Qwen/GLM-heavy coding pool.'
