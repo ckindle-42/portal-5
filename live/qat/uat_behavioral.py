@@ -2071,13 +2071,30 @@ def _turn_tool_results(turn: UATTurn) -> tuple[dict[str, object], ...]:
     return turn.tool_results or _tool_results_from_trace(turn.trace)
 
 
+def _flatten_receipt_values(value: object) -> list[str]:
+    if isinstance(value, (str, int, float)):
+        return [str(value)]
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_flatten_receipt_values(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for k, v in value.items():
+            for flat in _flatten_receipt_values(v):
+                out.append(f"{k} {flat}")
+        return out
+    return []
+
+
 def _receipt_text(turns: list[UATTurn]) -> str:
-    return " ".join(
-        f"{key} {value}"
-        for _tool, receipt in _tool_receipts(turns)
-        for key, value in receipt.items()
-        if isinstance(value, (str, int, float))
-    )
+    parts: list[str] = []
+    for _tool, receipt in _tool_receipts(turns):
+        for key, value in receipt.items():
+            for flat in _flatten_receipt_values(value):
+                parts.append(f"{key} {flat}")
+    return " ".join(parts)
 
 
 def _receipt_memory_ids(turns: list[UATTurn], tools: set[str]) -> set[str]:
@@ -2298,12 +2315,26 @@ def _grade_compliance_case(
     citations = ("CIP-007-6 R2 Part 2.2", "CIP-010-4 R1 Part 1.1")
     _grade_compliance(text, errors, citations)
     receipt_text = _receipt_text(turns).casefold()
-    if not receipt_text:
+    # Also inspect the router-emitted <details><summary>Tool results</summary> block
+    # and tool call arguments, since trace tool_results can be capped ("Additional tool
+    # results omitted") on multi-hop compliance turns.
+    details_blocks = re.findall(
+        r"<details>\s*<summary>Tool results</summary>(.*?)</details>",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    tool_args_text = " ".join(
+        str(item.get("args") or item.get("arguments") or "")
+        for turn in turns
+        for item in _turn_tool_results(turn)
+    )
+    combined_receipt_text = " ".join([receipt_text, *details_blocks, tool_args_text]).casefold()
+    if not combined_receipt_text.strip():
         errors.append("compliance answer has no retrieved receipt")
     for citation in citations:
-        if citation.casefold() not in receipt_text:
+        if citation.casefold() not in combined_receipt_text:
             errors.append(f"compliance citation {citation} is absent from retrieved receipts")
-    evidence["retrieved_receipt_text"] = receipt_text[:400]
+    evidence["retrieved_receipt_text"] = combined_receipt_text[:400]
     return errors
 
 

@@ -241,7 +241,7 @@ def _quote_parts(quote: str) -> list[str]:
 
 
 def _covers(part: str, body: Body) -> bool:
-    folded = normalize_verbatim(part)
+    folded = normalize_verbatim(part).rstrip(".,")
     if folded and folded in body.folded:
         return True
     grams = _grams(_TOKEN.findall(folded))

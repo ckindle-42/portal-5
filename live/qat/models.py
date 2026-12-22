@@ -55,6 +55,9 @@ _PHASE_ORDER: dict[tuple[int, str], int] = {
     (3, "security_adversarial"): 120,
     (4, "adaptive_deep"): 200,
     (5, "human_grade"): 300,
+    (5, "compliance_uat"): 310,
+    (5, "security_uat"): 320,
+    (5, "orchestration_arm"): 390,
 }
 
 _WORKING_SET_MAP: dict[str, str] = {
@@ -118,6 +121,7 @@ class QATScenario:
     artifact_min_duration_s: float | None = None
     working_set: str = ""
     resolved_model: str = ""
+    section: str = ""
 
     def cascade_key(self) -> tuple[int, int, str, str, str, str, str]:
         phase_tier = _PHASE_ORDER.get((self.stage, self.phase), self.tier)

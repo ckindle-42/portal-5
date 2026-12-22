@@ -1,41 +1,72 @@
-# live/qat — Portal 5 Release 1.0 QAT Suite
+# live/qat — Portal 5 Unified UAT & QAT Suite
 
-A self-contained, reusable Quality Acceptance Testing package for today's
-architecture: Ollama + oMLX 0.8.1, MLX-native media, ARM64 CAD, Obscura
-`browser-mcp`, native Open WebUI tool flow. It replaced the legacy
-`tests/uat/` + `tests/acceptance/` suites, which are retired (zero imports
-from them).
+A self-contained, reusable Quality & User Acceptance Testing package for
+Portal 5's full architecture: Ollama + oMLX, MLX-native media, ARM64 CAD,
+Obscura `browser-mcp`, native Open WebUI tool flow, Compliance UAT
+(`C01–C08`), Security Analyst UAT (`S01–S06`), and Orchestration ARM coding
+lanes. It replaced the legacy `tests/uat/` + `tests/acceptance/` suites, which
+are retired (zero imports from them).
 
 ## Run it
 
 ```bash
-# 1. Plan only — live discovery from config/portal.yaml + workspaces presets,
-#    zero network/GPU. This is the first thing to check after any config change.
+# 1. Plan only — live discovery from config/portal.yaml + workspaces presets +
+#    scripts/uat_owui_questions.yaml, zero network/GPU. Check this first after
+#    any config or model change.
 uv run --extra dev python -m live.qat --dry-run
 
-# 2. Full cascade (stages 0→5) with the inter-phase gate between phases:
+# 2. Full unified top-to-bottom run in model-makeup order (S0→S9, default)
+#    with residency-checked eviction gates between sections so models load once:
 uv run --extra dev python -m live.qat
 
-# Selectors
-uv run --extra dev python -m live.qat --stage 2 --phase media_heavy
-uv run --extra dev python -m live.qat --scenario s2-p6-auto-audio::music --api-only
-uv run --extra dev python -m live.qat --browser-only          # only the Playwright UI layer
+# Run specific model-makeup sections (zero-thrash slices)
+uv run --extra dev python -m live.qat --section S0             # zero-LLM preflight + hardening + offline ARM rig
+uv run --extra dev python -m live.qat --section S1             # shared oMLX anchor (Security Analyst S01–S06)
+uv run --extra dev python -m live.qat --section S2,S3          # Qwen3.8 + Qwen3.6 (Compliance C01–C08, Coding, SPL)
+uv run --extra dev python -m live.qat --section S8             # Vision + heavy MLX media (isolated pass)
+uv run --extra dev python -m live.qat --section S9             # Cross-model auto routing + live Orchestration ARM
+
+# Legacy stage-ordered selectors still work via --order stage
+uv run --extra dev python -m live.qat --order stage --stage 2 --phase media_heavy
+uv run --extra dev python -m live.qat --scenario u5-C02_cip005_ira_mfa_mixed --api-only
+uv run --extra dev python -m live.qat --browser-only           # only the Playwright UI layer
 uv run --extra dev python -m live.qat --stage 4 --emit-worksheets   # rubric worksheets for the operator
 uv run --extra dev python -m live.qat --stage 4 --ingest-worksheets # validate + freeze filled worksheets
-uv run --extra dev python -m live.qat --stage uat                   # human-grade Open WebUI acceptance journeys
-uv run --extra dev python -m live.qat --stage 5                     # same as --stage uat
+uv run --extra dev python -m live.qat --stage uat              # human-grade OWUI + Compliance/Security/ARM UAT
+uv run --extra dev python -m live.qat --stage 5                # same as --stage uat
 
 # Re-runs
 uv run --extra dev python -m live.qat --append       results/qat/release_1_0_<ts>
 uv run --extra dev python -m live.qat --rerun-failed results/qat/release_1_0_<ts>
 
 # Chat hygiene
-uv run --extra dev python -m live.qat --cleanup-chats        # delete test chats (default: archive)
+uv run --extra dev python -m live.qat --cleanup-chats          # delete test chats (default: archive)
 ```
 
-Exit code 1 when any scenario FAILs or the inter-phase gate BLOCKs.
+Exit code 1 when any scenario FAILs or the inter-section gate BLOCKs.
 
-## Stages
+## Unified Model-Makeup Sections (`--order model`, default)
+
+To prevent GPU/unified-memory thrashing, the default execution order groups
+scenarios across all stages (0–5) by their resolved backend model family in
+`live/qat/model_sections.py`. Each model loads once, drains all smoke, tool,
+persona, adaptive, and human-grade UAT checks, and is cleanly evicted at the
+section boundary:
+
+| Section | Model Makeup | Covered Product Areas |
+|---|---|---|
+| `S0` | *None (0 GB LLM)* | Preflight, exposure-gap audit, Stage 1 hardening, Obscura SSRF/redaction, MCP fleet health, Playwright UI roster, **Orchestration ARM offline rig** (`s0-arm-offline-rig`). |
+| `S1` | `Qwen4-35B-A3B-oQ4e-mtp` *(oMLX)* | Shared oMLX anchor: `security-reviewer` + `security-investigator` (**Security Analyst UAT `S01–S06`** + Casefile receipts + `review_queue`). |
+| `S2` | `Qwen3.8-27B` *(Ollama + oMLX)* | `auto-compliance` (**Compliance UAT `C01–C03, C05–C06, C08`** + OSCAL), `auto-coding`, `auto-daily::deep`, `ai-council`, `auto-spl`, `auto-coding::heavy`. |
+| `S3` | `Qwen3.6-35B-A3B` *(Ollama)* | `auto-compliance::reading` (**Compliance UAT `C04, C07`** reading provenance & quotes), `auto-daily::fast`, `tools-specialist`, `auto-research::data`. |
+| `S4` | `Gemma 4` *(26B/31B/12B/E4B + oMLX)* | `auto-documents` (Office DOCX/XLSX/PPTX/PDF), `auto-daily::gemma-fast`, `hunt-reasoning`, `auto-council`, `auto-audio` (STT/TTS). |
+| `S5` | Daily / Research / Reasoning | `Nemotron-3.5-Lightning` (`auto-daily`, memory, Jarvis), `Nex-N2-mini` (`auto-research`, RAG), `K2-Horizon`, `glm-4.7-flash` (`auto-reasoning::math`). |
+| `S6` | Coding / CAD / BigFix | `qwen3-coder:30b-a3b` (`auto-coding::cad` with geometry checks, `::bigfix`) and coding specialist variants. |
+| `S7` | Security Fleet & Uncensored | `Inkling-2-Mini` (std + abliterated), `granite4.1`, `qwen3.5-abliterated`, `supergemma4`, `Foundation-Sec-8B`, `mistral-small3.2`, `LFM2.5`. |
+| `S8` | Vision & Heavy MLX Media *(isolated last)* | `qwen3-vl:32b` (`auto-vision`), `Qwen3.5-9B` + native MLX image/music/video (`:8918/:8933/:8935`) so media weights never fragment RAM for earlier LLM sections. |
+| `S9` | Cross-Model & Orchestration ARM Live | `auto` multi-lane routing checks + **live Orchestration ARM** coding-lane wiring (`s9-arm-live-wiring`). |
+
+## Stages (legacy `--order stage` view)
 
 | Stage | What | Source |
 |---|---|---|
@@ -53,11 +84,15 @@ eviction** (never unload a cold model — oMLX answers HTTP 400 for those),
 retained MLX media services (`:8918/:8933/:8935`) reported as memory-pressure
 sources only — never killed.
 
-## Compliance honesty
+## Compliance, Security & Orchestration UAT
 
-`auto-compliance` / `auto-compliance::reading` run smoke turns and every row
-carries the annotation `IN_SERVICE=False` pending the V6 ACME corpus sweep.
-They are never silently skipped and never faked green.
+Compliance (`docs/COMPLIANCE_UAT_HANDOFF.md`, handed off 2026-12-13) and
+Security Analyst (`docs/SECURITY_UAT_HANDOFF.md`, approved for UAT 2026-12-20)
+are first-class unified UAT scenarios (`u5-C01..C08` and `u5-S01..S06`), loaded
+directly from `scripts/uat_owui_questions.yaml`. Orchestration ARM coding-lane
+acceptance (`scripts/orchestration_acceptance.py`) runs its offline fake-pipeline
+rig in `S0` (`s0-arm-offline-rig`) and its live happy-path wiring check in `S9`
+(`s9-arm-live-wiring`).
 
 ## Browser UI layer
 

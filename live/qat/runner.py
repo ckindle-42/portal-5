@@ -26,7 +26,16 @@ import yaml
 from portal.platform.inference.cluster_backends import Backend, BackendRegistry
 from portal.platform.inference.streaming_client import StreamTurnStalledError, stream_chat_turn
 
-from . import artifacts, gate, hardening, preflight, report, uat_behavioral
+from . import (
+    artifacts,
+    gate,
+    hardening,
+    model_sections,
+    preflight,
+    report,
+    uat_behavioral,
+    unified_suites,
+)
 from . import scenarios as scn
 from .browser_ui import BrowserUI, PlaywrightUnavailable, load_playwright
 from .config import PORTAL_YAML, Discovery, Settings, discover, primary_model_for
@@ -383,6 +392,8 @@ class RunnerOptions:
     stages: set[int]
     phases: set[str]
     only_scenarios: set[str]
+    sections: set[str] = field(default_factory=set)
+    order: str = "model"
     browser_only: bool = False
     api_only: bool = False
     dry_run: bool = False
@@ -496,7 +507,10 @@ def _assign_working_sets(plan: list[QATScenario], discovery: Discovery) -> None:
 
 
 def build_plan(
-    settings: Settings, available_models: set[str] | None = None
+    settings: Settings,
+    available_models: set[str] | None = None,
+    *,
+    order: str = "model",
 ) -> tuple[Discovery, list[QATScenario]]:
     discovery = discover()
     plan: list[QATScenario] = _stage0_scenarios()
@@ -514,8 +528,14 @@ def build_plan(
     )
     plan.extend(scn.build_registry(settings, discovery))
     plan.extend(uat_behavioral.build_registry(discovery, available_models))
+    plan.extend(unified_suites.build_unified_scenarios(settings, discovery))
     _assign_working_sets(plan, discovery)
-    return discovery, sorted(plan, key=lambda s: s.cascade_key())
+    for scenario in plan:
+        scenario.section = model_sections.classify_section(scenario)
+        if scenario.section == "S0":
+            scenario.resolved_model = ""
+    sort_key = model_sections.model_order_key if order == "model" else (lambda s: s.cascade_key())
+    return discovery, sorted(plan, key=sort_key)
 
 
 def _stage0_scenarios() -> list[QATScenario]:
@@ -545,6 +565,8 @@ def _stage0_scenarios() -> list[QATScenario]:
 
 def _want(s: QATScenario, opts: RunnerOptions) -> bool:
     if s.stage not in opts.stages:
+        return False
+    if opts.sections and (s.section or model_sections.classify_section(s)) not in opts.sections:
         return False
     if opts.phases and s.phase not in opts.phases:
         return False
@@ -576,14 +598,40 @@ def _require_browser_driver(selected: list[QATScenario], opts: RunnerOptions) ->
         ) from exc
 
 
-def print_plan(discovery: Discovery, scenarios: list[QATScenario]) -> None:
-    print("QAT Release 1.0 execution plan (live discovery — dry run, zero network/GPU)")
+def print_plan(discovery: Discovery, scenarios: list[QATScenario], *, order: str = "model") -> None:
+    print(f"Portal 5 Unified UAT execution plan (order={order} — dry run, zero network/GPU)")
     print(f"  modules enabled : {len(discovery.modules_enabled)}")
     print(f"  exposure gaps   : {len(discovery.gaps)}")
     for gap in discovery.gaps:
         print(f"    - {gap}")
     print(f"  personas        : {len(discovery.personas)}")
     print(f"  scenarios       : {len(scenarios)}")
+    if order == "model":
+        distinct_models = sorted({s.resolved_model for s in scenarios if s.resolved_model})
+        print(f"  distinct models : {len(distinct_models)} (loaded once per model group)")
+        current_sec: str | None = None
+        for s in scenarios:
+            sec_id = s.section or model_sections.classify_section(s)
+            if sec_id != current_sec:
+                current_sec = sec_id
+                sec_meta = model_sections.SECTION_BY_ID[sec_id]
+                sec_rows = [
+                    r
+                    for r in scenarios
+                    if (r.section or model_sections.classify_section(r)) == sec_id
+                ]
+                sec_models = sorted({r.resolved_model for r in sec_rows if r.resolved_model})
+                print(
+                    f"  {sec_id} · {sec_meta.title} "
+                    f"({len(sec_rows)} scenarios, {len(sec_models)} model(s))"
+                )
+            marker = "" if s.enabled else "  [DISABLED — annotated]"
+            res = s.resolved_model or "(no-llm)"
+            print(
+                f"    {s.scenario_id:<46} st={s.stage} ws={s.model_slug:<28} "
+                f"resident={res:<42} kind={s.kind:<11}{marker}"
+            )
+        return
     current: tuple[int, str] | None = None
     for s in scenarios:
         if (s.stage, s.phase) != current:
@@ -597,20 +645,31 @@ def print_plan(discovery: Discovery, scenarios: list[QATScenario]) -> None:
         )
 
 
+def _needs_owui_models(opts: RunnerOptions) -> bool:
+    if opts.dry_run or 5 not in opts.stages:
+        return False
+    # S0 is zero-LLM/preflight/hardening/offline-ARM; never require OWUI model list for S0-only runs.
+    return not (opts.sections and opts.sections == {"S0"})
+
+
+def _needs_owui_session(selected: list[QATScenario]) -> bool:
+    return any(s.kind in {"chat", "browser", "uat", "tts"} for s in selected)
+
+
 def run_selected(settings: Settings, opts: RunnerOptions) -> RunState:
     client: OWUIClient | None = None
     token = ""
     available_models = None
-    if not opts.dry_run and 5 in opts.stages:
+    if _needs_owui_models(opts):
         client = OWUIClient(settings)
         token = client.signin()
         available_models = client.list_models(token)
-    discovery, plan = build_plan(settings, available_models)
+    discovery, plan = build_plan(settings, available_models, order=opts.order)
     selected = [s for s in plan if _want(s, opts)]
     run_dir = opts.output_dir or default_run_dir(settings)
     state = RunState(settings=settings, run_dir=run_dir, discovery=discovery, scenarios=selected)
     if opts.dry_run:
-        print_plan(discovery, selected)
+        print_plan(discovery, selected, order=opts.order)
         return state
     run_dir.mkdir(parents=True, exist_ok=True)
     fingerprint = config_fingerprint(settings.repo_root)
@@ -621,6 +680,13 @@ def run_selected(settings: Settings, opts: RunnerOptions) -> RunState:
             f"--rerun-failed refused to keep {item['scenario_id']}: {item['reason']}",
             file=sys.stderr,
         )
+    if previous:
+        selected_ids = {s.scenario_id for s in selected}
+        carried = [
+            s for s in plan if s.scenario_id in previous and s.scenario_id not in selected_ids
+        ]
+        if carried:
+            state.scenarios = [*carried, *selected]
     state.provenance = run_provenance(settings.repo_root, opts, len(previous), resume_meta, refused)
     _write_run_meta(state)
     if opts.ingest_worksheets or opts.emit_worksheets:
@@ -632,11 +698,12 @@ def run_selected(settings: Settings, opts: RunnerOptions) -> RunState:
     if not selected:
         raise SystemExit("QAT selection resolved to 0 scenarios; nothing to run")
     _require_browser_driver(selected, opts)
-    # Every live selection runs from a known OWUI memory state, not only Stage 5 (13cdf8587
-    # gated execution on a UAT row being selected, so stage 0-4 selections silently ran nothing).
-    client = client or OWUIClient(settings)
-    token = token or client.signin()
-    _run_with_clean_owui_memories(client, token, settings, selected, state, opts, previous)
+    if _needs_owui_session(selected):
+        client = client or OWUIClient(settings)
+        token = token or client.signin()
+        _run_with_clean_owui_memories(client, token, settings, selected, state, opts, previous)
+    else:
+        _execute(settings, selected, state, opts, previous)
     executed = [
         row
         for row in report.acceptance_results(selected, state.results)
@@ -933,6 +1000,37 @@ def _apply_residency(
     }
 
 
+def _group_key(scenario: QATScenario, order: str) -> tuple[int, str]:
+    if order == "model":
+        sec_id = scenario.section or model_sections.classify_section(scenario)
+        return (model_sections.SECTION_BY_ID[sec_id].rank, f"section_{sec_id}")
+    return (scenario.stage, scenario.phase)
+
+
+def _carry_forward_unselected(
+    selected: list[QATScenario],
+    state: RunState,
+    previous: dict[str, QATResult],
+) -> None:
+    """Preserve prior-section rows on --append/--rerun-failed so report rewrite never drops them."""
+    if not previous:
+        return
+    selected_ids = {s.scenario_id for s in selected}
+    for sid, kept in previous.items():
+        if sid in selected_ids:
+            continue
+        if "model_residency" not in kept.evidence:
+            kept.evidence = {**kept.evidence, "model_residency": "unknown"}
+        state.results.append(kept)
+
+
+def _record_kept(state: RunState, kept: QATResult) -> None:
+    if "model_residency" not in kept.evidence:
+        kept.evidence = {**kept.evidence, "model_residency": "unknown"}
+    state.results.append(kept)
+    state.stages[-1].results.append(kept)
+
+
 def _execute(
     settings: Settings,
     selected: list[QATScenario],
@@ -940,36 +1038,34 @@ def _execute(
     opts: RunnerOptions,
     previous: dict[str, QATResult],
 ) -> None:
+    _carry_forward_unselected(selected, state, previous)
     current_phase: tuple[int, str] | None = None
     gate_report: GateReport | None = None
     resident_primary: str | None = None
-    phases_with_work = {(s.stage, s.phase) for s in selected if s.scenario_id not in previous}
+    phases_with_work = {
+        _group_key(s, opts.order) for s in selected if s.scenario_id not in previous
+    }
     for scenario in selected:
-        if (scenario.stage, scenario.phase) != current_phase:
-            current_phase = (scenario.stage, scenario.phase)
+        group = _group_key(scenario, opts.order)
+        if group != current_phase:
+            current_phase = group
             resident_primary = None
             gate_report = None
             if current_phase in phases_with_work and (state.stages or _uses_gpu(scenario)):
-                gate_report = gate.run_gate(settings, scenario.phase)
+                gate_report = gate.run_gate(settings, group[1])
                 state.gate = gate_report
                 state.gate_reports.append(gate_report)
                 state.provenance["gate"] = [g.to_dict() for g in state.gate_reports]
                 _write_run_meta(state)
-            state.stages.append(
-                StageSummary(stage=scenario.stage, phase=scenario.phase, gate=gate_report)
-            )
+            state.stages.append(StageSummary(stage=group[0], phase=group[1], gate=gate_report))
             if gate_report is not None:
-                _record_gate_row(state, scenario.stage, gate_report)
+                _record_gate_row(state, group[0], gate_report)
                 if gate_report.blocked:
                     _record_gate_block(state.run_dir, gate_report)
                     _block_remaining(selected, scenario, state, gate_report)
                     break
         if scenario.scenario_id in previous:
-            kept = previous[scenario.scenario_id]
-            if "model_residency" not in kept.evidence:
-                kept.evidence = {**kept.evidence, "model_residency": "unknown"}
-            state.results.append(kept)
-            state.stages[-1].results.append(kept)
+            _record_kept(state, previous[scenario.scenario_id])
             continue
         primary = _gpu_primary(scenario)
         was_resident = primary is not None and resident_primary == primary
@@ -1062,11 +1158,13 @@ def _uses_gpu(scenario: QATScenario) -> bool:
         "pipeline",
         "adversarial",
         "uat",
+        "owui_uat",
+        "arm_live",
     }
 
 
 def _gpu_primary(scenario: QATScenario) -> str | None:
-    if not scenario.enabled or scenario.kind not in {"chat", "pipeline", "uat"}:
+    if not scenario.enabled or scenario.kind not in {"chat", "pipeline", "uat", "owui_uat"}:
         return None
     return scenario.resolved_model or primary_model_for(scenario.model_slug) or scenario.model_slug
 
@@ -1291,10 +1389,14 @@ def _pipeline_settlement(settings: Settings) -> dict[str, object]:
 def _execute_one(
     settings: Settings, scenario: QATScenario, state: RunState, opts: RunnerOptions
 ) -> QATResult:
-    if scenario.kind == "preflight":
-        return _run_preflight_check(settings, scenario)
-    if scenario.kind == "hardening":
-        return _run_hardening(settings)
+    static_handlers = {
+        "preflight": lambda: _run_preflight_check(settings, scenario),
+        "arm_offline": lambda: unified_suites.run_arm_offline(settings, scenario),
+        "arm_live": lambda: unified_suites.run_arm_live(settings, scenario),
+        "hardening": lambda: _run_hardening(settings),
+    }
+    if scenario.kind in static_handlers:
+        return static_handlers[scenario.kind]()
     if not scenario.enabled:
         return QATResult(scenario.scenario_id, Status.SKIP, scenario.notes or "disabled")
     for requirement in scenario.requires:
@@ -1302,14 +1404,15 @@ def _execute_one(
             return QATResult(
                 scenario.scenario_id, Status.SKIP, f"requirement not met: {requirement}"
             )
-    if scenario.kind == "infra":
-        return _run_infra(scenario, state)
-    if scenario.kind == "pipeline":
-        return _run_pipeline_chat(settings, scenario)
-    if scenario.kind == "tts":
-        return _run_tts(settings, scenario, state)
-    if scenario.kind == "uat":
-        return uat_behavioral.run_case(settings, scenario, state, opts)
+    dispatch = {
+        "infra": lambda: _run_infra(scenario, state),
+        "owui_uat": lambda: unified_suites.run_owui_uat(settings, scenario),
+        "pipeline": lambda: _run_pipeline_chat(settings, scenario),
+        "tts": lambda: _run_tts(settings, scenario, state),
+        "uat": lambda: uat_behavioral.run_case(settings, scenario, state, opts),
+    }
+    if scenario.kind in dispatch:
+        return dispatch[scenario.kind]()
     if scenario.browser:
         return _run_browser(settings, scenario, state)
     return _run_chat(settings, scenario, state, opts)

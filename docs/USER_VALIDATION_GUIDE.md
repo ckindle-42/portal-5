@@ -4,25 +4,35 @@ This guide covers the Portal 5 stack described by the current repository configu
 
 ## Run order
 
-1. Check the discovered plan and roster without contacting services:
+The unified UAT suite defaults to **model-makeup order (`--order model`, Sections `S0`–`S9`)** so each model family loads once, drains all applicable smoke, tool, persona, Compliance (`C01–C08`), Security Analyst (`S01–S06`), and human-grade UAT checks, and cleanly evicts before the next section loads.
+
+1. Check the discovered unified plan and model-section grouping without contacting services:
 
    ```bash
    uv run --extra dev python -m live.qat --dry-run
    ```
 
-2. Run preflight and hardening before a conversation campaign:
+2. Run zero-LLM platform preflight, hardening, MCP health, and the offline Orchestration ARM rig (`S0`):
 
    ```bash
-   uv run --extra dev python -m live.qat --stage 0,1
+   uv run --extra dev python -m live.qat --section S0
    ```
 
-3. Run the human-grade Open WebUI UAT stage:
+3. Run the full unified product UAT top-to-bottom (`S0`→`S9`), or step through sections by model family:
 
    ```bash
-   uv run --extra dev python -m live.qat --stage uat
+   # Full zero-thrash unified run (all 10 sections)
+   uv run --extra dev python -m live.qat
+
+   # Or run targeted model-makeup sections:
+   uv run --extra dev python -m live.qat --section S1          # Qwen4-35B oMLX (Security Analyst S01–S06)
+   uv run --extra dev python -m live.qat --section S2,S3       # Qwen3.8 + Qwen3.6 (Compliance C01–C08, Coding, SPL)
+   uv run --extra dev python -m live.qat --section S4,S5,S6    # Gemma 4, Daily/Research/Reasoning, CAD/Coding
+   uv run --extra dev python -m live.qat --section S7,S8       # Security fleet/uncensored, then Vision + MLX media
+   uv run --extra dev python -m live.qat --section S9          # Cross-model auto routing + live Orchestration ARM
    ```
 
-   `--stage 5` selects the same stage. Use `--scenario <scenario-id>` to focus a rerun; stage 5 IDs are printed by `--dry-run`. `--api-only` keeps the run on the Open WebUI chat API. Chat cleanup is archive-by-default; `--cleanup-chats` deletes UAT chats.
+   `--stage uat` (or `--stage 5`) filters to human-grade UAT + Compliance/Security/ARM UAT while keeping model-makeup order. Use `--scenario <scenario-id>` to focus a rerun, `--order stage` for the legacy 0→5 stage cascade, `--api-only` to skip browser checks, and `--cleanup-chats` to delete UAT chats instead of archiving them.
 
 4. Review `QAT_REPORT.md`, `review.html`, and `results.jsonl` under the printed run directory. A `WARN` row requires operator review; the diarized-transcription row is a warning because the committed speech sample has no gold transcript. Compare its returned transcript with the audio before accepting word-level accuracy.
 
