@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import traceback
 from pathlib import Path
 
 import yaml
@@ -30,16 +31,32 @@ from scripts.check_updates import (  # noqa: E402
 from scripts.engine_autoupdate import busy, log  # noqa: E402
 
 
+def _git_unattended(cmd: list[str]) -> list[str]:
+    """Authenticate git through gh, never through a prompt.
+
+    git-credential-osxkeychain is ad-hoc signed, so every Homebrew git upgrade voids its
+    Keychain approval and the next push waits on a dialog nobody answers at 03:17 (hung
+    2026-12-20). gh reads its token through Apple's signed /usr/bin/security.
+    """
+    gh = shutil.which("gh")
+    if cmd[0] != "git" or gh is None:
+        return cmd
+    helper = f"credential.helper=!{gh} auth git-credential"
+    return ["git", "-c", "credential.helper=", "-c", helper, *cmd[1:]]
+
+
 def _sh(cmd: list[str], cwd: Path = REPO, timeout: int = 900, env: dict | None = None):
     import os
 
+    cmd = _git_unattended(cmd)
     return subprocess.run(
         cmd,
         capture_output=True,
         text=True,
         cwd=cwd,
         timeout=timeout,
-        env={**os.environ, **(env or {})},
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
     )
 
 
@@ -829,10 +846,20 @@ def main(argv: list[str]) -> int:
     if (who := busy()) is not None:
         log(f"deferring: a sweep is running ({who})")
         return 0
+    # The steps are independent: one failing or raising must not skip the others.
+    worst = 0
     for w in which:
-        if status := {"deps": deps, "pins": pins, "brew": brew_upgrade}[w](dry_run):
-            return status
-    return 0
+        try:
+            status = {"deps": deps, "pins": pins, "brew": brew_upgrade}[w](dry_run)
+        except Exception as exc:  # noqa: BLE001 -- report it and run the remaining steps
+            traceback.print_exc()
+            message = f"{w} step raised {type(exc).__name__}: {str(exc)[:240]}"
+            log(message)
+            if not dry_run:
+                _pushover("Weekly update step FAILED", message, True)
+            status = 1
+        worst = max(worst, status)
+    return worst
 
 
 if __name__ == "__main__":
