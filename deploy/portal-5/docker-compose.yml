@@ -978,7 +978,7 @@ services:
 
   # ── Grafana — Metrics dashboards ────────────────────────────────────────
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     container_name: portal5-grafana
     restart: unless-stopped
     ports:
@@ -1011,7 +1011,7 @@ services:
   # Internal network only (no host port, rule 7); its container :8081 is
   # unrelated to the host MLX proxy :8081. Healthcheck ships in the image.
   grafana-image-renderer:
-    image: grafana/grafana-image-renderer:v5.12.14
+    image: grafana/grafana-image-renderer:v5.12.15
     container_name: portal5-grafana-image-renderer
     restart: unless-stopped
     environment:
