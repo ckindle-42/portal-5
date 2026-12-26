@@ -97,6 +97,8 @@ class AnchorRow:
 class ReviewStore:
     def __init__(self, path: str | Path = ":memory:") -> None:
         self._lock = threading.RLock()
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._seq = 0
