@@ -5,6 +5,23 @@ All notable changes to Portal 5 will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Compliance Mapping UAT handoff (2026-12-13, `docs/COMPLIANCE_UAT_HANDOFF.md`).** Initial
+  development closed on the single-shot curated reader
+  (`portal/modules/compliance/core/requirement_reader.py` on `compliance-mapping`) with verbatim
+  quotation and two-limb `PARTIAL`/`INSUFFICIENT_EVIDENCE` rules plus the offline quote and rubric
+  grader (`portal/modules/compliance/eval/grader_v3.py`).
+- **Security Analyst Casefile UAT handoff (2026-12-20, `docs/SECURITY_UAT_HANDOFF.md`).**
+  Operator-approved transition to UAT for the `security-reviewer` / `security-investigator` Casefile
+  engine (`portal/modules/security/core/casefile/{evidence,follow,reader,engine,scope}.py`),
+  replacing the two-pass pivot planner with model-driven lead-seeded collection, bounded
+  `review_queue` listings, auto-inherited hunt leads with deterministic credential-access
+  pre-collection, durable server-side receipts and `/casefile/progress` recovery endpoints, and
+  reusable Vulhub capture harnesses (`scripts/hunt_bed/lab_purple_capture.py`,
+  `scripts/hunt_bed/lab_vulhub_fleet_sweep.py`).
+- **Unified model-ordered Open WebUI UAT suite (`live/qat/`, `docs/USER_VALIDATION_GUIDE.md`).**
+  Replaced ad-hoc stage runs with a model-makeup scheduler (`S0`–`S9`) that loads each model family
+  once, drains smoke, tool, persona, Compliance, Security Analyst, and human-grade journeys, and
+  verifies serving-model provenance from pipeline traces.
 - **`./launch.sh up`/`rebuild` prune what the started stack no longer use and report the disk
   savings.** After a successful build/start (a failed start keeps the old images for rollback,
   the rule `weekly_rebuild.py` already pruned by), `_disk_hygiene` in `scripts/lib/util.sh`
@@ -173,7 +190,11 @@ All notable changes to Portal 5 will be documented in this file.
   weights from the HF cache (VibeVoice-ASR-bf16, Voxtral-Mini-3B, mlx whisper-large-v3-turbo/small, and
   the four pyannote diarization repos). The `transcriptanalyst` persona's stale `engine=` instructions
   were removed.
-- **Music generation overhauled — MusicGen removed; MiniMax-Music3-MLX is now the sole engine.** Two independent engines (MiniMax-Music3-MLX and ACE-Step-1.5) were installed side by side for a real operator comparison (`TASK_MUSIC_DUAL_BACKEND`). After generating real 60s/30-step clips on both — lyrics/vocals and an ACE repaint included — the operator kept MiniMax (`music-minimax:8912`, `minimax_generate`/`minimax_status`/`minimax_models` in `auto-music`) and disabled ACE-Step: its own resident footprint plus its admission requirement exceeds this hardware's 64GB total once loaded, its LM captioning was non-deterministic (one run contradicted the requested vocal gender), and its output quality did not hold up in a direct listen. ACE-Step's module code, install function, and tools manifest remain in the repo (unwired, downloaded models removed) for a possible future re-enable. See P5-MUSIC-MINIMAX-001 and P5-MUSIC-ACESTEP-001 in `KNOWN_LIMITATIONS.md`.
+- **Music generation overhauled — MusicGen removed; ACE-Step 1.5 XL-Turbo is now the sole engine.**
+  After evaluating MusicGen, MiniMax-Music3-MLX, and ACE-Step 1.5 side by side, MusicGen was retired
+  and the unrunnable MiniMax-Music3 fallback was later removed on 2026-12-19 (see `Removed` above),
+  leaving the single host-native ACE-Step 1.5 XL-Turbo MCP (`portal/modules/media/tools/music_mcp.py`,
+  `portal/modules/media/tools/music_worker.py`). See `P5-MUSIC-ACESTEP-001` in `KNOWN_LIMITATIONS.md`.
 - **The py<3.11 resolution fork is retired** (`requires-python = ">=3.11"`, 2026-11-19). Pillow 12.3.0 resolved only for `python_full_version < '3.11'` and the sweep's fix — pillow 13.0.0 (GHSA-332p-7hrc-92wf, -5x8w-8jj5-q52h, -8g5g-8vmr-9782, -v9pv-5gc8-w2m6, -w889-685w-c8fh) — needs 3.11+, so no floor could ever reach it and the weekly deps job recorded the fork as permanently unreachable. No supported runtime here is under 3.11 (repo venv 3.13, pipeline/mcp images `python:3.11-slim`, media venvs 3.11.17/3.12.12), so the floor moves to 3.11 and the lock resolves one pillow 13.0.0 branch with no `<3.11` markers anywhere; the `pillow>=13.0.0` Docling override loses its 3.11 marker. The `>=3.11` resolutions are unchanged — the lock diff only drops fork arms (verified: no `+version` lines).
 
 ### Added
@@ -195,6 +216,11 @@ All notable changes to Portal 5 will be documented in this file.
   run was produced under (wired through :mod:`portal.modules.compliance.tools.compliance_mcp`).
   Neither the plan nor the SSP is invented: ``ssp_href`` is the operator's own system security plan
   reference, recorded at runtime. Resolves P5-COMP-OSCAL-AP-001 in `KNOWN_LIMITATIONS.md`.
+- **Code-owned compliance turns now record serving-seat provenance on the turn trace (P5-QAT-TRACE-001).**
+  `_classify_compliance_judgment` in `portal/platform/inference/router/handlers.py` records the
+  routed `backend` and `model` from `x-portal-route` via `trace_note` and `trace_span("backend.selected")`,
+  so code-owned `auto-compliance` turns report their real serving model to QAT trace verification
+  instead of failing with `missing pipeline trace or served_model`.
 
 ## [8.0.0] — 2026-07-29
 

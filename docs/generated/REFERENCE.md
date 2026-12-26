@@ -83,6 +83,7 @@ Package version: **8.0.0**
 | `codereviewer` | coding | `auto-coding` |
 | `codescreenshotreader` | general | `auto-vision` |
 | `codingagentic` | coding | `auto-coding` |
+| `codingcascade3` | coding | `auto-coding` |
 | `codinguncensored` | coding | `auto-coding` |
 | `codinguncensoredagentic` | coding | `auto-coding` |
 | `complianceanalyst` | compliance | `auto-compliance` |
@@ -238,7 +239,7 @@ Package version: **8.0.0**
 | `ollama-vision` | ollama | vision | 14 |
 | `ollama-creative` | ollama | creative | 7 |
 | `omlx-local` | omlx | omlx | 2 |
-| `omlx-coding` | omlx | coding | 5 |
+| `omlx-coding` | omlx | coding | 6 |
 | `omlx-general` | omlx | general | 15 |
 | `omlx-reasoning` | omlx | reasoning | 6 |
 | `omlx-security` | omlx | security | 6 |

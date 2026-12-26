@@ -475,20 +475,6 @@ the limitations register.
 
 ---
 
-### MiniMax-Music3 8-bit fallback — removed 2026-12-19
-
-- **Status**: RESOLVED BY REMOVAL. The operator dropped the MiniMax music fallback on 2026-12-19: `mlx_audio` was never installed in the music venv (the `mlx>=0.32.4` requirement contradicted the ACE-Step lock), its model-cache entry was empty, and the weights are deleted. ACE-Step 1.5 XL-Turbo is the only music engine; the `engine` tool argument is gone and every offer (tool schema, prompts, health, admission, installer) has been removed with it.
-
-
-- **ID**: P5-MUSIC-MINIMAX-001
-- **Description**: The removed fallback was `engine=minimax` inside `music_worker.py`, loading `mlx-community/MiniMax-Music3-8bit` through `mlx_audio.music` (`mlx-audio==0.6.6`). It accepted `text2music` only and its output fell under the MiniMax-Music3 Community License; admission reserved `music:minimax3-8bit` = 22 GB plus headroom — the live vm_stat peak measured for the retired PocketAiHub port of the same MiniMax-Music3 model. That engine path, admission entry, venv pin and installer download are all gone; dated history and research rows keep the record.
-
-## Why
-
-The fallback could never run here — its runtime was never installable beside the ACE-Step lock and its cache entry was empty — so the register records why it left instead of pretending an offer existed.
-
----
-
 ### ACE-Step 1.5 XL-Turbo — Apple Silicon only, tight memory envelope
 
 - **ID**: P5-MUSIC-ACESTEP-001
@@ -809,43 +795,6 @@ holding a correct build hostage to a multi-hour eval.
 
 ---
 
-### OSCAL Assessment Results lack a resolvable Assessment Plan
-
-- **ID**: P5-COMP-OSCAL-AP-001
-- **Status**: RESOLVED — the exporter now resolves ``import-ap`` to a persisted Assessment Plan tied to a real System Security Plan, and exports the plan with its results.
-- **Description**: `portal/modules/compliance/core/oscal_export.py:75-104` sets `import-ap.href` to a Portal assessment/run URN. `Repository.assessment_records` (`portal/modules/compliance/core/repository.py:963-982`) returns only each result and its timestamp; `analysis_runs.request_json` (`portal/modules/compliance/core/repository.py:991-1015`) stores the assessment request, with no AP or SSP reference. The [OSCAL 1.2.3 Assessment Results schema](https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-results_schema.json) requires `import-ap`; the [Assessment Plan schema](https://github.com/usnistgov/OSCAL/releases/download/v1.2.3/oscal_assessment-plan_schema.json) requires `import-ssp`, whose [href must resolve to the SSP](https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/assessment-plan/json-reference/) for the system being assessed. Run scope and requirement IDs alone do not provide that SSP. Emitting an invented plan or SSP would misrepresent the assessment.
-- **Impact**: Assessment Results JSON can pass the structural schema while its `import-ap.href` fails to resolve to a real Assessment Plan.
-- **Mitigation**: Persist or import a real Assessment Plan tied to a real SSP, then export the plan with its results and verify both references against the OSCAL v1.2.3 schemas and the actual documents.
-- **Resolution**: Persisted an Assessment Plan tied to a real SSP in the compliance repository (:func:`Repository.record_assessment_plan` / :meth:`Repository.get_assessment_plan_for_run`, new ``assessment_plans`` table and ``analysis_runs.assessment_plan_id`` link), added an OSCAL assessment-plan export (:func:`oscal_export.assessment_plan`) whose ``import-ssp.href`` names the real SSP, and wired ``import-ap.href`` in :func:`oscal_export.assessment_results` to the plan the run was produced under via :mod:`portal.modules.compliance.tools.compliance_mcp`. Neither the plan nor the SSP is invented: ``ssp_href`` is the operator's own system security plan reference, recorded at runtime. The live receipt (end-to-end export against a real plan and SSP, verified against the OSCAL v1.2.3 schemas) is the orchestrator's live proof.
-
-## Why
-
-OSCAL defines Assessment Results in the context of an Assessment Plan, and the Assessment Plan imports the system security plan. The current canonical store persists assessment records and run requests but has no source for either linked document. A resolvable link therefore needs real assessment and system data before the export can claim to be complete.
-
-### QAT pipeline trace lookup returned no serving receipt
-
-- **ID**: P5-QAT-TRACE-001
-- **Status**: OPEN for code-owned compliance turns. The 2026-12-10 `lc-oscal-export` empty `backend` and the `compliance_ask` observation were one path.
-- **Description**: `_maybe_dispatch_compliance_judgment` takes every `auto-compliance` request whose `tool_choice` is missing or `auto` and that has no `portal_bite_tools`, unless the current user turn names a roster tool (`_explicit_roster_tools` in `portal/platform/inference/router/handlers.py`). The OSCAL prompt names no CIP Part, so it does not classify; when it also does not name a roster tool, `_dispatch_code_owned_compliance_conversation` dispatches `compliance_ask` and returns before `_select_streaming_backend` and `trace_note(backend=..., model=...)`. The trace can hold `tool.completed` for `compliance_ask` with an empty model. `_unverified_model_failure` in `live/qat/runner.py` treats that empty model the same as a missing trace (`missing pipeline trace or served_model`). A user turn that names a roster tool skips this dispatch and uses the normal tool loop, which records backend and model. Code-owned judgment and conversation turns that do not name a roster tool still omit the serving model, and the QAT string still does not say whether `/v1/trace` missed the row or returned a row with an empty model. A Part question such as "What does CIP-007-6 R2 Part 2.1 require?" does not name a roster tool, and `_named_part_addresses` returns that Part, so stream and non-stream both still dispatch `compliance_ask` after an intent classifier. That classifier is its own non-stream engine call (`tools: []`, `tool_choice: none`, `portal_no_tools`) and is what logs `Non-stream routing` plus `Tool offer: ... count=0`. The count=0 line was added with `log_tools_sent` in `e59100217`; the classifier call is the same at `02c69ad22`. It is not the user-facing tool offer. `compliance_ask` is the later `tool.requested` trace span. The user-facing route header is `compliance-reading` or `compliance-judgment`.
-- **Impact**: QAT can show a completed `compliance_ask` span while `backend` is empty whenever the code-owned path handles the turn.
-- **Mitigation**: Explicit roster-tool requests take the normal tool loop. For a remaining code-owned turn, read `/v1/trace/<correlation_id>` and check whether `model` is empty rather than treating the QAT string as proof the lookup missed.
-
-## Why
-
-The code-owned compliance answer is produced without selecting a backend, so the trace has a tool span and no serving model. QAT's check collapses those two shapes into one sentence. An explicitly named roster tool no longer takes that path; other code-owned turns still do. The classifier hop on a Part question logs a zero tool offer because that hop is deliberately toolless; the grounded `compliance_ask` dispatch is the span after it.
-
-### Landing case addresses a retired reading-bounded model
-
-- **ID**: P5-QAT-READING-BOUNDED-001
-- **Status**: RESOLVED — `lc-compliance-reading-bounded` retargeted to `auto-compliance::reading` (`qat_landing_cases.yaml` line 82). The variant was removed when the bounded prompt became the default `auto-compliance::reading` seat (`cc241a0f6`); the landing case was updated on the same pass.
-- **Description**: `config/qat_landing_cases.yaml` set `model_slug: auto-compliance::reading-bounded`. `config/portal.yaml` exposes only the `reading` variant under `auto-compliance`. `emit_owui_presets` in `portal/platform/inference/sync_config.py` writes an Open WebUI preset for an exposed workspace or variant, so `imports/openwebui/workspaces/` has `auto-compliance` and `auto-compliance::reading` and no bounded id. Open WebUI answers the model lookup with HTTP 400 Model not found before the pipeline runs. `_resolve_workspace_variant` in `portal/platform/inference/router/preinject.py` treats an unknown variant as a silent no-op, so a request that reached the pipeline would be served as base `auto-compliance` (the code-owned `compliance_ask` seat), not the reading seat's index-then-read tool loop. Restoring the variant would put back a retired A/B prompt.
-- **Impact**: Was blocking `lc-compliance-reading-bounded` from starting.
-- **Resolution**: Retargeted the landing case to `auto-compliance::reading`. The case now exercises the reading seat's index-then-read path as intended.
-
-## Why
-
-The bounded arm was promoted into the reading seat and its preset was removed with it. Open WebUI's model list is that preset list, so the old slug is rejected before any pipeline route runs. The pipeline's unknown-variant fallback is a different workspace, so making the slug resolve to the base would not run the case the landing file describes.
-
 ### Image / Video Generation Run Outside Docker (MLX, host layer)
 
 - **Status**: OPEN BY CHOICE — generation requires host-native MLX services and manual installation on Apple Silicon.
@@ -957,3 +906,14 @@ Removed entries. The surviving body is the open set. Evidence is a HEAD path or 
 |---|---|---|
 | P5-HOST-MEASURE-001 | resolved | Hook capped at `-n 4` (`2fd0da3a`, `scripts/pytest_unit_with_tree_marker.py`); `scripts/host_quiet.py` gates the UAT, acceptance, and seat-preflight runners (`2182ae1e`). |
 | P5-OMLX-QWEN38-MTP-001 | resolved | Chat-template `reasoning_effort` default fixed (`bc66578fb`): `reasoning_effort_default: medium` in `config/backends.yaml`, applied in `portal/platform/inference/router/validation.py`; analysis in `docs/findings/QWEN38_MTP_RUNAWAY_ROOT_20261127.md`. |
+
+## Audit 2026-12-25
+
+Removed entries already resolved in tracked code at HEAD. Evidence is a HEAD path or commit. (`P5-DEP-CVE-001` stays in the open body because `kql` remains retired in `portal/modules/detection/tools/detection_mcp.py` even though the `diskcache` advisory is closed.)
+
+| ID | Verdict | Evidence |
+|---|---|---|
+| P5-MUSIC-MINIMAX-001 | resolved (removed) | MiniMax-Music3 fallback dropped (`a202d7eac`): `portal/modules/media/tools/music_mcp.py` serves ACE-Step only (`_ENGINE = "acestep"`), and `music_worker.py` no longer defines `_minimax`. |
+| P5-COMP-OSCAL-AP-001 | resolved | `assessment_plan` and persisted Assessment Plan / SSP resolution landed (`7e02f6e49`) in `portal/modules/compliance/core/oscal_export.py`, `portal/modules/compliance/core/repository.py`, and `portal/modules/compliance/tools/compliance_mcp.py`. |
+| P5-QAT-READING-BOUNDED-001 | resolved | `lc-compliance-reading-bounded` retargeted to `auto-compliance::reading` (`15a790287`) in `config/qat_landing_cases.yaml`. |
+| P5-QAT-TRACE-001 | resolved | `_classify_compliance_judgment` records `backend` and `model` on the turn trace from `x-portal-route` (`727efcae7`, `portal/platform/inference/router/handlers.py`), and `_maybe_dispatch_compliance_judgment` returns `None` when no CIP Part is named; live-verified on `s4-auto-compliance-core` (`c55ac00ae`). |
