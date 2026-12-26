@@ -460,7 +460,6 @@ services:
       - PORTAL_PUBLIC_URL=${PORTAL_PUBLIC_URL:-}
       - TTS_BACKEND=${TTS_BACKEND:-kokoro}
       - TTS_DEFAULT_VOICE=${TTS_DEFAULT_VOICE:-af_heart}
-      - OUTPUT_DIR=/app/data/generated
       # Shared workspace so register_voice/clone_voice can resolve an OWUI upload
       # to bytes and forward them to the host (the container fs is not the host's).
       - WORKSPACE_DIR=/workspace
@@ -468,7 +467,6 @@ services:
       - HF_TOKEN=${HF_TOKEN:-}
     command: ["python", "-m", "portal.modules.media.tools.tts_mcp"]
     volumes:
-      - ${AI_OUTPUT_DIR:-${HOME}/AI_Output}:/app/data/generated
       - ${AI_OUTPUT_DIR:-${HOME}/AI_Output}:/workspace
       - portal5-hf-cache:/app/data/hf_cache
     healthcheck:
