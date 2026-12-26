@@ -46,7 +46,7 @@ class ServedWindow:
     #: hint, so any window baked into the hint's tag describes another model.
     aliased: bool = False
     #: every in-group route that answered, as (backend_id, applied_window) in
-    #: config order — the primary fields carry only the first.
+    #: priority order (highest priority first; ties keep config order).
     route_windows: list[tuple[str, int]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -137,7 +137,7 @@ def tag_window(hint: str) -> int | None:
 
 
 def _resolve(entries: list[dict[str, Any]], hint: str) -> list[tuple[dict[str, Any], str, bool]]:
-    """Every backend that can serve the hint, with its native model id."""
+    """Backends serving this hint, highest ``priority`` first; ties keep config order."""
     out: list[tuple[dict[str, Any], str, bool]] = []
     for entry in entries:
         model_ids = _model_ids(entry)
@@ -146,6 +146,7 @@ def _resolve(entries: list[dict[str, Any]], hint: str) -> list[tuple[dict[str, A
             out.append((entry, hint, False))
         elif hint in aliases:
             out.append((entry, aliases[hint], True))
+    out.sort(key=lambda item: -int(item[0].get("priority") or 0))
     return out
 
 
