@@ -47,20 +47,26 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     || pip3 install --no-cache-dir \
         lief pefile macholib capstone ropper python-magic unblob
 
-# capa: standalone v10.0.0 binary with embedded rules+sigs (offline). Do NOT
-# pip-install flare-capa — the pip package omits capa-rules/sigs and fails
-# offline (--network none) with "default embedded rules not found!".
-RUN arch="$(dpkg --print-architecture)" \
-    && case "$arch" in \
-         arm64) capa_zip="capa-v10.0.0-linux-arm64.zip" ;; \
-         amd64) capa_zip="capa-v10.0.0-linux.zip" ;; \
-         *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
-       esac \
-    && url="https://github.com/mandiant/capa/releases/download/v10.0.0/${capa_zip}" \
-    && python3 -c "import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/capa.zip')" "$url" \
-    && python3 -c "import zipfile; zipfile.ZipFile('/tmp/capa.zip').extractall('/tmp/capa')" \
-    && install -m 0755 /tmp/capa/capa /usr/local/bin/capa \
-    && rm -rf /tmp/capa.zip /tmp/capa
+# capa: pip flare-capa 10.0.0 + rules and sigs vendored into site-packages
+# (offline). The v10.0.0 linux standalone is a PyInstaller build whose hook
+# (.github/pyinstaller/hooks/hook-vivisect.py) omits vivisect.impapi.posix.a64,
+# so it dies with ModuleNotFoundError on any aarch64 ELF at analysis time
+# (--version works; proven live 2026-12-26). pip capa imports from the real
+# tree and resolves the import; its default-resources lookup is
+# <capa-package-parent>/rules and /sigs (capa.main.get_default_root), so
+# vendor the v10.0.0 capa-rules tag and the repo sigs there — releases no
+# longer attach a rules zip, and the pip package alone fails offline with
+# "default embedded rules not found!".
+RUN pip3 install --no-cache-dir --break-system-packages "flare-capa==10.0.0" \
+    && sigroot="$(python3 -c 'import capa, os; print(os.path.dirname(os.path.dirname(capa.__file__)))')" \
+    && python3 -c "import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/capa-rules.tgz')" "https://codeload.github.com/mandiant/capa-rules/tar.gz/refs/tags/v10.0.0" \
+    && mkdir -p /tmp/capa-rules-x "$sigroot/rules" "$sigroot/sigs" \
+    && tar xzf /tmp/capa-rules.tgz -C /tmp/capa-rules-x --strip-components=1 \
+    && cp -r /tmp/capa-rules-x/. "$sigroot/rules/" \
+    && for s in 1_flare_msvc_rtf_32_64.sig 2_flare_msvc_atlmfc_32_64.sig 3_flare_common_libs.sig; do \
+        python3 -c "import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" "https://raw.githubusercontent.com/mandiant/capa/v10.0.0/sigs/$s" "$sigroot/sigs/$s"; \
+    done \
+    && rm -rf /tmp/capa-rules.tgz /tmp/capa-rules-x
 
 # FLOSS: no linux-arm64 standalone release; install via pip. binary2strings
 # (pybind11 C++ sdist, no arm64 wheel) needs g++ + python3-dev (apt layer).
@@ -68,6 +74,20 @@ RUN arch="$(dpkg --print-architecture)" \
 # venv with symlinks into /usr/local/bin.
 RUN pip3 install --no-cache-dir --break-system-packages flare-floss \
     || pip3 install --no-cache-dir flare-floss
+
+# floss's stack/tight/decoded stages die on non-x86 samples: viv_utils sets
+# setEmuOpt("i386:repmax", ...) unconditionally and only the i386 emulator
+# registers that opt, so an aarch64 workspace raises "Unknown Emu Opt:
+# i386:repmax" (floss 3.2.0 / viv_utils 0.8.1; unfixed upstream, proven live
+# 2026-12-26). Skip the opt when the emulator has none — aarch64 has no REP
+# prefix, so the cap only ever applied to x86. The grep guards fail the build
+# if upstream wording drifts instead of silently shipping the crash.
+RUN f="$(python3 -c 'import viv_utils, os; print(os.path.join(os.path.dirname(viv_utils.__file__), "emulator_drivers.py"))')" \
+    && grep -q 'if repmax is not None:' "$f" \
+    && sed -i 's/if repmax is not None:/if repmax is not None and "i386:repmax" in getattr(self._emu, "_emu_opts", {}):/g' "$f" \
+    && g="$(python3 -c 'import floss, os; print(os.path.join(os.path.dirname(floss.__file__), "utils.py"))')" \
+    && grep -q 'emu.setEmuOpt("i386:repmax", 256)' "$g" \
+    && sed -i 's/emu.setEmuOpt("i386:repmax", 256)/emu.setEmuOpt("i386:repmax", 256) if "i386:repmax" in getattr(emu, "_emu_opts", {}) else None/' "$g"
 
 RUN useradd -m -s /bin/bash analyst
 USER analyst
