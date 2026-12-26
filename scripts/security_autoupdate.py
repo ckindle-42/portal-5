@@ -45,7 +45,12 @@ def _git_unattended(cmd: list[str]) -> list[str]:
     return ["git", "-c", "credential.helper=", "-c", helper, *cmd[1:]]
 
 
-def _sh(cmd: list[str], cwd: Path = REPO, timeout: int = 900, env: dict | None = None):
+def _sh(
+    cmd: list[str],
+    cwd: Path = REPO,
+    timeout: int = 900,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     import os
 
     cmd = _git_unattended(cmd)
@@ -63,7 +68,9 @@ def _sh(cmd: list[str], cwd: Path = REPO, timeout: int = 900, env: dict | None =
 UV = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
 
 
-def _fetch_origin_main(attempts: int = 4, base_delay: float = 5.0) -> subprocess.CompletedProcess:
+def _fetch_origin_main(
+    attempts: int = 4, base_delay: float = 5.0
+) -> subprocess.CompletedProcess[str]:
     """Retry git fetch with exponential backoff to ride out transient DNS/network blips."""
     last = _sh(["git", "fetch", "--quiet", "origin", "main"])
     for attempt in range(1, attempts):
@@ -327,10 +334,10 @@ def _image_edit_plan(  # noqa: C901, PLR0912 -- one planner reads every pinned i
             if argument:
                 args[argument.group(1)] = (argument.group(2), line)
         for line in lines:
-            match = re.match(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)", line)
-            if not match:
+            from_match = re.match(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)", line)
+            if not from_match:
                 continue
-            ref = match.group(1)
+            ref = from_match.group(1)
             variable = re.fullmatch(r"([^$]+)\$\{?(\w+)\}?", ref)
             if variable and variable.group(2) in args:
                 value, argument_line = args[variable.group(2)]
@@ -638,8 +645,8 @@ def _gate_pin_builds(
         return plans
     revision = _sh(["git", "rev-parse", "--short=12", "HEAD"], cwd=work)
     if revision.returncode:
-        detail = (revision.stderr or revision.stdout).strip().splitlines()
-        reason = detail[-1] if detail else "could not identify main revision"
+        detail_lines = (revision.stderr or revision.stdout).strip().splitlines()
+        reason = detail_lines[-1] if detail_lines else "could not identify main revision"
         for path in dockerfiles:
             holds.append(f"{path.relative_to(work)}: build gate held: {reason}")
             path.write_text(originals[path])
@@ -801,7 +808,8 @@ def brew_upgrade(dry_run: bool) -> int:  # noqa: PLR0912 -- each Homebrew phase 
         log("brew: " + message)
         _pushover("Homebrew update FAILED", message, True)
         return 1
-    available, skipped = [], []
+    available: list[str] = []
+    skipped: list[str] = []
     for kind in ("formulae", "casks"):
         for package in data.get(kind, []):
             name = str(package.get("name") or package.get("token") or "")

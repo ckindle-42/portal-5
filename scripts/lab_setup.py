@@ -10,11 +10,12 @@ import argparse
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 LAB_DIR = os.environ.get("LAB_DIR", os.path.expanduser("~/AI_Output/lab"))
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-STEPS: dict[str, dict] = {
+STEPS: dict[str, dict[str, Any]] = {
     "vulhub": {
         "name": "vulhub clone",
         "heavy": True,
@@ -53,7 +54,7 @@ def _run(cmd: str, dry_run: bool = False) -> bool:
         return False
 
 
-def setup_vulhub(skip_heavy: bool, dry_run: bool) -> dict:
+def setup_vulhub(skip_heavy: bool, dry_run: bool) -> dict[str, Any]:
     result = {"step": "vulhub", "status": "skipped"}
     path = Path(STEPS["vulhub"]["path"])
     if skip_heavy:
@@ -71,7 +72,7 @@ def setup_vulhub(skip_heavy: bool, dry_run: bool) -> dict:
     return result
 
 
-def setup_challenges(skip_heavy: bool, dry_run: bool) -> dict:
+def setup_challenges(skip_heavy: bool, dry_run: bool) -> dict[str, Any]:
     result = {"step": "challenges", "status": "skipped"}
     path = Path(STEPS["challenges"]["path"])
     if skip_heavy:
@@ -92,7 +93,7 @@ def setup_challenges(skip_heavy: bool, dry_run: bool) -> dict:
     return result
 
 
-def setup_models(skip_heavy: bool, dry_run: bool) -> dict:
+def setup_models(skip_heavy: bool, dry_run: bool) -> dict[str, Any]:
     result = {"step": "models", "status": "skipped"}
     if skip_heavy:
         result["reason"] = "skipped (--skip-heavy)"
@@ -106,9 +107,11 @@ def setup_models(skip_heavy: bool, dry_run: bool) -> dict:
     return result
 
 
-def run_setup(skip_heavy: bool = False, dry_run: bool = False, update: bool = False) -> dict:
+def run_setup(
+    skip_heavy: bool = False, dry_run: bool = False, update: bool = False
+) -> dict[str, Any]:
     """Run all Tier-1 setup steps and return a report."""
-    results: dict[str, dict] = {}
+    results: dict[str, dict[str, Any]] = {}
     print(f"\n  Lab Setup {'(dry-run)' if dry_run else ''} — Tier 1 (bulk downloads)")
     print(f"  LAB_DIR: {LAB_DIR}")
     print(f"  Skip heavy: {skip_heavy}")

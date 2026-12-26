@@ -102,7 +102,7 @@ def _nist_edge_digest(rows: list[tuple[str, str, int]]) -> str:
 def _download_source(key: str) -> bytes:
     source = _SOURCES[key]
     with urllib.request.urlopen(source["url"], timeout=90) as response:  # noqa: S310
-        payload = response.read()
+        payload: bytes = response.read()
     digest = _sha256(payload)
     if key == "nist_csf_2_0_800_53":
         if _nist_edge_digest(_nist_control_pairs(payload)) != _CSF2_CONTROL_EDGE_SHA256:

@@ -18,8 +18,9 @@ import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
-from lib.grafana_panels import (
+from lib.grafana_panels import (  # type: ignore[import-not-found]
     GRAY,
     GREEN,
     RED,
@@ -79,7 +80,7 @@ _SECTION_DESCRIPTIONS: dict[str, str] = {
 # ── Parsing ───────────────────────────────────────────────────────────────────
 
 
-def _parse_results(path: Path) -> dict:
+def _parse_results(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"error": f"{path} not found", "rows": [], "meta": {}}
 
@@ -96,7 +97,7 @@ def _parse_results(path: Path) -> dict:
         r"^\|\s*(\S+)\s*\|\s*([\w.-]+)\s*\|\s*(.+?)\s*\|"
         r"\s*(?:[^\|\w]*)?(PASS|FAIL|WARN|INFO|BLOCKED)\s*\|\s*(.*?)\s*\|\s*([\d.]+)s\s*\|"
     )
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for line in text.split("\n"):
         m = row_re.match(line)
         if not m:
@@ -123,13 +124,13 @@ def _parse_results(path: Path) -> dict:
     return {"meta": meta, "rows": rows}
 
 
-def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict]:
+def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict[str, Any]]:
     if not corpus_dir.exists():
         return []
     files = sorted(corpus_dir.glob("acceptance_*.jsonl"), key=lambda p: p.stat().st_mtime)[-last_n:]
     runs = []
     for f in files:
-        entries: list[dict] = []
+        entries: list[dict[str, Any]] = []
         try:
             for line in f.read_text().split("\n"):
                 line = line.strip()
@@ -157,7 +158,7 @@ def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict]:
     return runs
 
 
-def _archive_corpus(rows: list[dict], meta: dict) -> Path | None:
+def _archive_corpus(rows: list[dict[str, Any]], meta: dict[str, Any]) -> Path | None:
     """Write a JSONL snapshot to tests/acceptance_corpus/ for trend tracking."""
     if not rows:
         return None
@@ -189,18 +190,21 @@ def _archive_corpus(rows: list[dict], meta: dict) -> Path | None:
 # ── Panel assembly ─────────────────────────────────────────────────────────────
 
 
-def _build_summary_panel(rows: list[dict]) -> str:
-    counts: Counter = Counter(r["status"] for r in rows)
-    return summary_panel(
-        dict(counts),
-        len(rows),
-        eligible_extra=("INFO",),
-        pass_rate_note="Pass rate = PASS ÷ eligible (excludes INFO)",
+def _build_summary_panel(rows: list[dict[str, Any]]) -> str:
+    counts: Counter[str] = Counter(r["status"] for r in rows)
+    return cast(
+        str,
+        summary_panel(
+            dict(counts),
+            len(rows),
+            eligible_extra=("INFO",),
+            pass_rate_note="Pass rate = PASS ÷ eligible (excludes INFO)",
+        ),
     )
 
 
-def _build_metadata_panel(meta: dict, rows: list[dict]) -> str:
-    counts: Counter = Counter(r["status"] for r in rows)
+def _build_metadata_panel(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    counts: Counter[str] = Counter(r["status"] for r in rows)
     fields = [
         ("Run date", meta.get("Date", "unknown")),
         ("Git SHA", f"<code>{meta.get('Git SHA', 'unknown')}</code>"),
@@ -208,38 +212,45 @@ def _build_metadata_panel(meta: dict, rows: list[dict]) -> str:
         ("Sections", meta.get("Sections", "unknown")),
         ("Total tests", str(len(rows))),
     ]
-    return metadata_panel(
-        fields, fail_ct=counts.get("FAIL", 0), blocked_ct=counts.get("BLOCKED", 0)
+    return cast(
+        str,
+        metadata_panel(fields, fail_ct=counts.get("FAIL", 0), blocked_ct=counts.get("BLOCKED", 0)),
     )
 
 
-def _build_section_table(rows: list[dict]) -> str:
-    return section_table(
-        rows,
-        _SECTION_DESCRIPTIONS,
-        eligible_extra=("INFO",),
-        max_height=560,
-        desc_max=90,
-        desc_width=300,
-        summary_text="Section key — what each covers",
-        section_order=list(_SECTION_DESCRIPTIONS.keys()),
+def _build_section_table(rows: list[dict[str, Any]]) -> str:
+    return cast(
+        str,
+        section_table(
+            rows,
+            _SECTION_DESCRIPTIONS,
+            eligible_extra=("INFO",),
+            max_height=560,
+            desc_max=90,
+            desc_width=300,
+            summary_text="Section key — what each covers",
+            section_order=list(_SECTION_DESCRIPTIONS.keys()),
+        ),
     )
 
 
-def _build_failures_panel(rows: list[dict]) -> tuple[str, int]:
-    return failures_panel(
-        rows,
-        status_order=STATUS_ORDER,
-        status_color=STATUS_COLOR,
-        id_key="tid",
-        name_key="name",
-        detail_max=100,
-        max_height=560,
-        extra_cells=[],
+def _build_failures_panel(rows: list[dict[str, Any]]) -> tuple[str, int]:
+    return cast(
+        "tuple[str, int]",
+        failures_panel(
+            rows,
+            status_order=STATUS_ORDER,
+            status_color=STATUS_COLOR,
+            id_key="tid",
+            name_key="name",
+            detail_max=100,
+            max_height=560,
+            extra_cells=[],
+        ),
     )
 
 
-def _build_classifier_panel(rows: list[dict]) -> str:
+def _build_classifier_panel(rows: list[dict[str, Any]]) -> str:
     bad = [r for r in rows if r["status"] in ("FAIL", "WARN")]
     if not bad:
         return f'<div style="padding:8px;color:{GREEN}">No failures or warnings to classify.</div>'
@@ -301,16 +312,19 @@ def _build_classifier_panel(rows: list[dict]) -> str:
     )
 
 
-def _build_trend_panel(runs: list[dict]) -> str:
-    return trend_table(
-        runs,
-        empty_note=(
-            "No corpus JSONL files found in tests/acceptance_corpus/. Run the update script "
-            "after each acceptance run to build trend data."
+def _build_trend_panel(runs: list[dict[str, Any]]) -> str:
+    return cast(
+        str,
+        trend_table(
+            runs,
+            empty_note=(
+                "No corpus JSONL files found in tests/acceptance_corpus/. Run the update script "
+                "after each acceptance run to build trend data."
+            ),
+            include_sha=True,
+            include_blk=True,
+            max_height=280,
         ),
-        include_sha=True,
-        include_blk=True,
-        max_height=280,
     )
 
 
@@ -338,7 +352,7 @@ def main() -> None:
         print("No test rows found in results file.", file=sys.stderr)
         sys.exit(1)
 
-    counts: Counter = Counter(r["status"] for r in rows)
+    counts: Counter[str] = Counter(r["status"] for r in rows)
     total = len(rows)
     print(
         f"Acceptance results: {total} tests — "

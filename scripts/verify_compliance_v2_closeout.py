@@ -10,7 +10,9 @@ import sqlite3
 import subprocess
 import tempfile
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from portal.modules.compliance.core.assessment import assess_atom
 from portal.modules.compliance.core.determination import (
@@ -52,7 +54,7 @@ COMPONENTS = (
 )
 
 
-def _args():
+def _args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--strict", action="store_true")
@@ -60,12 +62,13 @@ def _args():
     return parser.parse_args()
 
 
-def _http(path: str) -> dict:
+def _http(path: str) -> dict[str, Any]:
     with urllib.request.urlopen(f"http://localhost:8937{path}", timeout=30) as response:  # noqa: S310
-        return json.load(response)
+        data: dict[str, Any] = json.load(response)
+        return data
 
 
-def _post(tool: str, payload: dict) -> dict:
+def _post(tool: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = urllib.request.Request(
         f"http://localhost:8937/tools/{tool}",
         data=json.dumps(payload).encode(),
@@ -73,23 +76,25 @@ def _post(tool: str, payload: dict) -> dict:
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-        return json.load(response)
+        data: dict[str, Any] = json.load(response)
+        return data
 
 
-def _latest_rows(conn):
+def _latest_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     run = conn.execute(
         "SELECT run_id FROM analysis_runs ORDER BY created_at DESC,rowid DESC LIMIT 1"
     ).fetchone()
-    return (
-        [] if not run else conn.execute("SELECT * FROM claims WHERE run_id=?", (run[0],)).fetchall()
-    )
+    if not run:
+        return []
+    rows = conn.execute("SELECT * FROM claims WHERE run_id=?", (run[0],)).fetchall()
+    return list(rows)
 
 
 def main() -> int:  # noqa: C901, PLR0912, PLR0915
     args = _args()
     results: dict[str, tuple[bool, str]] = {}
 
-    def check(cid: str, fn):
+    def check(cid: str, fn: Callable[[], tuple[Any, Any]]) -> None:
         try:
             ok, evidence = fn()
         except Exception as exc:  # noqa: BLE001
@@ -112,7 +117,7 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
     conn.row_factory = sqlite3.Row
     rows = _latest_rows(conn)
 
-    def v01():
+    def v01() -> tuple[Any, Any]:
         rejected = 0
         for kwargs in (
             {"atom_id": "x", "determination": "UNRESOLVED"},
@@ -127,7 +132,7 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
 
     check("V01", v01)
 
-    def v02():
+    def v02() -> tuple[Any, Any]:
         sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='claims'").fetchone()[0]
         return all(
             token in sql
@@ -165,7 +170,7 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
         ),
     )
 
-    def v05():
+    def v05() -> tuple[Any, Any]:
         counts = ledger["runtime_call_counts"]
         missing = [name for name in COMPONENTS if counts.get(name, 0) <= 0]
         return not missing, f"runtime counts={counts}; missing={missing}"
@@ -179,7 +184,7 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
         ),
     )
 
-    def v07():
+    def v07() -> tuple[Any, Any]:
         absent = [row for row in rows if row["determination"] == "ABSENT"]
         bad = []
         for row in absent:
@@ -319,7 +324,7 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
         ),
     )
 
-    def v22():
+    def v22() -> tuple[Any, Any]:
         with tempfile.TemporaryDirectory() as tmp:
             backup = Path(tmp) / "backup.db"
             restored = Path(tmp) / "restored.db"

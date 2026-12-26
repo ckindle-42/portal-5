@@ -17,6 +17,7 @@ import json
 import statistics
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -61,7 +62,7 @@ def workspace_for(model_id: str) -> str:
     return "uncategorized"
 
 
-def main():
+def main() -> None:
     repo_root = Path(__file__).parent.parent
     bench_path = repo_root / "tests/benchmarks/results/bench_tps_v5_ladders.json"
     backends_path = repo_root / "config/backends.yaml"
@@ -88,7 +89,7 @@ def main():
             per_model_tps[model].append(tps)
 
     # Build per-workspace tables
-    by_workspace: dict[str, list[dict]] = defaultdict(list)
+    by_workspace: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for model_id, tps_list in per_model_tps.items():
         ws = workspace_for(model_id)
         median_tps = statistics.median(tps_list) if tps_list else 0

@@ -10,7 +10,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-TOOL = {
+TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "probe_lookup",
@@ -48,7 +48,8 @@ def chat(
     )
     try:
         with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read())
+            result: dict[str, Any] = json.loads(response.read())
+            return result
     except (HTTPError, URLError, TimeoutError) as exc:
         raise RuntimeError(f"Ollama chat request failed: {exc}") from exc
 

@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from scripts import prodpath
 
@@ -31,6 +32,8 @@ ENGINE_RSS_PATTERNS = ("omlx-server", "ollama serve", "llama-server")
 class Seat:
     label: str  # workspace id sent to OWUI ("ws" or "ws::variant")
     context_limit: int  # declared window in tokens
+    engine: str = ""
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -104,9 +107,9 @@ _RE_REFUSED = re.compile(
 _RE_PROTECT = re.compile(r"load_guard: protecting (?P<engine>\w+):(?P<model>\S+) for")
 
 
-def parse_load_guard_log(text: str) -> list[dict]:
+def parse_load_guard_log(text: str) -> list[dict[str, Any]]:
     """Load-guard admission/eviction events out of raw pipeline log text."""
-    events: list[dict] = []
+    events: list[dict[str, Any]] = []
     for line in text.splitlines():
         if "load_guard" not in line and "Cannot load" not in line:
             continue
@@ -129,11 +132,14 @@ _WIRED = re.compile(r"Pages wired down:\s+(\d+)")
 _FREE = re.compile(r"Pages free:\s+(\d+)")
 
 
-def parse_vm_stat(text: str) -> dict:
+def parse_vm_stat(text: str) -> dict[str, Any]:
     """vm_stat output → wired/free bytes."""
-    page = int((_PAGE.search(text) or [None, 16384])[1])
-    wired = int((_WIRED.search(text) or [None, 0])[1])
-    free = int((_FREE.search(text) or [None, 0])[1])
+    page_m = _PAGE.search(text)
+    wired_m = _WIRED.search(text)
+    free_m = _FREE.search(text)
+    page = int(page_m.group(1)) if page_m else 16384
+    wired = int(wired_m.group(1)) if wired_m else 0
+    free = int(free_m.group(1)) if free_m else 0
     return {"page_size": page, "wired_bytes": wired * page, "free_bytes": free * page}
 
 
@@ -142,7 +148,7 @@ _SWAP_FREE = re.compile(r"free\s*=\s*([\d.]+)([MGT])", re.IGNORECASE)
 _UNITS = {"M": 1024**2, "G": 1024**3, "T": 1024**4}
 
 
-def parse_swap_usage(text: str) -> dict:
+def parse_swap_usage(text: str) -> dict[str, Any]:
     """`sysctl vm.swapusage` output → used/free bytes."""
     out = {"used_bytes": 0, "free_bytes": 0}
     for key, rx in (("used_bytes", _SWAP_USED), ("free_bytes", _SWAP_FREE)):
@@ -152,7 +158,7 @@ def parse_swap_usage(text: str) -> dict:
     return out
 
 
-def parse_ps_rss(text: str) -> dict:
+def parse_ps_rss(text: str) -> dict[str, Any]:
     """`ps -axo pid=,rss=,command=` rows → engine RSS totals keyed by pattern."""
     totals = dict.fromkeys(ENGINE_RSS_PATTERNS, 0)
     procs = []
@@ -183,7 +189,7 @@ def parse_prometheus_counters(text: str, prefix: str) -> dict[str, float]:
     return out
 
 
-def parse_ollama_ps(payload: dict) -> dict[str, int]:
+def parse_ollama_ps(payload: dict[str, Any]) -> dict[str, int]:
     """/api/ps payload → resident model → size bytes."""
     out = {}
     for m in payload.get("models") or []:
@@ -192,7 +198,7 @@ def parse_ollama_ps(payload: dict) -> dict[str, int]:
     return out
 
 
-def parse_omlx_status(payload: dict) -> dict:
+def parse_omlx_status(payload: dict[str, Any]) -> dict[str, Any]:
     """/v1/models/status payload → loaded models + final ceiling bytes."""
     loaded = {}
     for m in payload.get("models") or []:
@@ -212,8 +218,8 @@ def build_filler_prompt(
 
 
 def cross_engine_evictions(
-    events: list[dict], pre_resident: dict[str, set[str]], pair_models: set[str]
-) -> list[dict]:
+    events: list[dict[str, Any]], pre_resident: dict[str, set[str]], pair_models: set[str]
+) -> list[dict[str, Any]]:
     """Evictions of models that were resident before the pair and are not its seats."""
     out = []
     for ev in events:
@@ -231,7 +237,7 @@ def cross_engine_evictions(
 # ── live snapshots (orchestrator-run only) ────────────────────────────────────
 
 
-def _get_json(url: str, headers: dict | None = None, timeout: int = 30):
+def _get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 30) -> Any:
     req = urllib.request.Request(url, headers=headers or {})
     with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
         return json.load(r)
@@ -242,22 +248,22 @@ def _run(cmd: list[str], timeout: int = 30) -> str:
     return r.stdout
 
 
-def snap_host() -> dict:
+def snap_host() -> dict[str, Any]:
     vm = parse_vm_stat(_run(["vm_stat"]))
     swap = parse_swap_usage(_run(["sysctl", "vm.swapusage"]))
     rss = parse_ps_rss(_run(["ps", "-axo", "pid=,rss=,command="]))
     return {"vm": vm, "swap": swap, "rss": rss}
 
 
-def snap_engines() -> dict:
-    ollama = {}
+def snap_engines() -> dict[str, Any]:
+    ollama: dict[str, Any] = {}
     try:
-        ollama = parse_ollama_ps(_get_json(f"{OLLAMA}/api/ps"))
+        ollama = dict(parse_ollama_ps(_get_json(f"{OLLAMA}/api/ps")))
     except Exception as e:  # noqa: BLE001
         ollama = {"_error": str(e)[:120]}
-    omlx = {"loaded": {}, "final_ceiling": None}
+    omlx: dict[str, Any] = {"loaded": {}, "final_ceiling": None}
     try:
-        headers = {}
+        headers: dict[str, str] = {}
         key = env("OMLX_API_KEY")
         if key:
             headers["Authorization"] = f"Bearer {key}"
@@ -308,7 +314,7 @@ class TurnResult:
     validation_errors: list[str] = field(default_factory=list)
 
 
-def run_turn(seat: Seat, args, chars_per_token: float) -> TurnResult:
+def run_turn(seat: Seat, args: argparse.Namespace, chars_per_token: float) -> TurnResult:
     configured = prodpath.configured_target(seat.label)
     prompt = build_filler_prompt(
         int(seat.context_limit * args.fill),
@@ -358,18 +364,18 @@ def run_turn(seat: Seat, args, chars_per_token: float) -> TurnResult:
 class PairResult:
     pair: str
     turns: list[TurnResult] = field(default_factory=list)
-    pre: dict = field(default_factory=dict)
-    post: dict = field(default_factory=dict)
-    events: list[dict] = field(default_factory=list)
-    cross_evictions: list[dict] = field(default_factory=list)
+    pre: dict[str, Any] = field(default_factory=dict)
+    post: dict[str, Any] = field(default_factory=dict)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    cross_evictions: list[dict[str, Any]] = field(default_factory=list)
     swap_growth_gib: float = 0.0
-    metrics_delta: dict = field(default_factory=dict)
+    metrics_delta: dict[str, Any] = field(default_factory=dict)
     load_guard_log_parsed: bool = False
     verdict: str = "?"
     reasons: list[str] = field(default_factory=list)
 
 
-def judge(pr: PairResult, args) -> None:
+def judge(pr: PairResult, args: argparse.Namespace) -> None:
     invalid = [f"{turn.seat}: {reason}" for turn in pr.turns for reason in turn.validation_errors]
     for turn in pr.turns:
         if turn.http_status != 200:
@@ -405,7 +411,7 @@ def judge(pr: PairResult, args) -> None:
     pr.verdict = "FAIL" if reasons else "PASS"
 
 
-def run_pair(pair: Pair, args, chars_per_token: dict[str, float]) -> PairResult:
+def run_pair(pair: Pair, args: argparse.Namespace, chars_per_token: dict[str, float]) -> PairResult:
     pr = PairResult(pair.name)
     pre_engines, pre_host, pre_metrics = snap_engines(), snap_host(), snap_metrics()
     pre_resident = {
@@ -467,7 +473,7 @@ def render_table(results: list[PairResult]) -> str:
 
 
 def preflight_pairs(
-    pairs: list[Pair], args
+    pairs: list[Pair], args: argparse.Namespace
 ) -> tuple[list[prodpath.PreflightResult], dict[str, float], dict[str, int]] | None:
     targets = {}
     try:

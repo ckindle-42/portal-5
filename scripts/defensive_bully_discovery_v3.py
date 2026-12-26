@@ -24,6 +24,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -50,7 +51,7 @@ from portal.modules.security.core.bully.store import Store  # noqa: E402
 BASELINE_V3 = "DISCOVERY_BASELINE_V3"
 
 
-def _snapshot_corpus(snapshot_path: Path) -> dict:
+def _snapshot_corpus(snapshot_path: Path) -> dict[str, Any]:
     payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
     specimens = analyst_snapshot_specimens(payload)
     return {
@@ -61,14 +62,14 @@ def _snapshot_corpus(snapshot_path: Path) -> dict:
 
 
 def _seed_projection(
-    specimens: list[dict],
+    specimens: list[dict[str, Any]],
     *,
     output_dir: Path,
     embed_url: str,
     query_embed_url: str | None,
     embedding_version: str,
     batch_size: int,
-) -> dict:
+) -> dict[str, Any]:
     records = [corpus_parent_reference_record(specimen) for specimen in specimens]
     with Store(output_dir / "snapshot_state.db") as store:
         organ = Organ(

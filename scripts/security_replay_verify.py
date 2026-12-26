@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -44,7 +45,7 @@ def main() -> int:
 
     coverage = build_coverage_report(external_techniques=set())
     selected = set(args.scenario)
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for scenario in coverage["scenario_coverage"]["valid_scenarios"]:
         if selected and scenario not in selected:
             continue

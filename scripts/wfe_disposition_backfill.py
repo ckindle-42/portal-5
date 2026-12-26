@@ -48,6 +48,7 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -107,7 +108,7 @@ def manifest_url(tag: str) -> str:
     return f"{REGISTRY}/v2/{name if '/' in name else 'library/' + name}/manifests/{ref}"
 
 
-def registry_layers(tag: str, opener=urllib.request.urlopen) -> tuple[str, set[str]]:
+def registry_layers(tag: str, opener: Any = urllib.request.urlopen) -> tuple[str, set[str]]:
     """("found" | "absent (…)" | "unreachable (…)", the manifest's layer digests)."""
     req = urllib.request.Request(
         manifest_url(tag),
@@ -136,11 +137,11 @@ def recipe(identity: str, pull: str, ctx: int | None) -> str:
     )
 
 
-def _verdict(cls: str, restorable: str, how: str, verification: str = "n/a") -> dict:
+def _verdict(cls: str, restorable: str, how: str, verification: str = "n/a") -> dict[str, Any]:
     return {"class": cls, "restorable": restorable, "recipe": how, "verification": verification}
 
 
-def classify(item: dict, lookup=None) -> dict:
+def classify(item: dict[str, Any], lookup: Any = None) -> dict[str, Any]:
     """Class, restorability, the exact recipe, and how restorability was settled.
     `lookup(tag)` asks a registry; without one, a removal stays unverified."""
     disposition = str(item.get("final_disposition") or "")
@@ -176,7 +177,7 @@ def classify(item: dict, lookup=None) -> dict:
     return _verdict("removed_restorable", state, how, f"{where}: {state}")
 
 
-def backfill(lookup=None) -> dict:
+def backfill(lookup: Any = None) -> dict[str, Any]:
     register = json.loads(CLOSEOUT.read_text())
     items = register["items"]
     rows = []
@@ -207,7 +208,7 @@ def backfill(lookup=None) -> dict:
     }
 
 
-def merge_queue(entries: dict, path: Path = QUEUE) -> tuple[int, int]:
+def merge_queue(entries: dict[str, Any], path: Path = QUEUE) -> tuple[int, int]:
     """Write the backfill's entries; drop the backfill's earlier ones the registry
     now shows are restorable. Entries the backfill did not write are left alone."""
     doc = yaml.safe_load(path.read_text()) or {}
@@ -233,7 +234,7 @@ def _receipt_ref() -> str:
         return str(RECEIPT)
 
 
-def render_at_risk(report: dict) -> str:
+def render_at_risk(report: dict[str, Any]) -> str:
     """The doc's "Decisions at risk" section, from a verified report."""
     r = report["restorability"]
     lines = [
@@ -269,7 +270,7 @@ def render_at_risk(report: dict) -> str:
     return "\n".join(lines)
 
 
-def write_doc_section(report: dict, doc: Path = DOC) -> None:
+def write_doc_section(report: dict[str, Any], doc: Path = DOC) -> None:
     text = doc.read_text()
     start = text.index("## Decisions at risk\n")
     end = text.index("\n## ", start + 1)

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 HF_CACHE = Path(os.environ.get("HF_HUB_CACHE", str(Path.home() / ".cache/huggingface/hub")))
 
@@ -51,7 +52,7 @@ MODELS_TO_TEST = {
 PROMPT = "In one sentence, what is the capital of France?"
 
 
-def smoke_one(model_id: str, kind: str) -> dict:
+def smoke_one(model_id: str, kind: str) -> dict[str, Any]:
     import sys as _sys
 
     exe = _sys.executable
@@ -119,8 +120,8 @@ def smoke_one(model_id: str, kind: str) -> dict:
         return {"model": model_id, "status": "FAIL_EXCEPTION", "err": str(e)}
 
 
-def main():
-    results = []
+def main() -> int:
+    results: list[dict[str, Any]] = []
     for model_id, kind in MODELS_TO_TEST.items():
         # HF cache stores models as models--<org>--<name>
         cache_dir = HF_CACHE / f"models--{model_id.replace('/', '--')}"

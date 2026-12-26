@@ -16,6 +16,7 @@ import sys
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -36,7 +37,7 @@ BASE = "http://127.0.0.1:8937"
 RECEIPT_ROOT = Path("coding_task/v9_compliance/private/foundation_routed")
 
 
-def call(tool: str, **args: object) -> dict:
+def call(tool: str, **args: object) -> dict[str, Any]:
     body = json.dumps(args).encode()
     req = urllib.request.Request(
         f"{BASE}/tools/{tool}",
@@ -45,10 +46,11 @@ def call(tool: str, **args: object) -> dict:
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
-        return json.loads(resp.read())
+        data: dict[str, Any] = json.loads(resp.read())
+        return data
 
 
-def _obs1_current(receipt: dict, results: dict[str, bool]) -> None:
+def _obs1_current(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     r = call("compliance_requirement", requirement="CIP-007-6 R2 Part 2.1", valid_at="2026-09-14")
     sel = r.get("revision_selection", {}).get("selected", [])
     ok = (
@@ -63,7 +65,7 @@ def _obs1_current(receipt: dict, results: dict[str, bool]) -> None:
     receipt["observations"]["obs1_current_6"] = r
 
 
-def _obs2_future_then_effective(receipt: dict, results: dict[str, bool]) -> None:
+def _obs2_future_then_effective(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     r_future = call("compliance_requirement", requirement="CIP-007-7.1 R2", valid_at="2026-09-14")
     future = r_future.get("revision_selection", {}).get("future", [])
     r_effective = call(
@@ -90,7 +92,7 @@ def _obs2_future_then_effective(receipt: dict, results: dict[str, bool]) -> None
     }
 
 
-def _obs3_historical(receipt: dict, results: dict[str, bool]) -> None:
+def _obs3_historical(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     r_hist = call("compliance_requirement", requirement="CIP-007-6 R2", valid_at="2020-01-01")
     sel_hist = r_hist.get("revision_selection", {}).get("selected", [])
     ok = (
@@ -103,7 +105,7 @@ def _obs3_historical(receipt: dict, results: dict[str, bool]) -> None:
     receipt["observations"]["obs3_historical_selection"] = r_hist
 
 
-def _obs4_known_at(receipt: dict, results: dict[str, bool]) -> None:
+def _obs4_known_at(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     r_before = call(
         "compliance_requirement",
         requirement="CIP-007-6 R2 Part 2.1",
@@ -131,8 +133,8 @@ def _obs4_known_at(receipt: dict, results: dict[str, bool]) -> None:
     }
 
 
-def _obs5_and_6_bundles(receipt: dict, results: dict[str, bool]) -> dict:
-    bundles = {}
+def _obs5_and_6_bundles(receipt: dict[str, Any], results: dict[str, bool]) -> dict[str, Any]:
+    bundles: dict[str, Any] = {}
     ok5 = True
     ok6 = True
     for part in ("2.1", "2.2", "2.3", "2.4"):
@@ -164,7 +166,7 @@ def _obs5_and_6_bundles(receipt: dict, results: dict[str, bool]) -> dict:
     return bundles
 
 
-def _obs7_source_functions(receipt: dict, results: dict[str, bool]) -> None:
+def _obs7_source_functions(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     src = call(
         "compliance_sources",
         logical_id=_patch_procedure(),
@@ -193,7 +195,7 @@ def _obs7_source_functions(receipt: dict, results: dict[str, bool]) -> None:
     }
 
 
-def _obs8_trace(receipt: dict, results: dict[str, bool]) -> None:
+def _obs8_trace(receipt: dict[str, Any], results: dict[str, bool]) -> None:
     tr = call("compliance_trace", start_ref="CIP-007-6 R2 Part 2.1")
     edges = tr.get("edges", [])
     ok = all(edge.get("status") == "approved" for edge in edges)
@@ -215,7 +217,7 @@ def main() -> int:
     parser.add_argument("--served-commit", default="")
     args = parser.parse_args()
 
-    receipt: dict = {
+    receipt: dict[str, Any] = {
         "executed_at": datetime.now(UTC).isoformat(),
         "route": BASE,
         "service_pid": args.service_pid,

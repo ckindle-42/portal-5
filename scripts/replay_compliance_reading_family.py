@@ -12,10 +12,11 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, ".")
 
-from portal.modules.compliance.core.cip_register import Register  # noqa: E402
+from portal.modules.compliance.core.cip_register import Register, RegisterNode  # noqa: E402
 from portal.modules.compliance.core.determination import (  # noqa: E402
     AssessmentContext,
     AssessmentRequest,
@@ -26,6 +27,7 @@ from portal.modules.compliance.core.determination import (  # noqa: E402
 )
 from portal.modules.compliance.core.reading import (  # noqa: E402
     _READING_BUDGET,
+    ReadingJudgment,
     read_and_judge,
 )
 from portal.modules.compliance.core.reading_transport import chat  # noqa: E402
@@ -48,7 +50,7 @@ LEAD_IN = (
 )
 
 
-def register_part(part: str):
+def register_part(part: str) -> RegisterNode:
     reg = Register.load()
     for node in reg.nodes:
         if node.standard == "CIP-007-6" and node.requirement == "R2" and (node.part or "") == part:
@@ -56,7 +58,7 @@ def register_part(part: str):
     raise SystemExit(f"no register node for Part {part}")
 
 
-def build(case: dict, fixtures: dict) -> AssessmentRequest:
+def build(case: dict[str, Any], fixtures: dict[str, Any]) -> AssessmentRequest:
     part = case["requirement_id"].rsplit(" ", 1)[-1]
     node = register_part(part)
     gov = GoverningBundle(
@@ -84,7 +86,7 @@ def build(case: dict, fixtures: dict) -> AssessmentRequest:
             ),
         ],
     )
-    gov.measures = node.measure_text
+    gov.measures = node.measure_text  # type: ignore[assignment]
     records = []
     for entry in case["candidates"]:
         label = entry["label"]
@@ -138,7 +140,7 @@ def build(case: dict, fixtures: dict) -> AssessmentRequest:
     )
 
 
-def grade(case: dict, judgment) -> dict[str, bool]:
+def grade(case: dict[str, Any], judgment: ReadingJudgment) -> dict[str, bool]:
     exp = case["expected"]
     spec = case["report"]
     covering = {i for c in judgment.covered for i in c.internal_slice_ids}
@@ -174,7 +176,7 @@ def main() -> int:
         )
         for name, model in MODELS.items():
 
-            def transport(m: str, s: str, u: str, _model=model) -> str:
+            def transport(m: str, s: str, u: str, _model: str = model) -> str:
                 return chat(_model, s, u, budget=_READING_BUDGET, fmt="json").content
 
             started = time.time()

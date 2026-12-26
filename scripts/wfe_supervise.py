@@ -34,6 +34,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -59,7 +60,7 @@ STUCK_ANSWER_TASKS = 3
 ZERO_WIDTH = "​‌‍﻿"
 
 
-def load_rows(campaign_dir: Path, cache: dict) -> dict:
+def load_rows(campaign_dir: Path, cache: dict[str, Any]) -> dict[str, Any]:
     """Row files by name, read once each — a finished sweep is hundreds of files."""
     for f in (campaign_dir / "rows").glob("*.json"):
         if f.name in cache:
@@ -82,7 +83,7 @@ def load_rows(campaign_dir: Path, cache: dict) -> dict:
     return cache
 
 
-def _offered_tools(r: dict) -> bool:
+def _offered_tools(r: dict[str, Any]) -> bool:
     """Whether the seat was offered any tool. A pipeline row's eval scope is the truth (an empty
     allowlist means none, as on a no_tools task); `tool_surface` is only the client-side default
     and is recorded even then (wfe_math_20261018b: a false "15/15 rows called no tool")."""
@@ -92,7 +93,7 @@ def _offered_tools(r: dict) -> bool:
     return bool(r.get("tool_surface"))
 
 
-def answer_smells(row: dict) -> list[str]:
+def answer_smells(row: dict[str, Any]) -> list[str]:
     """Defects that leave a row *looking* fine. Each one has voided a campaign here.
 
     This is the check no exit code makes: the sweep is healthy, the rows are landing, the
@@ -118,9 +119,9 @@ def _is_json(text: str) -> bool:
         return False
 
 
-def cell_problems(rows: dict) -> list[str]:
+def cell_problems(rows: dict[str, Any]) -> list[str]:
     """Cross-arm tripwires: what a per-arm halt and an instrument health check both miss."""
-    cells: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    cells: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for r in rows.values():
         cells[(r["arm"], r["suite"])].append(r)
 
@@ -152,7 +153,7 @@ def cell_problems(rows: dict) -> list[str]:
     return out
 
 
-def stuck_answers(arm: str, rows: list[dict]) -> list[str]:
+def stuck_answers(arm: str, rows: list[dict[str, Any]]) -> list[str]:
     """One answer repeated across different tasks: the seat stopped reading the task.
     A graded PASS is not stuck: several tasks can share one correct answer (the
     research suite's absent-fact tasks all expect NOT_FOUND)."""
@@ -181,11 +182,11 @@ def new_halts(campaign_dir: Path, seen: int) -> tuple[list[str], int]:
     return lines[seen:], len(lines)
 
 
-def sample_items(campaign_dir: Path, n: int) -> list[tuple[dict, str]]:
+def sample_items(campaign_dir: Path, n: int) -> list[tuple[dict[str, Any], str]]:
     """The newest n rows as (row, answer head) pairs — the sample's shared data."""
     files = sorted((campaign_dir / "rows").glob("*.json"), key=lambda f: f.stat().st_mtime)
     rows = load_rows(campaign_dir, {})
-    out: list[tuple[dict, str]] = []
+    out: list[tuple[dict[str, Any], str]] = []
     for f in files[-n:]:
         r = rows.get(f.name)
         if not r:
@@ -210,7 +211,7 @@ def sample(campaign_dir: Path, n: int) -> str:
     return "\n".join(out) or "no rows yet"
 
 
-def sample_json(campaign_dir: Path, n: int) -> list[dict]:
+def sample_json(campaign_dir: Path, n: int) -> list[dict[str, Any]]:
     """The same newest rows as a machine-readable list: one element per row, same values
     the text sample shows."""
     return [
@@ -226,7 +227,9 @@ def sample_json(campaign_dir: Path, n: int) -> list[dict]:
     ]
 
 
-def tick(campaign_dir: Path, state: dict, rows: dict) -> tuple[str, list[str], str]:
+def tick(
+    campaign_dir: Path, state: dict[str, Any], rows: dict[str, Any]
+) -> tuple[str, list[str], str]:
     """One poll. Returns (verdict, problems, one-line digest)."""
     h = health(campaign_dir)
     halts, state["halts_seen"] = new_halts(campaign_dir, state.get("halts_seen", 0))
@@ -285,7 +288,7 @@ def main() -> int:
     except Exception:
         pass
     log = campaign_dir / "supervisor.log"
-    rows: dict = {}
+    rows: dict[str, Any] = {}
 
     while True:
         verdict, problems, digest = tick(campaign_dir, state, rows)

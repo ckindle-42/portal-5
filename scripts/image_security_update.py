@@ -71,11 +71,11 @@ STATE = Path.home() / ".portal5" / "image_update.json"
 KEEP_BACKUPS = 3
 
 
-def _docker(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
+def _docker(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[str]:
     return subprocess.run([DOCKER, *args], capture_output=True, text=True, timeout=timeout)
 
 
-def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
+def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [DOCKER, "compose", "-f", str(COMPOSE), *args],
         capture_output=True,
@@ -114,14 +114,15 @@ def _async_chat_gate() -> tuple[bool, str]:
     return True, f"async chat gate passed: {json.dumps(receipt, sort_keys=True)}"
 
 
-def _load() -> dict:
+def _load() -> dict[str, Any]:
     try:
-        return json.loads(STATE.read_text())
+        data: dict[str, Any] = json.loads(STATE.read_text())
     except (OSError, ValueError):
         return {}
+    return data
 
 
-def _save(state: dict) -> None:
+def _save(state: dict[str, Any]) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=1))
 
