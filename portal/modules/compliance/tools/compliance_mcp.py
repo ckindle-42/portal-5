@@ -3706,7 +3706,50 @@ def _native_eval_tool_guard(name: str) -> bool:
     return name in VERIFIED_TOOLS
 
 
+def _bind_call_cancellation(server: Any) -> None:
+    """Bind a CancelToken on native MCP-protocol calls so a client disconnect stops the tool."""
+    call_tool = server.call_tool
+
+    async def cancel_on_abort(token: _cancellation.CancelToken, done: anyio.Event) -> None:
+        try:
+            await done.wait()
+        except anyio.get_cancelled_exc_class():
+            token.cancel("client disconnected")
+            raise
+
+    async def dispatch(name: str, arguments: dict[str, Any], context: Any) -> Any:
+        if _cancellation.current() is not None:
+            return await call_tool(name, arguments, context)
+        token = _cancellation.CancelToken()
+        reset = _cancellation.bind(token)
+        done = anyio.Event()
+        result: Any = None
+        raised: BaseException | None = None
+        try:
+            # Body exceptions re-raise outside the group: anyio wraps them and would hide a tool error.
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(cancel_on_abort, token, done)
+                try:
+                    result = await call_tool(name, arguments, context)
+                except BaseException as e:  # noqa: BLE001 - re-raised verbatim below
+                    if isinstance(e, _cancellation.TurnCancelled) and token.is_set():
+                        # Watchdog fired: the client is gone; the pending cancellation unwinds.
+                        logger.info("compliance tool %s cancelled over the MCP protocol", name)
+                    else:
+                        raised = e
+                finally:
+                    done.set()
+        finally:
+            _cancellation.unbind(reset)
+        if raised is not None:
+            raise raised
+        return result
+
+    server.call_tool = dispatch
+
+
 bind_native_context(mcp, _native_eval_tool_guard)
+_bind_call_cancellation(mcp)
 align_native_tools(mcp, TOOLS_MANIFEST)
 
 if __name__ == "__main__":

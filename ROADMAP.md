@@ -11,7 +11,6 @@ Open roadmap, ranked. Shipped, canceled, and retired items are not in this queue
 5. `P5-FUT-WS-FROM-MODULE` — a workspace is not derived from a module. The served selector remains `workspace_model`.
 6. `P5-FUT-SPEECH-002` — see the speech shootout unit. The candidates are not in `config/portal.yaml`.
 7. Now doable: choose a per-workspace `auto_rag_kb_id` and set `AUTO_RAG_ENABLED`. The call shape in `portal/platform/inference/router/context_inject.py` is already corrected (`SEAM-V1-AUTORAG-001`).
-8. Now doable: bind the compliance cancel token on the MCP-protocol path the way `invoke_tool` already does (`HOST-MEMORY-SAFETY-W3-MCP`, `portal/modules/compliance/tools/compliance_mcp.py`).
 
 ## Why
 
