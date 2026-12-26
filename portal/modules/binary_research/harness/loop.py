@@ -88,6 +88,28 @@ def _build_system_prompt(skill_text: str, ws_snap: str, base_prompt: str | None 
     return "\n\n".join(parts)
 
 
+def _finish_result(job_dir: Path, trace: TraceLog, budget: Budget, outcome: str) -> LoopResult:
+    report = job_dir / "05_report.md"
+    report_path = (
+        report if report.is_file() and report.read_text(encoding="utf-8").strip() else None
+    )
+    error = None
+    if outcome == "completed" and report_path is None:
+        outcome = "incomplete"
+        error = "05_report.md is missing or empty"
+    trace.log(
+        "loop_end",
+        {"outcome": outcome, "turns": budget._turns, "tool_calls": budget._tool_calls},
+    )
+    return LoopResult(
+        outcome,
+        budget._turns,
+        budget._tool_calls,
+        report_path=report_path,
+        error=error,
+    )
+
+
 def run(
     *,
     llm_config: LLMConfig,
@@ -186,32 +208,16 @@ def run(
         trace.log("verdict", {"label": verdict.label, "details": str(verdict)})
 
         if verdict.all_pass:
-            trace.log(
-                "loop_end",
-                {"outcome": "completed", "turns": budget._turns, "tool_calls": budget._tool_calls},
-            )
-            report = job_dir / "05_report.md"
+            loop_result = _finish_result(job_dir, trace, budget, "completed")
             if progress_callback:
-                progress_callback(budget._turns, budget.summary, "ALL PASS — complete")
-            return LoopResult(
-                "completed",
-                budget._turns,
-                budget._tool_calls,
-                report_path=report if report.exists() else None,
-            )
+                status = loop_result.error or "ALL PASS — complete"
+                progress_callback(budget._turns, budget.summary, status)
+            return loop_result
 
         transcript.append({"role": "system", "content": str(verdict)})
         if progress_callback:
             progress_callback(budget._turns, budget.summary, f"verdict: {verdict.label}")
 
-    trace.log(
-        "loop_end",
-        {"outcome": "budget_exhausted", "turns": budget._turns, "tool_calls": budget._tool_calls},
-    )
-    report = job_dir / "05_report.md"
-    return LoopResult(
-        "budget_exhausted",
-        budget._turns,
-        budget._tool_calls,
-        report_path=report if report.exists() else None,
-    )
+    verdict = run_verifiers(job_dir, re_client=re_client, project=project)
+    trace.log("verdict", {"label": verdict.label, "details": str(verdict)})
+    return _finish_result(job_dir, trace, budget, "budget_exhausted")
