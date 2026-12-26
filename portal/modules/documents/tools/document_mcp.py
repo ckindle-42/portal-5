@@ -50,7 +50,7 @@ _route: Callable[
     Callable[[Callable[..., Awaitable[Response]]], Callable[..., Awaitable[Response]]],
 ] = mcp.custom_route
 
-OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "data/generated"))
+OUTPUT_DIR = Path(os.getenv("WORKSPACE_DIR") or os.getenv("OUTPUT_DIR") or "data/generated")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATES_DIR = Path(__file__).resolve().parents[4] / "config" / "documents" / "templates"
 
@@ -292,7 +292,7 @@ def _resolve_input_path(file_path: str) -> Path:
 
 
 def _office_dir() -> Path:
-    """Rule 11 write directory. OUTPUT_DIR is the workspace mount in this container."""
+    """Rule 11 write directory. OUTPUT_DIR is the workspace root in this container."""
     return category_output_dir("documents", root=OUTPUT_DIR)
 
 

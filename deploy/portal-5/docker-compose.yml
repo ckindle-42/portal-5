@@ -423,14 +423,14 @@ services:
     environment:
       - DOCUMENTS_MCP_PORT=8913
       - MCP_PORT=8913
-      - OUTPUT_DIR=/app/data/generated
+      - WORKSPACE_DIR=/workspace
       # Generated files are handed back via Open WebUI's files API (:8080).
       - OPENWEBUI_URL=http://open-webui:8080
       - OWUI_API_KEY=${OWUI_API_KEY:-}
       - PORTAL_PUBLIC_URL=${PORTAL_PUBLIC_URL:-}
     command: ["python", "-m", "portal.modules.documents.tools.document_mcp"]
     volumes:
-      - ${AI_OUTPUT_DIR:-${HOME}/AI_Output}:/app/data/generated
+      - ${AI_OUTPUT_DIR:-${HOME}/AI_Output}:/workspace
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8913/health"]
       interval: 30s
