@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 from scripts.hunt_bed.ingest_native import _post, _records, parse_time
 
 from . import plan
 
 
-def load_receipt(spec: plan.IndexSpec) -> dict:
-    return json.loads(spec.receipt.read_text())
+def load_receipt(spec: plan.IndexSpec) -> dict[str, Any]:
+    receipt: dict[str, Any] = json.loads(spec.receipt.read_text())
+    return receipt
 
 
 def make_plan(spec: plan.IndexSpec, *, keep_metrics: bool = False) -> plan.ReindexPlan:
@@ -125,7 +128,7 @@ def ship(
     resume: bool = False,
     dry_run: bool = False,
     batch: int = 5000,
-    on_file=None,
+    on_file: Callable[[ShippedFile], None] | None = None,
 ) -> ShipReceipt:
     """Ship every kept file into the target index; resumable through state_dir/receipt.json."""
     state_dir.mkdir(parents=True, exist_ok=True)

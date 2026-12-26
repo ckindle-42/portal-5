@@ -14,6 +14,7 @@ because each bumps the same way but reads/writes a different file.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from typing import Any
 
 GREEN = "#73BF69"
 YELLOW = "#FFD700"
@@ -137,7 +138,7 @@ def metadata_panel(
 
 
 def section_table(
-    rows: list[dict],
+    rows: list[dict[str, str]],
     section_descriptions: dict[str, str],
     *,
     eligible_extra: tuple[str, ...],
@@ -153,7 +154,7 @@ def section_table(
     max-height 560, desc 90/300px. uat uses eligible_extra=("SKIP","MANUAL"),
     alphabetical order, max-height 480, desc 80/260px.
     """
-    sections: dict[str, Counter] = defaultdict(Counter)
+    sections: dict[str, Counter[str]] = defaultdict(Counter)
     for r in rows:
         sections[r["section"]][r["status"]] += 1
 
@@ -225,7 +226,7 @@ def section_table(
 
 
 def failures_panel(
-    rows: list[dict],
+    rows: list[dict[str, str]],
     *,
     status_order: list[str],
     status_color: dict[str, str],
@@ -283,7 +284,7 @@ def failures_panel(
 
 
 def trend_table(
-    runs: list[dict],
+    runs: list[dict[str, Any]],
     *,
     empty_note: str,
     include_sha: bool,

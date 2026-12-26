@@ -25,7 +25,7 @@
 import json
 from typing import Any
 
-import regex as re
+import regex as re  # type: ignore[import-untyped]  # types-regex is not a repo dependency
 
 tool_call_start = "<｜tool▁calls▁begin｜>"
 tool_call_end = "<｜tool▁calls▁end｜>"
@@ -37,7 +37,7 @@ _call_regex = re.compile(
 )
 
 
-def parse_tool_call(text: str, tools: Any | None = None):
+def parse_tool_call(text: str, tools: Any | None = None) -> list[dict[str, Any]]:
     """Every complete tool call in the payload, in order.
 
     Returns a LIST of {"name", "arguments"} — the oMLX consumer
@@ -46,7 +46,7 @@ def parse_tool_call(text: str, tools: Any | None = None):
     Raises ValueError when no call is present (the consumer's no-tool-call
     signal), never returns a fabricated one.
     """
-    calls = []
+    calls: list[dict[str, Any]] = []
     for match in _call_regex.finditer(text):
         calls.append({"name": match.group("name"), "arguments": json.loads(match.group("args"))})
     if not calls:
