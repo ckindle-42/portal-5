@@ -412,18 +412,6 @@ that nothing changed in the register's extracted surface.
 
 ---
 
-- **ID**: HOST-MEMORY-SAFETY-W3-MCP
-- **Status**: OPEN BY CHOICE. The production path is covered; the direct MCP-protocol path is deliberately not.
-- **Description**: Client-disconnect cancellation (`TASK_HOST_MEMORY_SAFETY_V1` W3) lives in the compliance MCP's REST route `/tools/{tool_name}` (`invoke_tool`). The pipeline's tool registry and the acceptance harnesses call that route, so their abandoned calls stop within seconds. A client that speaks the MCP protocol itself (streamable HTTP, for example Claude Code's `portal-compliance` tools) goes through the MCP SDK's request handling, which does not bind the cancel token, so a long tool call it abandons runs to completion server-side.
-- **Mitigation**: The model calls such a run makes still pass through the pipeline's load guard, so a cold load cannot exceed host memory; the abandoned work only holds its model busy until it finishes.
-- **Revisit trigger**: a long compliance tool (`compliance_ask`, sweeps) becomes routinely called over the MCP protocol, or the SDK exposes a per-request cancellation hook the tool runner can bind to the same token.
-
-## Why
-
-The cancel token is bound where the tool is dispatched. The REST route is the one Portal code owns end to end, and it carries the production traffic. Binding it inside the MCP SDK's own dispatch would mean patching or wrapping the SDK's request loop, for clients that today are operator tools rather than production callers.
-
----
-
 ### Voice Cloning Constraints
 
 - **Status**: OPEN BY CHOICE. Cloning stays on Higgs in `scripts/mlx-speech.py`, Apple Silicon only, with no provenance watermark.
@@ -902,3 +890,4 @@ Removed entries already resolved in tracked code at HEAD. Evidence is a HEAD pat
 | P5-QAT-READING-BOUNDED-001 | resolved | `lc-compliance-reading-bounded` retargeted to `auto-compliance::reading` (`15a790287`) in `config/qat_landing_cases.yaml`. |
 | P5-QAT-TRACE-001 | resolved | `_classify_compliance_judgment` records `backend` and `model` on the turn trace from `x-portal-route` (`727efcae7`, `portal/platform/inference/router/handlers.py`), and `_maybe_dispatch_compliance_judgment` returns `None` when no CIP Part is named; live-verified on `s4-auto-compliance-core` (`c55ac00ae`). |
 | P5-DISK-001 | resolved | Live-verified 2026-12-25: `portal5-mcp-security` bind-mounts `/Volumes/data01/portal5_security_hf_cache` (14 GB) at `/app/data/hf_cache` (`deploy/portal-5/docker-compose.yml`), and the old `portal-5_security-hf-cache` Docker volume is removed. |
+| HOST-MEMORY-SAFETY-W3-MCP | resolved (code) | `_bind_call_cancellation` in `portal/modules/compliance/tools/compliance_mcp.py` wraps `mcp.call_tool`: every native MCP-protocol tool call binds a fresh `CancelToken` (deferring to one already bound) and a watchdog sibling task cancels it when the request task is cancelled; `anyio.to_thread`'s context copy carries the token into the tool's worker thread. REST `invoke_tool` unchanged. Live MCP-protocol disconnect proof remains orchestrator-owned. |

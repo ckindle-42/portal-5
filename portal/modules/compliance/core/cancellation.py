@@ -2,7 +2,9 @@
 
 ``invoke_tool`` binds a :class:`CancelToken` in a ``ContextVar`` and runs the
 tool in an executor under a copy of that context. When the HTTP client goes
-away it cancels the token. Model calls check it before each request and while
+away it cancels the token; the native MCP-protocol dispatcher binds the same
+kind of token and cancels it when the request task is cancelled. Model calls
+check it before each request and while
 streaming; the council and sweep loops check it between seats and readings.
 
 :class:`TurnCancelled` derives from ``BaseException`` on purpose: the reading
@@ -18,7 +20,7 @@ from __future__ import annotations
 import contextvars
 import threading
 
-__all__ = ["CancelToken", "TurnCancelled", "bind", "cancelled", "check"]
+__all__ = ["CancelToken", "TurnCancelled", "bind", "cancelled", "check", "current", "unbind"]
 
 
 class TurnCancelled(BaseException):  # noqa: N818 - named by the task contract
@@ -43,9 +45,19 @@ _TOKEN: contextvars.ContextVar[CancelToken | None] = contextvars.ContextVar(
 )
 
 
-def bind(token: CancelToken) -> None:
-    """Install ``token`` in the current context (call inside the copied context)."""
-    _TOKEN.set(token)
+def bind(token: CancelToken) -> contextvars.Token[CancelToken | None]:
+    """Install ``token`` in the current context; return the reset token for ``unbind``."""
+    return _TOKEN.set(token)
+
+
+def unbind(reset: contextvars.Token[CancelToken | None]) -> None:
+    """Undo a :func:`bind` so a finished call's token cannot leak into the next one."""
+    _TOKEN.reset(reset)
+
+
+def current() -> CancelToken | None:
+    """The token bound in this context, if any (lets a second binder defer to the first)."""
+    return _TOKEN.get()
 
 
 def cancelled() -> bool:
