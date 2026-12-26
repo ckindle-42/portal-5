@@ -40,6 +40,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import yaml
 
@@ -118,7 +119,7 @@ def query_batches(
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     unique = merge_packages(packages)
-    queries = [
+    queries: list[dict[str, object]] = [
         {"package": {"name": pkg.name, "ecosystem": pkg.ecosystem}, "version": pkg.version}
         for pkg in unique
     ]
@@ -149,7 +150,8 @@ def _has_malware_id(finding: Mapping[str, object]) -> bool:
     ids = finding.get("ids", finding.get("id", ""))
     if isinstance(ids, str):
         ids = ids.split("|")
-    return any(str(value).upper().startswith("MAL-") for value in ids)
+    values = cast("Iterable[object]", ids)
+    return any(str(value).upper().startswith("MAL-") for value in values)
 
 
 def _alertable_finding(finding: Mapping[str, object]) -> bool:
@@ -486,7 +488,8 @@ def _npm_latest(package: str) -> str:
 
     def _fetch() -> dict[str, object]:
         with urllib.request.urlopen(url, timeout=15) as response:
-            return json.loads(response.read().decode())
+            data: dict[str, object] = json.loads(response.read().decode())
+            return data
 
     try:
         data = _retry_request(_fetch, attempts=3, base_delay=0.5)
@@ -554,7 +557,8 @@ def _post_json(url: str, body: dict[str, object]) -> dict[str, object]:
             url, data=payload, headers={"Content-Type": "application/json"}
         )
         with urllib.request.urlopen(req, timeout=45) as response:  # fixed OSV endpoint
-            return json.loads(response.read().decode())
+            data: dict[str, object] = json.loads(response.read().decode())
+            return data
 
     return _retry_request(_send)
 
@@ -565,7 +569,9 @@ def _version_key(value: str) -> tuple[int, ...]:
 
 def _fixed_versions(vuln: Mapping[str, object], package: PackageRef) -> str:
     fixed: list[str] = []
-    for affected in vuln.get("affected", []) if isinstance(vuln.get("affected", []), list) else []:
+    affected_all = vuln.get("affected", [])
+    affected_list: list[object] = affected_all if isinstance(affected_all, list) else []
+    for affected in affected_list:
         if not isinstance(affected, dict):
             continue
         identity = affected.get("package", {})
@@ -596,7 +602,8 @@ def _fetch_vuln(vuln_id: str) -> dict[str, object]:
 
     def _get() -> dict[str, object]:
         with urllib.request.urlopen(url, timeout=20) as response:  # fixed OSV endpoint
-            return json.loads(response.read().decode())
+            data: dict[str, object] = json.loads(response.read().decode())
+            return data
 
     return _retry_request(_get)
 
@@ -676,9 +683,9 @@ def query_osv(packages: Iterable[PackageRef]) -> tuple[list[dict[str, str]], lis
         vuln_id = str(vuln.get("id", "UNKNOWN"))
         detail = vuln if isinstance(vuln.get("affected"), list) else details.get(vuln_id, vuln)
         row = _finding(package, detail)
-        key = (*_package_key(package), row["id"])
-        if key not in seen:
-            seen.add(key)
+        dedupe_key = (*_package_key(package), row["id"])
+        if dedupe_key not in seen:
+            seen.add(dedupe_key)
             findings.append(row)
     return findings, errors
 
@@ -1040,7 +1047,7 @@ def scan_docker_images(
     if stale:
         print(f"Removed {stale} stale image-scan export(s) from {scratch_dir}", flush=True)
     images, errors = _docker_images(docker)
-    keys, inspect_errors = image_inventory(docker, list(images))
+    keys, inspect_errors = image_inventory(docker, images)
     errors.extend(inspect_errors)
     scanner_id = _scanner_version(scanner)
     cache: dict[str, dict[str, object]] = (
@@ -1055,13 +1062,13 @@ def scan_docker_images(
         for key, refs in sorted(keys.items(), key=lambda item: item[1][0]):
             entry = cache.get(key)
             if isinstance(entry, dict):
+                entry_findings = cast("list[dict[str, str]]", entry.get("findings", []))
                 rows = [
-                    dict(row, source="docker image " + ", ".join(refs))
-                    for row in entry.get("findings", [])
+                    dict(row, source="docker image " + ", ".join(refs)) for row in entry_findings
                 ]
                 findings.extend(rows)
                 rows_by_key[key] = rows
-                packages += int(entry.get("packages", 0))
+                packages += int(cast("int | str", entry.get("packages", 0)))
                 cached += 1
                 continue
             print(f"Scanning Docker image {refs[0]}", flush=True)
@@ -1185,7 +1192,7 @@ def brew_security_split(
             vulns = result.get("vulns", []) if isinstance(result, dict) else []
             if not vulns:
                 continue
-            identity = query.get("package", {})
+            identity = cast("dict[str, object]", query.get("package", {}))
             row_name = owner.get(
                 (str(identity.get("name", "")), str(identity.get("ecosystem", ""))), ""
             )
@@ -1245,9 +1252,9 @@ def _render_delta(delta: Mapping[str, object]) -> list[str]:
             "Baseline run: no previous sweep state, so every finding below counts as new.",
             "",
         ]
-    new = delta.get("new", [])
-    carried = delta.get("carried", [])
-    resolved = delta.get("resolved", [])
+    new = cast("list[object]", delta.get("new", []))
+    carried = cast("list[object]", delta.get("carried", []))
+    resolved = cast("list[object]", delta.get("resolved", []))
     return [
         f"## Delta vs previous sweep ({previous_date})",
         "",
@@ -1366,7 +1373,11 @@ def compute_delta(
     """Classify this run's findings against the stored last-run state: new / carried / resolved."""
     if previous is None:
         return {"baseline": True, "previous_date": "", "new": rows, "carried": [], "resolved": []}
-    prior_rows = [row for row in previous.get("findings", []) if isinstance(row, Mapping)]
+    prior_rows = [
+        row
+        for row in cast("list[object]", previous.get("findings", []))
+        if isinstance(row, Mapping)
+    ]
     prior = {_finding_identity(row) for row in prior_rows}
     current: dict[tuple[str, str, str, str], dict[str, str]] = {
         _finding_identity(row): row for row in rows
