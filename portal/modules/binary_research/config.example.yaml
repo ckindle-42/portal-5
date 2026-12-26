@@ -6,13 +6,11 @@ projects_root: ~/.portal5/binresearch   # each research item is a subfolder here
 llm:
   base_url: http://127.0.0.1:11434/v1
   api_key: local
-  # Leave unset to be prompted (TTY) or default to Qwen3.8-27B for the analysis loop.
-  # model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M   # dense, thinking, slow, strong (DEFAULT)
+  # model: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k   # default; -ctxNk tag sets ctx length
   temperature: 0.2
   max_tokens: 4096
   timeout: 600
-  extra_body:
-    num_ctx: 262144   # REQUIRED — bare tags default to Ollama's 32768 cap
+  extra_body: {}   # Ollama /v1 ignores num_ctx; -ctxNk tag sets context length (default -ctx96k).
 
 scaffold:
   # Fast MoE that drives the new-project interview (rapid-fire Q&A).

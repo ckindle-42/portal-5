@@ -44,7 +44,7 @@ from .workspace import (
     verifier_count,
 )
 
-DEFAULT_MODEL = "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M"
+DEFAULT_MODEL = "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k"
 SCAFFOLD_MODEL = "portal5/gemma4-26b-heretic:q4_K_M-ctx256k"  # fastest MoE
 MODEL_MENU = [
     (DEFAULT_MODEL, "Qwen3.8-27B dense — thinking, slow, strong (default)"),
@@ -52,7 +52,6 @@ MODEL_MENU = [
     ("portal5/gemma4-26b-heretic:q4_K_M-ctx256k", "Gemma-4-26B-A4B MoE — rapid-fire (fastest)"),
     ("portal5/ornith15ab-35b:q4_K_M-ctx256k", "Ornith-1.5 35B-A3B MoE — rapid-fire"),
 ]
-DEFAULT_NUM_CTX = 262144
 
 
 def _load_config(path: Path | None) -> dict[str, Any]:
@@ -89,8 +88,9 @@ def _resolve_model(cli_model: str | None, cfg: dict[str, Any]) -> str:
 
 def _llm_config(cfg: dict[str, Any], model: str) -> LLMConfig:
     llm = cfg.get("llm", {})
-    extra = dict(llm.get("extra_body", {}))
-    extra.setdefault("num_ctx", DEFAULT_NUM_CTX)
+    # Ollama /v1 ignores num_ctx; -ctxNk tag (default -ctx96k) sets context length.
+    # `or {}` guards a null YAML `extra_body:` (parses as None) so dict() never raises TypeError.
+    extra = dict(llm.get("extra_body") or {})
     return LLMConfig(
         base_url=llm.get("base_url", "http://127.0.0.1:11434/v1"),
         api_key=llm.get("api_key", "local"),

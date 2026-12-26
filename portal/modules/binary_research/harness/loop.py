@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
@@ -168,7 +169,7 @@ def run(
                 {
                     "id": tc.id,
                     "type": "function",
-                    "function": {"name": tc.name, "arguments": str(tc.arguments)},
+                    "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
                 }
                 for tc in response.tool_calls
             ]

@@ -968,6 +968,16 @@ async def metrics() -> PlainTextResponse:
         "# TYPE portal_workspaces_total gauge",
         f"portal_workspaces_total {len(WORKSPACES)}",
     ]
+    # Refresh oMLX cache gauges before exposition; never break /metrics.
+    try:
+        from portal.platform.inference.router.backend_introspect import (
+            refresh_omlx_cache_metrics,
+        )
+
+        await refresh_omlx_cache_metrics()
+    except Exception:
+        logger.debug("oMLX cache metrics refresh failed", exc_info=True)
+
     # Hand-rolled gauges + prometheus_client registry; use the multiprocess
     # collector when PROMETHEUS_MULTIPROC_DIR is set. The registry is cached —
     # MultiProcessCollector reads from disk files on each call.

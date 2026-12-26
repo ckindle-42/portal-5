@@ -419,6 +419,35 @@ _load_guard_ceiling_bytes = Gauge(
     registry=_REGISTRY,
     multiprocess_mode="livemostrecent",
 )
+_omlx_cached_tokens = Gauge(
+    "portal5_omlx_cached_tokens",
+    "Session cumulative prompt tokens restored from oMLX prefix cache (/api/status total_cached_tokens)",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+_omlx_prompt_tokens = Gauge(
+    "portal5_omlx_prompt_tokens",
+    "Session cumulative prompt tokens processed by oMLX (/api/status total_prompt_tokens)",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+_omlx_cache_efficiency_pct = Gauge(
+    "portal5_omlx_cache_efficiency_pct",
+    "Session oMLX prefix-cache efficiency percentage (/api/status cache_efficiency)",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+
+
+def record_omlx_cache_status(
+    cached_tokens: float, prompt_tokens: float, efficiency_pct: float
+) -> None:
+    """Publish oMLX session prefix-cache totals from /api/status."""
+    _omlx_cached_tokens.set(cached_tokens)
+    _omlx_prompt_tokens.set(prompt_tokens)
+    _omlx_cache_efficiency_pct.set(efficiency_pct)
+
+
 # ── Power & cost metrics (M6-T02) ─────────────────────────────────────────
 _power_current_watts = Gauge(
     "portal5_power_current_watts",

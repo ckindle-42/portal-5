@@ -57,13 +57,14 @@ cat ~/.portal5/binresearch/router_fw/05_report.md
 
 | Model | Role |
 |-------|------|
-| `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M` | Analysis loop — thinking, slow, strong (**default**) |
+| `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | Analysis loop — thinking, slow, strong (**default**) |
 | `portal5/gemma4-26b-heretic:q4_K_M-ctx256k` | Scaffold interview (fastest) + rapid-fire analysis |
 | `portal5/hauhaucs-qwen36-35b:q4_K_M-ctx256k` | Rapid-fire analysis |
 | `portal5/ornith15ab-35b:q4_K_M-ctx256k` | Rapid-fire analysis |
 
-`--model` (or `llm.model`) pins the analysis model and skips the prompt. `num_ctx` is
-raised to 262144 automatically.
+`--model` (or `llm.model`) pins the analysis model and skips the prompt. Ollama
+`/v1/chat/completions` ignores top-level `num_ctx`; context length comes from the baked
+`-ctxNk` tag on the model id (default `-ctx96k`).
 
 ## Tools
 

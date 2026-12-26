@@ -67,9 +67,33 @@ case "${1:-up}" in
     docker compose pull $(docker compose config --services | grep -vx open-webui) \
       || echo "[portal-5] ⚠️  Some images could not be pulled — using cached versions."
 
-    # Daily operation runs oMLX's balanced memory guard
-    "$PORTAL_ROOT/.venv/bin/python" "$PORTAL_ROOT/scripts/omlx_memory_tier.py" balanced \
-      || echo "[portal-5] ⚠️  could not set the oMLX balanced memory tier."
+    # oMLX memory guard tier (default balanced; operator can override via env/.env).
+    _omlx_tier_source="default"
+    desired_tier="${OMLX_MEMORY_GUARD_TIER:-}"
+    if [ -n "$desired_tier" ]; then
+      _omlx_tier_source="env"
+    elif [ -f "$ENV_FILE" ]; then
+      desired_tier="$( { grep -m1 '^OMLX_MEMORY_GUARD_TIER=' "$ENV_FILE" || true; } | cut -d= -f2- | sed 's/#.*//; s/["'"'"'[:space:]]//g')"
+      if [ -n "$desired_tier" ]; then
+        _omlx_tier_source="env file"
+      fi
+    fi
+    desired_tier="${desired_tier:-balanced}"
+
+    desired_ceiling="${OMLX_MEMORY_CUSTOM_CEILING_GB:-}"
+    if [ -z "$desired_ceiling" ] && [ -f "$ENV_FILE" ]; then
+      desired_ceiling="$( { grep -m1 '^OMLX_MEMORY_CUSTOM_CEILING_GB=' "$ENV_FILE" || true; } | cut -d= -f2- | sed 's/#.*//; s/["'"'"'[:space:]]//g')"
+    fi
+
+    if [ "$desired_tier" = "custom" ] && [ -n "$desired_ceiling" ]; then
+      echo "[portal-5] Setting oMLX memory guard tier: custom (ceiling ${desired_ceiling}GB, source: ${_omlx_tier_source})"
+      "$PORTAL_ROOT/.venv/bin/python" "$PORTAL_ROOT/scripts/omlx_memory_tier.py" custom --ceiling-gb "$desired_ceiling" \
+        || echo "[portal-5] ⚠️  could not set the oMLX custom memory tier (ceiling ${desired_ceiling}GB)."
+    else
+      echo "[portal-5] Setting oMLX memory guard tier: ${desired_tier} (source: ${_omlx_tier_source})"
+      "$PORTAL_ROOT/.venv/bin/python" "$PORTAL_ROOT/scripts/omlx_memory_tier.py" "$desired_tier" \
+        || echo "[portal-5] ⚠️  could not set the oMLX ${desired_tier} memory tier."
+    fi
 
     # The load guard admits an oMLX cold load only inside the engine's own
     # prefill-safe share of its ceiling (past it oMLX aborts mid-prefill, which no
