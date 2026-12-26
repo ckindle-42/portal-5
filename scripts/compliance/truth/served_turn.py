@@ -12,30 +12,36 @@ from typing import Any
 
 def window_fields(prompt_tokens: int | None, window: int | None) -> dict[str, Any]:
     """Unknown measurements remain None, including the exceedance flag."""
-    known = prompt_tokens is not None and window is not None and window > 0
+    if prompt_tokens is None or window is None or window <= 0:
+        return {
+            "serving_window": window,
+            "prompt_tokens": prompt_tokens,
+            "window_pressure": None,
+            "window_exceeded": None,
+        }
     return {
         "serving_window": window,
         "prompt_tokens": prompt_tokens,
-        "window_pressure": prompt_tokens / window if known else None,
-        "window_exceeded": prompt_tokens >= window if known else None,
+        "window_pressure": prompt_tokens / window,
+        "window_exceeded": prompt_tokens >= window,
     }
 
 
 def capture(
-    session,
+    session: Any,
     router: str,
     correlation_id: str,
     route: str,
     prompt_tokens: int | None,
     *,
-    headers: dict,
-) -> dict:
+    headers: dict[str, str],
+) -> dict[str, Any]:
     """Read a completed pipeline trace and serving metadata without changing either."""
     from portal.platform.inference.cluster_backends import BackendRegistry
     from portal.platform.inference.omlx_auth import omlx_headers
 
-    out: dict = {"correlation_id": correlation_id, "errors": []}
-    trace = {}
+    out: dict[str, Any] = {"correlation_id": correlation_id, "errors": []}
+    trace: dict[str, Any] = {}
     if correlation_id:
         try:
             response = session.get(
@@ -76,7 +82,7 @@ def capture(
             if backend.type == "omlx":
                 response = session.get(f"{url}/v1/models", headers=omlx_headers(), timeout=10)
                 response.raise_for_status()
-                entry = next(
+                entry: dict[str, Any] = next(
                     (m for m in response.json().get("data", []) if m.get("id") == model), {}
                 )
                 window = entry.get("max_model_len")

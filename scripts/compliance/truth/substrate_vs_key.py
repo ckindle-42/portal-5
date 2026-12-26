@@ -37,6 +37,7 @@ import json
 import pathlib
 import re
 import sys
+from typing import Any
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
@@ -52,7 +53,9 @@ def _clean_ref(ref: str) -> str:
     return re.sub(r"\s*\([^)]*\)\s*$", "", ref.strip()).strip()
 
 
-def _population_surface(repo, requirement_scope, render, ref):
+def _population_surface(
+    repo: Any, requirement_scope: Any, render: Any, ref: str
+) -> tuple[dict[str, str], set[str]]:
     """(edges ids with statuses, material ids) for one regulatory ref."""
     edges: dict[str, str] = {}
     material: set[str] = set()
@@ -69,7 +72,9 @@ def _population_surface(repo, requirement_scope, render, ref):
     return edges, material
 
 
-def _coverage_surface(repo, requirement_scope, compliance_coverage, ref: str) -> set[str]:
+def _coverage_surface(
+    repo: Any, requirement_scope: Any, compliance_coverage: Any, ref: str
+) -> set[str]:
     """Read exactly the module's scope, including Part rows of a parent query."""
     from portal.modules.compliance.core.reading_assembly import parse_ref
 
@@ -87,9 +92,9 @@ def _coverage_surface(repo, requirement_scope, compliance_coverage, ref: str) ->
     return ids
 
 
-def _search_surface(compliance_search, question: str) -> tuple[set[str], list[dict]]:
+def _search_surface(compliance_search: Any, question: str) -> tuple[set[str], list[dict[str, Any]]]:
     surface: set[str] = set()
-    runs: list[dict] = []
+    runs: list[dict[str, Any]] = []
     for label, kwargs in (
         ("no-filter", {}),
         ("operator", {"jurisdiction": "internal"}),
@@ -107,7 +112,14 @@ def _search_surface(compliance_search, question: str) -> tuple[set[str], list[di
     return surface, runs
 
 
-def _measure_entry(entry, repo, requirement_scope, render, compliance_coverage, compliance_search):
+def _measure_entry(
+    entry: dict[str, Any],
+    repo: Any,
+    requirement_scope: Any,
+    render: Any,
+    compliance_coverage: Any,
+    compliance_search: Any,
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
     """All four surfaces for one key entry, plus its coverage-verdict checks."""
     qid = entry["question_id"]
     key_ops = {str(i["section_id"]) for i in entry.get("operator_evidence") or []}
@@ -116,7 +128,7 @@ def _measure_entry(entry, repo, requirement_scope, render, compliance_coverage, 
     edges: dict[str, str] = {}
     material: set[str] = set()
     coverage: set[str] = set()
-    errors: list[dict] = []
+    errors: list[dict[str, Any]] = []
     for ref in refs:
         try:
             e_ids, m_ids = _population_surface(repo, requirement_scope, render, ref)
@@ -143,7 +155,7 @@ def _measure_entry(entry, repo, requirement_scope, render, compliance_coverage, 
         compliance_search, str(entry.get("question") or "")
     )
     surfaces = {"edges": set(edges), "material": material, "coverage": coverage}
-    row: dict = {
+    row: dict[str, Any] = {
         "question_id": qid,
         "suite": entry.get("suite"),
         "split": entry.get("split"),
@@ -169,9 +181,14 @@ def _measure_entry(entry, repo, requirement_scope, render, compliance_coverage, 
     return errors, row, _verdict_checks(entry, coverage_by_part, repo, requirement_scope)
 
 
-def _verdict_checks(entry, coverage_by_part, repo, requirement_scope) -> list[dict]:
+def _verdict_checks(
+    entry: dict[str, Any],
+    coverage_by_part: dict[str, set[str]],
+    repo: Any,
+    requirement_scope: Any,
+) -> list[dict[str, Any]]:
     """Per-Part coverage facts vs the coverage tool's recorded links."""
-    checks: list[dict] = []
+    checks: list[dict[str, Any]] = []
     for fact in entry.get("facts") or []:
         part = fact.get("part")
         if not part or "coverage" not in fact:
@@ -226,9 +243,9 @@ def main(argv: list[str] | None = None) -> int:
     db_sha = hashlib.sha256(pathlib.Path(repo.path).read_bytes()).hexdigest()
     generated = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     not_in_key: dict[str, set[str]] = {"edges": set(), "coverage": set()}
-    verdict_checks: list[dict] = []
+    verdict_checks: list[dict[str, Any]] = []
     for entry in key.get("entries") or []:
         errors, row, checks = _measure_entry(
             entry, repo, requirement_scope, render, compliance_coverage, compliance_search
@@ -239,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
             not_in_key[surface] |= set(row.get(f"{surface}_not_in_key") or [])
         verdict_checks.extend(checks)
 
-    def _agg(surface: str) -> dict:
+    def _agg(surface: str) -> dict[str, Any]:
         recalls = [
             r["recall"][surface] for r in results if r.get("recall", {}).get(surface) is not None
         ]

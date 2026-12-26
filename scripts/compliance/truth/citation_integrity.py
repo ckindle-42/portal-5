@@ -79,7 +79,7 @@ _PLACEHOLDER = re.compile(r"\b(?:[OR]-xxxxxx|[OR]-a1b2c3)\b", re.I)
 __all__ = ["integrity", "MIN_QUOTE_WORDS", "resolve_token"]
 
 
-def resolve_token(store: Any, raw: str) -> dict | None:
+def resolve_token(store: Any, raw: str) -> dict[str, Any] | None:
     """Full id → ``cite_as`` token → unique prefix. Ambiguous or absent
     resolves to None — never a guess, never a near neighbour. (Moved
     unchanged from ``ask_conversational._resolve_token``.)"""
@@ -134,17 +134,17 @@ def integrity(
     min_quote_words: int = MIN_QUOTE_WORDS,
     question: str = "",
     tool_outputs: list[dict[str, Any]] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Claim-line citation integrity of ``answer`` against ``store``."""
 
     answer = str(answer or "")
     q_fold = _question_fold(question)
     tool_texts = _tool_text_folds(tool_outputs)
-    quote_records: list[dict] = []
-    token_records: list[dict] = []
+    quote_records: list[dict[str, Any]] = []
+    token_records: list[dict[str, Any]] = []
     fabricated: list[str] = []
     sides: set[str] = set()
-    lines: list[dict] = []
+    lines: list[dict[str, Any]] = []
     for raw_line in answer.splitlines():
         measured = _measure_line(store, raw_line, min_quote_words, q_fold, tool_texts)
         if measured is None:
@@ -179,7 +179,7 @@ def integrity(
     }
 
 
-def _token_record(store: Any, token: str) -> dict:
+def _token_record(store: Any, token: str) -> dict[str, Any]:
     entry = resolve_token(store, token)
     if entry is None:
         return {"token": token, "resolved": False}
@@ -187,14 +187,14 @@ def _token_record(store: Any, token: str) -> dict:
 
 
 def _question_fold(question: str) -> str:
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     return _fold(question) if question.strip() else ""
 
 
 def _is_question_quote(quote: str, question_fold: str) -> bool:
     """A span that restates the user's own question cites nothing in the store."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     folded = _fold(quote)
     return bool(question_fold and folded and folded in question_fold)
@@ -202,9 +202,9 @@ def _is_question_quote(quote: str, question_fold: str) -> bool:
 
 def _doc_names(store: Any) -> frozenset[str]:
     """Folded logical_ids and their basenames from ``source_documents``."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
-    names = getattr(store, _DOC_NAMES_ATTR, None)
+    names: frozenset[str] | None = getattr(store, _DOC_NAMES_ATTR, None)
     if names is not None:
         return names
     collected: set[str] = set()
@@ -230,8 +230,8 @@ def _doc_names(store: Any) -> frozenset[str]:
 
 def _is_doc_name_or_ref(store: Any, quote: str) -> bool:
     """Quoted store logical_id/filename or bare regulatory ref is not evidence."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
     from portal.modules.compliance.core.reading_assembly import parse_ref
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     cleaned = str(quote or "").strip().rstrip(".,;:")
     if not cleaned:
@@ -280,7 +280,7 @@ def _collect_tool_messages(out: Any, texts: list[str]) -> None:
 
 def _tool_text_folds(tool_outputs: list[dict[str, Any]] | None) -> tuple[str, ...]:
     """Folded tool arguments and non-document tool messages (errors, notes, metadata)."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     if not tool_outputs:
         return ()
@@ -304,7 +304,7 @@ def _tool_text_folds(tool_outputs: list[dict[str, Any]] | None) -> tuple[str, ..
 
 def _is_tool_text(quote: str, tool_texts: tuple[str, ...]) -> bool:
     """True when a quote matches this turn's tool arguments or error/note messages."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     folded = _fold(quote)
     return bool(tool_texts and folded and any(folded in text for text in tool_texts))
@@ -316,7 +316,7 @@ def _quote_record(
     min_quote_words: int,
     question_fold: str = "",
     tool_texts: tuple[str, ...] = (),
-) -> dict:
+) -> dict[str, Any]:
     from portal.modules.compliance.core.citation_by_quote import resolve_quote
 
     if _is_question_quote(quote, question_fold):
@@ -341,12 +341,13 @@ def _quote_record(
     return _near_quote_record(store, quote)
 
 
-def _near_quote_record(store: Any, quote: str) -> dict:
+def _near_quote_record(store: Any, quote: str) -> dict[str, Any]:
     """Whole-source windows first; named list segments at the same budget second."""
-    from portal.modules.compliance.core.citation_by_quote import _fold, _folded_index, resolve_quote
+    from portal.modules.compliance.core.citation_by_quote import _folded_index, resolve_quote
+    from portal.platform.verbatim import normalize_verbatim as _fold
     from scripts.compliance.truth.quote_fidelity import near_verbatim
 
-    matches = []
+    matches: list[dict[str, Any]] = []
     for sid, (text, _document) in _folded_index(store).items():
         hit = near_verbatim(quote, text, fold=_fold)
         if hit is not None:
@@ -417,13 +418,13 @@ def _vocabulary(store: Any) -> frozenset[str]:
 
 
 def _edit_kind(store: Any, hit: Any) -> str:
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
     from scripts.compliance.truth.quote_fidelity import edit_kind
 
     return edit_kind(hit.span, hit.window, _vocabulary(store), fold=_fold)
 
 
-def _record_kind(matches: list[dict]) -> str:
+def _record_kind(matches: list[dict[str, Any]]) -> str:
     """The closest match names the record; a tie with any garbled match is garbled."""
     best = min(m["distance"] for m in matches)
     kinds = {m["kind"] for m in matches if m["distance"] == best}
@@ -432,9 +433,10 @@ def _record_kind(matches: list[dict]) -> str:
 
 def _resolve_without_furniture(store: Any, quote: str) -> list[str]:
     """Sections whose text, with page furniture removed, holds the folded quote."""
-    from portal.modules.compliance.core.citation_by_quote import _fold, _folded_index
+    from portal.modules.compliance.core.citation_by_quote import _folded_index
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
-    index = getattr(store, _FURNITURE_INDEX_ATTR, None)
+    index: dict[str, str] | None = getattr(store, _FURNITURE_INDEX_ATTR, None)
     if index is None:
         index = {}
         for sid, (text, _doc) in _folded_index(store).items():
@@ -447,7 +449,7 @@ def _resolve_without_furniture(store: Any, quote: str) -> list[str]:
 
 def _norm_list_sep(text: str) -> str:
     """Fold literal \\n/\\t, bullet glyphs, inline dash bullets, enumerators, ';' and whitespace runs."""
-    from portal.modules.compliance.core.citation_by_quote import _fold
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     cleaned = _INLINE_DASH_BULLET.sub(" ", _LITERAL_ESC_AND_BULLET.sub(" ", text))
     folded = _INLINE_ENUM.sub(" ", _fold(cleaned))
@@ -498,9 +500,9 @@ def _resolve_without_list_separators(store: Any, quote: str) -> list[str]:
         _ELLIPSIS,
         _MIN_PART_CHARS,
         _TRAILING_ABSORBED,
-        _fold,
     )
     from portal.modules.compliance.core.section_index import resolve_sections
+    from portal.platform.verbatim import normalize_verbatim as _fold
 
     index = getattr(store, _LIST_SEP_INDEX_ATTR, None)
     rev_index = getattr(store, _LIST_SEP_REV_INDEX_ATTR, None)
@@ -549,7 +551,7 @@ def _resolve_without_list_separators(store: Any, quote: str) -> list[str]:
     return [sid for sid, (_t, doc) in index.items() if doc in hosting and sid in part_sections]
 
 
-def _forgive_mistyped(lines: list[dict]) -> None:
+def _forgive_mistyped(lines: list[dict[str, Any]]) -> None:
     """A line whose only support is an id that is a small-edit copy of an id
     that DID resolve elsewhere in the answer restates present support, so it
     stays grounded (the token itself stays reported as fabricated, as typed).
@@ -570,7 +572,7 @@ def _measure_line(
     min_quote_words: int,
     question_fold: str = "",
     tool_texts: tuple[str, ...] = (),
-) -> dict | None:
+) -> dict[str, Any] | None:
     """One line's integrity, or None when it carries no token and no quote.
 
     A line whose only quoted spans are under ``min_quote_words`` and which
@@ -623,9 +625,11 @@ def _measure_line(
     }
 
 
-def recompute(store: Any, run_dirs: list[pathlib.Path], min_quote_words: int) -> list[dict]:
+def recompute(
+    store: Any, run_dirs: list[pathlib.Path], min_quote_words: int
+) -> list[dict[str, Any]]:
     """Integrity for every ``transcripts/*.json`` answer under ``run_dirs``."""
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for run_dir in run_dirs:
         for transcript in sorted((run_dir / "transcripts").glob("*.json")):
             try:

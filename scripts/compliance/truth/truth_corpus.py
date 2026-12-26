@@ -33,7 +33,7 @@ import sys
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import _local  # noqa: E402
+import _local  # type: ignore[import-not-found]  # noqa: E402
 
 REPO = _local.REPO
 DEFAULT_ROOTS = (_local.RUNS,)
@@ -73,7 +73,7 @@ def run_name(
 
 def run_dirs(root: pathlib.Path) -> list[pathlib.Path]:
     """Every directory that holds a non-empty ``transcripts/`` folder."""
-    found = []
+    found: list[pathlib.Path] = []
     for folder in sorted(root.rglob("transcripts")):
         if folder.is_dir() and any(folder.glob("*.json")):
             found.append(folder.parent)
@@ -101,9 +101,9 @@ def suite_of(receipt_path: pathlib.Path | None) -> str:
     return "other"
 
 
-def row_index(receipt: Any) -> dict[str, dict]:
+def row_index(receipt: Any) -> dict[str, dict[str, Any]]:
     """Receipt rows by transcript stem: ``<standard>__<key>`` or ``<key>``."""
-    index: dict[str, dict] = {}
+    index: dict[str, dict[str, Any]] = {}
     for row in (receipt or {}).get("rows") or []:
         if not isinstance(row, dict):
             continue
@@ -116,7 +116,7 @@ def row_index(receipt: Any) -> dict[str, dict]:
     return index
 
 
-def question_id(suite: str, row: dict, stem: str) -> str:
+def question_id(suite: str, row: dict[str, Any], stem: str) -> str:
     """The answer key's id for the question a transcript answered."""
     key = str(row.get("key") or stem.split("__")[-1])
     if suite == "product":
@@ -151,8 +151,8 @@ def provenance_row(
     receipt = receipt if isinstance(receipt, dict) else {}
     rows = [r for r in receipt.get("rows") or [] if isinstance(r, dict)]
     checks = sorted({c for r in rows for c in (r.get("checks") or {})})
-    tools: collections.Counter = collections.Counter()
-    served: collections.Counter = collections.Counter()
+    tools: collections.Counter[str] = collections.Counter()
+    served: collections.Counter[str] = collections.Counter()
     placeholders = quotes = empty = non_200 = n = 0
     for transcript in sorted((run_dir / "transcripts").glob("*.json")):
         data = _load(transcript)
@@ -161,7 +161,7 @@ def provenance_row(
         n += 1
         for name, count in (data.get("tool_calls") or {}).items():
             try:
-                tools[str(name)] += float(count)
+                tools[str(name)] += float(count)  # type: ignore[assignment]
             except (TypeError, ValueError):
                 continue
         route_tail = str(data.get("route_header") or "").split(";")[-1]
@@ -236,9 +236,9 @@ def provenance_markdown(report: dict[str, Any]) -> str:
 
 def build_queue(
     dirs: list[pathlib.Path], salt: str, roots: tuple[pathlib.Path, ...] = ()
-) -> tuple[list[dict], dict[str, dict]]:
-    items: list[dict] = []
-    unblind: dict[str, dict] = {}
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    items: list[dict[str, Any]] = []
+    unblind: dict[str, dict[str, Any]] = {}
     for run_dir in dirs:
         receipt_path = receipt_for(run_dir)
         receipt = _load(receipt_path) if receipt_path else None
@@ -277,11 +277,14 @@ def build_queue(
 
 
 def split_filter(
-    items: list[dict], unblind: dict[str, dict], key_path: pathlib.Path, split: str
-) -> tuple[list[dict], dict[str, dict], list[str]]:
+    items: list[dict[str, Any]],
+    unblind: dict[str, dict[str, Any]],
+    key_path: pathlib.Path,
+    split: str,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
     """Keep only items whose question is in ``split`` of the key; name every
     question id the key does not hold (an unkeyed item can never be judged)."""
-    import answer_key
+    import answer_key  # type: ignore[import-not-found]
 
     splits = {
         str(e["question_id"]): e.get("split")

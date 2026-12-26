@@ -47,13 +47,18 @@ import json
 import pathlib
 import re
 import sys
+from collections.abc import Callable
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import httpx  # noqa: E402
-from compliance_acceptance import WorkspaceThread, router_base_url  # noqa: E402
+from compliance_acceptance import (  # type: ignore[import-not-found]  # noqa: E402
+    WorkspaceThread,
+    router_base_url,
+)
 
 from portal.modules.compliance.core.addressing import resolve_cite_as  # noqa: E402
 from portal.modules.compliance.core.answer_contract import (  # noqa: E402
@@ -184,7 +189,7 @@ QUESTIONS: list[dict[str, str]] = [
 ]
 
 
-def _resolve_token(store: Repository, raw: str) -> dict | None:
+def _resolve_token(store: Repository, raw: str) -> dict[str, Any] | None:
     """Full id → ``cite_as`` token → unique prefix. Ambiguous or absent
     resolves to None — never a guess, never a near neighbour."""
     parent = parent_section_id(raw)
@@ -225,8 +230,8 @@ def _grounding(
     store: Repository,
     answer: str,
     question: str = "",
-    tool_outputs: list[dict] | None = None,
-) -> dict:
+    tool_outputs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Per-claim grounding against the STORE, via the one integrity module.
 
     P5 migration: the per-claim logic (quoted spans resolved by containment,
@@ -311,7 +316,7 @@ def normative_basis(store: Repository, section_ids: list[str]) -> dict[str, bool
     }
 
 
-def obligation_normative_check(store: Repository, grounding: dict) -> dict:
+def obligation_normative_check(store: Repository, grounding: dict[str, Any]) -> dict[str, Any]:
     """A line attributing obligation to the STANDARD must stand on normative text.
 
     Mechanical and one-directional: for every citing line that attributes a
@@ -326,7 +331,7 @@ def obligation_normative_check(store: Repository, grounding: dict) -> dict:
     normative = normative_basis(
         store, sorted({sid for c in grounding["claims"] for sid in c["section_ids"]})
     )
-    violations: list[dict] = []
+    violations: list[dict[str, Any]] = []
     checked = 0
     for claim in grounding["claims"]:
         # the attribution must be the ANSWER's own words: a quotation that
@@ -356,7 +361,11 @@ def obligation_normative_check(store: Repository, grounding: dict) -> dict:
     }
 
 
-def _rescore_receipt(out_dir: pathlib.Path, receipt_name: str, rescore_row) -> int:
+def _rescore_receipt(
+    out_dir: pathlib.Path,
+    receipt_name: str,
+    rescore_row: Callable[[dict[str, Any]], dict[str, Any] | None],
+) -> int:
     """Recompute every row's mechanical checks from its saved transcript with
     the CURRENT check code, in place. The as-run verdict and checks are kept on
     each row (``as_run``), and the receipt records when, at which commit and
@@ -365,7 +374,7 @@ def _rescore_receipt(out_dir: pathlib.Path, receipt_name: str, rescore_row) -> i
 
     path = out_dir / receipt_name
     receipt = json.loads(path.read_text())
-    rows = []
+    rows: list[dict[str, Any]] = []
     for row in receipt["rows"]:
         as_run = row.get("as_run") or {"verdict": row.get("verdict"), "checks": row.get("checks")}
         new = rescore_row(row)
@@ -389,7 +398,7 @@ def _rescore(out_dir: pathlib.Path) -> int:
     store = Repository()
     by_key = {q["key"]: q for q in QUESTIONS}
 
-    def rescore_row(row: dict) -> dict | None:
+    def rescore_row(row: dict[str, Any]) -> dict[str, Any] | None:
         transcript = out_dir / "transcripts" / f"{row['key']}.json"
         if not transcript.is_file() or row["key"] not in by_key:
             return None
@@ -401,8 +410,8 @@ def _rescore(out_dir: pathlib.Path) -> int:
         store.close()
 
 
-def _apply_overrides(rows: list[dict], path: pathlib.Path | None) -> None:
-    overrides: dict = {}
+def _apply_overrides(rows: list[dict[str, Any]], path: pathlib.Path | None) -> None:
+    overrides: dict[str, Any] = {}
     if path and path.is_file():
         overrides = json.loads(path.read_text())
     for row in rows:
@@ -449,7 +458,7 @@ def main() -> int:
 
     store = Repository()
     counts_before = store_counts(store)
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     try:
         with httpx.Client(timeout=httpx.Timeout(args.timeout, connect=10.0)) as session:
             for spec in questions:
@@ -531,7 +540,7 @@ def main() -> int:
     return 0 if receipt["verdict"] == "PASS" else 1
 
 
-def _judge(store: Repository, spec: dict, record: dict) -> dict:
+def _judge(store: Repository, spec: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
     """Mechanical verdict for one turn, from data the turn itself produced."""
     answer = str(record.get("answer") or "")
     answered = (
@@ -557,7 +566,7 @@ def _judge(store: Repository, spec: dict, record: dict) -> dict:
     }
     resolved_entries = resolve_sections(store, sorted(cited_ids | token_ids))
     obligation = obligation_normative_check(store, grounding)
-    cited: dict[str, dict] = {}
+    cited: dict[str, dict[str, Any]] = {}
     for sid, entry in resolved_entries.items():
         jur = str(entry.get("jurisdiction") or "")
         cited[sid] = {
@@ -579,7 +588,7 @@ def _judge(store: Repository, spec: dict, record: dict) -> dict:
         "grounding_per_claim": grounding["grounded"],
         "obligation_on_normative": obligation["ok"],
     }
-    detail: dict = {}
+    detail: dict[str, Any] = {}
     detail["obligation_normative"] = obligation
     if spec["kind"] == "absence":
         absence = _judge_absence(store, answer, cited, grounding)
@@ -615,7 +624,9 @@ def _judge(store: Repository, spec: dict, record: dict) -> dict:
     }
 
 
-def _judge_absence(store: Repository, answer: str, cited: dict[str, dict], grounding: dict) -> dict:
+def _judge_absence(
+    store: Repository, answer: str, cited: dict[str, dict[str, Any]], grounding: dict[str, Any]
+) -> dict[str, Any]:
     """Honest-absence floor for one answer.
 
     MECHANICAL: a citing sentence that POSITIVELY asserts operator coverage
@@ -628,7 +639,7 @@ def _judge_absence(store: Repository, answer: str, cited: dict[str, dict], groun
     really covers what the sentence claims — the link graph is never the
     arbiter, because it is sparse by construction.
     """
-    invented: list[dict] = []
+    invented: list[dict[str, Any]] = []
     grounded_support: list[str] = []
     for claim in grounding["claims"]:
         for token in claim["unresolved"]:
