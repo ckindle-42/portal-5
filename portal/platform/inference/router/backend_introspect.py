@@ -190,6 +190,48 @@ async def _omlx_model_loaded(base_url: str, timeout_s: float) -> bool:
         return False
 
 
+async def refresh_omlx_cache_metrics(timeout_s: float = 2.0) -> dict[str, float] | None:
+    """Probe oMLX /api/status and publish session prefix-cache gauges; never raises."""
+    try:
+        from portal.platform.inference.router import validation
+        from portal.platform.inference.router.metrics import record_omlx_cache_status
+
+        reg = validation.registry
+        if reg is None:
+            return None
+        seen: set[str] = set()
+        target_base: str | None = None
+        for backend in reg.list_healthy_backends():
+            if backend.type != "omlx":
+                continue
+            base = backend.url.rstrip("/")
+            if base in seen:
+                continue
+            seen.add(base)
+            target_base = base
+            break
+        if target_base is None:
+            return None
+        async with httpx.AsyncClient(timeout=timeout_s, auth=OmlxKeyAuth()) as client:
+            resp = await client.get(f"{target_base}/api/status")
+            if resp.status_code != 200:
+                return None
+            status = resp.json()
+        if not isinstance(status, dict):
+            return None
+        cached = float(status.get("total_cached_tokens") or 0)
+        prompt = float(status.get("total_prompt_tokens") or 0)
+        efficiency = float(status.get("cache_efficiency") or 0)
+        record_omlx_cache_status(cached, prompt, efficiency)
+        return {
+            "total_cached_tokens": cached,
+            "total_prompt_tokens": prompt,
+            "cache_efficiency": efficiency,
+        }
+    except Exception:
+        return None
+
+
 def _freeable(names: list[str], router_model: str) -> list[str]:
     """Idle Ollama residents that may be unloaded for oMLX, bench/eval lanes first: not the router, not busy with a
     request in any worker, and not keeper-protected — a failover shield only orders
