@@ -67,14 +67,14 @@ Routing is deliberately split from serving: Open WebUI only knows one OpenAI-com
 
 For the full live roster (production + eval workspaces, module, model hint) use `docs/generated/REFERENCE.md` (workspaces table) — do not maintain a second handwritten table here. A few flagship examples verified against `config/portal.yaml`:
 
-| Workspace | model_hint (Ollama) | Key tools |
+| Workspace | model_hint | Key tools |
 |---|---|---|
 | `auto` (Portal Auto Router) | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | LLM intent classifier routes onward |
 | `auto-daily` | `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k` | web_search, create_word_document, execute_python |
 | `auto-coding` | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | execute_python, execute_nodejs, execute_bash |
-| `auto-security` | `hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k` | web_search, classify_vulnerability, execute_bash |
+| `auto-security` | `Inkling-2-Mini-oQ4e-mtp` | web_search, classify_vulnerability, execute_bash |
 | `auto-documents` | `gemma4:26b-a4b-it-qat-ctx32k` | create_word_document, create_excel, create_powerpoint |
-| `auto-music` | `lfm2.5:8b-ctx8k` | music_start, music_status, music_models, speak, clone_voice, register_voice |
+| `auto-audio::music` | `Qwen3.5-9B-oQ4e-mtp` | music_start, music_status, music_models, speak, clone_voice, register_voice |
 | `auto-vision` | `qwen3-vl:32b-ctx16k` | transcribe_audio, generate_image |
 
 The `auto-daily` seat is now the Nemotron 3.5 Lightning 30B-A3B text-only lane (no vision tower); image turns on that seat reroute to the `auto-vision` workspace at the router.
@@ -149,14 +149,14 @@ Verified variant summary from `config/portal.yaml`:
 
 | Variant | Tier | Model hint | Tools |
 |---|---|---|---|
-| *(base)* | Research | `hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k` | web_search, web_fetch, classify_vulnerability, execute_python, execute_bash, kb_search, kb_list |
+| *(base)* | Research | `Inkling-2-Mini-oQ4e-mtp` | web_search, web_fetch, classify_vulnerability, execute_python, execute_bash, kb_search, kb_list, … |
 | `uncensored` | Research | `Inkling-2-Mini-abliterated-oQ4e-mtp` (Ollama failover `portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k`) | execute_bash, execute_python, remember, recall |
-| `redteam` | Simulation | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | none |
+| `redteam` | Simulation | `huihui_ai/qwen3.5-abliterated:9b-ctx64k` | none |
 | `redteam-deep` | Simulation | `supergemma4-26b-uncensored:Q4_K_M-ctx64k` | none |
-| `blueteam` | Research | `granite4.1:8b-ctx8k` | web_search, web_fetch, classify_vulnerability, kb_search, kb_list |
-| `pentest` | Execution | `fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4` | execute_bash, execute_python, web_search |
-| `purpleteam` | Simulation, 2-hop | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` → `granite4.1:8b-ctx8k` | none |
-| `purpleteam-deep` | Simulation, 4-hop | abliterated → granite → `qwen3-coder:30b-a3b-q4_K_M` → `qwen3.6:27b-q4_K_M` | none |
+| `blueteam` | Research | `granite4.1:8b-ctx16k` | web_search, web_fetch, classify_vulnerability, kb_search, kb_list, convert_sigma, query_splunk, … |
+| `pentest` | Execution | `fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx24k` | execute_bash, execute_python, web_search, protocol_hierarchy, extract_fields, conversations, recon_scan |
+| `purpleteam` | Simulation, 2-hop | `huihui_ai/qwen3.5-abliterated:9b-ctx64k` → `granite4.1:8b-ctx8k` | none |
+| `purpleteam-deep` | Simulation, 4-hop | `Inkling-2-Mini-abliterated-oQ4e-mtp` → `granite4.1:8b-ctx8k` → `qwen3-coder:30b-a3b-q4_K_M` → `qwen3.6:27b-q4_K_M` | none |
 | `purpleteam-exec` | Execution, 4-hop | `supergemma4-26b-uncensored:Q4_K_M-ctx64k` → same chain | execute_bash, execute_python, web_search |
 
 The `pentest` variant runs inside the `portal5-attack` Kali image with `$LAB_TARGET_*` env vars pre-injected and a hard prompt constraint that it open with a live `execute_bash` call. Note the `pentest` model is the Qwen3.6-35B HauhauCS abliterated MoE, which replaced an earlier `gemma-4-abliterated:E2b-qat` pick after that model failed the tool-call reliability gate.

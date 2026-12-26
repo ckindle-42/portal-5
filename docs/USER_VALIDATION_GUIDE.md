@@ -45,26 +45,28 @@ Workspace IDs and model hints come from `config/portal.yaml`; the listed variant
 | Workspace ID | Module | Model hint | Configured variants |
 |---|---|---|---|
 | `auto` | general | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | — |
-| `auto-general-uncensored` | general | `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k` | `throwaway`, `throwaway-gemma4-heretic`, `throwaway-ornith15`, `creative` |
+| `auto-general-uncensored` | general | `Inkling-2-Mini-abliterated-oQ4e-mtp` | `throwaway`, `throwaway-gemma4-heretic`, `throwaway-ornith15`, `creative` |
 | `auto-daily` | general | `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k` | `gemma-fast`, `fast`, `deep`, `nemotron`, `inkling` |
-| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | `laguna`, `northmini`, `uncensored`, `uncensored-agentic`, `fast-repair`, `heavy`, `lite`, `ornith`, `cad`, `bigfix`, `devstral_coder`, `gemma4-heretic-coder`, `glm-coder`, `hauhaucs-coder`, `ornith15-coder`, `qwen38coder`, `qwen38coder-dflash` |
+| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | `laguna`, `cascade3`, `northmini`, `uncensored`, `uncensored-agentic`, `fast-repair`, `heavy`, `lite`, `ornith`, `cad`, `bigfix`, `devstral_coder`, `gemma4-heretic-coder`, `glm-coder`, `hauhaucs-coder`, `ornith15-coder`, `qwen38coder`, `qwen38coder-dflash` |
 | `auto-spl` | general | `Qwen3.8-27B-oQ4e-mtp` | `nano` |
-| `auto-security` | security | `hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k` | `uncensored`, `pentest`, `blueteam`, `redteam`, `redteam-deep`, `purpleteam`, `purpleteam-deep`, `purpleteam-exec`, `blueteam-orchestrated`, `blueteam-council`, `security-council-qwen36-27b`, `bully-handoff-drafter`, `security-tool-granite41-8b`, `security-council-granite41-30b`, `security-council-mistral-small32-24b`, `security-expert-foundation-sec-8b` |
+| `auto-security` | security | `Inkling-2-Mini-oQ4e-mtp` | `uncensored`, `pentest`, `blueteam`, `redteam`, `redteam-deep`, `purpleteam`, `purpleteam-deep`, `purpleteam-exec`, `blueteam-orchestrated`, `blueteam-council`, `security-council-qwen36-27b`, `bully-handoff-drafter`, `security-tool-granite41-8b`, `security-council-granite41-30b`, `security-council-mistral-small32-24b`, `security-expert-foundation-sec-8b` |
 | `tools-specialist` | general | `hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k` | `fast` |
 | `auto-reasoning` | general | `hf.co/bartowski/K2-Horizon-MoVA-36B-A4B-GGUF:Q4_K_M-ctx64k` | `deep`, `math`, `glm-thinker`, `magistralstrategist` |
 | `auto-council` | general | `gemma-4-26b-a4b-it-QAT-4bit` | — |
+| `ai-council` | council | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | — |
 | `auto-documents` | documents | `gemma4:26b-a4b-it-qat-ctx32k` | `extract-uncensored` |
-| `auto-research` | research | `hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx16k` | `data` |
+| `auto-research` | research | `hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k` | `data` |
 | `auto-vision` | general | `qwen3-vl:32b-ctx16k` | `gemma4jangvision`, `gemma_vision` |
-| `security-reviewer` | security | `granite4.1:8b-ctx8k` | — |
+| `security-reviewer` | security | `Qwen4-35B-A3B-oQ4e-mtp` | — |
+| `security-investigator` | security | `Qwen4-35B-A3B-oQ4e-mtp` | — |
 | `hunt-reasoning` | security | `gemma4:26b-a4b-it-qat-ctx8k-hunt` | — |
-| `auto-compliance` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | `reading` |
-| `compliance-mapping` | compliance | `gemma4:26b-a4b-it-q4_K_M-ctx128k` | — |
+| `auto-compliance` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | `reading` |
+| `compliance-mapping` | compliance | `Qwen4-35B-A3B-oQ4e-mtp` | `qwen38` |
 | `compliance-council-qwen38` | compliance | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | — |
 | `compliance-council-granite41` | compliance | `granite4.1:30b-ctx16k` | — |
 | `compliance-council-deepseek-r1` | compliance | `hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k` | — |
 | `compliance-reading-overflow` | compliance | `gemma4:26b-a4b-it-qat-ctx64k` | — |
-| `auto-audio` | media | `gemma4:12b-it-qat-ctx8k` | `image`, `video`, `music` |
+| `auto-audio` | media | `gemma4:12b-it-qat-ctx16k` | `image`, `video`, `music` |
 | `task-router` | eval | `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k` | — |
 
 The code below prints the current persona slugs and their workspace associations, configured MCP ports, and the effective host-to-container ports from Compose. `docker compose config` resolves the operator's environment overrides without starting containers.

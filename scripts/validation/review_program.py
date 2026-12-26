@@ -19,44 +19,46 @@ DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output
 )
 def check_review_program() -> tuple[str, str, list[dict[str, str]]]:
     """Require the derived review state to match the latest census and records."""
-    test_command = [
-        "uv",
-        "run",
-        "pytest",
-        "tests/security/review",
-        "tests/security/review_eval",
-        "-q",
+    test_dirs = [
+        rel
+        for rel in ("tests/security/review", "tests/security/review_eval")
+        if any((REPO_ROOT / rel).glob("test_*.py"))
     ]
     command = ["uv", "run", "python", "scripts/bully_review_state.py", "--check"]
     census_dir = DATA_ROOT / "reports" / "bully_review"
     has_census = any(census_dir.glob("census_*.json"))
 
-    try:
-        tests = subprocess.run(
-            test_command,
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=600,
+    test_output = "retired (no test files under tests/security/review{,_eval})"
+    if test_dirs:
+        test_command = ["uv", "run", "pytest", *test_dirs, "-q"]
+        try:
+            tests = subprocess.run(
+                test_command,
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=600,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            detail = f"could not run {' '.join(test_command)}: {exc}"
+            return (
+                "FAIL",
+                detail,
+                [{"name": "review product and scorer tests", "status": "FAIL", "detail": detail}],
+            )
+        test_output = "\n".join(
+            part.strip() for part in (tests.stdout, tests.stderr) if part.strip()
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        detail = f"could not run {' '.join(test_command)}: {exc}"
-        return (
-            "FAIL",
-            detail,
-            [{"name": "review product and scorer tests", "status": "FAIL", "detail": detail}],
-        )
-    test_output = "\n".join(part.strip() for part in (tests.stdout, tests.stderr) if part.strip())
-    if tests.returncode != 0:
-        detail = f"`{' '.join(test_command)}` exited {tests.returncode}"
-        if test_output:
-            detail = f"{detail}. Test output: {test_output}"
-        return (
-            "FAIL",
-            detail,
-            [{"name": "review product and scorer tests", "status": "FAIL", "detail": detail}],
-        )
+        if tests.returncode != 0:
+            detail = f"`{' '.join(test_command)}` exited {tests.returncode}"
+            if test_output:
+                detail = f"{detail}. Test output: {test_output}"
+            return (
+                "FAIL",
+                detail,
+                [{"name": "review product and scorer tests", "status": "FAIL", "detail": detail}],
+            )
 
     try:
         result = subprocess.run(

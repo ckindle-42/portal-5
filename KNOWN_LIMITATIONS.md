@@ -35,23 +35,9 @@ Concurrency slots protect the backend from oversubscription; the per-user tier g
 
 ---
 
-## security-hf-cache model cache is a Docker volume on the main drive (2026-11-19)
-
-- **ID**: P5-DISK-001
-- **Status**: OPEN — the compose change is landed (2026-12-14: `security-mcp` now bind-mounts `${SECURITY_HF_CACHE_DIR:-/Volumes/data01/portal5_security_hf_cache}:/app/data/hf_cache`; the named volume is gone from compose), but the ~13 GB in `portal-5_security-hf-cache` still sits in Docker.raw until the one-time migration copies it to the bind-mount path and `security-mcp` is recreated — a maintenance-window step kept for the orchestrator (see the lane report's ORCHESTRATOR RUNS). Recorded 2026-11-19 after the main drive hit 142 MiB free and `./launch.sh rebuild` failed with ENOSPC.
-- **Description**: The security MCP's HuggingFace model cache is a named Docker volume, not a data01 path: `deploy/portal-5/docker-compose.yml` mounts `security-hf-cache:/app/data/hf_cache` with `HF_HOME=/app/data/hf_cache`, so the cache lives inside `Docker.raw` on the main drive. Measured 2026-11-19 (`docker system df -v`): `portal-5_security-hf-cache` held **12.97 GB**. Cache volumes grow with model fetches and are never pruned by anything — `_disk_hygiene` in `scripts/lib/util.sh` deliberately never touches volumes (CLAUDE.md: never delete volumes or models) — so this is the same growth-on-the-main-drive class that filled the disk on 2026-11-19, minus the image-export leak (fixed: the sweep's exports now go to `/Volumes/data01/portal5_sweep_scratch/osv-image-scan`).
-- **Used by Portal**: yes — the security MCP (port 8919, CIRCL/VL model downloads). A sibling volume `portal-5_portal5-hf-cache` (0.5 GB, TTS/whisper) is the same pattern at a size that does not yet matter.
-- **Mitigation**: Moving the cache to data01 is a compose change (`security-hf-cache:/app/data/hf_cache` → a bind mount such as `/Volumes/data01/portal5_sweep_scratch`-style path under an env var), a data migration of the existing 13 GB, and a security-MCP restart — recorded, not applied here, because a 13 GB volume move is neither small nor safe to do blind. `./launch.sh backup`/`clean-all` semantics must be checked before any volume is moved.
-
-## Why
-
-The 2026-11-19 ENOSPC came from three main-drive growers at once (build cache, superseded images, and the sweep's `$TMPDIR` exports). The first two are now pruned by `_disk_hygiene` and the third moved to data01, but a volume can never be pruned by an automated path, so anything a container caches into a named volume keeps growing on the main drive until an operator moves it. This record keeps the 13 GB visible next to the mechanisms that did get fixed instead of letting the next disk-full look spontaneous.
-
----
-
 - **ID**: P5-NPX-CACHE-001
-- **Status**: OPEN UPSTREAM. The pins have no newer upstream release to move to (checked 2026-11-19). Recorded 2026-11-19 from the 19:20 CST sweep (`~/.portal5/security/security_sweep_20261119.md`) and a read of every cache's root `package.json` under `~/.npm/_npx`.
-- **Description**: The sweep counts only the npx caches a current `config/portal.yaml` pin can launch: `_split_npx_caches` matches each cache's root dependency set against the pins' name + exact version (a floating pin matches by name), skips the rest, and the report's Inventory block lists every skipped cache with its root spec. On this host the three pins (`@modelcontextprotocol/server-filesystem@2.4.0`, `mcp-docker-server@1.0.1`, `@upstash/context7-mcp@4.7.3`) map to six caches and seven are skipped. Two pinned sources sit at the npm registry `latest` and still resolve CRITICAL transitives into their caches — `mcp-docker-server@1.0.1`: `proxy-addr 2.0.7` (GHSA-jqcg-44mw-7w3h, fixed 2.0.8) and `protobufjs 7.5.4` (GHSA-xq3m-2v4x-88gg, OSV lists 6.11.6); `@upstash/context7-mcp@4.7.3`: `proxy-addr 2.0.7` via express 5 (same GHSA). No newer upstream release exists to bump (registry `latest` equals each pin, checked 2026-11-19), so these stay open until upstream moves. Excluded from the count by the filter, recorded here so the exclusion is not silent: the two `promptfoo@^0.121.17` caches carry `mongoose 9.7.1` (GHSA-pcrw-h46h-c93h), `simple-git 3.36.0` (GHSA-x6jw-m9v5-85vh) and `@simple-git/argv-parser 1.1.1` (GHSA-v5rq-49vh-5v5c); promptfoo is the dev-only eval CLI (`pyproject.toml` dev extra), launched by an operator rather than a portal pin, so its caches leave the sweep's count with it.
+- **Status**: OPEN UPSTREAM (`mcp-docker-server@1.0.1` only; `@upstash/context7-mcp@4.9.9` and `@modelcontextprotocol/server-filesystem@2.4.3` reported zero advisories in the 2026-12-20 sweep `docs/security/last_sweep_findings.json`).
+- **Description**: The sweep counts only the npx caches a current `config/portal.yaml` pin can launch: `_split_npx_caches` matches each cache's root dependency set against the pins' name + exact version (a floating pin matches by name), skips the rest, and the report's Inventory block lists every skipped cache with its root spec. On this host `config/portal.yaml` pins `@modelcontextprotocol/server-filesystem@2.4.3`, `mcp-docker-server@1.0.1`, and `@upstash/context7-mcp@4.9.9`. `@upstash/context7-mcp` bumped past the old 4.7.3 `proxy-addr` finding; `mcp-docker-server@1.0.1` still sits at upstream `latest` and resolves CRITICAL transitives into its cache (`proxy-addr 2.0.7`, GHSA-jqcg-44mw-7w3h; `protobufjs 7.5.4`, GHSA-xq3m-2v4x-88gg), so that pin stays open until upstream publishes a newer release. Excluded from the count by the filter, recorded here so the exclusion is not silent: the two `promptfoo@^0.121.17` caches carry `mongoose 9.7.1` (GHSA-pcrw-h46h-c93h), `simple-git 3.36.0` (GHSA-x6jw-m9v5-85vh) and `@simple-git/argv-parser 1.1.1` (GHSA-v5rq-49vh-5v5c); promptfoo is the dev-only eval CLI (`pyproject.toml` dev extra), launched by an operator rather than a portal pin, so its caches leave the sweep's count with it.
 - **Used by Portal**: yes — the pins are the `filesystem`, `docker` and `context7` MCP fleet services; the filter is the sweep's own inventory step.
 - **Mitigation**: bump a pin when upstream publishes past the vulnerable transitives: the sweep re-counts a cache the moment a pin's name+version matches it, and the superseded cache drops out with the old pin. The promptfoo dev caches ride the dev-only eval lane; if evals ever become a production path, pin the CLI there and the same filter picks its cache up.
 
@@ -578,7 +564,7 @@ Benchmark workspaces exist to isolate model capability from routing and harness 
 ## BOTSV2 notables recall: 1 of 15 pre-fix (2026-11-18), 3 of 15 at top-50 after the merged fixes (2026-11-19)
 
 - **ID**: P5-HUNT-BOTSV2-001
-- **Status**: OPEN. The merged sampler fixes are in tree. The remaining causes are still in code: `peer_rare` weight 0 in `portal/modules/security/core/hunt/notables/merge.py` and `MISFIT_MAX_SHARE` in `portal/modules/security/core/hunt/notables/misfit.py`. The 1-of-15 and 3-of-15 figures are the 2026-11-18/19 receipts, not a current recall. A current number needs a live botsv2 notables run. Per-lane notes stay in `docs/hunt/OPEN_PROBLEM_INDEX.md`.
+- **Status**: OPEN (for the `hunt/notables` `risk_hunt_*` and blind-prover path; the primary Security Analyst product path is Casefile `casefile_hunt`, see `docs/SECURITY_UAT_HANDOFF.md`). The merged sampler fixes are in tree. The remaining causes are still in code: `peer_rare` weight 0 in `portal/modules/security/core/hunt/notables/merge.py` and `MISFIT_MAX_SHARE` in `portal/modules/security/core/hunt/notables/misfit.py`. The 1-of-15 and 3-of-15 figures are the 2026-11-18/19 receipts, not a current recall. A current number needs a live botsv2 notables run. Per-lane notes stay in `docs/hunt/OPEN_PROBLEM_INDEX.md`.
 - **Diagnosis (2026-11-18 run)**: A full botsv2 notables run located 1 of 15 scenario steps at top-100. `docs/hunt/BOTSV2_DIAGNOSIS.md` holds the run, the per-artefact trace and the loss categories. The dominant cause is upstream of ranking: the behaviour stage reads a 306,466-event slice of a 266,560,601-event index, and 21 of the 24 admitted artefacts have no event in that slice. `wineventlog:security` was carded `understood` with no roles, so the source that carries most of those artefacts was skipped `no_roles`. `peer_rare`'s host-share measure ranks the one keyed attack IP below its cut, and its measured merge weight 0 would append it after the ranked head regardless. `MISFIT_MAX_SHARE` drops a whole source that carries one artefact.
 - **Fixed (2026-11-18)**: `parse_kv` now reads the line-start `Label: value` detail body that rendered Windows Security events carry (11 → 27–32 fields, which unlocks `Account Name`, `SAM Account Name`, `New Process Name`, `Source Network Address`), verified as a no-op on 262,024 real kyoushi, santos and russell KV lines. `read_windows` gained `sub_windows`, and the behaviour stage reads the newest share of each half-window at the same budget, so reads are no longer confined to each window's tail; cards and alerts keep the default, so source understanding did not move for any family.
 - **Merged (2026-11-19, hunt-open-kimi)**: temporal bursts inside a behaviour became first-class `deviation` evidence — a DuckDB join finds each behaviour's largest four-hour bucket, `log1p(peak)` is z-scored within its source, and at most two admitted behaviour bursts compete inside the existing source-burst allocation (allowance 2 selected by LOFO on kyoushi/santos/russell, botsv2 excluded; measured generator weights unchanged). Live receipt `b947b840a`: botsv2 0→2 of 15 steps at top-50, scenario coverage 2 of 4; kyoushi 12 of 12, santos 14, russell 15 at 50.
@@ -710,7 +696,7 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### Compliance council — the seat F2 numbers are prompt-sensitive
 
 - **ID**: P5-CMPL-PROMPT-001
-- **Status**: OPEN — needs a live re-measure; single-prompt F2 values remain unsuitable
+- **Status**: OPEN (council/V6 evaluation path — production conversational compliance mapping moved to the single-shot curated reader in `portal/modules/compliance/core/requirement_reader.py`, see `docs/COMPLIANCE_UAT_HANDOFF.md`). Needs a live re-measure if `compliance-council-*` seat comparisons are reopened; single-prompt F2 values remain unsuitable
   for close seat comparisons, and the historical Y23 sweep does not cover the current
   roster. Mistral was replaced by DeepSeek-R1 on 2026-09-26.
 - **Description**: Y23 re-ran the 30-case judgment probe across four
@@ -746,16 +732,14 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 
 ## Why
 
-An absolute threshold is the wrong shape for this job and is shipped anyway, because every scale-free alternative measured worse on the actual corpus. The honest position is that τ is a fitted constant with a known invalidation mode, guarded by a unit test that encodes the boundary and a documented manual eval that has to be re-run when its inputs move.
-
----
+Single-prompt F2 scores on the 30-case judgment probe shifted by more than the gap between seats under semantically equivalent prompt rewordings. Reporting bare F2 numbers without the paraphrase range would misrank council candidates, so the Y23 guard refuses to emit a verdict until all four paraphrases cover every active council seat.
 
 ---
 
 ### Compliance V6 — the machinery is built and unit-verified; the measurement gates are pending a live run
 
 - **ID**: V6-COMPLIANCE-MEASUREMENT-PENDING
-- **Status**: OPEN. `TASK_COMPLIANCE_REASONING_V6` landed the full architecture
+- **Status**: OPEN (for the V6 `gap_analysis`/council closeout gate and `IN_SERVICE=False` in `scripts/validation/compliance_acceptance.py`; production conversational compliance mapping entered UAT on the single-shot curated reader in `portal/modules/compliance/core/requirement_reader.py`, see `docs/COMPLIANCE_UAT_HANDOFF.md`). `TASK_COMPLIANCE_REASONING_V6` landed the full architecture
   — typed policy graph, organization graph, vocabulary bridge, the no-model
   gate, the sealed listwise council with exception override, the six
   operations, the planner, live `compliance_analyze`, the docling+BM25
@@ -917,3 +901,4 @@ Removed entries already resolved in tracked code at HEAD. Evidence is a HEAD pat
 | P5-COMP-OSCAL-AP-001 | resolved | `assessment_plan` and persisted Assessment Plan / SSP resolution landed (`7e02f6e49`) in `portal/modules/compliance/core/oscal_export.py`, `portal/modules/compliance/core/repository.py`, and `portal/modules/compliance/tools/compliance_mcp.py`. |
 | P5-QAT-READING-BOUNDED-001 | resolved | `lc-compliance-reading-bounded` retargeted to `auto-compliance::reading` (`15a790287`) in `config/qat_landing_cases.yaml`. |
 | P5-QAT-TRACE-001 | resolved | `_classify_compliance_judgment` records `backend` and `model` on the turn trace from `x-portal-route` (`727efcae7`, `portal/platform/inference/router/handlers.py`), and `_maybe_dispatch_compliance_judgment` returns `None` when no CIP Part is named; live-verified on `s4-auto-compliance-core` (`c55ac00ae`). |
+| P5-DISK-001 | resolved | Live-verified 2026-12-25: `portal5-mcp-security` bind-mounts `/Volumes/data01/portal5_security_hf_cache` (14 GB) at `/app/data/hf_cache` (`deploy/portal-5/docker-compose.yml`), and the old `portal-5_security-hf-cache` Docker volume is removed. |

@@ -64,10 +64,10 @@ All notable changes to Portal 5 will be documented in this file.
   scan cache and resume behaviour are unchanged. When the scratch is unusable (data01 not
   mounted) the image scan is skipped with an explicit error row instead of falling back to
   `$TMPDIR`.
-- **KNOWN_LIMITATIONS records the next main-drive grower: `portal-5_security-hf-cache`
-  (12.97 GB measured 2026-11-19)** — the security MCP's HuggingFace cache lives in a Docker
-  volume on the main drive (`P5-DISK-001`); moving it to data01 is a compose + migration
-  change, recorded not applied.
+- **Security MCP HuggingFace cache moved off the main drive (`P5-DISK-001`).** `security-mcp` now
+  bind-mounts `${SECURITY_HF_CACHE_DIR:-/Volumes/data01/portal5_security_hf_cache}` at
+  `/app/data/hf_cache` (`deploy/portal-5/docker-compose.yml`), and the old `portal-5_security-hf-cache`
+  Docker volume has been migrated to `/Volumes/data01/portal5_security_hf_cache` and retired.
 
 - **Auto-routing gained an embedding-similarity lane (Layer 1.5), ahead of the LLM classifier**
   (`docs/research/IMPROVEMENT_20261205.md` R1). `_route_with_embeddings` in
