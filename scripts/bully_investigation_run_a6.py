@@ -147,11 +147,11 @@ def main() -> int:  # noqa: PLR0915, C901, PLR0912
 
     found = _find_real_anchor_entity("botsv3", "WinEventLog", "EventCode=4625")
     if found:
-        entity, at = found
+        entity, first_at = found
         anchors.append(
             pivot.Anchor(
                 anchor_id="a-discovered-failed-logon",
-                at=at,
+                at=first_at,
                 entity=entity,
                 entity_kind="host",
                 sourcetype="WinEventLog",
@@ -176,12 +176,13 @@ def main() -> int:  # noqa: PLR0915, C901, PLR0912
     local_answer_key: list[Any] = []
     for entry in BOTS_ANSWER_KEY:
         st, host = _DISCOVERED_ANCHORS.get(entry.technique, (None, None))
-        if not host:
+        if not host or not st:
             local_answer_key.append(entry)
             continue
         anchor_id = f"a-truth-{entry.technique}"
         found = _find_real_anchor_entity(entry.dataset, st, f'host="{host}"')
         at = found[1] if found else index_ranges[entry.dataset].earliest
+        assert at is not None
         local_answer_key.append(dataclasses.replace(entry, entities=(host,), confirmed_at=at))
         anchors.append(
             pivot.Anchor(
@@ -372,6 +373,7 @@ def main() -> int:  # noqa: PLR0915, C901, PLR0912
     # rate, and a fabricated number would be worse than an absent one.
     chain_reach = reach_reports.get("a-truth-T1558.004")
     floor_known_recall = chain_reach.get("reach_recall") if chain_reach else None
+    assert last_bed_report is not None
     acceptance = corpus_bed.bed_acceptance(
         answer_key_hit=1 if floor_known_recall == 1.0 else 0,
         answer_key_total=1 if chain_reach and not chain_reach.get("degenerate_expectation") else 0,

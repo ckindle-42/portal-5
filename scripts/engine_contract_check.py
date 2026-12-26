@@ -60,13 +60,13 @@ import re
 import struct
 import sys
 import zlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
-import jsonschema
+import jsonschema  # type: ignore[import-untyped]
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
@@ -74,7 +74,7 @@ sys.path.insert(0, str(REPO))
 
 from portal.platform.inference.ollama_native import OllamaNativeTransport  # noqa: E402
 from portal.platform.inference.omlx_auth import omlx_headers  # noqa: E402
-from portal.platform.inference.router import validation  # noqa: E402
+from portal.platform.inference.router import validation, workspaces  # noqa: E402
 from portal.platform.inference.router.text_tool_calls import GEMMA_TOOL_CALL_OPEN  # noqa: E402
 
 # Host-side URLs. Deliberately NOT OLLAMA_URL/OMLX_URL: .env sets those to the
@@ -194,7 +194,7 @@ async def _delivery(
 
 
 def _probe_workspace(cfg: dict[str, Any]) -> None:
-    validation.WORKSPACES[_WS] = cfg
+    workspaces.WORKSPACES[_WS] = cfg
 
 
 async def _structured_output(send: Send, model: str, extra: dict[str, Any] | None = None) -> Result:
@@ -590,9 +590,9 @@ def _from_shas(text: str) -> frozenset[str]:
 
 
 def _recipe_index() -> RecipeIndex:
-    derived: dict[str, Path] = {}
-    ci: dict[str, Path] = {}
-    norm: dict[str, Path] = {}
+    derived: dict[str, Path | None] = {}
+    ci: dict[str, Path | None] = {}
+    norm: dict[str, Path | None] = {}
     by_sha: dict[frozenset[str], list[Path]] = {}
     texts: dict[Path, str] = {}
 
@@ -693,11 +693,11 @@ async def modelfile_drift_results(client: httpx.AsyncClient) -> list[Result]:
             failed.append(tag)
     claimed: set[Path] = set()
     pairs: dict[str, tuple[Path, str]] = {}
-    for tier in (_match_by_name, _match_by_sha):
+    for tier_fn in (_match_by_name, _match_by_sha):
         for tag in tags:
             if tag in pairs or not shows.get(tag):
                 continue
-            f, how = tier(tag, shows[tag], index, claimed)
+            f, how = tier_fn(tag, shows[tag], index, claimed)
             if f is not None:
                 pairs[tag] = (f, how)
                 claimed.add(f)
@@ -793,7 +793,8 @@ async def check_omlx(models: dict[str, str]) -> list[Result]:
 ENGINES: dict[
     str,
     tuple[
-        Callable[[], tuple[str, str | None]], Callable[[dict[str, str]], Awaitable[list[Result]]]
+        Callable[[], tuple[str, str | None]],
+        Callable[[dict[str, str]], Coroutine[Any, Any, list[Result]]],
     ],
 ] = {
     "ollama": (_ollama_version, check_ollama),

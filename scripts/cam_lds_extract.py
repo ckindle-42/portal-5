@@ -351,11 +351,14 @@ def read_fast_log(path: Path, year: int, reader: Reader, host: str) -> list[Even
         if not m:
             reader.fail(path, lineno, "fast.log pattern mismatch")
             continue
+        hh, mm, ss = (int(x) for x in m["clock"].split(":"))
         ts = datetime(
             int(m["yyyy"]),
             int(m["mm"]),
             int(m["dd"]),
-            *map(int, m["clock"].split(":")),
+            hh,
+            mm,
+            ss,
             tzinfo=UTC,
         ).replace(microsecond=int((m["frac"] + "000000")[:6]))
         entities = extract_entities(line)
@@ -589,7 +592,7 @@ def window_check(
     checked = with_events = outside = orphan = 0
     before_dirs = after_dirs = 0
     before_max = after_max = 0.0
-    examples = []
+    examples: list[dict[str, Any]] = []
     for sequence, events in seq_events.items():
         if not events:
             continue
@@ -837,7 +840,7 @@ def granularity(steps: list[Step], root: Path, views: dict[str, Any]) -> dict[st
             "run_index_inversions": inversions,
             "median_gap_s": sorted(gaps)[len(gaps) // 2] if gaps else None,
         }
-    sizes = Counter()
+    sizes: Counter[int] = Counter()
     for name in seq_dirs:
         sizes[len(_parse_dir_name(name)[1])] += 1
     return {
@@ -985,9 +988,14 @@ def sequence_group_rule(seq_steps: list[Step], step_steps: list[Step]) -> dict[s
     for step in seq_steps:
         groups[(step.campaign, step.sequence)].append(step)
     multi = shared = maximal = 0
-    failures = []
+    failures: list[dict[str, Any]] = []
     for (campaign, sequence), members in groups.items():
-        indices = sorted({run_of[(campaign, s.ts)] for s in members if (campaign, s.ts) in run_of})
+        found: list[int] = []
+        for s in members:
+            run = run_of.get((campaign, s.ts))
+            if run is not None:
+                found.append(run)
+        indices = sorted(set(found))
         if len(indices) < 2:
             continue
         multi += 1
@@ -1118,9 +1126,9 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
     seq_dirs = sorted(p.name for p in (root / "sequences").iterdir() if p.is_dir())
     step_dirs = sorted(p.name for p in (root / "steps").iterdir() if p.is_dir())
     by_host = Counter(event.host for event in events)
-    host_by_campaign: dict[str, dict[str, int]] = defaultdict(Counter)
+    host_by_campaign: dict[str, Counter[str]] = {}
     for campaign, bucket in _campaign_events(seq_events).items():
-        host_by_campaign[campaign].update(event.host for event in bucket)
+        host_by_campaign[campaign] = Counter(event.host for event in bucket)
     granularity_report = granularity(steps, root, _view_counts(root))
     granularity_report["window_check"] = window_check(
         seq_reader.records, seq_events, LAST_STEP_TAIL_S

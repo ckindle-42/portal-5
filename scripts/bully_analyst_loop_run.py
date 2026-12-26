@@ -68,7 +68,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-import bully_loop_milestone_run as r6  # noqa: E402 -- reuse, never re-derive
+import bully_loop_milestone_run as r6  # type: ignore[import-not-found]  # noqa: E402 -- reuse, never re-derive
 
 from portal.modules.security.core.bully import (  # noqa: E402
     analyst_loop,
@@ -490,20 +490,20 @@ def _grade_cycle(
             )
             continue
 
-        cluster = cluster_by_unit_id.get(unit.unit_id)
+        unit_cluster = cluster_by_unit_id.get(unit.unit_id)
         discovery_hit = discovery_by_unit_id.get(unit.unit_id)
-        if cluster is not None:
-            enrichment = enrichment_by_cluster_id[cluster.cluster_id]
+        if unit_cluster is not None:
+            enrichment = enrichment_by_cluster_id[unit_cluster.cluster_id]
             relationship = _relationship_for_enrichment(enrichment)
             composite = (
                 enrichment.distance
                 if enrichment.distance is not None
-                else round(1.0 - cluster.mean_remarkability, 4)
+                else round(1.0 - unit_cluster.mean_remarkability, 4)
             )
-            confidence = cluster.mean_remarkability
+            confidence = unit_cluster.mean_remarkability
             resembles = enrichment.resembles_type
-            concern_id = concern_id_by_cluster.get(cluster.cluster_id)
-            escalate = compounding.should_escalate_shape(cluster.shared_shape, anchor_library)
+            concern_id = concern_id_by_cluster.get(unit_cluster.cluster_id)
+            escalate = compounding.should_escalate_shape(unit_cluster.shared_shape, anchor_library)
         elif discovery_hit is not None:
             # Discovered, but recurs on no other entity -- a cluster of one
             # is not a pattern (MIN_CLUSTER_SIZE); real signal, unraised.
@@ -604,7 +604,7 @@ def main() -> int:
     started_at = time.time()
     available, reason = ip.lab_available()
     if not available:
-        report = {
+        report: dict[str, Any] = {
             "plane": "BLOCKED",
             "reason": f"lab unavailable: {reason}",
             "algorithm_version": ALGORITHM_VERSION,
@@ -843,7 +843,7 @@ def main() -> int:
         for c in (concerns_c1 + concerns_c2)[:6]
     ]
 
-    report: dict[str, Any] = {
+    report = {
         "plane": "live",
         "grader_entry_point": meta_c1["grader_entry_point"],
         "algorithm_version": ALGORITHM_VERSION,

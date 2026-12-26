@@ -31,6 +31,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -54,7 +55,7 @@ from portal.modules.security.core.bully.organ import (  # noqa: E402
 )
 from portal.modules.security.core.bully.store import Store  # noqa: E402
 
-ARM_SPECS = {
+ARM_SPECS: dict[str, dict[str, Any]] = {
     "arm-c": {
         "embed_url": None,  # filled from CLI
         "query_embed_url": None,
@@ -85,9 +86,9 @@ ARM_SPECS = {
 }
 
 
-def _dedupe_parents(corpus: dict) -> list[dict]:
+def _dedupe_parents(corpus: dict[str, Any]) -> list[dict[str, Any]]:
     """Real parents deduplicated on canonical embed text (P0.4)."""
-    seen: dict[str, dict] = {}
+    seen: dict[str, dict[str, Any]] = {}
     for specimen in corpus["specimens"]:
         if specimen["source_lane"] != "attack_data":
             continue
@@ -97,7 +98,7 @@ def _dedupe_parents(corpus: dict) -> list[dict]:
     return [seen[text] for text in sorted(seen)]
 
 
-def canonical_text_by_id(parents: list[dict]) -> dict[str, str]:
+def canonical_text_by_id(parents: list[dict[str, Any]]) -> dict[str, str]:
     by_id: dict[str, str] = {}
     for specimen in parents:
         record = corpus_parent_reference_record(specimen)
@@ -106,7 +107,7 @@ def canonical_text_by_id(parents: list[dict]) -> dict[str, str]:
 
 
 def _seed_projection(
-    parents: list[dict],
+    parents: list[dict[str, Any]],
     *,
     output_dir: Path,
     embed_url: str,
@@ -114,7 +115,7 @@ def _seed_projection(
     embedding_version: str,
     batch_size: int,
     max_text_chars: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Seed the projection, recording per-record embed failures as findings.
 
     A backend with a hard context limit (Arm B's llama-server, n_ubatch/context
@@ -125,7 +126,7 @@ def _seed_projection(
     the full corpus). Returns {seeded, skipped}."""
     records = [corpus_parent_reference_record(specimen) for specimen in parents]
     seedable = []
-    skipped: list[dict] = []
+    skipped: list[dict[str, Any]] = []
     for record in records:
         text = _canonical_record_text(record)
         if max_text_chars is not None and len(text) > max_text_chars:
@@ -167,31 +168,28 @@ def _seed_projection(
 
 
 def _measure_space(
-    parents: list[dict],
+    parents: list[dict[str, Any]],
     *,
     embed_url: str,
     query_embed_url: str | None,
     sample_size: int = 64,
-) -> dict:
+) -> dict[str, Any]:
     texts = sorted({_canonical_record_text(corpus_parent_reference_record(s)) for s in parents})
     # A bounded sample is enough to characterize self/near/far geometry; the
     # full set would take minutes on the CPU path for no extra signal (P0.2).
     texts = texts[:sample_size]
 
-    def embed_fn(batch: list[str]):
+    def embed_fn(batch: list[str]) -> list[list[float]]:
         r = httpx.post(embed_url, json={"input": batch}, timeout=600)
         r.raise_for_status()
         items = sorted(r.json()["data"], key=lambda x: x["index"])
         return [it["embedding"] for it in items]
 
-    query_fn = (
-        (lambda batch: embed_fn(batch))
-        if query_embed_url is None or query_embed_url == embed_url
-        else None
-    )
-    if query_fn is None:
+    if query_embed_url is None or query_embed_url == embed_url:
+        query_fn = embed_fn
+    else:
 
-        def query_fn(batch):
+        def query_fn(batch: list[str]) -> list[list[float]]:
             r = httpx.post(query_embed_url, json={"input": batch}, timeout=600)
             r.raise_for_status()
             items = sorted(r.json()["data"], key=lambda x: x["index"])
@@ -203,15 +201,15 @@ def _measure_space(
 def run_arm(
     arm: str,
     *,
-    parents: list[dict],
-    corpus: dict,
+    parents: list[dict[str, Any]],
+    corpus: dict[str, Any],
     output_dir: Path,
     embed_url: str,
     query_embed_url: str | None,
     embedding_version: str,
     batch_size: int,
     max_text_chars: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     arm_dir = output_dir / arm
     arm_dir.mkdir(parents=True, exist_ok=True)
     seed_result = _seed_projection(

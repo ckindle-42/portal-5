@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -261,7 +261,7 @@ def _configure_splunk(client: httpx.Client, portal_env: dict[str, str]) -> dict[
     resp.raise_for_status()
     test_resp = client.post("/api/config/integrations/splunk/test")
     test_resp.raise_for_status()
-    return test_resp.json()
+    return cast(dict[str, Any], test_resp.json())
 
 
 def _configure_llm(
@@ -349,7 +349,7 @@ def _poll_run(client: httpx.Client, run_id: str, timeout_s: float) -> dict[str, 
     while time.monotonic() < deadline:
         resp = client.get(f"/api/workflows/runs/{run_id}")
         resp.raise_for_status()
-        data = resp.json()
+        data = cast(dict[str, Any], resp.json())
         if data.get("status") in {"completed", "failed", "cancelled"}:
             return data
         time.sleep(5.0)

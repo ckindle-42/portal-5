@@ -41,7 +41,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -60,7 +60,7 @@ _script_dir = str(_SCRIPT_DIR)
 _inserted_script_dir = _script_dir not in sys.path
 if _inserted_script_dir:
     sys.path.insert(0, _script_dir)
-import mlx_cache  # noqa: E402
+import mlx_cache  # type: ignore[import-not-found]  # noqa: E402
 
 if _inserted_script_dir:
     sys.path.remove(_script_dir)
@@ -174,7 +174,7 @@ def _get_parakeet() -> Any:
     """Lazy-load and cache Parakeet-TDT-v3 (transcript + word timestamps)."""
     global _parakeet_model
     if _parakeet_model is None:
-        from mlx_audio.stt.utils import load
+        from mlx_audio.stt.utils import load  # type: ignore[import-untyped]
 
         logger.info("Loading Parakeet ASR: %s", PARAKEET_MODEL)
         _parakeet_model = load(PARAKEET_MODEL)
@@ -187,7 +187,7 @@ def _get_diarizer() -> Any:
     """Lazy-load and cache the Sortformer speaker-diarization model."""
     global _diarizer_model
     if _diarizer_model is None:
-        from mlx_audio.vad import load
+        from mlx_audio.vad import load  # type: ignore[import-untyped]
 
         logger.info("Loading Sortformer diarizer: %s", DIARIZE_MODEL)
         _diarizer_model = load(DIARIZE_MODEL)
@@ -245,7 +245,7 @@ async def _idle_unload_loop() -> None:
 def _audio_seconds(audio_path: str) -> float:
     """Best-effort audio duration in seconds (0.0 if it can't be read cheaply)."""
     try:
-        import soundfile as sf
+        import soundfile as sf  # type: ignore[import-untyped]
 
         return float(sf.info(audio_path).duration)
     except Exception:  # noqa: BLE001
@@ -264,7 +264,7 @@ def _audio_seconds(audio_path: str) -> float:
 
 
 def _probe_audio_file(audio_path: Path) -> Any:
-    import miniaudio
+    import miniaudio  # type: ignore[import-untyped]
 
     return miniaudio.get_file_info(str(audio_path))
 
@@ -357,7 +357,7 @@ def _parakeet_generate(audio_path: str) -> Any:
         )
 
 
-def _parakeet_words(audio_path: str) -> tuple[str, list[dict], float]:
+def _parakeet_words(audio_path: str) -> tuple[str, list[dict[str, Any]], float]:
     """Run Parakeet and return (full_text, words, duration).
 
     ``words`` is a flat list of {start, end, text} at token granularity — Parakeet
@@ -365,7 +365,7 @@ def _parakeet_words(audio_path: str) -> tuple[str, list[dict], float]:
     word starts, so ``"".join(w["text"] ...)`` reconstructs spacing exactly.
     """
     result = _parakeet_generate(audio_path)
-    words: list[dict] = []
+    words: list[dict[str, Any]] = []
     for sent in getattr(result, "sentences", []):
         for tok in getattr(sent, "tokens", []):
             words.append({"start": float(tok.start), "end": float(tok.end), "text": tok.text})
@@ -373,7 +373,9 @@ def _parakeet_words(audio_path: str) -> tuple[str, list[dict], float]:
     return result.text.strip(), words, round(duration, 2)
 
 
-def _parakeet_words_by_turn(audio_path: str, diar: list[dict]) -> tuple[str, list[dict], float]:
+def _parakeet_words_by_turn(
+    audio_path: str, diar: list[dict[str, Any]]
+) -> tuple[str, list[dict[str, Any]], float]:
     """Decode Sortformer turns separately and restore their file-relative timestamps."""
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
@@ -389,7 +391,7 @@ def _parakeet_words_by_turn(audio_path: str, diar: list[dict]) -> tuple[str, lis
     if not turns:
         return _parakeet_words(audio_path)
 
-    words: list[dict] = []
+    words: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="portal-speech-turns-") as temp_dir:
         for index, (start, end) in enumerate(turns):
             segment_path = Path(temp_dir) / f"turn-{index:05d}.wav"
@@ -443,7 +445,7 @@ def _parakeet_words_by_turn(audio_path: str, diar: list[dict]) -> tuple[str, lis
     return text, words, round(transcript_duration, 2)
 
 
-def _transcribe(audio_path: str, language: str | None) -> dict:
+def _transcribe(audio_path: str, language: str | None) -> dict[str, Any]:
     """Fast ASR via Parakeet-TDT-v3 (no speaker labels).
 
     Returns {text, language, duration, segments} where segments are sentences.
@@ -475,14 +477,14 @@ def _transcribe(audio_path: str, language: str | None) -> dict:
 DIARIZE_FULL_CONTEXT_MAX_S = float(os.getenv("MLX_DIARIZE_FULL_CONTEXT_MAX_S", "900"))
 
 
-def _diarize(audio_path: str) -> list[dict]:
+def _diarize(audio_path: str) -> list[dict[str, Any]]:
     """Sortformer speaker turns → [{start, end, speaker:int}] (raw speaker ids 0-3)."""
     model = _get_diarizer()
     threshold = float(os.getenv("MLX_DIARIZE_THRESHOLD", "0.5"))
     min_duration = float(os.getenv("MLX_DIARIZE_MIN_DURATION", "0.3"))
     merge_gap = float(os.getenv("MLX_DIARIZE_MERGE_GAP", "0.5"))
 
-    raw: list[dict] = []
+    raw: list[dict[str, Any]] = []
     if _audio_seconds(audio_path) <= DIARIZE_FULL_CONTEXT_MAX_S:
         out = model.generate(
             audio_path, threshold=threshold, min_duration=min_duration, merge_gap=merge_gap
@@ -507,7 +509,7 @@ def _diarize(audio_path: str) -> list[dict]:
 
     # Stitch chunk-boundary splits: adjacent same-speaker segments within merge_gap.
     raw.sort(key=lambda s: s["start"])
-    merged: list[dict] = []
+    merged: list[dict[str, Any]] = []
     for s in raw:
         if (
             merged
@@ -520,7 +522,7 @@ def _diarize(audio_path: str) -> list[dict]:
     return merged
 
 
-def _speaker_for_span(diar: list[dict], w0: float, w1: float) -> int | None:
+def _speaker_for_span(diar: list[dict[str, Any]], w0: float, w1: float) -> int | None:
     """Speaker whose turns overlap [w0, w1] most; fall back to the nearest turn."""
     if not diar:
         return None
@@ -533,10 +535,10 @@ def _speaker_for_span(diar: list[dict], w0: float, w1: float) -> int | None:
         return max(per, key=lambda k: per[k])
     mid = (w0 + w1) / 2
     nearest = min(diar, key=lambda s: min(abs(s["start"] - mid), abs(s["end"] - mid)))
-    return nearest["speaker"]
+    return int(nearest["speaker"])
 
 
-def _smooth_speaker_runs(raw: list[int], words: list[dict]) -> list[int]:
+def _smooth_speaker_runs(raw: list[int], words: list[dict[str, Any]]) -> list[int]:
     """Flip a short speaker run wedged between two runs of the same other speaker.
 
     Such a run is almost always a diarization boundary wobble (e.g. "we'"/"re"
@@ -560,8 +562,8 @@ def _smooth_speaker_runs(raw: list[int], words: list[dict]) -> list[int]:
 
 
 def _merge_words_and_speakers(
-    words: list[dict], diar: list[dict], num_speakers: int | None
-) -> tuple[list[dict], int]:
+    words: list[dict[str, Any]], diar: list[dict[str, Any]], num_speakers: int | None
+) -> tuple[list[dict[str, Any]], int]:
     """Assign every Parakeet word to a Sortformer speaker, then group into turns.
 
     - Each word goes to the speaker with the most temporal overlap (nearest turn
@@ -575,8 +577,8 @@ def _merge_words_and_speakers(
     if not words:
         return [], 0
 
-    raw = [_speaker_for_span(diar, w["start"], w["end"]) for w in words]
-    raw = [r if r is not None else 0 for r in raw]
+    spans = [_speaker_for_span(diar, w["start"], w["end"]) for w in words]
+    raw: list[int] = [r if r is not None else 0 for r in spans]
 
     # Sentence-final punctuation is emitted as its own token timestamped right on
     # the turn boundary — pin it to the previous word's speaker so it never opens
@@ -608,7 +610,7 @@ def _merge_words_and_speakers(
     final = [order[r] for r in raw]
 
     # Group consecutive same-speaker words into turns.
-    turns: list[dict] = []
+    turns: list[dict[str, Any]] = []
     for spk, w in zip(final, words, strict=True):
         label = f"SPEAKER_{spk:02d}"
         if turns and turns[-1]["speaker"] == label:
@@ -630,7 +632,9 @@ def _merge_words_and_speakers(
     return segments, len(order)
 
 
-def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: str | None) -> dict:
+def _diarized_transcribe(
+    audio_path: str, num_speakers: int | None, language: str | None
+) -> dict[str, Any]:
     """Parakeet transcript + Sortformer diarization, merged at word level.
 
     The transcript is always complete. If diarization is skipped (file too long) or
@@ -640,9 +644,9 @@ def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: st
     audio_duration = _audio_seconds(audio_path)
     segment_asr = PARAKEET_CHUNK_S < audio_duration <= DIARIZE_MAX_S
     text = ""
-    words: list[dict] = []
+    words: list[dict[str, Any]] = []
     duration = 0.0
-    diar: list[dict] = []
+    diar: list[dict[str, Any]] = []
     diarize_s = 0.0
     warning: str | None = None
     if audio_duration > DIARIZE_MAX_S:
@@ -680,7 +684,7 @@ def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: st
     if not diar and segments:
         speaker_count = 1
 
-    out: dict = {
+    out: dict[str, Any] = {
         "text": text,
         "language": language or "en",
         "duration": duration,
@@ -693,7 +697,9 @@ def _diarized_transcribe(audio_path: str, num_speakers: int | None, language: st
     return out
 
 
-def _format_markdown(segments: list[dict], meta: dict, source_name: str = "audio") -> str:
+def _format_markdown(
+    segments: list[dict[str, Any]], meta: dict[str, Any], source_name: str = "audio"
+) -> str:
     """Render transcript segments as markdown. Speaker labels are emitted when a
     segment carries a ``speaker`` key (diarized path); otherwise it is a plain
     timestamped transcript."""
@@ -719,7 +725,9 @@ def _format_markdown(segments: list[dict], meta: dict, source_name: str = "audio
     return "\n".join(lines)
 
 
-def _write_docx(segments: list[dict], meta: dict, source_name: str, path: Path) -> bool:
+def _write_docx(
+    segments: list[dict[str, Any]], meta: dict[str, Any], source_name: str, path: Path
+) -> bool:
     """Write the transcript as a Word document. Returns False and writes nothing
     if python-docx is unavailable — the JSON and Markdown sidecars still stand."""
     try:
@@ -749,7 +757,9 @@ def _write_docx(segments: list[dict], meta: dict, source_name: str, path: Path) 
     return True
 
 
-def _publish_sidecars(result: dict, json_path: Path, md_path: Path, docx_path: Path | None) -> None:
+def _publish_sidecars(
+    result: dict[str, Any], json_path: Path, md_path: Path, docx_path: Path | None
+) -> None:
     """Replace host-local sidecar URLs with OWUI download links — the host's
     own :8924/files URL is not reachable from the user's browser."""
     for url_key, path in (("json_url", json_path), ("md_url", md_path), ("docx_url", docx_path)):
@@ -764,7 +774,9 @@ def _publish_sidecars(result: dict, json_path: Path, md_path: Path, docx_path: P
             )
 
 
-def _persist_transcript(segments: list[dict], meta: dict, source_name: str) -> dict:
+def _persist_transcript(
+    segments: list[dict[str, Any]], meta: dict[str, Any], source_name: str
+) -> dict[str, Any]:
     """Write JSON + Markdown + Word sidecars into the shared workspace and return
     the paths, download URLs and rendered markdown. Both the plain and the
     diarized paths route through here so every transcript yields the same three
@@ -816,7 +828,7 @@ def _run_pipeline(
     language: str | None,
     num_speakers: int | None,
     source_name: str = "audio",
-) -> dict:
+) -> dict[str, Any]:
     """Synchronous diarized pipeline (Parakeet + Sortformer). Caller wraps in asyncio.to_thread."""
     t0 = time.time()
     with _decoded_audio_path(audio_path) as decoded_path:
@@ -844,7 +856,7 @@ def _run_plain_pipeline(
     audio_path: str,
     language: str | None,
     source_name: str = "audio",
-) -> dict:
+) -> dict[str, Any]:
     """Synchronous plain pipeline (Parakeet, no diarization). Persists the same
     three sidecars as the diarized path. Caller wraps in asyncio.to_thread."""
     t0 = time.time()
@@ -863,7 +875,7 @@ def _run_pipeline_and_release(
     language: str | None,
     num_speakers: int | None,
     source_name: str = "audio",
-) -> dict:
+) -> dict[str, Any]:
     """Diarized pipeline on this worker, then release its MLX stream cache."""
     try:
         return _run_pipeline(audio_path, language, num_speakers, source_name)
@@ -876,7 +888,7 @@ def _run_plain_pipeline_and_release(
     audio_path: str,
     language: str | None,
     source_name: str = "audio",
-) -> dict:
+) -> dict[str, Any]:
     """Plain pipeline on this worker, then release its MLX stream cache."""
     try:
         return _run_plain_pipeline(audio_path, language, source_name)
@@ -885,7 +897,7 @@ def _run_plain_pipeline_and_release(
         mlx_cache.release_cache(logger)
 
 
-def _transcribe_and_release(audio_path: str, language: str | None) -> dict:
+def _transcribe_and_release(audio_path: str, language: str | None) -> dict[str, Any]:
     """Plain ASR on this worker with no sidecars (the OpenAI STT endpoint's path)."""
     try:
         return _transcribe(audio_path, language)
@@ -924,7 +936,7 @@ def _generated_audio_path(reference: str) -> Path | None:
     parsed = urlsplit(reference)
     path_text = unquote(parsed.path if parsed.scheme else reference)
     parts = Path(path_text).parts
-    categories = ("speech", "music")
+    categories: tuple[str, ...] = ("speech", "music")
     for index, part in enumerate(parts[:-1]):
         if part == "generated" and parts[index + 1] in categories:
             categories = (parts[index + 1],)
@@ -977,7 +989,7 @@ def _latest_audio_upload() -> Path | None:
     return max(candidates, key=lambda f: f.stat().st_mtime)
 
 
-def _resolve_scoped_audio(scope: dict, file: str | None) -> tuple[Path | None, str]:
+def _resolve_scoped_audio(scope: dict[str, Any], file: str | None) -> tuple[Path | None, str]:
     """A WFE row's input: only its own `in/` fixtures, by bare name or (as with a live
     upload, where the model passes no reference) the newest audio file there. No fallback
     to the shared uploads directory."""
@@ -1081,7 +1093,7 @@ from contextlib import asynccontextmanager  # noqa: E402
 
 
 @asynccontextmanager
-async def _lifespan(app: FastAPI):
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     unloader = asyncio.create_task(_idle_unload_loop()) if MLX_AUDIO_IDLE_UNLOAD_S > 0 else None
     try:
         async with _mcp_session_manager.run():
@@ -1135,7 +1147,7 @@ async def invoke_tool(tool_name: str, request: Request) -> JSONResponse:
         eval_scope.EVAL_SCOPE.reset(token)
 
 
-async def _dispatch_tool(tool_name: str, arguments: dict) -> JSONResponse:
+async def _dispatch_tool(tool_name: str, arguments: dict[str, Any]) -> JSONResponse:
     if tool_name == "transcribe_with_speakers":
         file_arg = arguments.get("file")
         num_speakers = arguments.get("num_speakers")

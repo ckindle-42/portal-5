@@ -21,6 +21,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 OLLAMA_DAEMON_PLIST = Path("/Library/LaunchDaemons/com.portal5.ollama.plist")
@@ -281,7 +282,7 @@ def backfill_lines(
     seen: set[str] = set()
     lines: list[str] = []
     updates: dict[str, dict[str, str]] = {}
-    trees: dict[str, list[dict] | None] = {}
+    trees: dict[str, list[dict[str, Any]] | None] = {}
     for entry in entries:
         if not entry.tag.startswith("hf.co/") or entry.tag in seen:
             continue
@@ -296,7 +297,7 @@ def collect_changes(text: str, models: Path, fetch: Fetch) -> Scan:
     scan = Scan()
     merged = _merged(parse_model_entries(text))
     derived = _derived_index(merged)
-    trees: dict[str, list[dict] | None] = {}
+    trees: dict[str, list[dict[str, Any]] | None] = {}
     reported: set[str] = set()
     scanned: set[str] = set()
     for entry in merged:
@@ -463,7 +464,7 @@ def default_fetch(method: str, url: str) -> tuple[int, dict[str, str], bytes]:
             return response.status, _header_map(response.headers), body
     except urllib.error.HTTPError as exc:
         body = b"" if method.upper() == "HEAD" else exc.read()
-        return exc.code, _header_map(exc.headers), body
+        return exc.code, _header_map(dict(exc.headers.items())), body
 
 
 def download_verified(url: str, dest: Path, sha: str, fetch: Fetch) -> None:
@@ -518,7 +519,7 @@ def _backfill_one(
     tag: str,
     models: Path,
     fetch: Fetch,
-    trees: dict[str, list[dict] | None],
+    trees: dict[str, list[dict[str, Any]] | None],
     lines: list[str],
     updates: dict[str, dict[str, str]],
     run: Runner | None,
@@ -567,7 +568,7 @@ def _hf_change(
     entry: Entry,
     models: Path,
     fetch: Fetch,
-    trees: dict[str, list[dict] | None],
+    trees: dict[str, list[dict[str, Any]] | None],
     scan: Scan,
     reported: set[str],
 ) -> None:
@@ -669,7 +670,7 @@ def _library_change(
     )
 
 
-def _missing_blob_bytes(models: Path, payload: dict) -> int:
+def _missing_blob_bytes(models: Path, payload: dict[str, Any]) -> int:
     total = 0
     for layer in payload.get("layers") or []:
         if not isinstance(layer, dict):
@@ -686,7 +687,9 @@ def _missing_blob_bytes(models: Path, payload: dict) -> int:
     return total
 
 
-def _tree(repo: str, fetch: Fetch, cache: dict[str, list[dict] | None]) -> list[dict] | None:
+def _tree(
+    repo: str, fetch: Fetch, cache: dict[str, list[dict[str, Any]] | None]
+) -> list[dict[str, Any]] | None:
     if repo in cache:
         return cache[repo]
     try:
@@ -696,9 +699,9 @@ def _tree(repo: str, fetch: Fetch, cache: dict[str, list[dict] | None]) -> list[
     return cache[repo]
 
 
-def _hf_files(repo: str, fetch: Fetch) -> list[dict]:
+def _hf_files(repo: str, fetch: Fetch) -> list[dict[str, Any]]:
     url = f"https://huggingface.co/api/models/{quote(repo, safe='/')}/tree/main"
-    files: list[dict] = []
+    files: list[dict[str, Any]] = []
     seen: set[str] = set()
     while url and url not in seen:
         seen.add(url)
@@ -723,7 +726,7 @@ def _next_link(header: str) -> str:
     return ""
 
 
-def _match_oid(files: list[dict], sha: str) -> dict | None:
+def _match_oid(files: list[dict[str, Any]], sha: str) -> dict[str, Any] | None:
     want = _hex(sha)
     hits = [item for item in files if _hex(str((item.get("lfs") or {}).get("oid") or "")) == want]
     if not hits:
@@ -737,14 +740,14 @@ def _match_oid(files: list[dict], sha: str) -> dict | None:
     return hits[0]
 
 
-def _file_by_path(files: list[dict], filename: str) -> dict | None:
+def _file_by_path(files: list[dict[str, Any]], filename: str) -> dict[str, Any] | None:
     for item in files:
         if item.get("path") == filename:
             return item
     return None
 
 
-def _file_size(item: dict) -> int:
+def _file_size(item: dict[str, Any]) -> int:
     lfs = item.get("lfs") or {}
     raw = lfs.get("size", item.get("size", 0))
     try:

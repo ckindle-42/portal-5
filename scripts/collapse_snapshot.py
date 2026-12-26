@@ -17,6 +17,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -36,7 +37,7 @@ ALL_MODULE_UNITS = (
 )
 
 
-def _portal_yaml() -> dict:
+def _portal_yaml() -> dict[str, Any]:
     from portal.platform.inference.config import load_bench_workspaces_raw
 
     cfg = yaml.safe_load((REPO_ROOT / "config" / "portal.yaml").read_text()) or {}
@@ -58,10 +59,10 @@ def _sha256(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_snapshot() -> dict:
+def build_snapshot() -> dict[str, Any]:
     cfg = _portal_yaml()
-    workspaces: dict = cfg.get("workspaces", {}) or {}
-    mcp_fleet: list = cfg.get("mcp_fleet", []) or []
+    workspaces: dict[str, Any] = cfg.get("workspaces", {}) or {}
+    mcp_fleet: list[Any] = cfg.get("mcp_fleet", []) or []
     persona_files = _persona_files()
 
     personas = []

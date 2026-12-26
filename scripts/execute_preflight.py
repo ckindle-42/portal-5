@@ -17,6 +17,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -47,12 +48,12 @@ RETIRED_ALIASES = [
 ]
 
 
-def _load_yaml(path: str) -> dict:
+def _load_yaml(path: str) -> dict[str, Any]:
     with open(path) as fh:
-        return yaml.safe_load(fh)
+        return cast(dict[str, Any], yaml.safe_load(fh))
 
 
-def gather() -> dict:
+def gather() -> dict[str, Any]:
     d = _load_yaml("config/portal.yaml")
     from portal.platform.inference.config import load_bench_workspaces_raw
 

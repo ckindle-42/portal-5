@@ -153,7 +153,7 @@ def omlx_residents(payload: object) -> list[dict[str, Any]]:
 def capture(ctx: Ctx) -> dict[str, Any]:
     """Ollama and oMLX resident sets at this instant; errors are recorded, not raised."""
     snapshot: dict[str, Any] = {"sampled_at": _now(), "ollama": [], "omlx": [], "errors": {}}
-    reads = (
+    reads: tuple[tuple[str, str, dict[str, str], Callable[[object], list[dict[str, Any]]]], ...] = (
         ("ollama", f"{ctx.ollama_url}/api/ps", {}, ollama_residents),
         (
             "omlx",

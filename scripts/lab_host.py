@@ -10,19 +10,20 @@ from __future__ import annotations
 
 import os
 import subprocess
+from typing import Any
 
 PROXMOX_HOST = os.environ.get("LAB_PROXMOX_HOST", "10.0.0.203")
 LAB_LXC_ID = os.environ.get("LAB_VULHUB_LXC_ID", "112")
 _SSH_KEY = os.path.expanduser(os.environ.get("LAB_SSH_KEY", "~/.ssh/portal-lab_id_ed25519"))
 
 
-def _host_exec(cmd: str, timeout: int = 30) -> dict:
+def _host_exec(cmd: str, timeout: int = 30) -> dict[str, Any]:
     """Run `cmd` inside LXC 112 on the Proxmox host via ssh -> pct exec. Read-only by convention
     unless the caller's cmd itself mutates host state. Returns {ok, output}."""
     return _host_exec_lxc(cmd, lxc_id=LAB_LXC_ID, timeout=timeout)
 
 
-def _host_exec_lxc(cmd: str, lxc_id: str = LAB_LXC_ID, timeout: int = 30) -> dict:
+def _host_exec_lxc(cmd: str, lxc_id: str = LAB_LXC_ID, timeout: int = 30) -> dict[str, Any]:
     """Run `cmd` inside any LXC on the Proxmox host via ssh -> pct exec.
     Returns {ok, output}."""
     try:
@@ -50,7 +51,7 @@ def _host_exec_lxc(cmd: str, lxc_id: str = LAB_LXC_ID, timeout: int = 30) -> dic
         return {"ok": False, "output": str(exc)}
 
 
-def _proxmox_exec(cmd: str, timeout: int = 30) -> dict:
+def _proxmox_exec(cmd: str, timeout: int = 30) -> dict[str, Any]:
     """Run `cmd` on the Proxmox host itself (not inside LXC 112), e.g. `pct status 112`."""
     try:
         r = subprocess.run(

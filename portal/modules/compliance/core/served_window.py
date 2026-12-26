@@ -35,7 +35,7 @@ class ServedWindow:
     backend_type: str = ""
     resolved_model: str = ""
     #: the window the engine applies to this model right now (``max_model_len``
-    #: on oMLX, the loaded ``num_ctx`` from ``/api/ps`` on Ollama). ``None``
+    #: on oMLX; Ollama ``/api/ps`` when loaded, else baked ``num_ctx``). ``None``
     #: when the backend is unreachable or reports nothing — unknown, not zero.
     applied_window: int | None = None
     #: the model's trained/context ceiling (``context_length``), known even
@@ -108,6 +108,8 @@ def load_backend_entries(config_path: str | Any = None) -> list[dict[str, Any]]:
 
 
 _CTX_TAG_RE = re.compile(r"-ctx(\d+)k$")
+# Ollama ``/api/show`` ``parameters`` is one key per line: ``num_ctx`` then the integer.
+_NUM_CTX_LINE_RE = re.compile(r"(?m)^num_ctx[ \t]+(\d+)")
 
 _ENV_TEMPLATE_RE = re.compile(r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?::-(?P<default>[^}]*))?\}")
 
@@ -325,6 +327,27 @@ def _probe_omlx(result: ServedWindow, entry: dict[str, Any], model_id: str, time
             return
 
 
+def _ollama_ceiling(info: Any, model_id: str) -> int | None:
+    """``<arch>.context_length`` from ``/api/show``, preferring ``<model id>.context_length``."""
+    if not isinstance(info, dict):
+        return None
+    exact = info.get(f"{model_id}.context_length")
+    if isinstance(exact, int):
+        return exact
+    for key, value in info.items():
+        if isinstance(key, str) and key.endswith(".context_length") and isinstance(value, int):
+            return value
+    return None
+
+
+def _baked_num_ctx(parameters: Any) -> int | None:
+    """The ``num_ctx <N>`` line baked into an Ollama tag, or ``None``."""
+    if not isinstance(parameters, str):
+        return None
+    match = _NUM_CTX_LINE_RE.search(parameters)
+    return int(match.group(1)) if match else None
+
+
 def _probe_ollama(
     result: ServedWindow, entry: dict[str, Any], model_id: str, timeout: float
 ) -> None:
@@ -332,11 +355,12 @@ def _probe_ollama(
     show = _http_json(
         result, "POST", f"{base}/api/show", payload={"model": model_id}, timeout=timeout
     )
+    baked: int | None = None
     if show:
-        info = show.get("model_info") or {}
-        ceiling = info.get(f"{model_id}.context_length")
+        ceiling = _ollama_ceiling(show.get("model_info") or {}, model_id)
         if isinstance(ceiling, int):
             result.ceiling_window = ceiling
+        baked = _baked_num_ctx(show.get("parameters"))
     ps = _http_json(result, "GET", f"{base}/api/ps", timeout=timeout)
     for loaded in (ps or {}).get("models") or []:
         if str(loaded.get("name")) == model_id:
@@ -345,5 +369,9 @@ def _probe_ollama(
                 result.applied_window = window
                 result.source = "ollama /api/ps context_length"
             return
+    if baked is not None:
+        result.applied_window = baked
+        result.source = "ollama /api/show baked num_ctx"
+        return
     if result.ceiling_window is not None:
         result.notes.append("model not loaded — /api/ps carries no applied window")

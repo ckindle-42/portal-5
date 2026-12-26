@@ -13,6 +13,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -23,7 +24,7 @@ def main() -> int:
     parser.add_argument("--output", default="")
     args = parser.parse_args()
 
-    stages: list[dict[str, str]] = []
+    stages: list[dict[str, Any]] = []
 
     def mark(stage: str, started: float) -> None:
         elapsed = time.time() - started

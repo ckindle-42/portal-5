@@ -30,8 +30,10 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -41,7 +43,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 _inserted_script_dir = _SCRIPT_DIR not in sys.path
 if _inserted_script_dir:
     sys.path.insert(0, _SCRIPT_DIR)
-import mlx_cache  # noqa: E402
+import mlx_cache  # noqa: E402  # type: ignore[import-not-found]
 
 if _inserted_script_dir:
     sys.path.remove(_SCRIPT_DIR)
@@ -122,7 +124,7 @@ QWEN3_SPEAKERS = [
 
 # ── Model Cache ────────────────────────────────────────────────────────────────
 
-_tts_models: dict = {}  # keyed by model path
+_tts_models: dict[str, Any] = {}  # keyed by model path
 _asr_model = None
 
 # Idle models are dropped after this many unused seconds; 0 keeps them resident.
@@ -150,10 +152,10 @@ def _loaded_models() -> list[str]:
 _tts_lock = asyncio.Semaphore(1)
 
 
-def _get_tts_model(model_id: str):
+def _get_tts_model(model_id: str) -> Any:
     """Lazy-load and cache a TTS model."""
     if model_id not in _tts_models:
-        from mlx_audio.tts.utils import load_model
+        from mlx_audio.tts.utils import load_model  # type: ignore[import-untyped]
 
         logger.info("Loading TTS model: %s", model_id)
         _tts_models[model_id] = load_model(model_id)
@@ -184,11 +186,11 @@ def _asr_model_cached(model_id: str) -> bool:
         return False
 
 
-def _get_asr_model():
+def _get_asr_model() -> Any:
     """Lazy-load and cache the Qwen3-ASR model."""
     global _asr_model
     if _asr_model is None:
-        from mlx_audio.stt import load
+        from mlx_audio.stt import load  # type: ignore[import-untyped]
 
         logger.info("Loading ASR model: %s", QWEN3_ASR_MODEL)
         _asr_model = load(QWEN3_ASR_MODEL)
@@ -203,7 +205,7 @@ _SAFE_PROFILE = re.compile(r"^[a-z0-9][a-z0-9_\-]{0,63}$")
 _clone_model = None
 
 
-def _get_clone_model():
+def _get_clone_model() -> Any:
     """Lazy-load and cache the voice-clone model (Higgs Audio v2 by default)."""
     global _clone_model
     if _clone_model is None:
@@ -293,12 +295,12 @@ def _reject_json_audio(path: Path) -> None:
     raise ValueError(f"{path.name} is JSON metadata, not audio — pass the uploaded clip itself")
 
 
-def _read_audio_any(path: Path):
+def _read_audio_any(path: Path) -> Any:
     """Read an audio file to (mono float32, sr). Falls back to ffmpeg for
     containers libsndfile can't decode (m4a/aac from phone recordings)."""
     _reject_json_audio(path)
     import numpy as np
-    import soundfile as sf
+    import soundfile as sf  # type: ignore[import-untyped]
 
     try:
         audio, sr = sf.read(str(path))
@@ -319,7 +321,7 @@ def _read_audio_any(path: Path):
     return audio.astype(np.float32), sr
 
 
-def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dict:
+def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dict[str, Any]:
     """Persist a named trainer-voice profile from a reference clip + transcript."""
     src = Path(ref_audio_path)
     if not src.exists():
@@ -362,7 +364,9 @@ def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dic
     }
 
 
-def _voice_clone(text: str, ref_audio_path: str, ref_text: str, output_path: Path) -> dict:
+def _voice_clone(
+    text: str, ref_audio_path: str, ref_text: str, output_path: Path
+) -> dict[str, Any]:
     """Clone via the configured engine. Shared by the throwaway-clip and trainer routes.
 
     The reference is decoded and resampled to mono 24 kHz here and passed as an array
@@ -402,7 +406,7 @@ def _resolve_host_ref(ref: str) -> Path | None:
     return resolve_upload_path(os.path.basename(ref))
 
 
-def _clone_route(voice: str, text: str, output_path: Path) -> dict:
+def _clone_route(voice: str, text: str, output_path: Path) -> dict[str, Any]:
     """Resolve a "clone:<path>" or "trainer:<name>" voice to a voice-clone synthesis."""
     if voice.startswith("clone:"):
         raw_ref = voice[len("clone:") :]
@@ -468,7 +472,7 @@ def _is_qwen3_speaker(voice: str) -> bool:
 
 
 @asynccontextmanager
-async def _lifespan(app: FastAPI):
+async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     unloader = asyncio.create_task(_idle_unload_loop()) if MLX_AUDIO_IDLE_UNLOAD_S > 0 else None
     try:
         yield
@@ -483,10 +487,10 @@ app = FastAPI(title="MLX Speech Server", version="1.0.0", lifespan=_lifespan)
 
 
 @app.get("/health")
-async def health():
+async def health() -> dict[str, Any]:
     backends = []
     try:
-        import mlx_audio  # noqa: F401
+        import mlx_audio  # noqa: F401  # type: ignore[import-untyped]
 
         backends.append("mlx-audio")
     except ImportError:
@@ -511,7 +515,7 @@ async def health():
 
 
 @app.post("/v1/audio/speech")
-async def openai_audio_speech(request: Request):
+async def openai_audio_speech(request: Request) -> Response:
     """OpenAI-compatible TTS endpoint.
 
     Open WebUI sends: {"model": "...", "input": "text", "voice": "af_heart"}
@@ -572,7 +576,9 @@ async def openai_audio_speech(request: Request):
     )
 
 
-def _speak_and_release(text: str, voice: str, speed: float, instruct: str, language: str) -> dict:
+def _speak_and_release(
+    text: str, voice: str, speed: float, instruct: str, language: str
+) -> dict[str, Any]:
     """Generate speech, then release this worker thread's MLX stream cache."""
     try:
         return _generate_speech(text, voice, speed, instruct, language)
@@ -582,7 +588,9 @@ def _speak_and_release(text: str, voice: str, speed: float, instruct: str, langu
         mlx_cache.release_cache(logger)
 
 
-def _generate_speech(text: str, voice: str, speed: float, instruct: str, language: str) -> dict:
+def _generate_speech(
+    text: str, voice: str, speed: float, instruct: str, language: str
+) -> dict[str, Any]:
     """Route TTS request to appropriate backend. Runs in thread pool."""
     import soundfile as sf
 
@@ -683,7 +691,7 @@ async def openai_audio_transcriptions(
     file: UploadFile = File(...),  # noqa: B008
     language: str = Form(default="auto"),  # noqa: B008
     model: str = Form(default="qwen3-asr"),  # noqa: B008
-):
+) -> JSONResponse:
     """OpenAI-compatible STT endpoint.
 
     Open WebUI sends multipart/form-data with 'file' field containing audio.
@@ -736,7 +744,7 @@ async def openai_audio_transcriptions(
     return JSONResponse({"text": result.get("text", "")})
 
 
-def _transcribe(file_path: str, language: str | None) -> dict:
+def _transcribe(file_path: str, language: str | None) -> dict[str, Any]:
     """Transcribe audio using Qwen3-ASR via mlx-audio. Runs in thread pool."""
     try:
         asr = _get_asr_model()
@@ -751,7 +759,7 @@ def _transcribe(file_path: str, language: str | None) -> dict:
         return {"error": str(e), "backend": "qwen3_asr"}
 
 
-def _transcribe_and_release(file_path: str, language: str | None) -> dict:
+def _transcribe_and_release(file_path: str, language: str | None) -> dict[str, Any]:
     """Run ASR on this worker thread, then release its MLX stream cache."""
     try:
         return _transcribe(file_path, language)
@@ -764,7 +772,7 @@ def _transcribe_and_release(file_path: str, language: str | None) -> dict:
 
 
 @app.get("/v1/models")
-async def list_models():
+async def list_models() -> JSONResponse:
     return JSONResponse(
         {
             "object": "list",
@@ -783,7 +791,7 @@ async def list_models():
 
 
 @app.post("/v1/voices")
-async def register_voice_endpoint(request: Request):
+async def register_voice_endpoint(request: Request) -> JSONResponse:
     """Register a persisted trainer-voice profile.
 
     Accepts either a host-visible ``reference_audio`` path (CLI / direct use) or
@@ -829,7 +837,7 @@ async def register_voice_endpoint(request: Request):
 
 
 @app.delete("/v1/voices/{name}")
-async def delete_voice_endpoint(name: str):
+async def delete_voice_endpoint(name: str) -> JSONResponse:
     """Delete a persisted trainer-voice profile."""
     try:
         pdir = _profile_dir(name)
@@ -842,7 +850,7 @@ async def delete_voice_endpoint(name: str):
 
 
 @app.get("/v1/voices")
-async def list_voices():
+async def list_voices() -> JSONResponse:
     return JSONResponse(
         {
             "kokoro": {

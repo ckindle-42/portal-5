@@ -87,7 +87,7 @@ class Peak:
 class Plan:
     """One row-prompt execution: argv, cwd, env additions, expected output, music spec."""
 
-    row: dict
+    row: dict[str, Any]
     medium: str
     prompt_index: int
     prompt_text: str
@@ -95,18 +95,18 @@ class Plan:
     cwd: Path
     env_add: dict[str, str]
     output: Path | None
-    spec: dict | None = None
+    spec: dict[str, Any] | None = None
 
 
-def load_catalog(path: Path = CATALOG_PATH) -> dict:
+def load_catalog(path: Path = CATALOG_PATH) -> dict[str, Any]:
     """Load and validate the screen catalog; expand ~ in its path entries."""
-    raw = yaml.safe_load(path.read_text())
+    raw: dict[str, Any] = yaml.safe_load(path.read_text())
     _validate_catalog(raw)
     raw["paths"] = {k: str(Path(v).expanduser()) for k, v in raw.get("paths", {}).items()}
     return raw
 
 
-def _validate_catalog(raw: dict) -> None:
+def _validate_catalog(raw: dict[str, Any]) -> None:
     if not isinstance(raw, dict) or not isinstance(raw.get("media"), dict):
         raise ValueError("catalog must be a mapping with a `media` mapping")
     if set(raw["media"]) != set(MEDIA_ORDER):
@@ -115,7 +115,7 @@ def _validate_catalog(raw: dict) -> None:
         _validate_medium(medium, spec)
 
 
-def _validate_medium(medium: str, spec: dict) -> None:
+def _validate_medium(medium: str, spec: dict[str, Any]) -> None:
     if not spec.get("prompts"):
         raise ValueError(f"{medium}: prompts missing")
     rows = spec.get("rows") or []
@@ -128,7 +128,7 @@ def _validate_medium(medium: str, spec: dict) -> None:
         _validate_row(medium, row)
 
 
-def _validate_row(medium: str, row: dict) -> None:
+def _validate_row(medium: str, row: dict[str, Any]) -> None:
     rid = row.get("id")
     if row.get("role") not in ("incumbent", "candidate"):
         raise ValueError(f"{medium}/{rid}: role must be incumbent or candidate")
@@ -148,8 +148,8 @@ def _validate_row(medium: str, row: dict) -> None:
         raise ValueError(f"{medium}/{rid}: unknown kind {kind}")
 
 
-def _order_rows(rows: list[dict]) -> list[dict]:
-    def key(row: dict) -> tuple:
+def _order_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def key(row: dict[str, Any]) -> tuple[Any, ...]:
         rank = row.get("rank")
         return (
             row.get("role") != "incumbent",
@@ -161,7 +161,7 @@ def _order_rows(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=key)
 
 
-def select_rows(rows: list[dict], only: list[str] | None) -> list[dict]:
+def select_rows(rows: list[dict[str, Any]], only: list[str] | None) -> list[dict[str, Any]]:
     """Default: incumbent + ranked candidates (optional rows excluded). --only picks by id."""
     if not only:
         return _order_rows([row for row in rows if not row.get("optional")])
@@ -297,7 +297,12 @@ def _substitute(text: str, values: dict[str, str]) -> str:
 
 
 def _plan_prompt(
-    catalog: dict, medium: str, row: dict, index: int, run_dir: Path, out_dir: Path
+    catalog: dict[str, Any],
+    medium: str,
+    row: dict[str, Any],
+    index: int,
+    run_dir: Path,
+    out_dir: Path,
 ) -> Plan:
     """Pure plan for one row-prompt; music specs are materialised later by _materialize_plan."""
     spec_media = catalog["media"][medium]
@@ -349,7 +354,7 @@ def _plan_prompt(
     return Plan(row, medium, index, str(entry), argv, cwd, _row_env(catalog, row), output)
 
 
-def _row_env(catalog: dict, row: dict) -> dict[str, str]:
+def _row_env(catalog: dict[str, Any], row: dict[str, Any]) -> dict[str, str]:
     if row.get("role") != "candidate":
         return {}
     return {"HF_HUB_CACHE": catalog["paths"]["hf_cache"]}
@@ -426,7 +431,7 @@ print("OUTPUT_PATHS: " + json.dumps(audio_paths(audios if audios is not None els
 """
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
+def _kill_tree(proc: subprocess.Popen[Any]) -> None:
     try:
         os.killpg(os.getpgid(proc.pid), 15)
         proc.wait(timeout=10)
@@ -437,7 +442,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
-def _run_plan(plan: Plan, log_path: Path, timeout_s: int) -> tuple[dict, bool]:
+def _run_plan(plan: Plan, log_path: Path, timeout_s: int) -> tuple[dict[str, Any], bool]:
     """Run one row-prompt under the 1 s sampler; returns (receipt, interrupted)."""
     peak = Peak()
     peak.swap_start = _swap_used_gb()
@@ -450,7 +455,7 @@ def _run_plan(plan: Plan, log_path: Path, timeout_s: int) -> tuple[dict, bool]:
         log.write(f"command: {shlex.join(plan.argv)}\ncwd: {plan.cwd}\nenv+: {plan.env_add}\n\n")
         log.flush()
         try:
-            proc = subprocess.Popen(
+            proc: subprocess.Popen[Any] = subprocess.Popen(
                 plan.argv,
                 cwd=str(plan.cwd),
                 env=env,
@@ -482,7 +487,7 @@ def _run_plan(plan: Plan, log_path: Path, timeout_s: int) -> tuple[dict, bool]:
 
 def _finish_receipt(
     plan: Plan, peak: Peak, log_path: Path, started: float, exit_code: int | None
-) -> dict:
+) -> dict[str, Any]:
     log_text = log_path.read_text(errors="replace") if log_path.exists() else ""
     outputs = _collect_outputs(plan, log_text)
     receipt = {
@@ -556,7 +561,7 @@ def _probe_streams(path: Path) -> tuple[int, int] | None:
     return kinds.count("video"), kinds.count("audio")
 
 
-def _append_jsonl(path: Path, record: dict) -> None:
+def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     with path.open("a") as stream:
         stream.write(json.dumps(record, sort_keys=True, default=str) + "\n")
 
@@ -569,8 +574,13 @@ def _screens_root(override: Path | None = None) -> Path:
 
 
 def _run_row(
-    catalog: dict, medium: str, row: dict, run_dir: Path, out_dir: Path, timeout_s: int
-) -> list[dict]:
+    catalog: dict[str, Any],
+    medium: str,
+    row: dict[str, Any],
+    run_dir: Path,
+    out_dir: Path,
+    timeout_s: int,
+) -> list[dict[str, Any]]:
     prompts = len(catalog["media"][medium]["prompts"])
     receipts = []
     for index in range(1, prompts + 1):
@@ -603,7 +613,11 @@ def _run_row(
 
 
 def _print_dry_run(
-    catalog: dict, medium: str, rows: list[dict], run_dir: Path, out_dir: Path
+    catalog: dict[str, Any],
+    medium: str,
+    rows: list[dict[str, Any]],
+    run_dir: Path,
+    out_dir: Path,
 ) -> None:
     print(f"DRY RUN — medium {medium}: nothing runs, nothing writes")
     print(f"run dir would be: {run_dir}")
@@ -632,7 +646,11 @@ def _num(value: Any, digits: int = 2) -> str:
 
 
 def _render_table(
-    catalog: dict, medium: str, results: list[dict], run_dir: Path, snapshot: list[str]
+    catalog: dict[str, Any],
+    medium: str,
+    results: list[dict[str, Any]],
+    run_dir: Path,
+    snapshot: list[str],
 ) -> str:
     spec = catalog["media"][medium]
     lines = [
@@ -675,9 +693,11 @@ def _render_table(
     return "\n".join(lines) + "\n"
 
 
-def _render_judge(catalog: dict, medium: str, results: list[dict], run_dir: Path) -> str:
+def _render_judge(
+    catalog: dict[str, Any], medium: str, results: list[dict[str, Any]], run_dir: Path
+) -> str:
     spec = catalog["media"][medium]
-    by_row: dict[str, dict[int, dict]] = {}
+    by_row: dict[str, dict[int, dict[str, Any]]] = {}
     for r in results:
         by_row.setdefault(r["row"], {})[r["prompt_index"]] = r
     incumbent_id = next(
@@ -710,7 +730,10 @@ def _render_judge(catalog: dict, medium: str, results: list[dict], run_dir: Path
             )
         lines.append("")
         for index in sorted(runs):
-            cand, inc = runs[index], (by_row.get(incumbent_id) or {}).get(index)
+            cand, inc = (
+                runs[index],
+                ((by_row.get(incumbent_id) if incumbent_id else {}) or {}).get(index),
+            )
             lines.append(
                 f"- p{index}: candidate → {'; '.join(_rel(o, run_dir) for o in cand['outputs']) or '(missing)'}"
                 f" | incumbent → {'; '.join(_rel(o, run_dir) for o in inc['outputs']) if inc else '-'}"
@@ -733,7 +756,11 @@ def _render_judge(catalog: dict, medium: str, results: list[dict], run_dir: Path
 
 
 def _screen_medium(
-    args: argparse.Namespace, catalog: dict, medium: str, rows: list[dict], out_root: Path
+    args: argparse.Namespace,
+    catalog: dict[str, Any],
+    medium: str,
+    rows: list[dict[str, Any]],
+    out_root: Path,
 ) -> None:
     run_dir = out_root / f"{medium}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     out_dir = run_dir / medium
@@ -752,7 +779,7 @@ def _screen_medium(
             "resident_before": snapshot,
         },
     )
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for row in rows:
         results.extend(_run_row(catalog, medium, row, run_dir, out_dir, args.timeout_sec))
     date = datetime.now(UTC).strftime("%Y-%m-%d")

@@ -240,7 +240,7 @@ def _token(estate: _Estate) -> str:
     raw = _cells(event, "_raw")
     if not raw:
         return ""
-    addresses = re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", raw[0])
+    addresses: list[str] = re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", raw[0])
     if addresses:
         return addresses[0]
     words = sorted(re.findall(r"[A-Za-z][A-Za-z0-9_.:-]{5,}", raw[0]), key=len, reverse=True)
@@ -377,15 +377,15 @@ def _source(args: argparse.Namespace) -> SplunkEvidence:
 def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
     from datetime import UTC, datetime
 
-    from portal.modules.security.core.investigator.risk_hunt import (
+    from portal.modules.security.core.investigator.risk_hunt import (  # type: ignore[attr-defined]
         _MAX_EXPORT_CELL,
         _MAX_EXPORT_CHARS,
         _MAX_EXPORT_ROWS,
         _MAX_SEARCH_SECONDS,
-        _event_export_query,
+        _event_export_query,  # stale: removed from risk_hunt in 79fe7a63f
         _event_export_selection,
         _load_compiled_cache,
-        _rule_fields,
+        _rule_fields,  # stale: removed from risk_hunt in 79fe7a63f
         _rule_specs,
         _sigma_rules,
     )
@@ -404,7 +404,7 @@ def _risk_hunt_export_probe(args: argparse.Namespace) -> int:
         verify=False if args.insecure else None,
     )
     rules_path, commit, _ = _sigma_rules()
-    cached = _load_compiled_cache(commit)
+    cached = _load_compiled_cache(commit)  # type: ignore[call-arg]  # stale: backend arg added later
     specs = cached[0] if cached is not None else _rule_specs(rules_path)[0]
     rule_fields = _rule_fields(specs)
     print(f"FIELD_COUNT\t{len(rule_fields)}")

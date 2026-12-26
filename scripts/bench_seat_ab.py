@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import httpx
@@ -159,9 +159,9 @@ def _served_identity_failure(
     item: Any, requested_model: str, expected: set[tuple[str, str]] | None
 ) -> dict[str, Any] | None:
     if not isinstance(item, dict) or not item.get("backend") or not item.get("model"):
-        return item
+        return cast(dict[str, Any], item)
     if expected is None and item.get("model") != requested_model:
-        return item
+        return cast(dict[str, Any], item)
     if expected is not None and (item["backend"], item["model"]) not in expected:
         return {**item, "reason": "served identity is outside configured arm candidates"}
     return None
@@ -861,7 +861,7 @@ def _log_snapshot(paths: list[Path]) -> dict[str, int]:
 
 
 def _load_eviction_lines(paths: list[Path], snapshot: dict[str, int]) -> list[dict[str, str]]:
-    events = []
+    events: list[dict[str, str]] = []
     for path in paths:
         if not path.is_file():
             continue
@@ -1656,7 +1656,8 @@ def _stored_qat_case(row: dict[str, Any]) -> BenchCase | None:
     dim = case_id.rsplit("-", 1)[-1]
     if dim not in _STORED_QAT_DIMS:
         dim = "core"
-    details = row.get("grader_details") if isinstance(row.get("grader_details"), dict) else {}
+    raw_details = row.get("grader_details")
+    details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
     expected = str(details.get("expected") or f"operator rubric scores {dim} dimension")
     scenario = QATScenario(
         scenario_id=case_id,

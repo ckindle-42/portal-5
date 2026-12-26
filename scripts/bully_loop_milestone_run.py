@@ -37,6 +37,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -154,7 +155,7 @@ def _run_r5b(n_sources: int, background_n: int, seed: int) -> universe.UniverseL
 
 
 def _ship_universe_via_hec(lot: universe.UniverseLot, *, dry_run: bool) -> dict[str, Any]:
-    by_source: dict[str, list[dict[str, Any]]] = {}
+    by_source: dict[str, list[dict[str, Any] | str]] = {}
     times_by_source: dict[str, list[float]] = {}
     for e in lot.events:
         by_source.setdefault(e["source_id"], []).append(e["event"])
@@ -320,7 +321,7 @@ def _build_known_library(lot: universe.UniverseLot) -> list[series_cousin.Behavi
 
 
 def _record_decision(
-    store: Store, hunt_id: str, subject_id: str, rationale: str, data: dict
+    store: Store, hunt_id: str, subject_id: str, rationale: str, data: dict[str, Any]
 ) -> None:
     store.record_decision(
         DecisionEvent(
@@ -679,7 +680,7 @@ def _group_by_source(records: list[dict[str, Any]]) -> dict[str, list[dict[str, 
 
 def _action_value_extractor(
     timeline: correlation.EntityTimeline, by_artifact_index: dict[str, Any]
-):
+) -> Callable[[dict[str, Any]], str]:
     def action_of(_log: dict[str, Any]) -> str:
         # `_log` here is the raw captured record itself (series_from_logs
         # iterates `logs` positionally), already `_raw`-parsed. EventCode/
@@ -696,8 +697,10 @@ def _action_value_extractor(
             "cmd",
             "message",
         ):
-            if key in _log and isinstance(_log[key], str):
-                return _log[key]
+            if key in _log:
+                candidate = _log[key]
+                if isinstance(candidate, str):
+                    return candidate
         for value in _log.values():
             if isinstance(value, str) and value:
                 return value

@@ -30,6 +30,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -161,7 +162,7 @@ def curl_fetch(url: str) -> tuple[int, str]:
     return status, body
 
 
-def fetch_card(tag: str) -> dict:
+def fetch_card(tag: str) -> dict[str, Any]:
     """Try primary URL then fallbacks. Return a meta record."""
     primary, fallbacks = derive_card_url(tag)
     if primary is None:
@@ -208,17 +209,18 @@ def fetch_card(tag: str) -> dict:
     }
 
 
-def load_cached_meta(tag: str) -> dict | None:
+def load_cached_meta(tag: str) -> dict[str, Any] | None:
     meta_p = CACHE_DIR / f"{tag_hash(tag)}.meta.json"
     if not meta_p.exists():
         return None
     try:
-        return json.loads(meta_p.read_text())
+        raw: object = json.loads(meta_p.read_text())
     except Exception:
         return None
+    return raw if isinstance(raw, dict) else None
 
 
-def write_cache(tag: str, meta: dict) -> None:
+def write_cache(tag: str, meta: dict[str, Any]) -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     h = tag_hash(tag)
     body = meta.pop("body", "")

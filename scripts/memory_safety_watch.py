@@ -202,7 +202,7 @@ def _request_json(
     url: str,
     payload: dict[str, Any] | None = None,
     *,
-    opener=None,
+    opener: Any = None,
     headers: dict[str, str] | None = None,
 ) -> Any:
     data = None if payload is None else json.dumps(payload).encode()
@@ -527,7 +527,7 @@ def watch(
             _unload_ollama(router_model, log)
             _unload_omlx(log)
             try:
-                from check_updates import _pushover
+                from check_updates import _pushover  # type: ignore[import-not-found]
 
                 _pushover("Portal host-memory safety trip", reason, high=True)
             except Exception as exc:  # noqa: BLE001 - local alert must not mask recovery

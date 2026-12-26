@@ -19,11 +19,14 @@ import logging
 import os
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
+from portal.modules.binary_research.harness.policy import Policy
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +160,13 @@ async def re_exec(
         p = _safe_project(project)
     except ValueError as exc:
         return {"exit_code": -1, "stdout": "", "stderr": f"ERROR: {exc}"}
+    denial = Policy(
+        job_root=Path("/work"),
+        allow_execution_of_artifacts=False,
+        allow_network=False,
+    ).check_bash(command)
+    if denial:
+        return {"exit_code": -1, "stdout": "", "stderr": denial}
     t = min(int(timeout), BINRESEARCH_TIMEOUT_MAX)
     return await _docker_run(["bash", "-lc", command], t, p or None)
 

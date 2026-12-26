@@ -37,6 +37,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -58,7 +59,7 @@ HOST_COLLECTORS: dict[str, tuple[str, str | None]] = {
 }
 
 
-def api(path: str, method: str = "GET", body: dict | None = None) -> object:
+def api(path: str, method: str = "GET", body: dict[str, Any] | None = None) -> Any:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(  # noqa: S310 - fixed lab http endpoint
         f"{CALDERA_URL}/api/v2/{path.lstrip('/')}",
@@ -90,10 +91,10 @@ def resolve_agent_hosts(group: str) -> list[str]:
     return hosts
 
 
-def wait_for_operation(op_id: str, timeout_s: int) -> dict:
+def wait_for_operation(op_id: str, timeout_s: int) -> dict[str, Any]:
     """Poll until Caldera reports the operation finished, or the budget expires."""
     deadline = time.time() + timeout_s
-    operation: dict = {}
+    operation: dict[str, Any] = {}
     while time.time() < deadline:
         operation = api(f"operations/{op_id}") or {}
         state = operation.get("state")

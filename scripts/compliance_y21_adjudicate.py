@@ -32,7 +32,7 @@ import json
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 REPO = Path(__file__).resolve().parents[1]
 DEBUG_DIR = REPO / "coding_task/v9_compliance/private/runs/D0_20260906T185401Z/seat_sweep_debug"
@@ -89,13 +89,14 @@ def classify(row: dict[str, Any]) -> str | None:
 def _stratified(rows: list[dict[str, Any]], n: int, seed: int) -> list[dict[str, Any]]:
     """Proportional over (seat, cause, category) so no seat or error kind can
     dominate the sample the ceilings are read off."""
-    buckets: dict[tuple, list] = defaultdict(list)
+    buckets: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         buckets[(r["seat"], r["_cause"], r.get("category"))].append(r)
     rng = random.Random(seed)
     for b in buckets.values():
         rng.shuffle(b)
-    picked, i = [], 0
+    picked: list[dict[str, Any]] = []
+    i = 0
     keys = sorted(buckets, key=lambda k: (-len(buckets[k]), str(k)))
     while len(picked) < n and any(buckets[k] for k in keys):
         k = keys[i % len(keys)]
@@ -154,11 +155,15 @@ def main() -> None:
         else {}
     )
     roster_fs = sorted(
-        {r.get("id") for r in roster_rows if (r.get("score") or {}).get("false_supported")}
+        {
+            cast(str, r.get("id"))
+            for r in roster_rows
+            if (r.get("score") or {}).get("false_supported")
+        }
     )
     unresolved = [c for c in roster_fs if c not in resolutions]
 
-    result = {
+    result: dict[str, Any] = {
         "source": str(a.debug_dir),
         "seats_swept": sorted({r["seat"] for r in rows}),
         "roster": sorted(ROSTER),

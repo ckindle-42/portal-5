@@ -5,9 +5,7 @@
 #   1. RE toolchain MCP (:8930) health + re_tools() toolchain probe.
 #   2. `brh init` scaffolds the static project structure under a throwaway
 #      BINRESEARCH_PROJECTS_ROOT.
-#   3. The sample_project's two-oracle smoke test (artifacts/ + verifiers/ +
-#      .expected) is copied in; `brh verify` reports ALL FAIL before evidence
-#      exists, then ALL PASS once 03_model.md carries the right hash/token.
+#   3. Verifiers derive hash/token from artifacts/payload.bin and check the report.
 #   4. A real `bash` tool call (target=container) round-trips through the
 #      harness -> RE toolchain MCP -> DinD -> portal5-binresearch container
 #      and back (sha256sum + strings against the mounted project).
@@ -59,11 +57,19 @@ for d in artifacts verifiers 02_evidence; do
 done
 pass "static structure scaffolded at $project_dir"
 
-echo "== 4. copy sample_project two-oracle smoke test =="
+echo "== 4. copy sample_project artifact-derived smoke test =="
+[ ! -e "$SAMPLE_DIR/.expected" ] || fail "sample project still contains a .expected answer file"
 cp "$SAMPLE_DIR"/artifacts/* "$project_dir/artifacts/" || fail "copy artifacts failed"
 cp "$SAMPLE_DIR"/verifiers/* "$project_dir/verifiers/" || fail "copy verifiers failed"
-cp "$SAMPLE_DIR/.expected" "$project_dir/.expected" || fail "copy .expected failed"
-pass "sample project copied in"
+[ ! -e "$project_dir/.expected" ] || fail "copied project contains a .expected answer file"
+pass "sample project copied without an answer file"
+
+payload="$project_dir/artifacts/payload.bin"
+expected_sha256=$(uv run python3 -c "import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())" "$payload") \
+    || fail "could not derive SHA-256 from artifacts/payload.bin"
+expected_token=$(uv run python3 -c "import pathlib, re, sys; match = re.search(rb'TOK:([A-Za-z0-9_]+)', pathlib.Path(sys.argv[1]).read_bytes()); print(match.group(1).decode() if match else '')" "$payload") \
+    || fail "could not derive token from artifacts/payload.bin"
+[ -n "$expected_token" ] || fail "no embedded token found in artifacts/payload.bin"
 
 echo "== 5. verify reports ALL FAIL before evidence exists =="
 if uv run python3 -m portal.modules.binary_research.harness verify --project "$PROJECT_NAME" >/tmp/brh_verify_pre.$$ 2>&1; then
@@ -85,28 +91,22 @@ policy = Policy(job_root=project_dir)
 client = REClient(base_url='$MCP_URL')
 print(run_tool(policy, 'bash', {'command': 'sha256sum artifacts/payload.bin'}, re_client=client, project='$PROJECT_NAME'))
 ")
-echo "$result" | grep -q "20e92099aa968c101372515ee2d0ed11f428aa7191944c2bd6ce4051f16827f2" \
+echo "$result" | grep -qF "$expected_sha256" \
     || fail "container round-trip did not produce the expected sha256: $result"
 pass "real container bash round-trip produced the correct sha256"
 
-echo "== 7. write evidence via the harness write tool, then verify ALL PASS =="
-# Read the expected SHA256/token from the sample project's own .expected fixture
-# (not hardcoded here) and write them into 03_model.md the way the analysis loop
-# would, to prove the verifiers' own oracle against the harness write tool.
+echo "== 7. write artifact-derived evidence via the harness write tool, then verify ALL PASS =="
 uv run python3 -c "
 from pathlib import Path
 from portal.modules.binary_research.harness.policy import Policy
 from portal.modules.binary_research.harness.tools import run_tool
 
 project_dir = Path('$project_dir')
-expected = dict(
-    line.split('=', 1) for line in (project_dir / '.expected').read_text().splitlines() if '=' in line
-)
 policy = Policy(job_root=project_dir)
 content = (
     '# 03_model\n\n'
-    f\"- SHA256: {expected['SHA256']}\n\"
-    f\"- Embedded token: {expected['TOKEN']}\n\"
+    f\"- SHA256: $expected_sha256\n\"
+    f\"- Embedded token: $expected_token\n\"
 )
 print(run_tool(policy, 'write', {'path': '03_model.md', 'content': content}))
 " || fail "harness write tool failed"

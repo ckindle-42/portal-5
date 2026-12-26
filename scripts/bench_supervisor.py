@@ -45,7 +45,7 @@ if str(_REPO_ROOT) not in sys.path:
 # ── Corrective primitives (thin wrappers over existing bench_lab_exec functions) ──
 
 
-def _import_lab_exec():
+def _import_lab_exec() -> Any:
     """Import bench_lab_exec primitives lazily (may fail if env not set)."""
     try:
         import bench_lab_exec
@@ -55,7 +55,7 @@ def _import_lab_exec():
         return None
 
 
-def _import_lab_targets():
+def _import_lab_targets() -> Any:
     """Import lab_targets.cmd_up lazily."""
     try:
         from scripts.lab_targets import cmd_up
@@ -532,7 +532,7 @@ def _fallback_pause(state: SupervisorState, line: str) -> str:
 
 
 def tail_and_supervise(
-    proc: subprocess.Popen,
+    proc: subprocess.Popen[bytes],
     log_path: Path,
     state: SupervisorState,
     handlers: list[HandlerEntry],
@@ -553,12 +553,11 @@ def tail_and_supervise(
         # Poll subprocess stdout in a thread
         def _reader() -> None:
             try:
+                out = proc.stdout
+                if out is None:
+                    return
                 for chunk in iter(
-                    lambda: (
-                        proc.stdout.read1(4096)
-                        if hasattr(proc.stdout, "read1")
-                        else proc.stdout.read(4096)
-                    ),
+                    lambda: out.read1(4096) if hasattr(out, "read1") else out.read(4096),
                     b"",
                 ):
                     text = chunk.decode("utf-8", errors="replace")

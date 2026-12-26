@@ -50,7 +50,7 @@ def _clean_desc(text: str) -> str:
 
 
 def _extract_collection_meta(bundle: dict[str, Any], matrix: str) -> tuple[str, str]:
-    col = next(
+    col: dict[str, Any] = next(
         (o for o in bundle.get("objects", []) if o.get("type") == "x-mitre-collection"),
         {},
     )

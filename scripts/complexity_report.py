@@ -36,6 +36,7 @@ import sys
 import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -146,10 +147,13 @@ def _branches(node: ast.AST) -> int:
 
 
 def _span(node: ast.AST) -> int:
-    return getattr(node, "end_lineno", node.lineno) - node.lineno + 1
+    lineno = int(getattr(node, "lineno", 0))
+    return int(getattr(node, "end_lineno", lineno)) - lineno + 1
 
 
-def measure_file(rel: str) -> tuple[FileStats, list, list]:
+def measure_file(
+    rel: str,
+) -> tuple[FileStats, list[tuple[str, str, int, int]], list[tuple[str, str, int]]]:
     st = FileStats(path=rel)
     src = (REPO / rel).read_text(errors="replace")
     lines = src.splitlines()
@@ -207,7 +211,7 @@ def find_identical() -> list[tuple[str, str]]:
         if not p.is_file() or p.stat().st_size == 0:
             continue
         by_hash[sha256(p.read_bytes()).hexdigest()].append(rel)
-    pairs = []
+    pairs: list[tuple[str, str]] = []
     for group in by_hash.values():
         if len(group) > 1:
             first = group[0]
@@ -571,7 +575,7 @@ BUDGET_HEADER = (
 )
 
 
-def _load_budget() -> tuple[dict[str, dict], list[str]]:
+def _load_budget() -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Parse the budget file; return (declared metrics, schema problems)."""
     import yaml
 
@@ -583,7 +587,7 @@ def _load_budget() -> tuple[dict[str, dict], list[str]]:
     problems = [
         f"unknown top-level key `{k}`" for k in raw if k not in ("ceilings", "ratchet", "reported")
     ]
-    declared: dict[str, dict] = {}
+    declared: dict[str, dict[str, Any]] = {}
     for section, allowed in (
         ("ceilings", GATED_KEYS),
         ("ratchet", (RATCHET_METRIC,)),

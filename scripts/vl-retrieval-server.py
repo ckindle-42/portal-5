@@ -53,7 +53,9 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Any, cast
 
 import uvicorn
 from fastapi import FastAPI
@@ -110,8 +112,8 @@ _TOKENIZER_CONFIG = {
 
 app = FastAPI(title="portal5-vl-retrieval")
 _lock = asyncio.Lock()
-_embed: dict = {"model": None, "proc": None, "normalize": None}
-_rerank: dict = {"model": None, "proc": None}
+_embed: dict[str, Any] = {"model": None, "proc": None, "normalize": None}
+_rerank: dict[str, Any] = {"model": None, "proc": None}
 _REQUESTS_SERVED = 0
 _INFLIGHT = 0  # O2/A4: model calls currently holding or waiting on _lock
 
@@ -132,7 +134,7 @@ _mx_pool: concurrent.futures.ThreadPoolExecutor | None = (
 )
 
 
-async def _run_mx(fn, *args):
+async def _run_mx(fn: Callable[..., Any], *args: Any) -> Any:
     """Run one MLX unit of work. On the single-worker pool when enabled, inline
     otherwise. Never call this with two units that must not interleave — the
     caller holds `_lock` for that."""
@@ -166,15 +168,16 @@ def _resolve_repo(repo: str) -> str:
     return snapshot_download(repo)
 
 
-def _load(slot: dict, repo: str) -> tuple:
+def _load(slot: dict[str, Any], repo: str) -> tuple[Any, Any]:
     if slot["model"] is None:
-        from mlx_embeddings import load
+        from mlx_embeddings import load  # type: ignore[import-untyped]
 
         slot["model"], slot["proc"] = load(
             _resolve_repo(repo), tokenizer_config=dict(_TOKENIZER_CONFIG)
         )
         if "normalize" in slot:
-            slot["normalize"] = bool(getattr(slot["model"].args, "normalize", True))
+            model: Any = slot["model"]
+            slot["normalize"] = bool(getattr(model.args, "normalize", True))
     return slot["model"], slot["proc"]
 
 
@@ -190,9 +193,11 @@ def _decode_b64_to_tempfile(b64: str) -> str:
     return path
 
 
-def _item_from_transport(obj: dict, *, is_query: bool) -> tuple[dict, list[str]]:
+def _item_from_transport(
+    obj: dict[str, Any], *, is_query: bool
+) -> tuple[dict[str, Any], list[str]]:
     """Map a transport payload -> a verified Qwen3-VL item. Returns (item, tempfiles)."""
-    item: dict = {}
+    item: dict[str, Any] = {}
     tempfiles: list[str] = []
     text = (obj.get("text") or "").strip()
     if text:
@@ -213,7 +218,7 @@ def _item_from_transport(obj: dict, *, is_query: bool) -> tuple[dict, list[str]]
     return item, tempfiles
 
 
-def _reset_vl_state(model) -> None:
+def _reset_vl_state(model: Any) -> None:
     """mlx-embeddings 0.1.0 / mlx-vlm 0.6.17: `compute_qwen3_vl_hidden_states`
     only clears `language_model._position_ids` / `._rope_deltas` when a call has
     pixel_values. Two consecutive text-only `process()` calls with different
@@ -235,7 +240,7 @@ def _reset_vl_state(model) -> None:
                 setattr(obj, attr, None)
 
 
-def _mx_rows(out) -> list[list[float]]:
+def _mx_rows(out: Any) -> list[list[float]]:
     import mlx.core as mx
 
     mx.eval(out)
@@ -274,7 +279,7 @@ def _idle_exit_watch() -> None:
             os._exit(0)  # noqa: SLF001 — a clean supervisor restart is the point
 
 
-def _mx_mem() -> dict:
+def _mx_mem() -> dict[str, Any]:
     with contextlib.suppress(Exception):
         import mlx.core as mx
 
@@ -287,7 +292,7 @@ def _mx_mem() -> dict:
 
 
 @contextlib.asynccontextmanager
-async def _model_lock():
+async def _model_lock() -> AsyncIterator[None]:
     """O2/A4: `_lock` serialises every model call, so concurrent callers form a
     FIFO queue (measured: N reranks take N x single-call latency, all succeed).
     Track the depth so `/health` can surface it without touching the MLX runtime."""
@@ -300,10 +305,10 @@ async def _model_lock():
         _INFLIGHT -= 1
 
 
-async def _embed_items(objs: list[dict]) -> list[list[float]]:
+async def _embed_items(objs: list[dict[str, Any]]) -> list[list[float]]:
     """Embed a list of transport payloads. Text items and image items are run in
     separate batches (padding is to the longest batch member)."""
-    prepared: list[tuple[int, dict]] = []
+    prepared: list[tuple[int, dict[str, Any]]] = []
     tempfiles: list[str] = []
     try:
         for idx, obj in enumerate(objs):
@@ -335,7 +340,7 @@ async def _embed_items(objs: list[dict]) -> list[list[float]]:
                 os.unlink(p)
 
 
-async def _score_documents(query: dict, documents: list[dict]) -> list[float]:
+async def _score_documents(query: dict[str, Any], documents: list[dict[str, Any]]) -> list[float]:
     """One process(dict) call per VL_RERANK_CHUNK documents. Each document scores
     independently, so chunking does not change results."""
     q_item, q_tf = _item_from_transport(query, is_query=True)
@@ -343,7 +348,7 @@ async def _score_documents(query: dict, documents: list[dict]) -> list[float]:
     # rerank payload takes `instruction` at the top level, not inside `query`
     instruction = q_item.pop("instruction", QUERY_INSTRUCTION)
     try:
-        doc_items: list[dict] = []
+        doc_items: list[dict[str, Any]] = []
         for obj in documents:
             it, tf = _item_from_transport(obj, is_query=False)
             tempfiles.extend(tf)
@@ -371,14 +376,14 @@ async def _score_documents(query: dict, documents: list[dict]) -> list[float]:
         async with _model_lock():
             scores = await _run_mx(_work)
         assert len(scores) == len(documents), (len(scores), len(documents))
-        return scores
+        return cast("list[float]", scores)
     finally:
         for p in tempfiles:
             with contextlib.suppress(OSError):
                 os.unlink(p)
 
 
-def _flatten_scores(out) -> list[float]:
+def _flatten_scores(out: Any) -> list[float]:
     import mlx.core as mx
 
     mx.eval(out)
@@ -388,17 +393,17 @@ def _flatten_scores(out) -> list[float]:
 
 # ── transport models ────────────────────────────────────────────────────────
 class EmbedBatchReq(BaseModel):
-    items: list[dict]
+    items: list[dict[str, Any]]
 
 
 class RerankReq(BaseModel):
-    query: str | dict
-    documents: list[dict]
+    query: str | dict[str, Any]
+    documents: list[dict[str, Any]]
     top_n: int | None = None
 
 
 @app.get("/health")
-def health():
+def health() -> dict[str, Any]:
     """O2/A4: constant-time, no MLX-runtime call — a model call in flight holds
     the GIL through `mx.eval`, so anything that touches `mx.*` here (memory
     counters included) would queue behind it. Liveness must stay cheap. MLX
@@ -419,12 +424,12 @@ def health():
 
 
 @app.get("/stats")
-def stats():
+def stats() -> dict[str, Any]:
     return {"requests_served": _REQUESTS_SERVED, "inflight": _INFLIGHT, "mx_mem": _mx_mem()}
 
 
 @app.get("/ready")
-async def ready():
+async def ready() -> JSONResponse:
     try:
         async with _model_lock():
             # the model must be *created* on the same thread that will run it
@@ -449,7 +454,7 @@ async def ready():
 
 
 @app.post("/embed")
-async def embed(req: dict):
+async def embed(req: dict[str, Any]) -> Any:
     try:
         vec = (await _embed_items([{**req, "is_query": bool(req.get("is_query"))}]))[0]
         return {"embedding": vec, "dim": len(vec)}
@@ -458,7 +463,7 @@ async def embed(req: dict):
 
 
 @app.post("/embed_batch")
-async def embed_batch(req: EmbedBatchReq):
+async def embed_batch(req: EmbedBatchReq) -> Any:
     try:
         vecs = await _embed_items(req.items)
         return {"embeddings": vecs, "dim": len(vecs[0]) if vecs else 0, "count": len(vecs)}
@@ -467,7 +472,7 @@ async def embed_batch(req: EmbedBatchReq):
 
 
 @app.post("/rerank")
-async def rerank(req: RerankReq):
+async def rerank(req: RerankReq) -> Any:
     try:
         query = req.query if isinstance(req.query, dict) else {"text": req.query}
         scores = await _score_documents(query, req.documents)

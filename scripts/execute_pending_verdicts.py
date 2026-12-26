@@ -50,6 +50,7 @@ import time
 import urllib.request
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -85,7 +86,7 @@ def slugify(tag: str) -> str:
     return re.sub(r"-+", "-", s).strip("-")
 
 
-def parse_ledger() -> list[dict]:
+def parse_ledger() -> list[dict[str, Any]]:
     if not LEDGER_PATH.exists():
         return []
     out = []
@@ -116,11 +117,11 @@ def parse_ledger() -> list[dict]:
 # -------------------- safety layer --------------------
 
 
-def _load_portal() -> dict:
-    return yaml.safe_load(PORTAL_PATH.read_text(encoding="utf-8"))
+def _load_portal() -> dict[str, Any]:
+    return cast(dict[str, Any], yaml.safe_load(PORTAL_PATH.read_text(encoding="utf-8")))
 
 
-def still_routed(tag: str, portal: dict) -> list[str]:
+def still_routed(tag: str, portal: dict[str, Any]) -> list[str]:
     """Return bench-* workspace slugs still routing to tag. Non-empty
     means reclaim would break the model_inventory (BB) validate check."""
     hits = []
@@ -186,7 +187,7 @@ def re_pull_hint(tag: str) -> str:
     return f"ollama pull '{tag}'  # verify tag exists in registry"
 
 
-def safety_check(tag: str, verdict: str, portal: dict) -> dict:
+def safety_check(tag: str, verdict: str, portal: dict[str, Any]) -> dict[str, Any]:
     """Full safety envelope for a proposed action on tag. Returns
     {block: bool, flags: [{level, name, detail}]}. Only decline is
     fully gated; other verdicts get minimal checks."""
@@ -254,7 +255,12 @@ def existing_catalog_unit_for(tag: str, verdict: str) -> Path | None:
 
 
 def emit_catalog_stub(
-    tag: str, size_gb: float, verdict: str, reason: str, safety: dict, execute: bool
+    tag: str,
+    size_gb: float,
+    verdict: str,
+    reason: str,
+    safety: dict[str, Any],
+    execute: bool,
 ) -> Path | None:
     if verdict == "decline":
         marker = "dropped"
@@ -314,7 +320,7 @@ Reason recorded by operator: {reason or "(none — see the ledger's verdict line
     return path
 
 
-def append_unused_models_entry(entries: list[dict], execute: bool) -> Path:
+def append_unused_models_entry(entries: list[dict[str, Any]], execute: bool) -> Path:
     path = REPO_ROOT / "config" / f"UNUSED_MODELS_{today_stamp()}.md"
     marker = "TASK_MODEL_DISK_RECLAIM_V1 addendum"
     if path.exists() and marker in path.read_text(encoding="utf-8"):
@@ -379,11 +385,13 @@ def prune_snapshot(decline_tags: list[str], execute: bool) -> int:
 # -------------------- plan writer --------------------
 
 
-def render_plan(decided: list[dict], portal: dict) -> tuple[str, list[dict], list[dict]]:
+def render_plan(
+    decided: list[dict[str, Any]], portal: dict[str, Any]
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     """Build the plan document. Returns (markdown, actionable_decisions,
     blocked_decisions). Actionable = safe to include in the execute pass."""
-    actionable = []
-    blocked = []
+    actionable: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
     lines = [
         f"# Reclaim plan — {now_utc_stamp()}",
         "",

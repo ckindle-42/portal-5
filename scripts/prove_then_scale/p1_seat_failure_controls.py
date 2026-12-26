@@ -32,6 +32,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -79,7 +80,7 @@ INSTRUCTIONS = (
 )
 
 
-def render_small(repo: Repository, probe: dict) -> str:
+def render_small(repo: Repository, probe: dict[str, Any]) -> str:
     texts = resolve_sections(repo, probe["sections"])
     lines = [f"# Material for one question ({len(probe['sections'])} sections)", ""]
     for section_id in probe["sections"]:

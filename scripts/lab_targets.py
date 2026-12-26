@@ -16,6 +16,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 from scripts.lab_host import _host_exec
 
@@ -104,20 +105,20 @@ def _find_free_port(desired: int, used: set[int]) -> int:
     return port
 
 
-def _load_catalog() -> dict:
+def _load_catalog() -> dict[str, Any]:
     import yaml
 
     path = REPO_ROOT / "config" / "lab_targets.yaml"
     if not path.exists():
         return {"targets": []}
-    return yaml.safe_load(path.read_text())
+    return cast(dict[str, Any], yaml.safe_load(path.read_text()))
 
 
-def _find_target(target_id: str) -> dict | None:
+def _find_target(target_id: str) -> dict[str, Any] | None:
     catalog = _load_catalog()
     for t in catalog.get("targets", []):
         if t.get("id") == target_id:
-            return t
+            return cast(dict[str, Any], t)
     return None
 
 
@@ -326,7 +327,7 @@ def _remap_conflicting_ports(compose_path: str, force: bool = False) -> str | No
         return None
 
     used, binds = _docker_port_usage()
-    override_services: dict = {}
+    override_services: dict[str, Any] = {}
     for svc_name, svc in parsed["services"].items():
         remapped: list[str] = []
         changed = False
@@ -393,7 +394,7 @@ def cmd_up(
     preferred_container_port: int | None = None,
     preferred_http: bool = True,
     compose_overrides: Sequence[str] = (),
-) -> dict:
+) -> dict[str, Any]:
     """Bring up a target by catalog id or raw vulhub path — real docker compose on LXC 112."""
     target = _find_target(target_id)
     if target:
@@ -463,7 +464,7 @@ def cmd_up(
     }
 
 
-def cmd_down(target_id: str, dry_run: bool = False) -> dict:
+def cmd_down(target_id: str, dry_run: bool = False) -> dict[str, Any]:
     if dry_run:
         return {"status": "dry_run", "target": target_id, "action": "down"}
 
@@ -478,7 +479,7 @@ def cmd_down(target_id: str, dry_run: bool = False) -> dict:
     }
 
 
-def provision_vulhub_env(path: str) -> dict:
+def provision_vulhub_env(path: str) -> dict[str, Any]:
     """Idempotently clone the upstream vulhub repo onto host 112 under LAB_VULHUB_HOST_ROOT,
     if the specific env directory for `path` isn't already present. Only pulls the repo (once);
     does not pre-fetch all 328 envs — the sparse subdir is already in the clone once cloned."""
@@ -504,7 +505,9 @@ def provision_vulhub_env(path: str) -> dict:
     }
 
 
-def cmd_ephemeral(target_id: str, command: list[str] | None, dry_run: bool = False) -> dict:
+def cmd_ephemeral(
+    target_id: str, command: list[str] | None, dry_run: bool = False
+) -> dict[str, Any]:
     """Spin up a target, run a command against it, tear down — with dynamic port mapping."""
     target = _find_target(target_id)
     port = target.get("port", 8080) if target else 8080
@@ -544,19 +547,19 @@ def cmd_ephemeral(target_id: str, command: list[str] | None, dry_run: bool = Fal
     return result
 
 
-def get_ephemeral_port(filename: str | None = None) -> dict | None:
+def get_ephemeral_port(filename: str | None = None) -> dict[str, Any] | None:
     """Read the current ephemeral port mapping so bench code knows where to hit."""
     p = Path(filename) if filename else _PORT_MAP_FILE
     if not p.exists():
         return None
-    return json.loads(p.read_text())
+    return cast(dict[str, Any], json.loads(p.read_text()))
 
 
-def cmd_status() -> dict:
+def cmd_status() -> dict[str, Any]:
     return {"running": [], "reachable": "unknown"}
 
 
-def cmd_list() -> list[dict]:
+def cmd_list() -> list[dict[str, Any]]:
     catalog = _load_catalog()
     return [
         {
@@ -658,7 +661,7 @@ def discover_host_by_mac(vmid: str, kind: str = "vm") -> str | None:
         parts = line.split()
         # "10.10.11.13 lladdr bc:24:11:20:b6:50 REACHABLE"
         if len(parts) >= 3 and parts[1] == "lladdr" and parts[2].lower() == target_mac:
-            return parts[0]
+            return cast(str, parts[0])
     return None
 
 
@@ -893,7 +896,9 @@ def _meta3_http_contains(
         return False
 
 
-def ensure_target_ready(scenario: dict, *, dry_run: bool = False, retries: int = 2) -> dict:
+def ensure_target_ready(
+    scenario: dict[str, Any], *, dry_run: bool = False, retries: int = 2
+) -> dict[str, Any]:
     """Verify a scenario's external target is up; heal via existing primitives if not.
 
     Returns {ready, healed, host, port, reason} where port is the REAL published port

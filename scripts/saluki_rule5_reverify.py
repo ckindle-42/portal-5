@@ -143,7 +143,8 @@ def post_chat(cell: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     native = to_native_request(body, can_think=True, renderer="")
     r = httpx.post(f"{OLLAMA}/api/chat", json=native, timeout=900)
     r.raise_for_status()
-    return r.json()
+    data: dict[str, Any] = r.json()
+    return data
 
 
 def unload(model: str) -> None:
