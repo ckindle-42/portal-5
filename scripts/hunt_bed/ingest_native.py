@@ -29,7 +29,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, TextIO
 
 _MON = {m: i for i, m in enumerate(calendar.month_abbr) if m}
 _ISO = re.compile(
@@ -56,31 +58,31 @@ def _gm(y: int, mo: int, d: int, h: str, mi: str, s: str) -> int:
     return calendar.timegm((y, mo, d, int(h), int(mi), int(s)))
 
 
-def _iso(m: re.Match, _y: int) -> float | None:
+def _iso(m: re.Match[str], _y: int) -> float | None:
     y, mo, d, h, mi, s, frac, tz = m.groups()
     return _gm(int(y), int(mo), int(d), h, mi, s) - _tz(tz) + float(frac or 0)
 
 
-def _clf(m: re.Match, _y: int) -> float | None:
+def _clf(m: re.Match[str], _y: int) -> float | None:
     d, mon, y, h, mi, s, tz = m.groups()
     return float(_gm(int(y), _MON[mon], int(d), h, mi, s) - _tz(tz)) if mon in _MON else None
 
 
-def _ctime(m: re.Match, _y: int) -> float | None:
+def _ctime(m: re.Match[str], _y: int) -> float | None:
     mon, d, h, mi, s, frac, y = m.groups()
     return _gm(int(y), _MON[mon], int(d), h, mi, s) + float(frac or 0) if mon in _MON else None
 
 
-def _syslog(m: re.Match, year: int) -> float | None:
+def _syslog(m: re.Match[str], year: int) -> float | None:
     mon, d, h, mi, s = m.groups()
     return float(_gm(year, _MON[mon], int(d), h, mi, s)) if mon in _MON else None
 
 
-def _epoch(m: re.Match, _y: int) -> float | None:
+def _epoch(m: re.Match[str], _y: int) -> float | None:
     return float(m.group(1)) + float(m.group(2) or 0)
 
 
-def _numdate(m: re.Match, _y: int) -> float | None:
+def _numdate(m: re.Match[str], _y: int) -> float | None:
     a, b, y, h, mi, s, frac = m.groups()
     mo, d = (int(b), int(a)) if int(a) > 12 else (int(a), int(b))  # d/m only when unambiguous
     if not (1 <= mo <= 12 and 1 <= d <= 31):
@@ -88,7 +90,7 @@ def _numdate(m: re.Match, _y: int) -> float | None:
     return _gm(int(y), mo, d, h, mi, s) + float(frac or 0)
 
 
-def _daymon(m: re.Match, year: int) -> float | None:
+def _daymon(m: re.Match[str], year: int) -> float | None:
     d, mon, h, mi, s, frac = m.groups()
     return _gm(year, _MON[mon], int(d), h, mi, s) + float(frac or 0) if mon in _MON else None
 
@@ -154,7 +156,7 @@ def iter_files(root: Path, include: list[str], exclude: list[str]) -> list[tuple
     return out
 
 
-def _unpage(obj):
+def _unpage(obj: object) -> list[object]:
     """A page of records (an object whose bulk is one list of objects, e.g. a CloudWatch
     `{"events": [...], "nextToken": ...}` response) is its records, not one event."""
     if isinstance(obj, list):
@@ -170,7 +172,7 @@ def _unpage(obj):
     return [obj]
 
 
-def _records(path: Path):
+def _records(path: Path) -> Iterator[tuple[int, bytes]]:
     """One raw record per event, by the file's own structure: a JSON array / concatenated JSON
     documents yield one compact record per object (CloudTrail delivers records this way);
     anything else yields lines."""
@@ -178,7 +180,8 @@ def _records(path: Path):
         head = fh.read(64).lstrip()
     if head[:1] in (b"[", b"{"):
         text = path.read_text(encoding="utf-8", errors="replace")
-        dec, i, n, objs = json.JSONDecoder(), 0, len(text), []
+        dec, i, n = json.JSONDecoder(), 0, len(text)
+        objs: list[object] | None = []
         while i < n:
             while i < n and text[i] in " \t\r\n,[]":
                 i += 1
@@ -189,7 +192,8 @@ def _records(path: Path):
             except json.JSONDecodeError:
                 objs = None
                 break
-            objs.extend(_unpage(obj))
+            else:
+                objs.extend(_unpage(obj))
         if objs is not None:
             for k, obj in enumerate(objs, 1):
                 yield k, json.dumps(obj, separators=(",", ":")).encode()
@@ -198,10 +202,18 @@ def _records(path: Path):
         yield from enumerate(fh, 1)
 
 
-def _ingest_file(host, source, path, args, hec, token, manifest) -> dict:
+def _ingest_file(
+    host: str,
+    source: str,
+    path: Path,
+    args: argparse.Namespace,
+    hec: str,
+    token: str,
+    manifest: TextIO,
+) -> dict[str, Any]:
     sourcetype = _ROTATION.sub("", source.rstrip("/").rsplit("/", 1)[-1])
     last_t: float | None = None
-    stats = {
+    stats: dict[str, Any] = {
         "host": host,
         "source": source,
         "sourcetype": sourcetype,

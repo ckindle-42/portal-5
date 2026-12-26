@@ -16,9 +16,13 @@ import os
 import sys
 import time
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ingest_native import parse_time  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_native import parse_time
+else:
+    from ingest_native import parse_time  # noqa: E402
 
 
 def _h(host: str) -> str:
