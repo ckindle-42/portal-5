@@ -41,7 +41,7 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard, cast
 
 import yaml
 
@@ -259,7 +259,7 @@ def _seat_criterion(discipline: str, entry: dict[str, Any], seat: str) -> float:
     )
 
 
-def _valid_probability(value: Any) -> bool:
+def _valid_probability(value: Any) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value <= 1
 
 
@@ -366,7 +366,7 @@ def _evaluate_criteria(
                 }
             ):
                 continue
-            actual = observed[observed_key]
+            actual = cast(float | None, observed[observed_key])
             checks[key] = {
                 "required": float(entry[key]),
                 "observed": actual,

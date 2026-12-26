@@ -27,7 +27,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from media_variant_screen import GIB  # noqa: E402
+from media_variant_screen import GIB  # type: ignore[import-not-found]  # noqa: E402
 
 _CATALOG = yaml.safe_load((_HERE / "media_screen_catalog.yaml").read_text())
 PINS = _CATALOG["pins"]

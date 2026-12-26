@@ -88,8 +88,10 @@ def _engines(config: dict[str, Any], pipeline_url: str, api_key: str) -> dict[st
     return engines
 
 
-def _plans(args: argparse.Namespace, config: dict[str, Any]) -> list[tuple[str, Path, dict]]:
-    plans = []
+def _plans(
+    args: argparse.Namespace, config: dict[str, Any]
+) -> list[tuple[str, Path, dict[str, Any]]]:
+    plans: list[tuple[str, Path, dict[str, Any]]] = []
     for case in _cases(args.suite):
         for repeat in range(args.repeat):
             task_id = f"{args.prefix}-{case['id']}-{repeat:02d}"
@@ -108,7 +110,7 @@ def _plans(args: argparse.Namespace, config: dict[str, Any]) -> list[tuple[str, 
 
 
 def _submit(
-    args: argparse.Namespace, config: dict[str, Any], plans: list[tuple[str, Path, dict]]
+    args: argparse.Namespace, config: dict[str, Any], plans: list[tuple[str, Path, dict[str, Any]]]
 ) -> list[dict[str, str]]:
     service = ArmService(
         args.tasks_dir,

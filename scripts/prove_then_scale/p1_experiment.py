@@ -21,6 +21,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -99,10 +100,10 @@ def run_cell(
     repo: Repository,
     seat_key: str,
     case: dict[str, str],
-    fixed: dict,
+    fixed: dict[str, Any],
     *,
     extra_instruction: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """One seat, one question, one call. The receipt is the record."""
     material = reading_material.render(
         repo,
@@ -137,19 +138,18 @@ def run_cell(
         }
     answer = (result.content or "").strip()
     cited = material["contract"].cited(answer)
+    prompt_eval_count = result.get("prompt_eval_count")
     return {
         "case": case["id"],
         "ref": case["ref"],
         "seat": seat_key,
         "model": SEATS[seat_key],
         "wall_s": round(time.time() - started, 2),
-        "prompt_tokens": result.get("prompt_eval_count"),
+        "prompt_tokens": prompt_eval_count,
         "prompt_eval_duration_s": result.get("prompt_eval_duration_s"),
         "eval_count": result.get("eval_count"),
         "chars_per_token": (
-            round(len(message) / result.get("prompt_eval_count"), 2)
-            if result.get("prompt_eval_count")
-            else None
+            round(len(message) / prompt_eval_count, 2) if prompt_eval_count else None
         ),
         "material_chars": material["chars"],
         "cited_regulatory": cited["regulatory"],

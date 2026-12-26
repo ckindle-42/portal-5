@@ -20,11 +20,12 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 ZWSP = "​"
 
 
-def corruption(content: str, calls: list[dict], tool_names: set[str]) -> list[str]:
+def corruption(content: str, calls: list[dict[str, Any]], tool_names: set[str]) -> list[str]:
     """The kinds of corruption in one reply (empty = clean)."""
     found = []
     if ZWSP in content:
@@ -39,7 +40,7 @@ def corruption(content: str, calls: list[dict], tool_names: set[str]) -> list[st
     return found
 
 
-def _server_tools(port: object) -> list[dict]:
+def _server_tools(port: object) -> list[dict[str, Any]]:
     """Native tools/list for one fleet port, else its REST /tools manifest."""
     import asyncio
 
@@ -51,7 +52,7 @@ def _server_tools(port: object) -> list[dict]:
         return []
     base = f"http://localhost:{port}"
 
-    async def fetch() -> list[dict]:
+    async def fetch() -> list[dict[str, Any]]:
         async with httpx.AsyncClient() as client:
             return await list_tools(client, base, 3.0)
 
@@ -68,7 +69,7 @@ def _server_tools(port: object) -> list[dict]:
     return [tool for tool in tools if isinstance(tool, dict)]
 
 
-def workspace_tools(workspace: str) -> list[dict]:
+def workspace_tools(workspace: str) -> list[dict[str, Any]]:
     """The OpenAI function schemas a workspace offers, from its `tools` and the MCP manifests."""
     import yaml
 
@@ -105,7 +106,7 @@ def workspace_tools(workspace: str) -> list[dict]:
     ]
 
 
-def ask(engine: str, model: str, req: dict) -> tuple[str, list[dict]]:
+def ask(engine: str, model: str, req: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     body = {k: v for k, v in req.items() if k not in ("exec_audit", "stream_options")}
     body["model"], body["stream"] = model, False
     if engine == "ollama":
@@ -165,7 +166,7 @@ def main() -> int:
         req.pop("tools", None)
         req.pop("tool_choice", None)
     names = {t["function"]["name"] for t in req.get("tools") or []}  # after any swap
-    cnt: collections.Counter = collections.Counter()
+    cnt: collections.Counter[str] = collections.Counter()
     for _ in range(a.n):
         found = corruption(*ask(a.engine, a.model, req), names)
         cnt.update(found or ["clean"])

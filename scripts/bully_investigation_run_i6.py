@@ -25,7 +25,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -138,12 +138,12 @@ def main() -> int:  # noqa: PLR0915, C901, PLR0912
     local_answer_key = []
     for entry in BOTS_ANSWER_KEY:
         st, host = _DISCOVERED_ANCHORS.get(entry.technique, (None, None))
-        if not host:
+        if not host or not st:
             local_answer_key.append(entry)
             continue
         anchor_id = f"a-truth-{entry.technique}"
         found = _find_real_anchor_entity(entry.dataset, st, f'host="{host}"')
-        at = found[1] if found else index_ranges[entry.dataset].earliest
+        at = cast(float, found[1] if found else index_ranges[entry.dataset].earliest)
         # `confirmed_at` places every transformation-cousin of this entry
         # ADJACENT to this same real activity (I5) -- without it, plan_cousins
         # spreads cousins across the corpus's ENTIRE span (its no-confirmed-
@@ -256,7 +256,10 @@ def main() -> int:  # noqa: PLR0915, C901, PLR0912
             entry_cousins = [c for c in all_cousins if c.parent_technique == entry.technique]
             recovery_anchor = pivot.Anchor(
                 anchor_id=f"a-cousin-recovery-{entry.technique}",
-                at=(entry_cousins[0].injected_at if entry_cousins else rng.earliest),
+                at=cast(
+                    float,
+                    entry_cousins[0].injected_at if entry_cousins else rng.earliest,
+                ),
                 entity=host,
                 entity_kind="host",
                 sourcetype=entry.sourcetypes[0] if entry.sourcetypes else "",

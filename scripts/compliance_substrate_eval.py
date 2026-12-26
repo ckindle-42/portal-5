@@ -20,6 +20,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -27,7 +28,7 @@ REPO = Path(__file__).resolve().parents[1]
 _QUERIES = REPO / "tests" / "fixtures" / "rag_eval_corpus" / "queries.yaml"
 
 
-async def _run(corpus: Path, kb_id: str, reuse: bool, lance_dir: str) -> dict:
+async def _run(corpus: Path, kb_id: str, reuse: bool, lance_dir: str) -> dict[str, Any]:
     os.environ.setdefault("LANCE_DIR", lance_dir)
     from portal.modules.compliance.tools import compliance_retrieval as cr
     from portal.platform.retrieval import store as _store

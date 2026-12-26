@@ -32,6 +32,7 @@ import random
 import statistics
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 DELTAS = (0.01, 0.03, 0.05, 0.10, 0.20)
@@ -41,7 +42,7 @@ ITERATIONS = 5
 # ── policy graph ──────────────────────────────────────────────────────────
 
 
-def _policy_scores(graph, source_text: dict[str, str]) -> dict[str, float]:
+def _policy_scores(graph: Any, source_text: dict[str, str]) -> dict[str, float]:
     from portal.modules.compliance.core.policy_graph import build_policy_graph
 
     n_span = n_span_ok = 0
@@ -81,11 +82,11 @@ def _policy_scores(graph, source_text: dict[str, str]) -> dict[str, float]:
     }
 
 
-def _jaccard(a: set, b: set) -> float:
+def _jaccard(a: set[Any], b: set[Any]) -> float:
     return len(a & b) / len(a | b) if (a | b) else 1.0
 
 
-def _corrupt_policy(graph, delta: float, rng: random.Random):
+def _corrupt_policy(graph: Any, delta: float, rng: random.Random) -> Any:
     edges = list(graph.edges)
     keep = [e for e in edges if rng.random() >= delta]
     nodes = []
@@ -106,7 +107,7 @@ def _corrupt_policy(graph, delta: float, rng: random.Random):
     return g2
 
 
-def _score_policy(clean_only: bool = False) -> dict:
+def _score_policy(clean_only: bool = False) -> dict[str, Any]:
     from portal.modules.compliance.core.cip_register import Register
     from portal.modules.compliance.core.policy_graph import build_policy_graph
 
@@ -114,7 +115,7 @@ def _score_policy(clean_only: bool = False) -> dict:
     src = {n.id: n.verbatim_text for n in Register.load().nodes}
     clean = _policy_scores(graph, src)
     clean_mean = round(statistics.mean(clean.values()), 4)
-    out = {"graph": "policy", "clean": clean, "clean_mean": clean_mean, "noise": {}}
+    out: dict[str, Any] = {"graph": "policy", "clean": clean, "clean_mean": clean_mean, "noise": {}}
     if clean_only:
         return out
     for delta in DELTAS:
@@ -131,7 +132,7 @@ def _score_policy(clean_only: bool = False) -> dict:
 # ── org graph ─────────────────────────────────────────────────────────────
 
 
-def _score_org(org_graph_path: Path) -> dict | None:
+def _score_org(org_graph_path: Path) -> dict[str, Any] | None:
     from portal.modules.compliance.core.org_graph import OrgGraph
 
     if not org_graph_path.exists():
@@ -151,7 +152,7 @@ def _score_org(org_graph_path: Path) -> dict | None:
         ),
     }
     clean_mean = round(statistics.mean(clean.values()), 4)
-    out = {"graph": "org", "clean": clean, "clean_mean": clean_mean, "noise": {}}
+    out: dict[str, Any] = {"graph": "org", "clean": clean, "clean_mean": clean_mean, "noise": {}}
     # noise: drop delta of nodes, truncate delta of spans; re-derive fidelity
     for delta in DELTAS:
         means = []
@@ -186,9 +187,14 @@ def main() -> None:
 
     policy = _score_policy()
     org = _score_org(args.org_graph)
-    report = {"policy": policy, "org": org, "deltas": list(DELTAS), "iterations": ITERATIONS}
+    report: dict[str, Any] = {
+        "policy": policy,
+        "org": org,
+        "deltas": list(DELTAS),
+        "iterations": ITERATIONS,
+    }
 
-    def _verdict(g: dict | None) -> str:
+    def _verdict(g: dict[str, Any] | None) -> str:
         if not g:
             return "SKIP (graph not built)"
         d10 = g["noise"].get("0.10")

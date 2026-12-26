@@ -22,6 +22,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -78,7 +79,7 @@ def _live_render(tag: str, stops: tuple[str, ...]) -> str | None:
 def _live_chat(tag: str, tools: bool) -> str | None:
     import urllib.request
 
-    payload: dict = {
+    payload: dict[str, Any] = {
         "model": tag,
         "stream": False,
         "messages": [{"role": "user", "content": "Reply with the single word ok."}],
@@ -114,12 +115,12 @@ def _live_chat(tag: str, tools: bool) -> str | None:
     return None
 
 
-def _rejected(state: dict, change: Change) -> bool:
+def _rejected(state: dict[str, Any], change: Change) -> bool:
     known = (state.get("rejected") or {}).get(change.tag) or []
     return change.new in known
 
 
-def _remember(state: dict, change: Change) -> None:
+def _remember(state: dict[str, Any], change: Change) -> None:
     bucket = state.setdefault("rejected", {}).setdefault(change.tag, [])
     if change.new not in bucket:
         bucket.append(change.new)
@@ -237,7 +238,7 @@ def _fail(
     saved: dict[str, dict[Path, _Snapshot]],
     new_sha: str,
     old_sha: str,
-    state: dict,
+    state: dict[str, Any],
     reason: str,
     run: Runner,
     binary: str,
@@ -259,7 +260,7 @@ def replace_one(
     download: Download,
     chat: Chat,
     render: Render,
-    state: dict,
+    state: dict[str, Any],
     cache: dict[tuple[str, str, str], Path],
     binary: str = "ollama",
 ) -> tuple[str, str]:
@@ -334,14 +335,15 @@ def _commit(path: Path, lines: list[str]) -> bool:
     return done.returncode == 0
 
 
-def _load_state() -> dict:
+def _load_state() -> dict[str, Any]:
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(STATE.read_text(encoding="utf-8"))
+        return data
     except (OSError, json.JSONDecodeError):
         return {}
 
 
-def _save_state(state: dict) -> None:
+def _save_state(state: dict[str, Any]) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
@@ -374,7 +376,7 @@ def apply_scanned(
     download: Download,
     chat: Chat,
     render: Render,
-    state: dict,
+    state: dict[str, Any],
     binary: str = "ollama",
 ) -> tuple[str, list[tuple[str, str]]]:
     """Apply a known change list. Returns ``(backends text, status rows)``."""

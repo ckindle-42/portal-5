@@ -79,7 +79,7 @@ def count_statuses(rows_by_section: dict[str, list[str]]) -> dict[str, int]:
     return counts
 
 
-def section_sort_key(s: str) -> tuple:
+def section_sort_key(s: str) -> tuple[int, str]:
     """Sort sections numerically: S0 < S1 < S2 < S3a < S4 ... S10 < S10c < S12 ..."""
     m = re.match(r"S(\d+)([a-z]*)", s)
     if m:
@@ -87,7 +87,7 @@ def section_sort_key(s: str) -> tuple:
     return (999, s)
 
 
-def main():
+def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser()

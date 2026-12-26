@@ -164,7 +164,8 @@ def execute_action(action_name: str, params: dict[str, Any]) -> dict[str, Any]:
     """
     entry = ALLOWED_ACTIONS[action_name]
     fn = entry["fn"]
-    return fn(params)
+    result: dict[str, Any] = fn(params)
+    return result
 
 
 def get_action_menu_description() -> str:

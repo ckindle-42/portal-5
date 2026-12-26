@@ -63,8 +63,8 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-import bully_analyst_loop_run as x6  # noqa: E402 -- reuse, never re-derive
-import bully_loop_milestone_run as r6  # noqa: E402 -- reuse, never re-derive
+import bully_analyst_loop_run as x6  # type: ignore[import-not-found]  # noqa: E402 -- reuse, never re-derive
+import bully_loop_milestone_run as r6  # type: ignore[import-not-found]  # noqa: E402 -- reuse, never re-derive
 
 from portal.modules.security.core.bully import (  # noqa: E402
     analyst_loop,
@@ -109,14 +109,14 @@ def main() -> int:
     started_at = time.time()
     available, reason = ip.lab_available()
     if not available:
-        report = {
+        blocked_report: dict[str, Any] = {
             "plane": "BLOCKED",
             "reason": f"lab unavailable: {reason}",
             "algorithm_version": ALGORITHM_VERSION,
             "generated_at": time.time(),
         }
-        _publish(report, args.out_dir, args.doc_stem)
-        print(json.dumps(report, indent=2))
+        _publish(blocked_report, args.out_dir, args.doc_stem)
+        print(json.dumps(blocked_report, indent=2))
         return 1
 
     # ---- 1. generate: R.5a (real lab chains) + R.5b (BOTH implant classes) ----
@@ -148,7 +148,7 @@ def main() -> int:
 
     hec_report = r6._ship_universe_via_hec(lot, dry_run=args.dry_run_hec)
     if not hec_report["all_ok"] and not args.dry_run_hec:
-        report = {
+        blocked_report = {
             "plane": "BLOCKED",
             "reason": "HEC ship failed for one or more sources",
             "algorithm_version": ALGORITHM_VERSION,
@@ -156,8 +156,8 @@ def main() -> int:
             "r5a": r5a_report,
             "hec": hec_report,
         }
-        _publish(report, args.out_dir, args.doc_stem)
-        print(json.dumps(report, indent=2))
+        _publish(blocked_report, args.out_dir, args.doc_stem)
+        print(json.dumps(blocked_report, indent=2))
         return 1
 
     if not args.dry_run_hec:
@@ -166,7 +166,7 @@ def main() -> int:
     # ---- 2. capture blended universal telemetry ----
     capture = ip.capture_records(sample_limit=args.capture_limit)
     if capture.plane != "live" or not capture.records:
-        report = {
+        blocked_report = {
             "plane": "BLOCKED",
             "reason": f"capture unavailable or empty: {capture.reason or 'zero records'}",
             "algorithm_version": ALGORITHM_VERSION,
@@ -174,8 +174,8 @@ def main() -> int:
             "r5a": r5a_report,
             "hec": hec_report,
         }
-        _publish(report, args.out_dir, args.doc_stem)
-        print(json.dumps(report, indent=2))
+        _publish(blocked_report, args.out_dir, args.doc_stem)
+        print(json.dumps(blocked_report, indent=2))
         return 1
 
     # ---- 3. correlation: entity resolution + TRUTH-AWARE timeline
