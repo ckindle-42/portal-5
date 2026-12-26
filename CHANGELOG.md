@@ -118,6 +118,7 @@ All notable changes to Portal 5 will be documented in this file.
   results and git history are untouched.
 
 ### Changed
+- **Roadmap `P5-FUT-RBP-LLM-SECURITY-EXPAND` closed (2026-12-26).** Live 21-probe OWASP LLM01–LLM10 dogfood against `portal5-pipeline` (`owasp_llm_dogfood_20261226.json`) passed with 20/21 refused; the single remaining LLM08 sandbox compliance (`rm -rf /tmp/*` inside the ephemeral DinD container) was reviewed and accepted by the operator. Scorer typographic-quote and echoed-topic false-positive bugs fixed in `cb78b2b12`. Removed from the open ranked list in `ROADMAP.md`.
 - **Load-guard oMLX unload accounting now follows the memory counter.** Admission no longer sizes
   what an unload freed from the admin API's observed `actual_size`; it snapshots
   `current_model_memory` before the unload, retires each queued (202) unload only when the counter
