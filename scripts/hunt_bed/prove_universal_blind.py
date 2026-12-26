@@ -14,12 +14,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from score_cases import _digest  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.score_cases import _digest
+else:
+    from score_cases import _digest  # noqa: E402
 
 from portal.modules.security.core.hunt.notables import __main__ as hunt_cli  # noqa: E402
 from portal.modules.security.core.hunt.notables.knowledge import (  # noqa: E402

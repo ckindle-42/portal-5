@@ -17,11 +17,17 @@ import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from portal.modules.security.core.review.window import SplunkWindowSource
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
-def artefact_minutes(search, index: str, key: list[dict]) -> dict[str, dict[str, list[int]]]:
+def artefact_minutes(
+    search: SplunkWindowSource, index: str, key: list[dict[str, Any]]
+) -> dict[str, dict[str, list[int]]]:
     out: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     for k in key:
         if k["dataset"] != index or k["role"] != "artefact" or not k.get("admitted"):
@@ -54,7 +60,7 @@ def main() -> int:
     with open(args.leads) as fh:
         leads = json.load(fh)["leads"]
 
-    def hits(lead: dict) -> set[str]:
+    def hits(lead: dict[str, Any]) -> set[str]:
         lo, hi = lead["hour"], lead["hour"] + lead.get("span", 3600)
         found = set()
         for sc, hosts in truth.items():

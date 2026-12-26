@@ -71,7 +71,7 @@ def header_for(
 
 def json_evidence(
     command: str, inputs: str, *, packages: list[str] | None = None, root: Path | None = None
-) -> dict:
+) -> dict[str, str]:
     root = root or Path(__file__).resolve().parents[2]
     return {
         "command": command,

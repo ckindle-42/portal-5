@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from . import conf, host, plan, reindex, rest
@@ -27,12 +28,12 @@ def _spec(value: str) -> plan.IndexSpec:
     raise SystemExit(f"unknown index {value!r}; expected one of {[s.key for s in plan.TUNED]}")
 
 
-def _print(payload) -> None:
+def _print(payload: object) -> None:
     print(json.dumps(payload, indent=1, default=str))
 
 
 def cmd_inventory(args: argparse.Namespace) -> int:
-    out = {"generated_from": "ingest receipts (sent counts)", "indexes": {}}
+    out: dict[str, Any] = {"generated_from": "ingest receipts (sent counts)", "indexes": {}}
     for spec in plan.TUNED:
         receipt = reindex.load_receipt(spec)
         counts: dict[str, int] = {}
@@ -82,7 +83,7 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
-def _acceleration_state(svc: rest.SplunkREST) -> dict:
+def _acceleration_state(svc: rest.SplunkREST) -> dict[str, dict[str, Any]]:
     probe = svc.search(
         "| rest /servicesNS/-/-/data/models | fields title acceleration.enabled "
         "acceleration.earliest_time | search title=Authentication OR title=Endpoint OR "
@@ -101,7 +102,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if accelerate:
         _require_indexed_families(svc)
     conf.write_app(root, with_change=args.with_change)
-    actions: list[dict] = []
+    actions: list[dict[str, Any]] = []
     if not args.dry_run:
         actions.append({"changed": True, "detail": host.install_app(app_dir, lxc_id=args.lxc_id)})
         lookup = host.ensure_lookup_file(
@@ -488,10 +489,10 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     return 0
 
 
-def _transport(args: argparse.Namespace):
+def _transport(args: argparse.Namespace) -> rest.Transport | None:
     if getattr(args, "offline", False):
 
-        def offline(method: str, path: str, data):
+        def offline(method: str, path: str, data: dict[str, str] | None) -> dict[str, Any]:
             raise rest.SplunkError(f"offline: {method} {path}")
 
         return offline
@@ -539,7 +540,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _stage_parsers(sub) -> None:
+def _stage_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     plan_cmd = sub.add_parser("plan", help="stage 2 dry-run: the per-input routing plan")
     plan_cmd.add_argument("--index", required=True)
     plan_cmd.add_argument("--keep-metrics", action="store_true")

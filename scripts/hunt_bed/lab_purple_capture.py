@@ -2672,7 +2672,9 @@ def _write_remote_file(path: str, content: str) -> None:
 def _write_restart_override(kind: str, compose_path: str, containers: list[str]) -> tuple[str, str]:
     """Compose override that turns on startup logging; ('', reason) when not applicable."""
     profile = service_log_profiles.PROFILES.get(kind)
-    restart = profile.restart if profile else None
+    if profile is None:
+        return "", "no restart profile for this target kind"
+    restart = profile.restart
     if restart is None:
         return "", "no restart profile for this target kind"
     config = _compose_config(compose_path)

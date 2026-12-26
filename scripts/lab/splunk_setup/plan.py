@@ -12,6 +12,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 APP_NAME = "portal5_hunt_setup"
 CORPORA = Path("/Volumes/data01/portal5_hunt/corpora")
@@ -311,7 +312,11 @@ class ReindexPlan:
 
 
 def build_reindex_plan(
-    spec: IndexSpec, files: list[dict], *, keep_metrics: bool = False, root: Path | None = None
+    spec: IndexSpec,
+    files: list[dict[str, Any]],
+    *,
+    keep_metrics: bool = False,
+    root: Path | None = None,
 ) -> ReindexPlan:
     """Route every file in an ingest receipt to its normalised sourcetype and target index."""
     plan = ReindexPlan(spec=spec, root=root or spec.root)
@@ -340,8 +345,11 @@ def build_reindex_plan(
     return plan
 
 
-def load_inventory(path: Path | None = None) -> dict:
-    return json.loads((path or Path(__file__).with_name("inventory.json")).read_text())
+def load_inventory(path: Path | None = None) -> dict[str, Any]:
+    inventory: dict[str, Any] = json.loads(
+        (path or Path(__file__).with_name("inventory.json")).read_text()
+    )
+    return inventory
 
 
 #: TAs the doc's stage 2 enables (aws is listed because its data is in the estate already).

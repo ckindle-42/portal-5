@@ -39,10 +39,18 @@ import tarfile
 import time
 import zipfile
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any, TextIO, cast
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ingest_native import _post, parse_time  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_native import _post, parse_time
+else:
+    from ingest_native import _post, parse_time  # noqa: E402
+
+#: Opens one corpus member as a binary stream (dir file, zip member or tar member).
+Opener = Callable[[], IO[bytes]]
 
 ST_CLOUDTRAIL = "aws:cloudtrail"
 ST_SYSMON = "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational"
@@ -183,7 +191,7 @@ _KNOWN_EXT = (
 )
 
 
-def _json_dict_line(line: str) -> dict | None:
+def _json_dict_line(line: str) -> dict[str, Any] | None:
     text = line.strip()
     if len(text) < 2 or text[0] != "{" or text[-1] != "}":
         return None
@@ -194,14 +202,14 @@ def _json_dict_line(line: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _open_text(opener, name: str):
+def _open_text(opener: Opener, name: str) -> tuple[IO[bytes], IO[bytes] | gzip.GzipFile]:
     fh = opener()
     if name.endswith(".gz"):
         return fh, gzip.GzipFile(fileobj=fh)
     return fh, fh
 
 
-def _close_text(fh, carrier) -> None:
+def _close_text(fh: IO[bytes], carrier: IO[bytes] | gzip.GzipFile) -> None:
     if carrier is not fh:
         carrier.close()
     fh.close()
@@ -213,7 +221,7 @@ def _decode_line(raw: bytes | str) -> str:
     return raw.rstrip("\r\n")
 
 
-def _peek_ndjson(opener, name: str, limit: int = 1) -> list[str] | None:
+def _peek_ndjson(opener: Opener, name: str, limit: int = 1) -> list[str] | None:
     """First NDJSON object lines, or None when the file is one document or plain text."""
     fh, carrier = _open_text(opener, name)
     lines: list[str] = []
@@ -233,7 +241,7 @@ def _peek_ndjson(opener, name: str, limit: int = 1) -> list[str] | None:
         _close_text(fh, carrier)
 
 
-def _iter_lines(opener, name: str):
+def _iter_lines(opener: Opener, name: str) -> Iterator[str]:
     fh, carrier = _open_text(opener, name)
     try:
         for raw in carrier:
@@ -242,7 +250,7 @@ def _iter_lines(opener, name: str):
         _close_text(fh, carrier)
 
 
-def _windows_channel(obj: dict) -> str | None:
+def _windows_channel(obj: dict[str, Any]) -> str | None:
     values: list[object] = [obj.get("Channel"), obj.get("channel")]
     winlog = obj.get("winlog")
     if isinstance(winlog, dict):
@@ -261,7 +269,7 @@ def _windows_channel(obj: dict) -> str | None:
     return None
 
 
-def _windows_object(raw: str) -> dict | None:
+def _windows_object(raw: str) -> dict[str, Any] | None:
     """One Mordor/OTRF-style Windows event. CloudTrail records are not windows events."""
     obj = _json_dict_line(raw)
     if obj is None or isinstance(obj.get("Records"), list):
@@ -276,7 +284,7 @@ def _windows_object(raw: str) -> dict | None:
     return None
 
 
-def _windows_ta_sourcetype(obj: dict) -> str | None:
+def _windows_ta_sourcetype(obj: dict[str, Any]) -> str | None:
     """Splunk TA name for one Windows JSON event. Security is case-insensitive."""
     channel = _windows_channel(obj)
     source = str(obj.get("SourceName") or "")
@@ -294,7 +302,7 @@ def _windows_ta_sourcetype(obj: dict) -> str | None:
     return f"WinEventLog:{channel}"
 
 
-def _windows_producer(obj: dict) -> str | None:
+def _windows_producer(obj: dict[str, Any]) -> str | None:
     """Producing computer. The export's `host` is often the collector, so it is not used."""
     for key in _PRODUCER_KEYS:
         value = obj.get(key)
@@ -327,7 +335,7 @@ def _windows_time_value(value: object, default_year: int) -> float | None:
     return parse_time(str(value), default_year)
 
 
-def _windows_event_time(obj: dict, default_year: int) -> float | None:
+def _windows_event_time(obj: dict[str, Any], default_year: int) -> float | None:
     """UtcTime, then TimeCreated/SystemTime, then @timestamp. EventTime is local and last."""
     folded = {str(key).casefold(): value for key, value in obj.items()}
     for key in _WIN_TIME_FIELDS:
@@ -396,11 +404,11 @@ def _uf_stamp(t: float) -> str:
     return time.strftime("%m/%d/%Y %I:%M:%S %p", time.gmtime(t))
 
 
-def _folded_keys(obj: dict) -> dict[str, str]:
+def _folded_keys(obj: dict[str, Any]) -> dict[str, str]:
     return {str(key).casefold(): str(key) for key in obj}
 
 
-def _win_take(obj: dict, folded: dict[str, str], used: set[str], *names: str):
+def _win_take(obj: dict[str, Any], folded: dict[str, str], used: set[str], *names: str) -> Any:
     """First named field, case-insensitive, marking it consumed so Data/extra lines skip it."""
     for name in names:
         key = folded.get(name.casefold())
@@ -417,7 +425,7 @@ def _mark_used(folded: dict[str, str], used: set[str], *names: str) -> None:
             used.add(key)
 
 
-def _render_windows_xml(obj: dict, channel: str, producer: str, t: float | None) -> str:
+def _render_windows_xml(obj: dict[str, Any], channel: str, producer: str, t: float | None) -> str:
     """Native <Event> XML: single-quoted attributes, System header, EventData for the rest."""
     folded = _folded_keys(obj)
     used: set[str] = set()
@@ -470,7 +478,7 @@ def _render_windows_xml(obj: dict, channel: str, producer: str, t: float | None)
     )
 
 
-def _render_windows_kv(obj: dict, channel: str, producer: str, t: float | None) -> str:
+def _render_windows_kv(obj: dict[str, Any], channel: str, producer: str, t: float | None) -> str:
     """Classic UF key=value form: header fields, spare JSON keys as lines, quoted Message."""
     folded = _folded_keys(obj)
     used: set[str] = set()
@@ -508,7 +516,7 @@ def _render_windows_kv(obj: dict, channel: str, producer: str, t: float | None) 
     return "\n".join(lines)
 
 
-def _render_windows(ev_st: str, obj: dict, t: float | None) -> str:
+def _render_windows(ev_st: str, obj: dict[str, Any], t: float | None) -> str:
     """Native form the installed TA parses: <Event> XML for XmlWinEventLog, key=value else."""
     channel = ev_st.partition(":")[2] or _win_scalar(obj.get("Channel"))
     producer = _windows_producer(obj) or ""
@@ -528,7 +536,7 @@ def sourcetype_for(rel_path: str) -> str | None:
     return _zeek_sourcetype(name) or _windows_sourcetype(name)
 
 
-def _walk(root: Path):
+def _walk(root: Path) -> Iterator[tuple[str, str, Opener]]:
     """Yield (rel_path, host, opener) for every non-empty file under a corpus dir / .tar / .zip."""
     if root.is_file() and root.name.endswith((".tar", ".tar.gz", ".tgz", ".zip")):
         yield from _walk_archive(root)
@@ -537,10 +545,10 @@ def _walk(root: Path):
         if not path.is_file() or path.stat().st_size == 0:
             continue
         rel = path.relative_to(root).as_posix()
-        yield rel, rel.split("/", 1)[0], (lambda p=path: open(p, "rb"))  # noqa: SIM115
+        yield rel, rel.split("/", 1)[0], cast(Opener, lambda p=path: open(p, "rb"))  # noqa: SIM115
 
 
-def _walk_archive(root: Path):
+def _walk_archive(root: Path) -> Iterator[tuple[str, str, Opener]]:
     if root.name.endswith(".zip"):
         with zipfile.ZipFile(root) as zf:
             for info in zf.infolist():
@@ -548,13 +556,18 @@ def _walk_archive(root: Path):
                     yield (
                         info.filename,
                         _member_host(info.filename),
-                        (lambda n=info.filename: zf.open(n)),
+                        cast(Opener, lambda n=info.filename: zf.open(n)),
                     )
     else:
         with tarfile.open(root, "r:*") as tf:
             for m in tf:
                 if m.isfile() and m.size:
-                    yield m.name, _member_host(m.name), (lambda mm=m: tf.extractfile(mm))
+                    # extractfile cannot return None here: m.isfile() was just checked.
+                    yield (
+                        m.name,
+                        _member_host(m.name),
+                        cast(Opener, lambda mm=m: cast(IO[bytes], tf.extractfile(mm))),
+                    )
 
 
 def _member_host(member: str) -> str:
@@ -660,7 +673,7 @@ def _doc_records(text: str) -> tuple[list[str], bool] | None:
     return [r if isinstance(r, str) else json.dumps(r, separators=(",", ":")) for r in recs], had
 
 
-def _read_records(opener, name: str) -> tuple[list[str], bool]:
+def _read_records(opener: Opener, name: str) -> tuple[list[str], bool]:
     """(records, had_records): compact record per JSON doc/CloudTrail record, else raw lines."""
     try:
         with opener() as fh:
@@ -996,7 +1009,7 @@ def _sniff_windows(records: list[str], name: str) -> str | None:
     return None
 
 
-def classify(rel: str, opener) -> str | None:
+def classify(rel: str, opener: Opener) -> str | None:
     """Canonical sourcetype for a kept path; content rescues unmapped CloudTrail and Sysmon."""
     st = sourcetype_for(rel)
     if st is not None:
@@ -1016,7 +1029,7 @@ def classify(rel: str, opener) -> str | None:
     return None
 
 
-def _stripped_count(opener, rel: str) -> int:
+def _stripped_count(opener: Opener, rel: str) -> int:
     name = rel.rsplit("/", 1)[-1]
     records, _had = _read_records(opener, name)
     _payloads, removed = prepare_payloads(records, name)
@@ -1027,11 +1040,11 @@ def _json_name(name: str) -> bool:
     return _strip_gz(name).endswith((".json", ".jsonl", ".ndjson"))
 
 
-def _windows_counts(opener, name: str, file_st: str | None) -> dict | None:
+def _windows_counts(opener: Opener, name: str, file_st: str | None) -> dict[str, Any] | None:
     """Per-event TA sourcetypes for Windows NDJSON. None when the file is not that shape."""
     if _peek_ndjson(opener, name, 1) is None:
         return None
-    by: Counter = Counter()
+    by: Counter[str] = Counter()
     generic = 0
     stripped = 0
     saw = False
@@ -1063,11 +1076,11 @@ def _windows_counts(opener, name: str, file_st: str | None) -> dict | None:
     }
 
 
-def census(root: Path) -> dict:
+def census(root: Path) -> dict[str, Any]:
     """File-level census of one corpus: kept by sourcetype, dropped by reason, label check."""
-    kept: Counter = Counter()
-    dropped: Counter = Counter()
-    events: Counter = Counter()
+    kept: Counter[str] = Counter()
+    dropped: Counter[str] = Counter()
+    events: Counter[str] = Counter()
     unmapped: list[str] = []
     generic_files: list[str] = []
     kept_rels: list[str] = []
@@ -1139,7 +1152,7 @@ def discover_ext_trees(root: Path) -> list[dict[str, str]]:
     return [found[key] for key in sorted(found)]
 
 
-def census_ext(root: Path) -> dict:
+def census_ext(root: Path) -> dict[str, Any]:
     """Per hb_ext source: sourcetypes that would be assigned, and any generic JSON."""
     trees = []
     for item in discover_ext_trees(root):
@@ -1194,7 +1207,14 @@ def _json_field_time(raw: str, default_year: int) -> float | None:
     return None
 
 
-def _event(args, st: str, host: str, source: str, raw: str, last_t: float | None):
+def _event(
+    args: argparse.Namespace,
+    st: str,
+    host: str,
+    source: str,
+    raw: str,
+    last_t: float | None,
+) -> tuple[dict[str, Any], float | None, float | None, str]:
     ev_host, ev_st, parsed = host, st, None
     if st == ST_CLOUDTRAIL:
         rec = json.loads(raw)
@@ -1225,29 +1245,29 @@ def _event(args, st: str, host: str, source: str, raw: str, last_t: float | None
     return event, parsed, t, ev_host
 
 
-def _manifest_path(args, rel: str) -> str:
+def _manifest_path(args: argparse.Namespace, rel: str) -> str:
     return f"{args.root}::{rel}" if args.archive else str(args.root / rel)
 
 
-def _flush(args, batch: list[bytes], hec: str, token: str) -> None:
+def _flush(args: argparse.Namespace, batch: list[bytes], hec: str, token: str) -> None:
     if batch and not args.dry_run:
         _post(hec, token, b"\n".join(batch))
 
 
 def _ship_prepared(
-    args,
-    hec,
-    token,
-    manifest,
+    args: argparse.Namespace,
+    hec: str,
+    token: str,
+    manifest: TextIO,
     rel: str,
     st: str,
     host: str,
     source: str,
-    records,
+    records: Iterable[str],
     stripped: int | None,
     lines: int | None,
-) -> dict:
-    stats = {
+) -> dict[str, Any]:
+    stats: dict[str, Any] = {
         "host": host,
         "source": source,
         "sourcetype": st,
@@ -1258,7 +1278,7 @@ def _ship_prepared(
         "time_none": 0,
         "label_fields_stripped": 0 if stripped is None else stripped,
     }
-    sourcetypes: Counter = Counter()
+    sourcetypes: Counter[str] = Counter()
     running_strip = 0
     batch: list[bytes] = []
     bbytes = 0
@@ -1295,7 +1315,16 @@ def _ship_prepared(
     return stats
 
 
-def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str) -> dict:
+def _ship_file(
+    args: argparse.Namespace,
+    hec: str,
+    token: str,
+    manifest: TextIO,
+    rel: str,
+    host: str,
+    opener: Opener,
+    st: str,
+) -> dict[str, Any]:
     name = rel.rsplit("/", 1)[-1]
     source = _source_of(rel)
     if _peek_ndjson(opener, name, 1) is not None:
@@ -1313,7 +1342,7 @@ def _ship_file(args, hec, token, manifest, rel: str, host: str, opener, st: str)
     )
 
 
-def _ship(args) -> int:
+def _ship(args: argparse.Namespace) -> int:
     # Archive integrity first: a truncated archive refuses before any sizing or shipping.
     if args.archive:
         _verify_archive(args.root)
@@ -1321,7 +1350,7 @@ def _ship(args) -> int:
     hec = os.environ["LAB_SPLUNK_HEC_URL"].rstrip("/") + "/services/collector/event"
     token = os.environ["LAB_SPLUNK_HEC_TOKEN"]
     args.manifest_out.mkdir(parents=True, exist_ok=True)
-    receipt = {
+    receipt: dict[str, Any] = {
         "index": args.index,
         "root": str(args.root),
         "started": time.time(),
@@ -1349,7 +1378,7 @@ def _ship(args) -> int:
     return 0
 
 
-def _parse(argv: list[str] | None):
+def _parse(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", type=Path, help="corpus directory, or a .tar/.zip archive")
     ap.add_argument("--index")
