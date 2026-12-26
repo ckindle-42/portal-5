@@ -1,9 +1,16 @@
 # Breaker v1.0 — Migration, Rename & Trim/Refactor Plan
 
 Status: **planning blueprint only — HELD on `main` awaiting operator go-ahead.** Portal 5 stays on `main` until the
-operator gives explicit go-ahead. Baseline audited at `729e219d5` and updated with final pre-cutover readiness
-receipts at `029311013` (2026-11-24). Where the original dispatch brief assumed something the repo contradicts,
-the correction is in §1.3, not silently folded in.
+operator gives explicit go-ahead. Baseline audited at `729e219d5` (2026-11-24); refreshed against current `main` at
+`034e8fb31` (2026-12-25) to reconcile 1,300+ commits of drift (Casefile security, single-shot Compliance reader,
+unified `S0`–`S9` `live.qat`, compose/lab/dashboard/mypy/count changes). Where the original dispatch brief assumed
+something the repo contradicts, the correction is in §1.3, not silently folded in.
+
+> **Operator decision required (scope conflict with `coding_task/BREAKER_PART1_REFERENCE.md`):** this plan describes a
+> **full-product direct `1.0.0` cutover** into a brand-new `breaker` repo (carry the living product, rename, trim, then
+> cut over). `coding_task/BREAKER_PART1_REFERENCE.md` describes a conflicting **trimmed staged cut** (`0.1.0` foundation
+> -> `1.0.0` at host cutover, part-sequenced carry). These scopes are not interchangeable. The operator must sign off on
+> one scope before Phase 1 begins; until then this document remains planning-only and HELD.
 
 > **Pre-Cutover Verified Readiness Receipts (`main` @ `029311013`, 2026-11-24 — ZERO FAILs)**
 > - **Universal Corporate IT + OT/ICS Threat Hunter**: **61 blind-proven corpora** (`PORTAL_HUNT_KNOWLEDGE_STORE` unset, `PORTAL_HUNT_STAGE4_VERDICTS=0`, zero labels in Splunk, out-of-band keys strictly in `/Volumes/data01/hunt_keys/`), spanning Corp IT, Cloud/EKS (`hb_cado_eks`), M365/ADFS (`hb_o365_bec`, `hb_goldensaml`), OT/ICS SCADA/Modbus/S7/IEC-61850 GOOSE (`hb_adsc_iec61850` — 20k events, 9/9 attack MACs surfaced blind), and **31 live Proxmox Vulhub Docker families** captured via `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` (`f796eb791`) + `config/lab_purple_sweep.yaml` (`46e50ee8f`). All **67 `hb_*` indexes** registered in `CIM_EXTRA_INDEXES` (`887c624d0`) and accelerated live across all 6 Splunk CIM Data Models (`Splunk_SA_CIM` reloaded `HTTP 200`; `botsv2` kept strictly outside CIM as untuned control).
@@ -32,12 +39,12 @@ accumulation:
 | Open WebUI front end | `deploy/breaker/docker-compose.yml` `open-webui` (image `breaker-open-webui:v0.13.0-hardened`, built from `deploy/breaker/Dockerfile.openwebui`) |
 | Inference Pipeline (stateless router) | `breaker/platform/inference/router_pipe.py` (`:9099`, container `breaker-pipeline`) |
 | Dual-engine routing: oMLX (MLX, `:8085`) + Ollama (GGUF, `:11434`) | `breaker/platform/inference/` + `config/backends.yaml` (sacred operator file, unchanged role) + `config/breaker.yaml` (renamed from `config/portal.yaml`) |
-| Universal Zero-Signature Corporate/OT Threat Hunter | `breaker/modules/security/` (333 files, ~120.6k lines incl. `core/hunt/`), `scripts/hunt_bed/` (19 files), lab corpora in `scripts/lab/splunk_setup/` |
-| Compliance Engine (NERC CIP register, reading-in-conversation) | `breaker/modules/compliance/` (104 files, ~42k lines) + `scripts/compliance/` + `scripts/validation/compliance_*.py` |
-| Media: image/video/music, TTS, voice clone, transcription | `breaker/modules/media/`, host MFLUX (`:8933`), video-MLX (`:8935`), ACE-Step music (`:8912`), whisper (`:8915`), TTS (`:8916`), MLX speech (`:8918`), MLX transcribe (`:8924`) |
+| Universal Zero-Signature Corporate/OT Threat Hunter (Casefile) | `breaker/modules/security/` (264 `.py` files, ~128.6k lines, incl. `core/hunt/` and `core/casefile/`), `scripts/hunt_bed/` (21 `.py` files), lab corpora in `scripts/lab/splunk_setup/`. Investigation is Casefile-driven (`casefile_hunt` / `casefile_investigate` / `casefile_scope`, server-side receipts under `~/.portal5/review_state/casefiles/`; rename the state-dir env in §4.3). |
+| Compliance Engine (NERC CIP register, reading-in-conversation) | `breaker/modules/compliance/` (113 `.py` files, ~47.8k lines) + `scripts/compliance/` + `scripts/validation/compliance_*.py`. Mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `grader_v3.py`). |
+| Media: image/video/music, TTS, voice clone, transcription | `breaker/modules/media/`, host MFLUX (`:8933`), video-MLX (`:8935`), ACE-Step music (`:8912`, ACE-Step-only), whisper (`:8915`), TTS (`:8916`), MLX speech (`:8918`), MLX transcribe (`:8924`) |
 | Documents / RAG / Memory / Sandbox / CAD | `breaker/modules/{documents,general}` + platform retrieval/memory/embedding; services: documents (`:8913`), RAG (`:8921`), memory (`:8920`), sandbox+DinD (`:8914`), CAD render (`:8926`) — note there is no `portal/modules/rag/` directory; RAG tooling lives in the RAG MCP service + `portal/platform/retrieval/` |
-| Observability | Prometheus (`:9090`, `breaker-prometheus`) + Grafana (`:3000`, `breaker-grafana`) + `config/prometheus/prometheus.yml` + 8 dashboards in `config/grafana/dashboards/` + `deploy/grafana/` |
-| Stage 5 Conversational OWUI UAT | `live/qat/` (`uv run python -m live.qat --stage uat`) — human-grade acceptance journeys with output-hygiene and verified-serving-model gates |
+| Observability | Prometheus (`:9090`, `breaker-prometheus`) + Grafana (`:3000`, `breaker-grafana`) + `config/prometheus/prometheus.yml` + 12 dashboards in `config/grafana/dashboards/` + `deploy/grafana/` |
+| Unified Conversational QAT / OWUI UAT | `live/qat/` unified model-makeup run (`S0`–`S9`, 267 scenarios, default `--order model`; `uv run python -m live.qat --dry-run` for the live roster) including human-grade UAT journeys (`--stage uat`) with output-hygiene and verified-serving-model gates |
 | Channel adapters | Telegram/Slack compose services → `breaker-telegram` / `breaker-slack`, package `breaker_channels/` |
 
 Full MCP/host fleet stays exactly as reserved in `.env.example` (roster authority:
@@ -73,61 +80,64 @@ CLAUDE.md "All Ports Are Reserved"); only the names change, never the numbers.
 
 ### 1.3 Audit corrections — brief assumptions vs. the actual repo
 
-The dispatch brief named four things that do not match the tree. These are findings from
-the audit, and each changes a line of the plan:
+The dispatch brief named things that did not match the tree at the 2026-11-24 audit. Each correction is recorded here
+(and re-checked at `034e8fb31` on 2026-12-25):
 
-| Brief said | Repo reality (verified) | Plan consequence |
+| Brief said (2026-11-24) | Repo reality (verified at `034e8fb31`) | Plan consequence |
 |---|---|---|
-| `tests/uat_adaptive/` to trim | **No such directory.** The retired suites are `tests/uat/` + `tests/acceptance/` (already gone; `live/qat/README.md` records their retirement). What remains dated: `tests/UAT_*.md`, `tests/uat_corpus/` (2 files), `tests/PORTAL5_*_EXECUTE_*.md` | Trim list uses the real paths (§3.3) |
-| `live/benchmarks/` is dead legacy | **Partially load-bearing.** `portal/modules/security/core/_data.py` (lines 30–99) and `portal/modules/security/core/matrix.py` (lines 479–551) import `bench_lab_exec` and `live.benchmarks.bench.notify` at runtime; `pyproject.toml` `[tool.pytest.ini_options]` puts `live/benchmarks` on `pythonpath` | Cannot drop wholesale. Split: keep `bench_lab_exec.py` + `bench/notify.py` (+ their imports), drop the one-off probes (§3.3) |
-| `lab_vulhub_fleet_sweep.py` to wire as the continuous hunter proof harness | **No such file anywhere in the repo** (only the brief mentions it). The Vulhub capture lane that exists is `scripts/hunt_bed/lab_purple_capture.py` (controlled live Vulhub purple-team capture, Splunk ingest via `ingest_native.py`, keys to `/Volumes/data01/hunt_keys/`) | §5.5 wires `scripts/hunt_bed/lab_purple_capture.py` as the continuous-hunter proof harness; if the operator meant a different planned script, that is a brief correction, not a repo gap |
-| "obsolete v6.1.0 docs" | **No file or doc names `v6.1.0`.** Closest real artifacts: compliance V6 closeout family — `scripts/verify_compliance_v2_closeout.py`, `scripts/verify_compliance_v6_closeout.py`, `live/qat/scenarios.py` `IN_SERVICE=False` "pending the V6 ACME" annotations | Trim list targets the actual dated closeout/decision docs (§3.3) |
+| `tests/uat_adaptive/` to trim | **No such directory.** The retired suites are `tests/uat/` + `tests/acceptance/` (already gone; `live/qat/README.md` records their retirement). Remaining dated artifacts are small (`tests/fixtures/`, `tests/data/` remain). | Trim list uses real paths (§3.3); re-verify before deletion. |
+| `live/benchmarks/` is dead legacy | **Partially load-bearing.** `portal/modules/security/core/_data.py` and `portal/modules/security/core/matrix.py` import `bench_lab_exec` / `live.benchmarks.bench.notify` at runtime; `pyproject.toml` puts `live/benchmarks` on `pythonpath`. | Cannot drop wholesale. Split: keep `bench_lab_exec.py` + `bench/notify.py` (+ imports), drop one-off probes only after a reference grep (§3.3). |
+| `lab_vulhub_fleet_sweep.py` missing / to wire | **Exists on `main`.** `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` and `config/lab_purple_sweep.yaml` are present (landed on `main`; see pre-cutover receipt). `scripts/hunt_bed/lab_purple_capture.py` also exists. | §5.5 treats the Vulhub fleet sweep + purple capture as existing harnesses to carry/rename; no "planned script" gap. |
+| "obsolete v6.1.0 docs" | **No file or doc names `v6.1.0`.** Closest real artifacts: compliance V6 closeout family — `scripts/verify_compliance_v2_closeout.py`, `scripts/verify_compliance_v6_closeout.py`, and `IN_SERVICE=False` pre-service annotations in compliance validators/QAT. | Trim list targets actual dated closeout/decision docs (§3.3), not a v6.1.0 name. |
+| Security/Compliance/QAT shape implied by Nov 2024 plan | **Materially evolved.** Security is Casefile-driven (`portal/modules/security/core/casefile/`, `casefile_hunt`/`casefile_investigate`/`casefile_scope`, receipts under `~/.portal5/review_state/casefiles/`). Compliance mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `grader_v3.py`). QAT is unified `S0`–`S9` model-makeup order (267 scenarios, `--dry-run` roster). | §1.1/§3/§4/§5/§6 updated for current architecture; keep data-continuity guarantees (§4.7) intact. |
 
 ---
 
 ## 2. Source-tree audit (what exists, with counts)
 
-All counts from HEAD `729e219d5`, taken 2026-11-24.
+All counts from HEAD `034e8fb31`, refreshed 2026-12-25 (re-derive before execution; see CLAUDE.md R12).
 
 ```
-portal/                      737 .py files, 240,407 lines
-  portal/platform/           181 .py files,  48,203 lines
-  portal/modules/security/   333 .py files, 120,626 lines
-  portal/modules/compliance/ 104 .py files,  42,017 lines
-  portal/modules/orchestration/ 30 files,   15,161 lines
-  portal/modules/cad/          9 files,    2,892 lines
-  portal/modules/media/       10 files,    2,429 lines
-  portal/modules/research/     7 files,    2,079 lines
-  portal/modules/binary_research/ 18 files, 1,806 lines
-  portal/modules/documents/    3 files,    1,185 lines
-  portal/modules/coding/      3 files,    1,173 lines
+portal/                      645 .py files, 261,282 lines
+  portal/platform/           155 .py files,  52,421 lines
+  portal/modules/security/   264 .py files, 128,576 lines (incl. core/casefile/, core/hunt/)
+  portal/modules/compliance/ 113 .py files,  47,751 lines
+  portal/modules/orchestration/ 30 files,   15,202 lines
+  portal/modules/cad/         10 files,    3,360 lines
+  portal/modules/research/     7 files,    2,810 lines
+  portal/modules/media/       10 files,    2,680 lines
+  portal/modules/binary_research/ 14 files, 1,794 lines
+  portal/modules/documents/    4 files,    1,674 lines
+  portal/modules/coding/       3 files,    1,539 lines
   portal/modules/eval/         8 files,    1,013 lines
-  portal/modules/data/         5 files,      426 lines
-  portal/modules/vulnintel/    5 files,      452 lines
-  portal/modules/netforensics/ 5 files,      243 lines
-  portal/modules/icsot/        5 files,      285 lines
-  portal/modules/detection/    5 files,      309 lines
+  portal/modules/detection/    3 files,      505 lines
+  portal/modules/vulnintel/    3 files,      433 lines
+  portal/modules/extractor_ab/ 3 files,      403 lines
+  portal/modules/data/         3 files,      391 lines
+  portal/modules/icsot/        3 files,      264 lines
+  portal/modules/netforensics/ 3 files,      224 lines
+  portal/modules/ocr/          3 files,      134 lines
   portal/modules/general/      3 files,       47 lines
-portal_wiki/    canonical 606 files · archive 1,056 files · proposed 40 files · 5 top-level files
+portal_wiki/    canonical 606 files · archive 1,056 files · proposed 40 files · 5 top-level files (re-verify at cutover)
 portal_mcp/     filesystem + scrapling adapters
 portal_channels/ telegram + slack adapters
-scripts/        167 top-level .py + lib/ lab/ hunt_bed/ compliance/ validation/ proofs/
-                prove_then_scale/ seat_screen/ omlx/ _archive/
-tests/          673 .py files total
-tests/unit/     331 .py files   live/qat/  25 files   live/wfe/ 224 files
-tests/security/ 96 files        tests/fixtures/ 191     tests/data/ 73
-live/benchmarks/ 78 files, ~17,975 lines (partially load-bearing, §1.3)
-config/         portal.yaml 3,443 lines · backends.yaml 1,153 · bench_workspaces.yaml 757
+scripts/        164 top-level .py + 292 .py total (incl. lib/ lab/ hunt_bed/ compliance/ validation/ ...)
+tests/          63 .py files total (test floor policy: <=5% tracked lines)
+tests/unit/     36 .py files (37 files total)   live/qat/  18 files (S0-S9 model-makeup; 267 scenarios via --dry-run)
+tests/security/ 0 files        tests/fixtures/ 5     tests/data/ 6
+live/benchmarks/ 65 files (partially load-bearing, §1.3)   live/wfe/ 206 files (94 .py)
+config/         portal.yaml · backends.yaml · bench_workspaces.yaml
                 personas/ 110 production YAMLs + bench/ 2 · grafana/ prometheus/ compliance/ security/
-deploy/         portal-5/ (compose yml 1,025 lines + lab yml + Dockerfile.openwebui)
+deploy/         portal-5/ (compose yml + lab yml + Dockerfile.openwebui)
                 launchd/ 13 plists · grafana/ · root/ · _archive/
-docs/           236 files (155 root entries + hunt/22 test_trim/12 engine_research/5 …)
-coding_task/    98 files (lane briefs, FINDING_*, REPORT_*, CONTRACTS/, scratch/)
-launch.sh       666 lines
+docs/           2,110 files (includes _archive/generated/history trees; re-derive before cutover)
+coding_task/    lane/worktree scratch (not product surface)
+launch.sh       operator entrypoint
 ```
 
-Renaming surface: **842 files** in the repo currently contain `portal5` or `portal-5`
-(Python, shell, YAML, JSON, plist, TOML, Markdown).
+Renaming surface (refreshed): **890 files** contain `portal5` or `portal-5`; **448 distinct `PORTAL_*` tokens** and
+**462 distinct `portal5_*` metric/name tokens** appear repo-wide (excluding `.git/` and `coding_task/` in the
+surface/metric scans shown in the refresh receipt; re-derive with the same filters at execution time).
 
 ---
 
@@ -144,15 +154,15 @@ Renaming surface: **842 files** in the repo currently contain `portal5` or `port
 | `config/backends.yaml` | Operator cluster-scaling file — copied **byte-identical** | 1,153 lines |
 | `config/personas/` | Persona roster (110 production YAMLs + `bench/` 2 — bench stays out of production roster) | 112 YAMLs |
 | `config/{bench_workspaces.yaml, engine_contract.yaml, arm_job_env_allowlist.yaml, arm_jobs/, challenge_classes.yaml, chat_templates/, compliance/, documents/, grafana/, inference/, modelfiles/, ollama_modelfiles/, prometheus/, routing_descriptions.json, routing_examples.json, searxng/, security/, spine_surfaces.yaml, complexity_budget.yaml, tool_catalog.yaml, cloudflared/, lab_targets.yaml, model_card_expectations.yaml, ollama_direct_allowlist.yaml, orchestration_arm.yaml, owui_tool_servers.yaml, attack_image_contract.json}` | Runtime config the product reads | — |
-| `deploy/portal-5/` → `deploy/breaker/` | Compose stack (24 services, 12 named volumes, 1,025 lines) + lab compose (8 lab services — incalmo-c2, blue-triage, wazuh-{manager,indexer,dashboard}, mbptl-{main,internal,app} — 9 lab volumes, network `portal5-lab`) + `Dockerfile.openwebui` | — |
+| `deploy/portal-5/` → `deploy/breaker/` | Compose stack (24 services, 12 named volumes) + lab compose (4 services: incalmo-c2, mbptl-main, mbptl-internal, mbptl-app; 3 volumes; network `portal5-lab`) + `Dockerfile.openwebui`. Wazuh and blue-triage are removed from the lab compose on `main`. | — |
 | `deploy/launchd/` (13 plists), `deploy/grafana/`, `deploy/root/` | Host job templates, cost dashboard JSON, root helper + sudoers | rename §4.4 |
 | `scripts/lab/splunk_setup/` (17 files) | Splunk lab provisioner (app/, cli.py, conf.py, plan.py, host.py, reindex.py, rest.py, inventory.json) | — |
-| `scripts/hunt_bed/` (19 files) | Zero-signature proof harness: keys_*.py, ingest_{canonical,native}.py, prove_universal_blind.py, lab_purple_capture.py, score_*.py, graph_hunt.py, judged_hunt.py, observe.py, owui_proof.py | — |
-| `tests/unit/` (331 .py), `live/qat/` (25 files) | Merge gate + conversational UAT suite | — |
-| `live/wfe/` (224 files) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
-| `tests/security/` (96), `tests/fixtures/` (191), `tests/data/` (73), `tests/routing/`, `tests/lib/`, `tests/common.py`, `tests/conftest.py`, `tests/memory_guard.py`, `tests/expected_models.py` | Unit/QAT/WFE dependencies | — |
+| `scripts/hunt_bed/` (21 `.py` files) | Zero-signature proof harness: keys_*.py, ingest_{canonical,native}.py, prove_universal_blind.py, lab_purple_capture.py, lab_vulhub_fleet_sweep.py, score_*.py, graph_hunt.py, judged_hunt.py, observe.py, owui_proof.py | — |
+| `tests/unit/` (36 `.py` files), `live/qat/` (18 files) | Merge gate + unified conversational QAT/UAT suite (`S0`–`S9`) | — |
+| `live/wfe/` (206 files, 94 `.py`) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
+| `tests/fixtures/` (5), `tests/data/` (6), `tests/lib/`, `tests/common.py`, `tests/conftest.py`, `tests/memory_guard.py`, `tests/expected_models.py` | Unit/QAT/WFE dependencies (re-derive before cutover; test surface was reduced by the 5% test-floor policy) | — |
 | `launch.sh`, `scripts/lib/`, `scripts/validation/`, `scripts/ci_local.sh`, `scripts/validate_system.py`, `scripts/smoke_stream.sh`, `scripts/complexity_report.py` | Operator entrypoint + gate chain | — |
-| `Dockerfile.{pipeline,mcp,mcp.x86,dind,attack,binresearch,cad,pwsh}` | Image builds (renames inside, §4.2) | — |
+| `Dockerfile.{pipeline,mcp,mcp.ocr,mcp.x86,dind,attack,binresearch,cad,pwsh}` | Image builds (renames inside, §4.2) | — |
 | `imports/openwebui/` | OWUI import bundle: functions/ (portal_router_pipe, portal_attachment_paths), tools/ (8 portal_*.json), workspaces/ (25 JSONs: 23 `workspace_auto_*` presets + `workspace_security_reviewer.json` + `workspaces_all.json` bundle), mcp-servers.json, rag_template.txt, config.env | — |
 | Root: `pyproject.toml`, `uv.lock`, `CLAUDE.md`, `KNOWN_LIMITATIONS.md`, `README.md`, `LICENSE`, `.env.example`, `.mcp.json`, `prompts/`, `playbooks/`, `fixtures/realuse_v1/`, `data/sandbox/` | Build + governance + shared-workspace contracts | — |
 | Ops docs (subset of `docs/`): `HOWTO.md`, `ADMIN_GUIDE.md`, `ALERTS.md`, `CLUSTER_SCALE.md`, `MCP_DEV_TOOLING.md`, `MODEL_SEAT_PROCESS.md`, `TASK_WORKSPACE_FITNESS_EVAL_V1.md`, `BACKUP_RESTORE.md`, `KNOWN_ISSUES.md`, `LAB_SETUP.md`, `BULLY_REVIEW_PROGRAM.md`, `DESIGN_WIKI_GENERATION_LOOP_V1.md`, `docs/hunt/` (22 files — the OrcaCyber + hunt design record) | Governing/operator docs | — |
@@ -182,7 +192,7 @@ Renaming surface: **842 files** in the repo currently contain `portal5` or `port
 | `docs/test_trim/` (12), `docs/reselection/` (2), `docs/reconciliation/` (1), `docs/history/` (1), `docs/archive/` (1), `docs/design/` (1), `docs/generated/` (2), `docs/wiki/` (2) | 22 files | Dated reconciliation/trim snapshots; regenerated on demand |
 | `docs/` root dated decision/eval snapshots: `DECISION_*_20261019.md` (3), `DESIGN_ENGINES_AND_PROMPTS_20261019.md`, `DESIGN_ROOTS_REFINEMENT_20261020.md`, `ENGINE_*_2026111*.md` (5), `FLEET_REVIEW_20261113.md`, `CAM_LDS_EXTRACTION_20261108.md`, `CORPUS_*_2026110*.md` (2), `COUNCIL_BENCH_20261019.md`, `GEMMA26B_QAT_CONSOLIDATION_20261106.md`, `HOST_MEMORY_SAFETY_V1_CLOSEOUT.md`, `EG2_FOLLOWUPS_AND_BULLY_ENGINE_V1_CLOSEOUT.md`, `HUNT_{JUDGE_RESULTS_20261112,KNOWLEDGE_S2_HANDOFF,P1_RESULTS_20261109,P3_RESEARCH_20261111}.md`, `LAB_REACHABILITY_DIAGNOSTIC_2026-06-30.md`, `SPINE_P0_ARCHIVE_RUN.md`, `BULLY_STATE_REVIEW_20261008.md`, `FINDING_ANCHOR_PROVENANCE_PHANTOM_PATH.md`, `ACCEPTANCE_RESULTS.md` | ~25 files | Point-in-time eval records; superseded by the closeout register `docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md` (which is KEEP — it is the authoritative disposition register) |
 | `tests/` root dated reports: `UAT_CATALOG_TRIAGE_2026-06-26.md`, `UAT_KNOWN_ISSUES_2026-06-27.md`, `UAT_RESULTS.md`, `UAT_RUN_LOG.md`, `ACCEPTANCE_EVIDENCE.md`, `EXEC_SEC_FULL_COVERAGE_V1.md`, `PORTAL5_BENCH_EXECUTE_V4.md`, `PORTAL5_BENCH_SEC_EXECUTE_V3.md`, `PORTAL5_CANDIDATE_EVAL_V1.md`, `PORTAL5_PERSONA_MATRIX_EXECUTE_V1.md`, `uat_dashboard.py`, `tests/uat_corpus/` (2 files), `tests/acceptance_corpus/` (8), `tests/compliance_probe/` (3), `tests/frontend/` (2), `tests/frontends/` (1), `tests/_netguard/` (2), `tests/toolpreselect/` (5 — verify zero imports first), `tests/scripts/` (3) | ~35 files | Superseded by `live/qat/`; the retired `tests/uat/` + `tests/acceptance/` are already gone. **Gate:** before dropping any `tests/` subtree, grep `pytest`/`pythonpath` references — `live/benchmarks` proved load-bearing (§1.3) |
-| `live/benchmarks/` one-off probes & history — keep ONLY `bench_lab_exec.py`, `bench/notify.py`, `fixtures/`, `engine_h2h.yaml` (renamed refs), `capability_lib.py` (imported by probes still kept) | 78 files, ~18k lines → keep ~10 | `bench_lab_exec` + `live.benchmarks.bench.notify` are runtime imports of `portal/modules/security/core/{_data,matrix}.py`. Drop `bench_*` one-offs, `results/`, `cad_gauntlet*`, `coding_shootout_analyze.py` only after a reference grep |
+| `live/benchmarks/` one-off probes & history — keep ONLY `bench_lab_exec.py`, `bench/notify.py`, `fixtures/`, `engine_h2h.yaml` (renamed refs), `capability_lib.py` (imported by probes still kept) | 65 files (refreshed at `034e8fb31`) → keep ~10 | `bench_lab_exec` + `live.benchmarks.bench.notify` are runtime imports of `portal/modules/security/core/{_data,matrix}.py`. Drop `bench_*` one-offs, `results/`, `cad_gauntlet*`, `coding_shootout_analyze.py` only after a reference grep |
 | `scripts/_archive/` | frozen | Already the repo's own retirement ground (mlx-retired-3a0c58e, analyze_bench_v5, engine_h2h_20260924, bench_v5_ladders) |
 | `scripts/` one-off eval lanes (drop after grep): `bully_*` run/census scripts (17), `compliance_y2{1,3}_*`, `defensive_bully_*` (2), `dflash_ab.py`, `saluki_rule5_reverify.py`, `spine_p0_*` (3), `pending_verdicts_*` (3), `execute_pending_verdicts.py`, `collapse_snapshot.py`, `probe_single_part_live.py`, `retry_bully_sampled_window_entries.py`, `rebench_plan.py`, `remove_unused_models_20261115.sh`, `bench_supervisor.py` (verify no validator references), `arm_shadow_batch.py` | ~30 files | Point-in-time campaign harnesses. **Load-bearing and KEEP:** everything referenced by `launch.sh`, `scripts/validate_system.py`, `scripts/validation/registry.py` consumers, `scripts/ci_local.sh`, pre-commit/pre-push (`check_no_raw_run_output.sh`, `complexity_report.py`, `model_cleanup_audit.py`, `routing_regression.py`, `alias_census.py`, `project_compliance_sections.py`, `reconcile_security_arm.py`, `pending_verdicts_evidence.py` …), `scripts/OPERATOR_TOOLS.md`, and the WFE/QAT suites. The executor greps references per file before each drop |
 | `config/` planning deadwood: `BENCH_REWIRE_PLAN_V1.md`, `FOLLOWUP_REASONING_OVERHAUL_REMAINING_V1.md`, `PROPOSED_REASONING_OVERHAUL_V3.md`, `TASK_{OMLX_REASONING_POOL_REPAIR,REASONING_GROUP_OVERHAUL,ROUTER_POSTURE_GATE,WEB_SEARCH_RESILIENCE}_V1.md`, `PENDING_MODEL_VERDICTS.md`, `UNUSED_MODELS_2026{0721,0810,0811}.md`, `model_inventory.snapshot` (recapture) | ~11 files | Planning/proposal residue; the closeout register supersedes the UNUSED/verdict series |
@@ -212,7 +222,7 @@ issues.)
 
 | Old | New | Files touched |
 |---|---|---|
-| `portal/` | `breaker/` | 737 .py files move; every `import portal…` / `from portal…` rewritten repo-wide |
+| `portal/` | `breaker/` | 645 `.py` files move (refreshed at `034e8fb31`); every `import portal…` / `from portal…` rewritten repo-wide |
 | `portal_wiki/` | `breaker_wiki/` | package + `pyproject.toml [tool.hatch] packages`, `scripts/native-mcp-service.sh` line 232 (`exec "$PY" -m portal_wiki.wiki_mcp`) |
 | `portal_mcp/` | `breaker_mcp/` | package + `pyproject.toml` (packages list, ruff per-file-ignores `"portal_mcp/**/*.py"`) |
 | `portal_channels/` | `breaker_channels/` | package + compose build context refs |
@@ -221,7 +231,7 @@ issues.)
 | `uv run portal …` / `python -m portal.platform.…` CLI invocations (42 call sites across `launch.sh`, `scripts/`, `docs/`) | `uv run breaker …` / `python -m breaker.platform.…` | `launch.sh` (11 `cli` invocations: lines 201/371/373/407/457/461/550–593 …) + scripts + docs |
 | `python -m portal.platform.inference.cli` | `python -m breaker.platform.inference.cli` | `launch.sh`, `scripts/native-mcp-service.sh`, host plist templates |
 | `pyproject.toml [tool.pytest.ini_options] pythonpath`, `tests/conftest.py`, `live/wfe/`, `scripts/hunt_bed/prove_universal_blind.py` (`from portal.modules.security.core.hunt…`) | `breaker.…` | all test/harness imports |
-| `Dockerfile.pipeline` COPY lines 25–30 (`portal/__init__.py`, `portal/platform/`, `portal/modules/eval/persona_matrix/prompts/`) + `groupadd -r portal && useradd -r -g portal portal` (lines 38–39) | `breaker/…`, `breaker` user | also `Dockerfile.mcp`, `Dockerfile.attack` (`/opt/portal5-attack.contract.json`, `verify-portal5-attack`), `Dockerfile.binresearch`, `Dockerfile.pwsh`, `Dockerfile.mcp.x86` |
+| `Dockerfile.pipeline` COPY lines for `portal/` package paths + `groupadd -r portal && useradd -r -g portal portal` | `breaker/…`, `breaker` user | also `Dockerfile.mcp`, `Dockerfile.mcp.ocr`, `Dockerfile.attack` (`/opt/portal5-attack.contract.json`, `verify-portal5-attack`), `Dockerfile.binresearch`, `Dockerfile.pwsh`, `Dockerfile.mcp.x86`, `Dockerfile.cad`, `Dockerfile.dind` (re-verify COPY/USER lines at execution time) |
 | `uv run mypy portal/` gate | `uv run mypy breaker/` | `CLAUDE.md`, `scripts/ci_local.sh`, pre-commit config |
 | Ruff per-file ignore paths (`pyproject.toml` lines 306–356: `scripts/_archive/**`, `portal_mcp/**`, …) | rewrite any `portal*` path | config only |
 
@@ -229,7 +239,7 @@ issues.)
 
 | Old | New |
 |---|---|
-| `deploy/portal-5/` (compose yml 1,025 lines, lab yml, `Dockerfile.openwebui`) | `deploy/breaker/` |
+| `deploy/portal-5/` (compose yml, lab yml, `Dockerfile.openwebui`) | `deploy/breaker/` |
 | Service keys: `portal-pipeline`, `portal-telegram`, `portal-slack` | `breaker-pipeline`, `breaker-telegram`, `breaker-slack` |
 | Container names (24): `portal5-{ollama,ollama-init,pipeline,open-webui,openwebui-init,mcp-documents,mcp-tts,mcp-whisper,dind,mcp-sandbox,mcp-binresearch,mcp-proxmox,mcp-security,browser-mcp,telegram,slack,searxng,mcp-research,mcp-memory,mcp-rag,mcp-cad-render,prometheus,grafana,grafana-image-renderer}` | `breaker-<same suffix>` |
 | Network `portal-5_default` (implicit from compose dir name); lab network `portal5-lab` (lab yml lines 229–231, subnet 172.30.0.0/24) | `breaker_default`; lab network `breaker-lab` (keep the subnet) |
@@ -244,9 +254,9 @@ issues.)
 
 Breaker is a brand-new repo and a brand-new `.env`; a deprecation shim would carry the
 old name into fresh code for no callers. **Rename all `PORTAL_*` → `BREAKER_*` in one
-mechanical pass** (83 distinct names audited via repo-wide grep over
-py/yml/yaml/sh/plist/json/env-example; `.env.example` 867 lines carries 12 `PORTAL_`
-entries, compose passes ~15 through, host scripts read the rest). Groups:
+mechanical pass** (refreshed at `034e8fb31`: 448 distinct `PORTAL_*` token names repo-wide;
+the operator-facing env subset is smaller — re-derive the exact subset at execution time by
+scanning `.env.example`, compose, launchd, and script readers). Groups:
 
 - **Trace/debug:** `PORTAL_{TRACE,TRACE_BODIES,TRACE_MAX,TRACE_MAX_BYTES,TRACE_DIR,TRACE_TOOL_RESULT_CARRY,TRACE_MEDIA_TIMEOUT_S,TRACE_JARVIS_WAIT_S}` — note `PORTAL_TRACE_DIR=/tmp/portal_traces` default becomes `/tmp/breaker_traces`
 - **Pipeline/service URLs:** `PORTAL_{PIPELINE_URL,ROUTER_URL,REVIEW_PIPELINE_URL,REVIEW_OLLAMA_URL,REVIEW_OMLX_URL,PUBLIC_URL,DATA_ROOT,WS_CACHE,CONFIG,ENV_FILE}`
@@ -312,13 +322,13 @@ generates and bootstraps `~/Library/LaunchAgents/<label>.plist` from those label
 
 | Old | New |
 |---|---|
-| Dashboards (8): `config/grafana/dashboards/portal5_{acceptance,benchmarks,mbptl,model_management,orchestrate_usage,overview,secbench,uat}.json` | `breaker_*.json` (8, plus `dashboards.yml` provisioning path refs) |
+| Dashboards (12): `config/grafana/dashboards/portal5_{acceptance,benchmarks,build_board,exec_abyssal,exec_boardroom,mbptl,model_management,orchestrate_drilldown,orchestrate_usage,overview,secbench,uat}.json` | `breaker_*.json` (same set, plus `dashboards.yml` provisioning path refs) |
 | Cost dashboard: `deploy/grafana/portal5_cost.json` | `deploy/grafana/breaker_cost.json` |
 | Prometheus scrape job `portal-pipeline` → target `portal-pipeline:9099` | job `breaker-pipeline`, target `breaker-pipeline:9099` (`config/prometheus/prometheus.yml`; also `orchestrate-usage` job stays) |
 | Grafana datasource uid/title refs to `Portal` | `config/grafana/datasources/datasources.yml` |
-| **Metric names:** every `portal5_*` metric family → `breaker_*` (audited: 84 distinct `portal5_*` tokens across 61 `portal/` files — 32 under `portal/platform/` (`router/metrics.py`, `load_guard.py`, `lance_guard.py`, `memory/graph_memory.py`, `mcp_host/pipeline_mcp.py`, `wiki/claims.py`, `retrieval/store.py`, …) + 29 under `portal/modules/`; families include `portal5_{errors_total,load_guard_*,power_*,energy_*,embeddings_*,context_fit_total,capacity_fallback_total,hint_fallback_total,no_answer_total,auto_context_*,barrier_toolcall_fallback_total,client_disconnect_cancel_total,empty_answer_toolless_retried_total,answer_without_tool_retried_total,ctx_*,mtp_*,hunt_*,lab_*,lance,kb_sources,orchestrate_usage,persona_matrix,escalation_dispatch,memory_extract_failures,…}`) | rename at the emitters AND simultaneously in the 8 dashboard JSONs + cost dashboard, `scripts/lib/grafana_panels.py`, `scripts/update_grafana_*.py`, and any Splunk/panel references. Historical series in the `prometheus-data` volume stays under the old names — fresh volume for Breaker, keep Portal-5's volume mounted read-only if history matters (operator decision) |
+| **Metric names:** every `portal5_*` metric family → `breaker_*` (refreshed at `034e8fb31`: 462 distinct `portal5_*` tokens repo-wide; re-derive emitter/file counts before execution). Families still include `portal5_{errors_total,load_guard_*,power_*,energy_*,embeddings_*,context_fit_total,capacity_fallback_total,hint_fallback_total,no_answer_total,auto_context_*,barrier_toolcall_fallback_total,client_disconnect_cancel_total,empty_answer_toolless_retried_total,answer_without_tool_retried_total,ctx_*,mtp_*,hunt_*,lab_*,lance,kb_sources,orchestrate_usage,persona_matrix,escalation_dispatch,memory_extract_failures,...}` | rename at the emitters AND simultaneously in the 12 dashboard JSONs + cost dashboard, `scripts/lib/grafana_panels.py`, `scripts/update_grafana_*.py`, and any Splunk/panel references. Historical series in the `prometheus-data` volume stays under the old names — fresh volume for Breaker, keep Portal-5's volume mounted read-only if history matters (operator decision) |
 
-### 4.7 Splunk / Hunt / Compliance — what stays untouched (data continuity)
+### 4.7 Splunk / Hunt / Compliance / Casefile — what stays untouched (data continuity)
 
 - **`hb_*` index names: unchanged.** Audited families: `hb_flaws_aws`, `hb_ait_{fox,harrison,russellmitchell,russellmitchell_v2,santos,santos_v2,shaw,wardbeck,wilson}`, `hb_kyoushi_s1{,_v2}`, `hb_uwf_zeek24`, `hb_lmd_2023`, `hb_ics_pcap`, `hb_lab_*`. Index names are CLI args (`scripts/hunt_bed/ingest_native.py --index`), not brand strings — the proof harness keys on them (`scripts/hunt_bed/prove_universal_blind.py` `KEY_PATHS`) and the live Splunk holds the data. Renaming would orphan every saved search and the entire zero-signature key correspondence.
 - **`/Volumes/data01/hunt_keys/`: unchanged.** Key JSONs are written by
@@ -333,6 +343,11 @@ generates and bootstraps `~/Library/LaunchAgents/<label>.plist` from those label
   repo** — untouched. `scripts/nerc_autosync.py` state file
   `data/private/nerc_autosync_state.json` (gitignored) stays at its path — only the
   script's imports rename.
+- **Casefile / review state continuity:** server-side Casefile receipts live under
+  `~/.portal5/review_state/casefiles/` (and review state under the same `REVIEW_STATE_DIR`
+  root). Treat this as live operator data: do not rename or delete the directory during
+  migration; only the env/dir name references in code/config/docs rename (§4.3), and the
+  operator keeps or copies the state path explicitly if continuity is required.
 - **Hunt knowledge DuckDB (`BREAKER_HUNT_KNOWLEDGE_STORE`):** path is an env var —
   keep the operator's current value so the knowledge families carry over seamlessly.
 
@@ -368,7 +383,7 @@ scripts/lab/    (already exists) splunk_setup/ + lab_host, lab_ready, lab_setup,
                  lab_discover, lab_targets, lab_bots_install, caldera_emulate,
                  lab_provision_*.ps1, lab_splunkbase_install, load_attack_data_anchors,
                  verify_attack_image, image_security_update
-scripts/hunt/   hunt_bed/ (19 files) + hunt_run.py, hunt_investigate.py,
+scripts/hunt/   hunt_bed/ (21 .py files, incl. lab_vulhub_fleet_sweep.py + lab_purple_capture.py) + hunt_run.py, hunt_investigate.py,
                  security_sweep.py, run_hauhaucs_full_sweep.sh
 scripts/compliance/  (already exists) + nerc_autosync.py, materialize_* corpus scripts,
                  compliance_acceptance.py, refresh_compliance_catalogs,
@@ -385,28 +400,17 @@ total, so the consolidation must leave it flat or lower.
 
 ### 5.3 `mypy` 100% green from Day 1 (scripts/ baseline debt)
 
-Audited debt: `uv run mypy scripts/` today **aborts** (duplicate module
-`scripts.compliance.truth.quote_fidelity` vs `truth.quote_fidelity`, and a bare
-`_local` import in `scripts/compliance/truth/answer_key.py:32`); with
-`--explicit-package-bases` it reports **2,850 errors in 232 files** (checked 292).
-`portal/` source itself is mypy-clean (0 findings in `portal/**`), but the debt already
-leaks into the `uv run mypy portal/` gate run via import-following — 582 findings, all
-in `scripts/` + `tests/` modules portal imports (`scripts/validation/*` 196+
-105+57+51+…, `live/wfe/settings_audit.py`, `scripts/lab_targets.py`). Plan for the cut:
+Refreshed at `034e8fb31` (2026-12-25):
 
-1. Add `__init__.py` where duplicate-module detection demands it (or run mypy with
-   `--explicit-package-bases` permanently in `scripts/ci_local.sh`).
-2. Fix the `_local` relative-import error in `scripts/compliance/truth/answer_key.py`
-   first — it blocks everything after it.
-3. Burn down in this order: (a) `no-untyped-def`/`type-arg` mechanical annotations in
-   `scripts/compliance/truth/*` (the densest cluster, audited: `substrate_vs_key.py`,
-   `copy_probe.py`), (b) `scripts/validation/` — these are gate code, fix completely,
-   (c) one-off campaign scripts that survived §3.3 — fix or move to `scripts/_archive/`
-   equivalents. 2,850 findings across 232 files is roughly the size of the existing
-   `portal/` strict pass at its worst; schedule it as its own lane with a running
-   error-count budget (target: `uv run mypy breaker/ scripts/` → `Success: no issues`).
-4. Gate it: `scripts/ci_local.sh` gains `uv run mypy scripts/ --explicit-package-bases`
-   once green, so Breaker never re-accumulates the debt.
+- `uv run mypy portal/` → **`Success: no issues found in 645 source files`** (clean).
+- `uv run mypy scripts/ --explicit-package-bases` → **2,085 errors in 214 files (checked 292 source files)** (down from 2,850/232 in the 2026-11-24 audit). It completes under `--explicit-package-bases`; the old "aborts" note is stale for that invocation mode, but the debt remains real and blocks a green `scripts/` gate.
+
+Plan for the cut:
+
+1. Keep `--explicit-package-bases` as the explicit scripts/ invocation mode (and codify in CI only once green).
+2. Burn down in this order: (a) `no-untyped-def`/`type-arg` mechanical annotations in `scripts/compliance/truth/*` (still dense), (b) `scripts/validation/` — gate code, fix completely, (c) one-off campaign scripts that survive §3.3 — fix or move to `scripts/_archive/` equivalents. Re-derive the hotspot list before execution (do not rely on the 2026-11-24 file list).
+3. Schedule as its own lane with a running error-count budget (target: `uv run mypy breaker/ scripts/ --explicit-package-bases` → `Success: no issues`).
+4. Gate it: `scripts/ci_local.sh` gains `uv run mypy scripts/ --explicit-package-bases` once green, so Breaker never re-accumulates the debt.
 
 ### 5.4 Compliance `IN_SERVICE = True` readiness checklist
 
@@ -435,24 +439,23 @@ the V6 ACME" — scenario id `compliance_smoke`, workspaces `auto-compliance` /
    `live/qat/scenarios.py` annotations. The flip is a Breaker-Phase-6 item, **after**
    the V6 ACME gate — it is an acceptance decision, not a rename.
 
-### 5.5 Continuous hunter proof harness (the existing Vulhub lane)
+### 5.5 Continuous hunter proof harness (Vulhub fleet sweep + purple capture)
 
-The brief's `lab_vulhub_fleet_sweep.py` does not exist (§1.3); the repo's controlled
-live-Vulhub capture harness is `scripts/hunt_bed/lab_purple_capture.py` (Vulhub
-purple-team capture → byte-faithful zero-label Splunk ingest via `ingest_native.py` →
-keys to `/Volumes/data01/hunt_keys/`), landed with commit `8820c2b78` and the R2/R3
-verdict reports (`coding_task/REPORT_HUNT_VERDICT_R3_*.md`). Wiring it as Breaker's
-continuous proof harness:
+On `main` at `034e8fb31`, both `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` and
+`scripts/hunt_bed/lab_purple_capture.py` exist (plus `config/lab_purple_sweep.yaml`).
+`lab_purple_capture.py` is the controlled live-Vulhub purple-team capture lane (capture →
+byte-faithful zero-label Splunk ingest via `ingest_native.py` → keys to
+`/Volumes/data01/hunt_keys/`); `lab_vulhub_fleet_sweep.py` is the fleet-sweep harness
+referenced by the pre-cutover receipt. Wiring as Breaker's continuous proof harness:
 
 1. Keep `scripts/hunt_bed/` whole through the cut (imports rename only:
    `from portal.modules.security.core.hunt…` → `breaker.…`).
 2. Post-cut, add a scheduled lane (existing `com.portal5.*` job pattern →
-   `com.breaker.hunt-proof` or an `arm_jobs/` YAML) that runs:
-   `scripts/hunt_bed/lab_purple_capture.py` (capture) → `ingest_native.py --index hb_lab_*`
-   → `prove_universal_blind.py --all-proof --keys-dir /Volumes/data01/hunt_keys`
+   `com.breaker.hunt-proof` or an `arm_jobs/` YAML) that runs the chosen capture/sweep
+   harness (`lab_vulhub_fleet_sweep.py` and/or `lab_purple_capture.py`) →
+   `ingest_native.py --index hb_lab_*` → `prove_universal_blind.py --all-proof --keys-dir /Volumes/data01/hunt_keys`
    → score report. The proof corpus indexes and `KEY_PATHS` in
-   `prove_universal_blind.py` (lines ~34–40: `hb_flaws_aws`, `hb_ait_wardbeck`, …) stay
-   fixed so scores stay comparable across the rename.
+   `prove_universal_blind.py` stay fixed so scores stay comparable across the rename.
 3. OrcaCyber rule lineage lives in `docs/hunt/ORCACYBER_*.md` (deep dives 2/3, hunt
    plan, code review) — KEEP, they are the hunter's design record.
 
@@ -479,7 +482,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
       digests, and `ls ~/Library/LaunchAgents/com.portal5.* | wc -l` (audited today: 38).
 - [ ] P0.2 Run the full Portal-5 ladder once and archive the output:
       `uv run pytest tests/unit/ -q && uv run ruff check . && uv run ruff format --check . && uv run mypy portal/ && python3 scripts/complexity_report.py --gate && bash scripts/ci_local.sh`
-      (today's baseline: portal tree mypy-clean, scripts/ 2,850-error debt per §5.3).
+      (refreshed baseline at `034e8fb31`: `portal/` mypy clean — 0 issues/645 source files; `scripts/` mypy 2,085 errors in 214 files, checked 292 with `--explicit-package-bases`, per §5.3).
 - [ ] P0.3 `cp` any multi-hour checkpoint/WFE state files (non-negotiable backup rule)
       and snapshot `data/private/`, `results/checkpoints/`.
 
@@ -521,7 +524,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
       (§4.5); then regenerate workspaces from config:
       `uv run python -m breaker.platform.inference.cli sync-config` (repo-file writes
       only — **never** `./launch.sh sync-config` from a worktree).
-- [ ] P2.8 Grafana/Prometheus: the 8 dashboard JSONs + cost dashboard, `datasources.yml`,
+- [ ] P2.8 Grafana/Prometheus: the 12 dashboard JSONs + cost dashboard, `datasources.yml`,
       `prometheus.yml` job/target, metric emitters (`breaker_*`), panel scripts.
 - [ ] P2.9 Docs/config prose: README.md, CLAUDE.md, KNOWN_LIMITATIONS.md,
       OPERATOR_TOOLS.md, MODEL_CATALOG.md — every `Portal 5`/`portal5`/`portal-5`
@@ -570,13 +573,13 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 |---|---|---|
 | V1 | `uv run pytest tests/unit/ -q` | 0 failures |
 | V2 | `uv run ruff check . && uv run ruff format --check .` | clean |
-| V3 | `uv run mypy breaker/` (and `scripts/` per §5.3) | `Success: no issues` |
+| V3 | `uv run mypy breaker/` (and `scripts/ --explicit-package-bases` per §5.3) | `Success: no issues` (baseline at refresh: `portal/` clean, `scripts/` 2,085 errors) |
 | V4 | `python3 scripts/complexity_report.py --gate` | no gated total over ceiling |
 | V5 | `bash scripts/ci_local.sh` | green |
 | V6 | `uv run python -m live.wfe.settings_audit --behavioral` | every incumbent seat passes (baked context, persona pins, template honors `tools`/`think`) |
-| V7 | `uv run python -m live.qat --dry-run` then full `uv run python -m live.qat` (stages 0→4) | all stages pass; live OWUI discovery from `config/breaker.yaml` |
+| V7 | `uv run python -m live.qat --dry-run` then full `uv run python -m live.qat` (unified `S0`–`S9`, model-makeup order) | planned roster resolves; live run passes; live OWUI discovery from `config/breaker.yaml` |
 | V8 | `uv run python scripts/nerc_autosync.py --emit-change-report` + `uv run python scripts/validation/compliance_currency.py` | register current; pre-service downgrade still WARN-only unless §5.4 checklist done |
-| V9 | `uv run python -m live.qat --stage uat` | Stage 5 conversational OWUI UAT green (human-grade journeys, output hygiene, verified serving model) |
+| V9 | `uv run python -m live.qat --stage uat` | Conversational OWUI UAT journeys green (human-grade, output hygiene, verified serving model; unified QAT model-makeup order) |
 | V10 | `uv run python scripts/hunt_bed/prove_universal_blind.py --all-proof --keys-dir /Volumes/data01/hunt_keys` | blind hunt smoke: proof indexes scored, zero keys read by the hunter, verdicts match the R3 baseline receipts |
 | V11 | Leftover-reference sweep (P2.10 command) | only intentional historical hits remain |
 | V12 | `launchctl list | grep -c com.breaker` / `grep com.portal5` | breaker agents loaded; portal5 agents booted out (Phase 7) |
@@ -613,7 +616,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 4. **LaunchAgent cutover half-state**: a `com.portal5.*` agent left loaded with
    rewritten script paths that no longer exist will crash-loop; bootout is per-label and
    reversible (bootout ≠ plist deletion, per `module_services.py` line 153).
-5. **mypy scripts debt (2,850 findings)** is the largest single work item; if it does
+5. **mypy scripts debt (2,085 errors / 214 files at `034e8fb31`, down from 2,850/232)** is a large work item; if it does
    not land before v1.0 ships, the honest fallback is `scripts/_archive/`-style
    exclusion with an operator-approved `reason:` — never a complexity/mypy budget edit.
 6. **Two live stacks in parallel** (rollback safety) is possible only because the
