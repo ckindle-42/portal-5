@@ -29,6 +29,8 @@ _READ_COMMANDS = {
     "binwalk",
     "unblob",
     "yara",
+    "capa",
+    "floss",
     "ssdeep",
     "rg",
     "grep",
