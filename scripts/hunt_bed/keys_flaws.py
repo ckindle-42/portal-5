@@ -21,11 +21,16 @@ import sys
 import tarfile
 import zipfile
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ingest_canonical import _read_records  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_canonical import _read_records
+else:
+    from ingest_canonical import _read_records  # noqa: E402
 
 _ACCOUNT = "811596193553"  # the public flaws.cloud challenge account, present in its records
 _CHAIN = ("GetCallerIdentity", "ListBuckets", "CreateAccessKey")
@@ -83,7 +88,7 @@ _IN = [
 ]
 
 
-def _field(rec: dict, dotted: str):
+def _field(rec: dict[str, Any], dotted: str) -> Any:
     cur: object = rec
     for part in dotted.split("."):
         if not isinstance(cur, dict):
@@ -92,7 +97,7 @@ def _field(rec: dict, dotted: str):
     return cur
 
 
-def _match(ind: dict, rec: dict, raw: str) -> bool:
+def _match(ind: dict[str, Any], rec: dict[str, Any], raw: str) -> bool:
     probe = raw if ind["op"] == "raw" else _field(rec, ind["field"])
     if probe is None:
         return False
@@ -124,12 +129,12 @@ def _chains(recs: list[str]) -> list[tuple[int, int, int]]:
                     found.append(n)
                     break
         if len(found) == len(_CHAIN):
-            out.append(tuple(found))
+            out.append(cast("tuple[int, int, int]", tuple(found)))
     return out
 
 
 @contextmanager
-def _member_stream(path_col: str):
+def _member_stream(path_col: str) -> Iterator[IO[bytes]]:
     if "::" in path_col:  # archive::member as written by ingest_canonical
         archive, member = path_col.split("::", 1)
         if archive.endswith(".zip"):
@@ -137,17 +142,17 @@ def _member_stream(path_col: str):
                 yield fh
         else:
             with tarfile.open(archive, "r:*") as tf:
-                fh = tf.extractfile(member)
-                if fh is None:
+                stream = tf.extractfile(member)
+                if stream is None:
                     raise FileNotFoundError(f"{archive}::{member}")
-                with fh:
-                    yield fh
+                with stream:
+                    yield stream
     else:
         with open(path_col, "rb") as fh:
             yield fh
 
 
-def build(manifest_dir: Path, inds: list[dict]) -> int:
+def build(manifest_dir: Path, inds: list[dict[str, Any]]) -> int:
     rows: dict[str, list[tuple[int, str, str, str]]] = defaultdict(list)
     with open(manifest_dir / "digests.jsonl") as fh:
         for line in fh:
@@ -158,7 +163,7 @@ def build(manifest_dir: Path, inds: list[dict]) -> int:
         for path, file_rows in sorted(rows.items()):
             name = path.rsplit("::", 1)[-1].rsplit("/", 1)[-1]
             with _member_stream(path) as fh:
-                recs, _had = _read_records(lambda fh=fh: fh, name)
+                recs, _had = _read_records(cast("Callable[[], IO[bytes]]", lambda fh=fh: fh), name)
             by_n = {n: (digest, host, source) for n, digest, host, source in file_rows}
             for n, digest, host, source in file_rows:
                 if n > len(recs):

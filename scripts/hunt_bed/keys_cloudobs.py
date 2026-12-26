@@ -16,6 +16,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 _RUN = re.compile(r"^(?P<cloud>[a-z]+)-(?P<attack>.+?)-(?P<run>\d+|clean)-(?P<yn>[yn])-logs\.json$")
 
@@ -43,7 +44,10 @@ def main() -> int:
             runs[(stream, m["attack"], m["run"])][m["yn"]] = path
 
     def records(path: str) -> list[tuple[str, tuple[str, str]]]:
-        from ingest_native import _records  # same reader the ingest used
+        if TYPE_CHECKING:  # same reader the ingest used
+            from scripts.hunt_bed.ingest_native import _records
+        else:
+            from ingest_native import _records
 
         out = []
         digests = dict(by_file[path])

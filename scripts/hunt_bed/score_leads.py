@@ -21,9 +21,13 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).parent))
-from ingest_native import _records, parse_time  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_native import _records, parse_time
+else:
+    from ingest_native import _records, parse_time  # noqa: E402
 
 
 def _h(host: str) -> str:
@@ -65,7 +69,7 @@ def keyed_times(
     return out
 
 
-def _hits(lead: dict, truth: dict[str, dict[str, list[float]]]) -> set[str]:
+def _hits(lead: dict[str, Any], truth: dict[str, dict[str, list[float]]]) -> set[str]:
     lo, hi, host = lead["hour"], lead["hour"] + lead.get("span", 3600), _h(lead["host"])
     found = set()
     for ep, hosts in truth.items():

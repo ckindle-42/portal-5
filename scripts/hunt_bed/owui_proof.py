@@ -20,18 +20,19 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 HUNTS = Path.home() / "AI_Output" / "review" / "hunts"
 TERMINAL = {"COMPLETE", "PARTIAL", "FAILED"}
 
 
-def _write_receipt(path: Path, record: dict) -> None:
+def _write_receipt(path: Path, record: dict[str, Any]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(record, indent=1))
     temporary.replace(path)
 
 
-def _job_snapshot(status: dict) -> dict:
+def _job_snapshot(status: dict[str, Any]) -> dict[str, Any]:
     progress = status.get("progress")
     if not isinstance(progress, dict):
         progress = {}
@@ -76,7 +77,7 @@ def ask(prompt: str, key: str, model: str) -> str:
     return "".join(out)
 
 
-def _turn(prompt: str, key: str, model: str, record: dict) -> str:
+def _turn(prompt: str, key: str, model: str, record: dict[str, Any]) -> str:
     answer = ask(prompt, key, model)
     record["transcripts"].append({"prompt": prompt, "answer": answer, "at": time.time()})
     print(f">>> {prompt}\n{answer}\n", flush=True)
@@ -84,11 +85,16 @@ def _turn(prompt: str, key: str, model: str, record: dict) -> str:
 
 
 def _wait_for_job(
-    hunt_dir: Path, job: str, record: dict, receipt: Path, timeout_s: float, poll_s: float
-) -> dict:
+    hunt_dir: Path,
+    job: str,
+    record: dict[str, Any],
+    receipt: Path,
+    timeout_s: float,
+    poll_s: float,
+) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     last_snapshot = None
-    status = {"status": "PENDING"}
+    status: dict[str, Any] = {"status": "PENDING"}
     while time.monotonic() < deadline:
         try:
             status = json.loads((hunt_dir / f"{job}.json").read_text())
@@ -137,7 +143,7 @@ def main() -> int:
     key = os.environ["OWUI_API_KEY"]
     hunt_dir = Path(os.environ.get("PORTAL5_HUNT_DIR", str(HUNTS)))
     args.out.mkdir(parents=True, exist_ok=True)
-    record: dict = {"index": args.index, "started": time.time(), "transcripts": []}
+    record: dict[str, Any] = {"index": args.index, "started": time.time(), "transcripts": []}
     receipt = args.out / f"{args.index}.json"
     answer = _turn(
         f"Start a hunt over the {args.index} environment and give me the job id.",

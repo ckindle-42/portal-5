@@ -20,10 +20,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ingest_native import parse_time  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_native import parse_time
+else:
+    from ingest_native import parse_time  # noqa: E402
 
 DATASETS = ("fox", "harrison", "shaw", "wardbeck", "wilson")
 PROOF_DATASETS = frozenset({"wardbeck", "wilson"})

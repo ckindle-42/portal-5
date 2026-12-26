@@ -192,7 +192,7 @@ def _records(path: Path) -> Iterator[tuple[int, bytes]]:
             except json.JSONDecodeError:
                 objs = None
                 break
-            else:
+            if objs is not None:
                 objs.extend(_unpage(obj))
         if objs is not None:
             for k, obj in enumerate(objs, 1):

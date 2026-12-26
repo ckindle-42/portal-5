@@ -19,13 +19,17 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from portal.modules.security.core.review.window import SplunkWindowSource
 
 # The cited answer values live out of band (they include values such as a leaked AWS access
 # key from the BOTS v3 data, which must never be committed): one JSON list of
 # {"dataset", "scenario", "value", "role", "citations"} passed with --source.
 
 
-def audit(search, index: str, value: str) -> dict:
+def audit(search: SplunkWindowSource, index: str, value: str) -> dict[str, int]:
     q = f'| tstats count dc(sourcetype) as st dc(host) as hosts where index={index} TERM("{value}")'
     rows = list(search.iter_post(q, 0, 2e9))
     row = dict(rows[0]) if rows else {}

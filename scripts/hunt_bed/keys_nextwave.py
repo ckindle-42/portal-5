@@ -25,10 +25,13 @@ import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ingest_native import parse_time  # noqa: E402
+if TYPE_CHECKING:
+    from scripts.hunt_bed.ingest_native import parse_time
+else:
+    from ingest_native import parse_time  # noqa: E402
 
 DATASETS = ("UWF-ZeekData24", "LMD-2023", "ICS-pcap")
 DATASET_INDEXES = {
@@ -458,7 +461,12 @@ def iter_rows(name: str, blob: bytes) -> list[tuple[int, dict[str, Any]]]:
 
 
 def _touch(
-    steps: dict[str, _Step], hosts: dict[str, _Host], rel: str, line_no: int, row: dict, year: int
+    steps: dict[str, _Step],
+    hosts: dict[str, _Host],
+    rel: str,
+    line_no: int,
+    row: dict[str, Any],
+    year: int,
 ) -> bool:
     if not row_is_attack(row):
         return False
@@ -476,7 +484,9 @@ def _touch(
     return True
 
 
-def _aggregate(root: Path, default_year: int):
+def _aggregate(
+    root: Path, default_year: int
+) -> tuple[dict[str, _Step], dict[str, _Host], list[str], int, float | None, float | None]:
     steps: dict[str, _Step] = {}
     hosts: dict[str, _Host] = {}
     files: list[str] = []
