@@ -38,7 +38,7 @@ def test_verify_quotes_allows_trailing_sentence_punctuation() -> None:
     corpus = Corpus(
         documents=(
             _body(
-                "OT Electronic Access Controls v6",
+                "Policy 14 — Access Control Procedure",
                 "Jump hosts require multi-factor authentication for login with a PIN.",
             ),
         ),

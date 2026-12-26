@@ -29,11 +29,15 @@ from portal.modules.security.core.casefile.scope import _KINDS, _kind, infer_ind
 from portal.modules.security.core.investigator import jobs as investigations
 from portal.modules.security.core.investigator import risk_hunt
 from portal.modules.security.core.review.contracts import Verdict, to_plain
+from portal.modules.security.core.review.runs import RunStore
 from portal.modules.security.core.review.service import (
     ReviewRequest,
     ReviewRuntime,
+    _runtime_root,
     build_default_runtime,
+    explain_concern,
 )
+from portal.modules.security.core.review.store import ReviewStore
 from portal.modules.security.core.review.window import SourceSpec
 from portal.platform.inference.router.auth import PORTAL5_ADMIN_KEY, _verify_admin_key
 from portal.platform.mcp_host.eval_scope import bind_native_context
@@ -53,6 +57,9 @@ mcp = MCPServer(
     ),
 )
 _runtime: ReviewRuntime | None = None
+_review_store: ReviewStore | None = None
+_run_store: RunStore | None = None
+_runtime_lock = threading.Lock()
 _PROGRESS_CAP = 50
 _progress_lock = threading.Lock()
 
@@ -215,8 +222,30 @@ def _tracked(
 def _get_runtime() -> ReviewRuntime:
     global _runtime
     if _runtime is None:
-        _runtime = build_default_runtime()
+        with _runtime_lock:
+            if _runtime is None:
+                _runtime = build_default_runtime()
     return _runtime
+
+
+def _get_review_store() -> ReviewStore:
+    global _review_store
+    with _runtime_lock:
+        if _runtime is not None:
+            return _runtime.review_store
+        if _review_store is None:
+            _review_store = ReviewStore(_runtime_root(None) / "review.sqlite3")
+        return _review_store
+
+
+def _get_run_store() -> RunStore:
+    global _run_store
+    with _runtime_lock:
+        if _runtime is not None:
+            return _runtime.run_store
+        if _run_store is None:
+            _run_store = RunStore(_runtime_root(None) / "runs.sqlite3")
+        return _run_store
 
 
 def _guard(tool: str, fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -348,7 +377,9 @@ def review_status(run_id: str) -> dict[str, Any]:
     """Read the persisted status and progress of one review run."""
 
     def get_status() -> dict[str, Any]:
-        record = _get_runtime().status(run_id)
+        record = (
+            _get_runtime().status(run_id) if _runtime is not None else _get_run_store().get(run_id)
+        )
         return {"error": f"unknown run {run_id!r}"} if record is None else to_plain(record)
 
     return _guard("review_status", get_status)
@@ -359,8 +390,9 @@ def review_result(run_id: str) -> dict[str, Any]:
     """Read a completed review result, or the current status while it is still running."""
 
     def get_result() -> dict[str, Any]:
-        runtime = _get_runtime()
-        record = runtime.status(run_id)
+        record = (
+            _get_runtime().status(run_id) if _runtime is not None else _get_run_store().get(run_id)
+        )
         if record is None:
             return {"error": f"unknown run {run_id!r}"}
         if record.result is None:
@@ -374,7 +406,15 @@ def review_result(run_id: str) -> dict[str, Any]:
 def review_cancel(run_id: str) -> dict[str, Any]:
     """Request cancellation at the next review checkpoint."""
     return _guard(
-        "review_cancel", lambda: {"run_id": run_id, "cancelled": _get_runtime().cancel(run_id)}
+        "review_cancel",
+        lambda: {
+            "run_id": run_id,
+            "cancelled": (
+                _get_runtime().cancel(run_id)
+                if _runtime is not None
+                else _get_run_store().request_cancel(run_id)
+            ),
+        },
     )
 
 
@@ -430,10 +470,9 @@ def review_queue(limit: int | None = None) -> dict[str, Any]:
     whether further concerns await a decision."""
 
     def get_queue() -> dict[str, Any]:
-        runtime = _get_runtime()
         wanted = limit if limit is not None else _QUEUE_DEFAULT_LIMIT
         effective = min(max(1, wanted), _QUEUE_MAX_LIMIT)
-        concerns = runtime.queue(limit=effective + 1)
+        concerns = _get_review_store().queue(limit=effective + 1)
         more = len(concerns) > effective
         rows = [_compact_concern(concern) for concern in concerns[:effective]]
         return {"count": len(rows), "more_available": more, "concerns": rows}
@@ -444,7 +483,7 @@ def review_queue(limit: int | None = None) -> dict[str, Any]:
 @mcp.tool()
 def review_explain(concern_id: str) -> dict[str, Any]:
     """Return concern claims and the verbatim reviewer-visible text of every cited event."""
-    return _guard("review_explain", lambda: _get_runtime().explain(concern_id))
+    return _guard("review_explain", lambda: explain_concern(_get_review_store(), concern_id))
 
 
 @mcp.tool()

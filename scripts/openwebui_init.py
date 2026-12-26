@@ -1188,28 +1188,80 @@ def configure_user_settings(client: httpx.Client, token: str) -> None:
 TASK_MODEL_ID = "task-router"
 
 
-def configure_task_model(client: httpx.Client, token: str) -> None:
-    """Point OWUI's title/tags/follow-up generation at the small resident router model.
+def _owui_json_object(resp: httpx.Response) -> dict[str, Any] | None:
+    """JSON object from HTTP 200 application/json; None for the SPA HTML fallback."""
+    if resp.status_code != 200:
+        return None
+    if "application/json" not in resp.headers.get("content-type", "").lower():
+        return None
+    body = resp.json()
+    if not isinstance(body, dict):
+        return None
+    return body
 
-    With the task model unset, OWUI sends those requests to the chat's own model,
-    where they queue behind (or evict) a large workspace. TASK_MODEL_EXTERNAL
-    applies because the pipeline is an OpenAI-type connection. Global setting;
-    config/portal.yaml `task-router` defines the model.
+
+def _apply_external_task_model(
+    client: httpx.Client,
+    token: str,
+    cfg: dict[str, Any],
+    *,
+    key: str,
+    update_url: str,
+) -> None:
+    if cfg.get(key) != TASK_MODEL_ID:
+        cfg[key] = TASK_MODEL_ID
+        resp = client.post(update_url, json=cfg, headers=auth_headers(token), timeout=10.0)
+        if _owui_json_object(resp) is None:
+            ctype = resp.headers.get("content-type", "") or "no content-type"
+            print(f"  Warning: could not set task model: HTTP {resp.status_code} ({ctype})")
+            return
+    print(f"  Task model (external): {TASK_MODEL_ID}")
+
+
+def configure_task_model(client: httpx.Client, token: str) -> None:
+    """Point title/tag/follow-up generation at the resident task-router model.
+
+    OWUI v0.13+ stores it as SYSTEM_MODEL_EXTERNAL
+    (GET /api/v1/system_model/config, POST /api/v1/system_model/config/update).
+    Older builds use TASK_MODEL_EXTERNAL at /api/v1/tasks/config. Unknown
+    /api/v1 paths return the SPA as HTTP 200 text/html, so a non-JSON body
+    falls through to that legacy route. Unset, those calls use the chat model.
     """
     print("\nConfiguring task model...")
+    headers = auth_headers(token)
     try:
-        url = f"{OPENWEBUI_URL}/api/v1/tasks/config"
-        resp = client.get(url, headers=auth_headers(token), timeout=10.0)
-        if resp.status_code != 200:
-            print(f"  Warning: could not fetch task config: HTTP {resp.status_code}")
+        modern = client.get(
+            f"{OPENWEBUI_URL}/api/v1/system_model/config",
+            headers=headers,
+            timeout=10.0,
+        )
+        cfg = _owui_json_object(modern)
+        if cfg is not None:
+            _apply_external_task_model(
+                client,
+                token,
+                cfg,
+                key="SYSTEM_MODEL_EXTERNAL",
+                update_url=f"{OPENWEBUI_URL}/api/v1/system_model/config/update",
+            )
             return
-        cfg = resp.json()
-        cfg["TASK_MODEL_EXTERNAL"] = TASK_MODEL_ID
-        resp = client.post(f"{url}/update", json=cfg, headers=auth_headers(token), timeout=10.0)
-        if resp.status_code in (200, 201):
-            print(f"  Task model (external): {TASK_MODEL_ID}")
-        else:
-            print(f"  Warning: could not set task model: HTTP {resp.status_code}")
+        legacy = client.get(
+            f"{OPENWEBUI_URL}/api/v1/tasks/config",
+            headers=headers,
+            timeout=10.0,
+        )
+        cfg = _owui_json_object(legacy)
+        if cfg is None:
+            ctype = legacy.headers.get("content-type", "") or "no content-type"
+            print(f"  Warning: could not fetch task config: HTTP {legacy.status_code} ({ctype})")
+            return
+        _apply_external_task_model(
+            client,
+            token,
+            cfg,
+            key="TASK_MODEL_EXTERNAL",
+            update_url=f"{OPENWEBUI_URL}/api/v1/tasks/config/update",
+        )
     except Exception as e:
         print(f"  Warning: task model config failed: {e}")
 

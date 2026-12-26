@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS anchors (
     quarantined INTEGER NOT NULL DEFAULT 0, quarantine_reason TEXT NOT NULL DEFAULT '',
     quarantined_at REAL, recorded_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_concerns_priority ON concerns(priority_p ASC, concern_id ASC);
+CREATE INDEX IF NOT EXISTS idx_verdicts_concern_seq ON verdicts(concern_id, seq ASC);
 """
 
 
@@ -250,12 +252,16 @@ class ReviewStore:
         """Concerns still awaiting a decision (no operator verdict, or latest is ``unsure``),
         most surprising (smallest calibrated p) first."""
         out: list[StoredConcern] = []
-        for concern in self.concerns():
-            effective = self.effective_verdict(concern.concern_id)
-            if effective is None or effective.verdict == Verdict.UNSURE:
-                out.append(concern)
-            if len(out) >= limit:
-                break
+        with self._lock:
+            cursor = self._db.execute(
+                "SELECT * FROM concerns ORDER BY priority_p ASC, concern_id ASC"
+            )
+            for row in cursor:
+                effective = self.effective_verdict(row["concern_id"])
+                if effective is None or effective.verdict == Verdict.UNSURE:
+                    out.append(self._concern(row))
+                if len(out) >= limit:
+                    break
         return out
 
     # ── anchors ──────────────────────────────────────────────────────────────

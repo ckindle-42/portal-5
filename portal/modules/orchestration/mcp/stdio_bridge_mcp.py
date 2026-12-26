@@ -11,6 +11,7 @@ this module never imports the child's code.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 CALL_TIMEOUT_S = float(os.environ.get("STDIO_BRIDGE_CALL_TIMEOUT_S", "60"))
 INIT_TIMEOUT_S = float(os.environ.get("STDIO_BRIDGE_INIT_TIMEOUT_S", "20"))
+MAX_LINE_BYTES = int(os.environ.get("STDIO_BRIDGE_MAX_LINE_BYTES", str(16 * 1024 * 1024)))
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
 
 
@@ -80,24 +82,49 @@ class StdioChild:
         self.proc: asyncio.subprocess.Process | None = None
         self.pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self.lock = asyncio.Lock()
+        self._reader_task: asyncio.Task[None] | None = None
 
     def alive(self) -> bool:
-        return self.proc is not None and self.proc.returncode is None
+        task = self._reader_task
+        return (
+            self.proc is not None
+            and self.proc.returncode is None
+            and task is not None
+            and not task.done()
+        )
+
+    async def _reap(self) -> None:
+        """Stop a leftover child and its reader before respawn or shutdown."""
+        task = self._reader_task
+        proc = self.proc
+        if task is not None and not task.done():
+            task.cancel()
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+        if task is not None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if proc is not None:
+            await proc.wait()
+        self.proc = None
+        self._reader_task = None
 
     async def ensure(self) -> None:
         """Spawn and initialize the child once; respawn after a death."""
         async with self.lock:
             if self.alive():
                 return
+            await self._reap()
             self.proc = await asyncio.create_subprocess_exec(
                 *self.argv,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
+                limit=MAX_LINE_BYTES,
             )
             reader = self.proc.stdout
             if reader is None:  # pragma: no cover — PIPE always yields a stream
                 raise RuntimeError("child has no stdout pipe")
-            asyncio.create_task(self._read(reader))
+            self._reader_task = asyncio.create_task(self._read(reader))
             await self._request(
                 "initialize",
                 {
@@ -109,38 +136,50 @@ class StdioChild:
             )
             await self._notify("notifications/initialized")
 
+    def _fail_pending(self, reason: str) -> None:
+        for future in list(self.pending.values()):
+            if not future.done():
+                future.set_exception(BridgeError(-32603, reason))
+
     async def _read(self, reader: asyncio.StreamReader) -> None:
         """Dispatch child responses to their waiting requests until EOF."""
-        while True:
-            line = await reader.readline()
-            if not line:
-                break
-            try:
-                message = json.loads(line)
-            except ValueError:
-                logger.warning("bridge child emitted a non-JSON line (bytes=%d)", len(line))
-                from portal.platform.mcp_host.logging_config import log_user_content
+        reason = "bridge child exited"
+        try:
+            while True:
+                line = await reader.readline()
+                if not line:
+                    break
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    logger.warning("bridge child emitted a non-JSON line (bytes=%d)", len(line))
+                    from portal.platform.mcp_host.logging_config import log_user_content
 
-                log_user_content(logger, "bridge child non-JSON", line=line[:120])
-                continue
-            if not isinstance(message, dict):
-                continue
-            future = self.pending.get(str(message.get("id")))
-            if future is None or future.done():
-                continue
-            if isinstance(message.get("error"), dict):
-                error = message["error"]
-                future.set_exception(
-                    BridgeError(
-                        int(error.get("code") or -32603),
-                        str(error.get("message") or "MCP JSON-RPC error"),
+                    log_user_content(logger, "bridge child non-JSON", line=line[:120])
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                future = self.pending.get(str(message.get("id")))
+                if future is None or future.done():
+                    continue
+                if isinstance(message.get("error"), dict):
+                    error = message["error"]
+                    future.set_exception(
+                        BridgeError(
+                            int(error.get("code") or -32603),
+                            str(error.get("message") or "MCP JSON-RPC error"),
+                        )
                     )
-                )
-            else:
-                future.set_result(message.get("result") or {})
-        for future in self.pending.values():
-            if not future.done():
-                future.set_exception(BridgeError(-32603, "bridge child exited"))
+                else:
+                    future.set_result(message.get("result") or {})
+        except Exception as exc:
+            reason = f"bridge child reader failed: {exc}"
+            logger.exception("bridge child reader failed")
+        finally:
+            self._fail_pending(reason)
+            proc = self.proc
+            if proc is not None and proc.returncode is None:
+                proc.kill()
 
     async def _notify(self, method: str) -> None:
         proc = self.proc
@@ -176,7 +215,6 @@ class StdioChild:
         except BridgeError:
             if self.alive():  # a live child answered with an error — not a crash
                 raise
-            self.proc = None
             await self.ensure()
             return await self._request(method, params, CALL_TIMEOUT_S)
 
@@ -263,8 +301,9 @@ def build_app(fleet_id: str, argv: list[str] | None = None) -> Starlette:
             yield
         finally:
             task.cancel()
-            if child.proc is not None and child.proc.returncode is None:
-                child.proc.kill()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            await child._reap()
 
     app = Starlette(
         routes=[
