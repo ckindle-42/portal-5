@@ -22,6 +22,7 @@ import statistics
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from portal.platform.inference.router import routing
 
@@ -31,14 +32,14 @@ OLLAMA = os.environ.get("OLLAMA_HOST_URL", "http://localhost:11434")
 DEADLINE_MS = int(os.environ.get("LLM_ROUTER_TIMEOUT_MS", "2000"))
 
 
-def _expected(task: dict) -> str:
+def _expected(task: dict[str, Any]) -> str:
     for checker in task.get("checkers") or []:
         if checker.get("type") == "routed_workspace":
             return str(checker["workspace"])
     return ""
 
 
-def _classify(model: str, text: str) -> tuple[dict, float]:
+def _classify(model: str, text: str) -> tuple[dict[str, Any], float]:
     payload = routing._router_payload(routing._build_router_prompt(text))
     payload["model"] = model
     req = urllib.request.Request(
@@ -54,7 +55,7 @@ def _classify(model: str, text: str) -> tuple[dict, float]:
         return {"_unparsed": body.get("response", "")[:200]}, ms
 
 
-def bench(model: str, tasks: list[dict]) -> dict:
+def bench(model: str, tasks: list[dict[str, Any]]) -> dict[str, Any]:
     _classify(model, "warm up")  # load + cache the prompt prefix, like warm_router_model
     rows = []
     for task in tasks:

@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import yaml
@@ -1383,7 +1383,7 @@ def ship_inputs(
     for files in files_by_publisher.values():
         for item_id, resolved in _iter_resolved(iter(files), excluded_files, included_files):
             key = (item_id, resolved.sourcetype, resolved.source, resolved.host)
-            buffers[key].append((resolved.body, resolved.epoch))
+            buffers[key].append((resolved.body, cast(float, resolved.epoch)))
             if len(buffers[key]) >= BATCH:
                 flush(key)
     for key in list(buffers):

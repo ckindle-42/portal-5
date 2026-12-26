@@ -9,9 +9,10 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 
-def verify(contract_path: Path) -> dict:
+def verify(contract_path: Path) -> dict[str, Any]:
     raw = contract_path.read_bytes()
     contract = json.loads(raw)
     tools = {name: shutil.which(name) is not None for name in contract["tools"]}

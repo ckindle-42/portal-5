@@ -25,6 +25,7 @@ import statistics
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -46,11 +47,11 @@ EVIDENCE_RE = re.compile(r"^  - evidence: `([^`]+)`")
 TS_RE = re.compile(r"(20\d{6})T?\d*Z?")
 
 
-def parse_ledger() -> list[dict]:
+def parse_ledger() -> list[dict[str, Any]]:
     if not LEDGER_PATH.exists():
         return []
-    out: list[dict] = []
-    cur = None
+    out: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
     for line in LEDGER_PATH.read_text(encoding="utf-8").splitlines():
         m = ENTRY_RE.match(line)
         if m:
@@ -63,10 +64,10 @@ def parse_ledger() -> list[dict]:
     return out
 
 
-def parse_tag_features(tag: str) -> dict:
+def parse_tag_features(tag: str) -> dict[str, Any]:
     """Distill facts from the tag string using pattern rules. Everything
     here is derivable from the tag alone — no network, no external lookup."""
-    features: dict = {"tag": tag, "distinguishing": []}
+    features: dict[str, Any] = {"tag": tag, "distinguishing": []}
     lower = tag.lower()
 
     if lower.startswith("hf.co/"):
@@ -179,8 +180,8 @@ def parse_tag_features(tag: str) -> dict:
 TASK_FILE_PATTERNS = ("TASK_*.md", "docs/**/*.md", "portal_wiki/canonical/*.md")
 
 
-def mine_intake_rationale(tag: str) -> dict:
-    hits: list[dict] = []
+def mine_intake_rationale(tag: str) -> dict[str, Any]:
+    hits: list[dict[str, Any]] = []
     tag_l = tag.lower()
     short_form = tag.rsplit("/", 1)[-1].split(":", 1)[0].lower()
 
@@ -264,15 +265,15 @@ def mine_intake_rationale(tag: str) -> dict:
     }
 
 
-def load_portal() -> dict:
+def load_portal() -> dict[str, Any]:
     from portal.platform.inference.config import load_bench_workspaces_raw
 
-    d = yaml.safe_load(PORTAL_PATH.read_text(encoding="utf-8"))
+    d = cast(dict[str, Any], yaml.safe_load(PORTAL_PATH.read_text(encoding="utf-8")))
     d.setdefault("workspaces", {}).update(load_bench_workspaces_raw(REPO_ROOT))
     return d
 
 
-def bench_workspaces_routing_to(tag: str, portal: dict) -> list[str]:
+def bench_workspaces_routing_to(tag: str, portal: dict[str, Any]) -> list[str]:
     hits = []
     for slug, spec in portal.get("workspaces", {}).items():
         if not slug.startswith("bench-"):
@@ -287,12 +288,14 @@ def bench_workspaces_routing_to(tag: str, portal: dict) -> list[str]:
     return hits
 
 
-def workspace_role_tags(slug: str, portal: dict) -> tuple[str, ...]:
+def workspace_role_tags(slug: str, portal: dict[str, Any]) -> tuple[str, ...]:
     spec = portal.get("workspaces", {}).get(slug) or {}
     return tuple(spec.get("tags") or ())
 
 
-def fleet_position_analysis(tag: str, features: dict, portal: dict) -> dict:
+def fleet_position_analysis(
+    tag: str, features: dict[str, Any], portal: dict[str, Any]
+) -> dict[str, Any]:
     """Where does this model live in the fleet? Iterates workspaces directly
     since portal.yaml's `tags:` field is unused in practice — arch family
     match is the reliable signal for 'covers the same territory'."""
@@ -300,8 +303,8 @@ def fleet_position_analysis(tag: str, features: dict, portal: dict) -> dict:
     my_source_org = features.get("source_org")
     my_distinguishing = set(features.get("distinguishing", []))
 
-    same_arch_production: list[dict] = []
-    same_arch_bench: list[dict] = []
+    same_arch_production: list[dict[str, Any]] = []
+    same_arch_bench: list[dict[str, Any]] = []
     other_arches: set[str] = set()
     other_sources: set[str] = set()
     other_distinguishing: set[str] = set()
@@ -314,8 +317,9 @@ def fleet_position_analysis(tag: str, features: dict, portal: dict) -> dict:
         h_arch = f.get("arch")
         if h_arch:
             other_arches.add(h_arch)
-        if f.get("source_org"):
-            other_sources.add(f.get("source_org"))
+        source_org = f.get("source_org")
+        if source_org:
+            other_sources.add(source_org)
         for d in f.get("distinguishing", []):
             other_distinguishing.add(d)
         if my_arch and h_arch == my_arch:
@@ -349,7 +353,12 @@ def fleet_position_analysis(tag: str, features: dict, portal: dict) -> dict:
     }
 
 
-def fleet_diversity_analysis(tag: str, features: dict, portal: dict, position: dict) -> dict:
+def fleet_diversity_analysis(
+    tag: str,
+    features: dict[str, Any],
+    portal: dict[str, Any],
+    position: dict[str, Any],
+) -> dict[str, Any]:
     my_arch = features.get("arch") or "unknown"
     my_source_org = features.get("source_org") or "unknown"
 
@@ -446,15 +455,15 @@ def collect_numeric_evidence(
     evidence_paths: list[str],
     bench_slugs: list[str],
     stack_boundary_days: int = STACK_BOUNDARY_DAYS,
-) -> dict:
+) -> dict[str, Any]:
     needles = {tag.lower(), *(s.lower() for s in bench_slugs)}
     today = _dt.date.today()
     boundary = today - _dt.timedelta(days=stack_boundary_days)
 
     tps_rows_valid = []
     tps_rows_invalid = []
-    closeouts_valid = []
-    closeouts_invalid = []
+    closeouts_valid: list[tuple[str, str]] = []
+    closeouts_invalid: list[tuple[str, str]] = []
     dates = []
     valid_harnesses: set[str] = set()
     for rel in evidence_paths:
@@ -502,9 +511,9 @@ def collect_numeric_evidence(
                     (closeouts_valid if is_valid else closeouts_invalid).append((token, rel))
                     break
 
-    def _avg(xs):
-        xs = [x for x in xs if isinstance(x, (int, float))]
-        return round(statistics.mean(xs), 2) if xs else None
+    def _avg(xs: list[Any]) -> float | None:
+        nums = [float(x) for x in xs if isinstance(x, (int, float))]
+        return round(statistics.mean(nums), 2) if nums else None
 
     newest = max(dates) if dates else None
     age = (today - newest).days if newest else None
@@ -534,7 +543,7 @@ def collect_numeric_evidence(
     }
 
 
-def apply_coherence_gate(numeric: dict, category_id: str) -> dict:
+def apply_coherence_gate(numeric: dict[str, Any], category_id: str) -> dict[str, Any]:
     """TASK_BENCH_VALIDITY_V1 coherence gate: post-boundary evidence only counts
     as *capability-appropriate* if it came from a harness listed for the model's
     category. A bench_tps coding row on a reasoning-explicit or security-tooling
@@ -580,7 +589,7 @@ def apply_coherence_gate(numeric: dict, category_id: str) -> dict:
 # harness, prompt corpus, and metrics. Order matters — first match wins,
 # so specific categories (security-tooling, cua, mtp) come before general
 # ones (moe, general).
-CAPABILITY_CATEGORIES: list[dict] = [
+CAPABILITY_CATEGORIES: list[dict[str, Any]] = [
     {
         "id": "security-tooling",
         "label": "Security tooling (exploit / artifact generation)",
@@ -813,7 +822,9 @@ CAPABILITY_CATEGORIES: list[dict] = [
 ]
 
 
-def _matches_category(category: dict, features: dict, card_claims: dict) -> bool:
+def _matches_category(
+    category: dict[str, Any], features: dict[str, Any], card_claims: dict[str, Any]
+) -> bool:
     if not any(
         category["match_deployment"] or category["match_features"] or category["match_card_text"]
     ):
@@ -879,11 +890,13 @@ def _ollama_capabilities(model_tag: str) -> list[str] | None:
     return list(caps) if isinstance(caps, list) else []
 
 
-def _reconcile_category_with_runtime(matched: dict, features: dict) -> tuple[dict, str | None]:
+def _reconcile_category_with_runtime(
+    matched: dict[str, Any], features: dict[str, Any]
+) -> tuple[dict[str, Any], str | None]:
     """If the card-derived category requires a runtime capability the model does
     not actually expose, demote to the general fallback and explain why. Returns
     (category, note). note is None when nothing changed or the check abstained."""
-    required = _CATEGORY_REQUIRES_CAPABILITY.get(matched.get("id"))
+    required = _CATEGORY_REQUIRES_CAPABILITY.get(matched.get("id") or "")
     if not required:
         return matched, None
     caps = _ollama_capabilities(features.get("tag", ""))
@@ -906,8 +919,12 @@ def _reconcile_category_with_runtime(matched: dict, features: dict) -> tuple[dic
 
 
 def bench_prescription(
-    features: dict, card_claims: dict, alignment: dict, slots: list[dict], numeric: dict
-) -> dict:
+    features: dict[str, Any],
+    card_claims: dict[str, Any],
+    alignment: dict[str, Any],
+    slots: list[dict[str, Any]],
+    numeric: dict[str, Any],
+) -> dict[str, Any]:
     """Emit a capability-appropriate re-bench prescription. Only interesting
     when the model needs refreshing — but always computed so the operator
     can cross-check slot configuration even against valid-evidence models."""
@@ -1014,7 +1031,7 @@ def bench_prescription(
     }
 
 
-def render_prescription(rx: dict) -> list[str]:
+def render_prescription(rx: dict[str, Any]) -> list[str]:
     lines = []
     if rx.get("recategorization_note"):
         lines.append(f"- 🔧 **Runtime capability preflight:** {rx['recategorization_note']}")
@@ -1051,7 +1068,7 @@ def tag_hash(tag: str) -> str:
     return hashlib.sha256(tag.encode("utf-8")).hexdigest()[:16]
 
 
-def load_card_cache(tag: str) -> dict:
+def load_card_cache(tag: str) -> dict[str, Any]:
     """Read Part B2's card cache for this tag. Returns a dict with
     'status', 'url', 'body' (or None), 'available' (bool). Absent cache
     entries return {'available': False, 'status': 'not-fetched'}."""
@@ -1099,7 +1116,7 @@ ANTI_CAPABILITY_HEADING_RE = re.compile(
 )
 
 
-def extract_card_claims(body: str) -> dict:
+def extract_card_claims(body: str) -> dict[str, Any]:
     """Pull structured signals from a model card:
     - description: first substantive paragraph after title
     - capability sections: heading -> extracted bullet/paragraph text
@@ -1124,7 +1141,7 @@ def extract_card_claims(body: str) -> dict:
     lines = text.splitlines()
 
     # First substantive paragraph (skip title lines and blanks)
-    desc_lines = []
+    desc_lines: list[str] = []
     in_prose = False
     for ln in lines:
         s = ln.strip()
@@ -1144,8 +1161,8 @@ def extract_card_claims(body: str) -> dict:
                 break
     description = " ".join(desc_lines)[:600] if desc_lines else None
 
-    def _extract_sections(regex):
-        out = {}
+    def _extract_sections(regex: re.Pattern[str]) -> dict[str, str]:
+        out: dict[str, str] = {}
         for m in regex.finditer(text):
             heading = m.group(0).strip().lstrip("#").strip().rstrip(":.").strip()
             start = m.end()
@@ -1215,7 +1232,7 @@ def extract_card_claims(body: str) -> dict:
     }
 
 
-def workspace_slotting_for_tag(tag: str, portal: dict) -> list[dict]:
+def workspace_slotting_for_tag(tag: str, portal: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the descriptive context for every bench workspace routing
     to this tag. portal.yaml's `description` field on each workspace
     contains our team's intake rationale + slotting intent — this is
@@ -1252,7 +1269,7 @@ def workspace_slotting_for_tag(tag: str, portal: dict) -> list[dict]:
 
 
 def _runtime_gated(
-    runtime_caps, cap: str, mismatch_msg: str, resolved_msg: str
+    runtime_caps: list[str] | None, cap: str, mismatch_msg: str, resolved_msg: str
 ) -> tuple[str | None, str | None]:
     """(mismatch_or_None, match_or_None); abstains to mismatch_msg if runtime_caps is None."""
     if runtime_caps is not None and cap not in runtime_caps:
@@ -1260,7 +1277,9 @@ def _runtime_gated(
     return mismatch_msg, None
 
 
-def alignment_analysis(claims: dict, slots: list[dict], tag: str = "") -> dict:
+def alignment_analysis(
+    claims: dict[str, Any], slots: list[dict[str, Any]], tag: str = ""
+) -> dict[str, Any]:
     """Compare card claims against workspace slotting. Surface mismatches
     the operator should probe before deciding. Never authoritative — the
     operator eyeballs both sides."""
@@ -1310,7 +1329,9 @@ def alignment_analysis(claims: dict, slots: list[dict], tag: str = "") -> dict:
                 f"card advertises tool-use / function-calling but `{s['workspace']}` has no tools — advertised capability untested",
                 f"card advertises tool-use but caps={runtime_caps or '[]'} has no `tools` — `{s['workspace']}`'s `tools: []` is correct (false-flag resolved by runtime check)",
             )
-            (mismatches if mm else matches).append(mm or mt)
+            message = mm or mt
+            assert message is not None
+            (mismatches if mm else matches).append(message)
 
     if "vision / multimodal capability advertised" in claims.get("deployment_notes", []):
         if not any(
@@ -1336,7 +1357,9 @@ def alignment_analysis(claims: dict, slots: list[dict], tag: str = "") -> dict:
                 "card advertises reasoning traces but no slot has `emits_reasoning: true` — advertised capability untested",
                 f"card mentions reasoning but caps={runtime_caps or '[]'} has no `thinking` — `emits_reasoning: false` is correct (false-flag resolved by runtime check)",
             )
-            (mismatches if mm else matches).append(mm or mt)
+            message = mm or mt
+            assert message is not None
+            (mismatches if mm else matches).append(message)
         else:
             matches.append("card advertises reasoning; slot has `emits_reasoning: true`")
 
@@ -1388,7 +1411,9 @@ def alignment_analysis(claims: dict, slots: list[dict], tag: str = "") -> dict:
     }
 
 
-def what_wed_lose(features: dict, position: dict, diversity: dict) -> list[str]:
+def what_wed_lose(
+    features: dict[str, Any], position: dict[str, Any], diversity: dict[str, Any]
+) -> list[str]:
     losses = []
     my_arch = features.get("arch") or "unknown"
     if diversity["removes_arch_from_fleet_entirely"]:
@@ -1430,7 +1455,12 @@ def what_wed_lose(features: dict, position: dict, diversity: dict) -> list[str]:
 
 
 def hypothesis(
-    features: dict, rationale: dict, position: dict, diversity: dict, numeric: dict, alignment: dict
+    features: dict[str, Any],
+    rationale: dict[str, Any],
+    position: dict[str, Any],
+    diversity: dict[str, Any],
+    numeric: dict[str, Any],
+    alignment: dict[str, Any],
 ) -> tuple[str, str, list[str]]:
     signals: list[tuple[str, int]] = []
 
@@ -1552,7 +1582,7 @@ def hypothesis(
     return verdict, para, [s for s, _ in signals]
 
 
-def render_intake(rationale: dict) -> list[str]:
+def render_intake(rationale: dict[str, Any]) -> list[str]:
     lines = []
     if rationale["days_since_intake"] is not None:
         lines.append(
@@ -1576,7 +1606,7 @@ def render_intake(rationale: dict) -> list[str]:
     return lines
 
 
-def render_capability(features: dict) -> list[str]:
+def render_capability(features: dict[str, Any]) -> list[str]:
     lines = []
     lines.append(f"- **Architecture:** {features.get('arch', 'unknown')}")
     if "params" in features:
@@ -1596,7 +1626,7 @@ def render_capability(features: dict) -> list[str]:
     return lines
 
 
-def render_position(position: dict, features: dict) -> list[str]:
+def render_position(position: dict[str, Any], features: dict[str, Any]) -> list[str]:
     lines = []
     routing = position.get("routing") or bench_workspaces_routing_to(features["tag"], load_portal())
     if routing:
@@ -1626,7 +1656,7 @@ def render_position(position: dict, features: dict) -> list[str]:
     return lines
 
 
-def render_diversity(diversity: dict, features: dict) -> list[str]:
+def render_diversity(diversity: dict[str, Any], features: dict[str, Any]) -> list[str]:
     lines = []
     my_arch = features.get("arch", "unknown")
     my_source = features.get("source_org", "unknown")
@@ -1645,7 +1675,7 @@ def render_diversity(diversity: dict, features: dict) -> list[str]:
     return lines
 
 
-def render_numeric(numeric: dict) -> list[str]:
+def render_numeric(numeric: dict[str, Any]) -> list[str]:
     lines = []
     lines.append(
         f"- **Evidence rows mined:** {numeric['n_valid_rows']} valid (post-boundary), {numeric['n_invalid_rows']} invalid (pre-boundary)"
@@ -1698,16 +1728,20 @@ def render_numeric(numeric: dict) -> list[str]:
 
 
 def render_card_vs_slotting(
-    card: dict, claims: dict, slots: list[dict], alignment: dict
+    card: dict[str, Any],
+    claims: dict[str, Any],
+    slots: list[dict[str, Any]],
+    alignment: dict[str, Any],
 ) -> list[str]:
     lines = []
     if not card["available"]:
+        status = card.get("status") or "unavailable"
         status_desc = {
             "not-fetched": "run `python3 scripts/fetch_pending_model_cards.py` first (Part B2)",
             "skipped-local-build": "local portal5/* build — no external card",
             "gated-or-forbidden": "card is gated or the repo is private",
             "not-found": "card fetch returned 404 — repo may have been renamed or removed",
-        }.get(card.get("status"), card.get("status", "unavailable"))
+        }.get(status, status)
         lines.append(f"- **Card status:** {status_desc}")
         # still show slotting so operator sees at least one side
         if slots:
@@ -1791,7 +1825,7 @@ def render_card_vs_slotting(
     return lines
 
 
-def render_analysis_row(row: dict) -> str:
+def render_analysis_row(row: dict[str, Any]) -> str:
     tag = row["tag"]
     size = row["size_gb"]
     hyp_verdict, hyp_reason, _ = row["hypothesis"]
@@ -1840,7 +1874,7 @@ def render_analysis_row(row: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def render_header(rows: list[dict], stack_boundary_days: int) -> str:
+def render_header(rows: list[dict[str, Any]], stack_boundary_days: int) -> str:
     n = len(rows)
     total_gb = sum(r["size_gb"] for r in rows)
     hyp_hist = Counter(r["hypothesis"][0] for r in rows)
@@ -2014,7 +2048,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     portal = load_portal()
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for e in entries:
         tag = e["tag"]
         features = parse_tag_features(tag)

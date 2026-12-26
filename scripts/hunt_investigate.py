@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import time
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -16,7 +17,7 @@ from portal.modules.security.core.hunt.investigate import Investigator, merge_ca
 from portal.modules.security.core.review.window import SplunkWindowSource  # noqa: E402
 
 
-def _lead(d: dict) -> Lead:
+def _lead(d: dict[str, Any]) -> Lead:
     lead = Lead(
         d["hour"],
         d["host"],

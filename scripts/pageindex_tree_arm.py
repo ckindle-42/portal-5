@@ -54,7 +54,11 @@ def _index_key(model: str, optimize: str) -> dict[str, Any]:
 
 
 def _not_reused(
-    reuse: bool, hit: dict | None, meta: dict, sha: str, index_key: dict[str, Any]
+    reuse: bool,
+    hit: dict[str, Any] | None,
+    meta: dict[str, Any],
+    sha: str,
+    index_key: dict[str, Any],
 ) -> str:
     """Why an existing store entry was not reused — the receipt must say which."""
     if not reuse:
@@ -70,12 +74,12 @@ def _not_reused(
 
 def _index_corpus(
     client: Any, pdfs: list[Path], reuse: bool, index_key: dict[str, Any]
-) -> tuple[list[str], list[dict]]:
+) -> tuple[list[str], list[dict[str, Any]]]:
     """Index every corpus PDF, reusing a stored doc whose sha256 and index config match."""
     stored = client.list_documents(limit=10000).get("documents", [])
     existing = {d.get("name"): d for d in stored}
     doc_ids: list[str] = []
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for pdf in pdfs:
         t0 = time.monotonic()
         sha = _sha256(pdf)
@@ -110,15 +114,15 @@ def _index_corpus(
 
 
 def _chat_rows(
-    client: Any, doc_ids: list[str], questions: list[dict], max_turns: int | None
-) -> list[dict]:
+    client: Any, doc_ids: list[str], questions: list[dict[str, Any]], max_turns: int | None
+) -> list[dict[str, Any]]:
     """One cited answer per question across the corpus docs; errors recorded, never raised."""
     if not doc_ids:
         return [
             {"id": q["id"], "error": "no documents indexed — chat skipped", "seconds": 0.0}
             for q in questions
         ]
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for q in questions:
         t0 = time.monotonic()
         try:
@@ -150,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     job = json.loads(args.job.read_text(encoding="utf-8"))
 
-    from pageindex import PageIndexClient  # isolated venv only
+    from pageindex import PageIndexClient  # type: ignore[import-not-found]  # isolated venv only
 
     started = time.monotonic()
     api_key = os.environ.get("PAGEINDEX_AB_LLM_API_KEY") or "local"

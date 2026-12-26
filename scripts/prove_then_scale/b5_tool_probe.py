@@ -27,6 +27,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -48,7 +49,7 @@ QUESTION = (
 )
 
 
-def fetch_real_schema() -> dict:
+def fetch_real_schema() -> dict[str, Any]:
     """tools/list from the LIVE compliance MCP (streamable HTTP)."""
     init = {
         "jsonrpc": "2.0",
@@ -95,8 +96,8 @@ def fetch_real_schema() -> dict:
     }
 
 
-def assembled_tool_calls(parts: list[dict]) -> list[dict]:
-    by_index: dict[int, dict] = {}
+def assembled_tool_calls(parts: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    by_index: dict[int, dict[str, Any]] = {}
     for p in parts:
         for tc in p:
             idx = tc.get("index", 0)
@@ -108,7 +109,9 @@ def assembled_tool_calls(parts: list[dict]) -> list[dict]:
     return [by_index[k] for k in sorted(by_index)]
 
 
-def _probe_nonstream(engine: str, model: str, headers: dict, body: dict, out: dict) -> None:
+def _probe_nonstream(
+    engine: str, model: str, headers: dict[str, Any], body: dict[str, Any], out: dict[str, Any]
+) -> None:
     r = httpx.post(
         f"{ENGINES[engine]}/v1/chat/completions", json=body, headers=headers, timeout=900.0
     )
@@ -134,9 +137,11 @@ def _probe_nonstream(engine: str, model: str, headers: dict, body: dict, out: di
     out["nonstream_args_len"] = len(args_str)
 
 
-def _probe_stream(engine: str, headers: dict, body: dict, out: dict) -> None:
+def _probe_stream(
+    engine: str, headers: dict[str, Any], body: dict[str, Any], out: dict[str, Any]
+) -> None:
     body_stream = {**body, "stream": True}
-    parts: list[dict] = []
+    parts: list[list[dict[str, Any]]] = []
     content_chars = 0
     with httpx.stream(
         "POST",
@@ -177,7 +182,7 @@ def _probe_stream(engine: str, headers: dict, body: dict, out: dict) -> None:
     out["stream_content_chars"] = content_chars
 
 
-def probe(engine: str, model: str) -> dict:
+def probe(engine: str, model: str) -> dict[str, Any]:
     base = ENGINES[engine]
     headers = {"Content-Type": "application/json"}
     if "8085" in base:
@@ -190,13 +195,13 @@ def probe(engine: str, model: str) -> dict:
         "temperature": 0.0,
     }
     body["chat_template_kwargs"] = {"enable_thinking": False}
-    out: dict = {"engine": engine, "model": model}
+    out: dict[str, Any] = {"engine": engine, "model": model}
     _probe_nonstream(engine, model, headers, body, out)
     _probe_stream(engine, headers, body, out)
     return out
 
 
-SCHEMA: dict = {}
+SCHEMA: dict[str, Any] = {}
 
 
 def main() -> int:

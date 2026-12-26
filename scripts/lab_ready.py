@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,7 +37,7 @@ def _load_env() -> None:
 _load_env()
 LAB_DIR = os.environ.get("LAB_DIR", os.path.expanduser("~/AI_Output/lab"))
 
-CHECKS: dict[str, dict] = {
+CHECKS: dict[str, dict[str, Any]] = {
     "docker": {"required": True, "host": "local", "desc": "Docker daemon running"},
     "dind": {"required": True, "host": "local", "desc": "DinD (portal5-dind) container running"},
     "attack_image": {
@@ -382,7 +383,7 @@ def _check_disk() -> str:
     return "GREEN" if free > 10 else "RED"
 
 
-def run_readiness() -> tuple[bool, list[dict]]:
+def run_readiness() -> tuple[bool, list[dict[str, Any]]]:
     """Return (all_required_passed, check_results)."""
     results = []
     all_passed = True

@@ -12,8 +12,10 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
-from lib.grafana_panels import GREEN, RED, YELLOW
+# scripts/ is sys.path[0] at runtime; mypy (cwd = repo root) cannot resolve it.
+from lib.grafana_panels import GREEN, RED, YELLOW  # type: ignore[import-not-found]
 
 PROJECT_ROOT = Path(__file__).parent.parent
 DASHBOARD_PATH = PROJECT_ROOT / "config/grafana/dashboards/portal5_benchmarks.json"
@@ -25,11 +27,11 @@ DEFAULT_INPUT = "/tmp/bench_tps_results.json"
 
 def _bar_color(tps: float, peak: float) -> str:
     if peak <= 0:
-        return YELLOW
+        return cast(str, YELLOW)
     ratio = tps / peak
     if ratio >= 0.5:
-        return GREEN
-    return YELLOW
+        return cast(str, GREEN)
+    return cast(str, YELLOW)
 
 
 def _tier_badge(backend: str) -> str:
@@ -57,7 +59,7 @@ def _runs_cell(success: int, total: int) -> str:
 # ── Panel: Model TPS table ────────────────────────────────────────────────────
 
 
-def _build_model_table(direct_results: list[dict]) -> str:
+def _build_model_table(direct_results: list[dict[str, Any]]) -> tuple[str, int, float]:
     available = [r for r in direct_results if r.get("available", True) and r.get("avg_tps", 0) > 0]
     unavailable = [r for r in direct_results if not r.get("available", True)]
 
@@ -112,7 +114,9 @@ def _build_model_table(direct_results: list[dict]) -> str:
 # ── Panel: Pipeline workspace TPS table ──────────────────────────────────────
 
 
-def _build_workspace_table(pipeline_results: list[dict]) -> str:
+def _build_workspace_table(
+    pipeline_results: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
     rows_data = sorted(
         [r for r in pipeline_results if r.get("avg_tps", 0) > 0],
         key=lambda r: r["avg_tps"],
@@ -169,7 +173,9 @@ def _build_workspace_table(pipeline_results: list[dict]) -> str:
 # ── Panel: Persona TPS table ──────────────────────────────────────────────────
 
 
-def _build_persona_table(persona_results: list[dict]) -> str:
+def _build_persona_table(
+    persona_results: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any] | None]:
     rows_data = sorted(
         [r for r in persona_results if r.get("avg_tps", 0) > 0],
         key=lambda r: r["avg_tps"],
@@ -259,7 +265,9 @@ def _build_summary_panel(
 # ── Panel: Run metadata ───────────────────────────────────────────────────────
 
 
-def _build_metadata_panel(data: dict, runs: int, cooldown: int, wall_s: float, hw: dict) -> str:
+def _build_metadata_panel(
+    data: dict[str, Any], runs: int, cooldown: int, wall_s: float, hw: dict[str, Any]
+) -> str:
     ts = data.get("timestamp", datetime.now(UTC).isoformat())
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
@@ -283,7 +291,9 @@ def _build_metadata_panel(data: dict, runs: int, cooldown: int, wall_s: float, h
 # ── Panel: Workspace routing notes ───────────────────────────────────────────
 
 
-def _build_ws_notes(fastest, slowest, ws_count: int) -> str:
+def _build_ws_notes(
+    fastest: dict[str, Any] | None, slowest: dict[str, Any] | None, ws_count: int
+) -> str:
     fastest_str = f"{fastest['avg_tps']} t/s" if fastest else "N/A"
     slowest_str = f"{slowest['avg_tps']} t/s" if slowest else "N/A"
     fastest_ws = fastest.get("workspace", fastest.get("model", "?")) if fastest else "?"
@@ -302,8 +312,8 @@ def _build_ws_notes(fastest, slowest, ws_count: int) -> str:
 
 
 def _build_key_findings(
-    direct_results: list[dict],
-    persona_results: list[dict],
+    direct_results: list[dict[str, Any]],
+    persona_results: list[dict[str, Any]],
     ollama_avg: float,
     passed: int,
     total: int,
@@ -340,7 +350,7 @@ def _build_key_findings(
 # ── Panel: Ollama size breakdown ─────────────────────────────────────────────
 
 
-def _build_size_breakdown(direct_results: list[dict], ollama_avg: float) -> str:
+def _build_size_breakdown(direct_results: list[dict[str, Any]], ollama_avg: float) -> str:
     ol_ok = [r for r in direct_results if r.get("backend") == "ollama" and r.get("avg_tps", 0) > 0]
 
     buckets = [
@@ -352,7 +362,7 @@ def _build_size_breakdown(direct_results: list[dict], ollama_avg: float) -> str:
         ("~34-46GB", 33, 50),
     ]
 
-    rows = []
+    rows: list[str] = []
     for label, lo, hi in buckets:
         o_bucket = [r for r in ol_ok if lo <= r.get("est_memory_gb", 0) < hi]
         if not o_bucket:

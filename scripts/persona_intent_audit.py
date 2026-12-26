@@ -39,6 +39,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -121,7 +122,7 @@ def _group_models() -> dict[str, set[str]]:
     for be in cfg.get("backends", []):
         name = be.get("group") or (be.get("id") or be.get("name") or "").replace("ollama-", "")
         groups.setdefault(name, set()).update(
-            m.get("id") if isinstance(m, dict) else m for m in be.get("models", [])
+            cast(str, m.get("id") if isinstance(m, dict) else m) for m in be.get("models", [])
         )
     return groups
 
@@ -133,10 +134,10 @@ def _workspace_routing() -> dict[str, list[str]]:
 
     with open(DEFAULT_CONFIG_PATH) as fh:
         cfg = yaml.safe_load(fh.read())
-    return cfg.get("workspace_routing", {})
+    return cast(dict[str, list[str]], cfg.get("workspace_routing", {}))
 
 
-def audit() -> tuple[list[dict], list[dict]]:
+def audit() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Returns (hard_failures, warnings)."""
 
     from portal.platform.inference.config import (
@@ -154,8 +155,8 @@ def audit() -> tuple[list[dict], list[dict]]:
     group_models = _group_models()
     ws_routing = _workspace_routing()
 
-    hard_failures: list[dict] = []
-    warnings: list[dict] = []
+    hard_failures: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
 
     for slug, p in sorted(personas.items()):
         ws = workspaces.get(p.workspace_model)

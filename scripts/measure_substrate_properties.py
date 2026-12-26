@@ -28,6 +28,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -49,7 +50,7 @@ PROBE_QUERY = (
 TOPKS = (5, 10, 15)
 
 
-def _rows(kb_id: str) -> dict[str, dict]:
+def _rows(kb_id: str) -> dict[str, dict[str, Any]]:
     table = _store.text_table(kb_id, create=False, prefix="compliance_")
     if table is None:
         return {}
@@ -58,15 +59,16 @@ def _rows(kb_id: str) -> dict[str, dict]:
 
 def _unfiltered_and_filtered(
     kb_ids: list[str], query: str, k: int
-) -> tuple[list[dict], list[dict]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The pre-P3 shape (no predicate) and the post-P3 shape (default
     predicate) of the same query, per corpus, merged and ranked."""
     from portal.modules.compliance.tools import compliance_retrieval as cr
 
     where = search_predicate(standard="", layer="", valid_at="", known_at="")
 
-    async def both():
-        plain, pushed = [], []
+    async def both() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        plain: list[dict[str, Any]] = []
+        pushed: list[dict[str, Any]] = []
         for kb_id in kb_ids:
             try:
                 plain.append(await cr.search(kb_id, query, k))
@@ -78,8 +80,8 @@ def _unfiltered_and_filtered(
                 pass
         return plain, pushed
 
-    def merge(bodies):
-        hits = []
+    def merge(bodies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        hits: list[dict[str, Any]] = []
         for body in bodies:
             hits.extend(body.get("results", []))
         hits.sort(key=lambda r: -float(r.get("fused_score", 0) or 0))
@@ -89,8 +91,10 @@ def _unfiltered_and_filtered(
     return merge(plain), merge(pushed)
 
 
-def superseded_competition(kb_ids: list[str], queries: list[str], rows: dict[str, dict]) -> dict:
-    per_query = []
+def superseded_competition(
+    kb_ids: list[str], queries: list[str], rows: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    per_query: list[dict[str, Any]] = []
     for query in queries:
         unfiltered, _ = _unfiltered_and_filtered(kb_ids, query, 15)
         top15 = unfiltered[:15]
@@ -138,16 +142,18 @@ def superseded_competition(kb_ids: list[str], queries: list[str], rows: dict[str
     }
 
 
-def recall_at_k(kb_ids: list[str], rows: dict[str, dict], truth: dict) -> dict:
+def recall_at_k(
+    kb_ids: list[str], rows: dict[str, dict[str, Any]], truth: dict[str, Any]
+) -> dict[str, Any]:
     """Recall of the expected sections at k, with and without pushdown."""
-    out = {"source": truth["source"], "expected": truth["expected"], "table": []}
+    out: dict[str, Any] = {"source": truth["source"], "expected": truth["expected"], "table": []}
     if not truth["expected"]:
         out["table"] = []
         out["note"] = "no expected sections — recall unmeasurable"
         return out
     for k in TOPKS:
         unfiltered, pushed = _unfiltered_and_filtered(kb_ids, truth["query"], k)
-        row = {"k": k}
+        row: dict[str, Any] = {"k": k}
         for name, hits in (("without_pushdown", unfiltered), ("with_pushdown", pushed)):
             sections = {section_index.parent_section_id(str(h.get("chunk_id"))) for h in hits[:k]}
             found = [s for s in truth["expected"] if s in sections]
@@ -161,7 +167,7 @@ def recall_at_k(kb_ids: list[str], rows: dict[str, dict], truth: dict) -> dict:
     return out
 
 
-def scorer_validation() -> dict:
+def scorer_validation() -> dict[str, Any]:
     """score_reading over the four hand-judged seat-probe transcripts."""
     probe_dir = DATA_ROOT / "reports" / "compliance" / "seat_probe"
     repo = Repository()
@@ -198,7 +204,7 @@ def scorer_validation() -> dict:
     }
 
 
-def untiered_documents(repo: Repository) -> dict:
+def untiered_documents(repo: Repository) -> dict[str, Any]:
     untiered: list[dict[str, str]] = []
     for row in repo._conn.execute(
         """SELECT d.logical_id, d.source_kind, d.jurisdiction
@@ -225,7 +231,7 @@ def main() -> int:
     try:
         kb_ids = list(dict.fromkeys(section_index.CORPUS_FOR_JURISDICTION.values()))
         kb_ids = [k for k in kb_ids if k in ("operator_corpus", "nerc_corpus", "operator_notes")]
-        rows: dict[str, dict] = {}
+        rows: dict[str, dict[str, Any]] = {}
         for kb_id in kb_ids:
             rows.update(_rows(kb_id))
 
@@ -240,7 +246,7 @@ def main() -> int:
         ]
         examples = evaluation.labelled_examples(repo)
         settled_total = sorted({s for e in examples for s in e["settled_sections"]})
-        measurements: dict = {
+        measurements: dict[str, Any] = {
             "measured_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "index_rows": len(rows),
             "mapping_ground_truth": {

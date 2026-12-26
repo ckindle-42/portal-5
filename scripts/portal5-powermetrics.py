@@ -20,6 +20,8 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from typing import Any
 
 SOCKET_PATH = "/tmp/portal5-powermetrics.sock"
 SAMPLE_INTERVAL_MS = 10000
@@ -27,17 +29,17 @@ MAX_BUFFER_LINES = 20000
 
 
 class PowerSampler:
-    def __init__(self):
+    def __init__(self) -> None:
         self.current_w = 0.0
         self.cpu_w = 0.0
         self.gpu_w = 0.0
         self.ane_w = 0.0
         self.dram_w = 0.0
         self.lock = threading.Lock()
-        self.history_1min = collections.deque(maxlen=6)
-        self.history_10min = collections.deque(maxlen=60)
+        self.history_1min: collections.deque[float] = collections.deque(maxlen=6)
+        self.history_10min: collections.deque[float] = collections.deque(maxlen=60)
 
-    def update(self, sample: dict):
+    def update(self, sample: dict[str, Any]) -> None:
         with self.lock:
             self.cpu_w = sample.get("cpu_w", 0.0)
             self.gpu_w = sample.get("gpu_w", 0.0)
@@ -48,7 +50,7 @@ class PowerSampler:
             self.history_1min.append(total)
             self.history_10min.append(total)
 
-    def get_state(self) -> dict:
+    def get_state(self) -> dict[str, Any]:
         with self.lock:
             return {
                 "current_w": round(self.current_w, 2),
@@ -64,7 +66,7 @@ class PowerSampler:
             }
 
 
-def run_powermetrics(sampler: PowerSampler):
+def run_powermetrics(sampler: PowerSampler) -> None:
     while True:
         try:
             cmd = [
@@ -77,6 +79,7 @@ def run_powermetrics(sampler: PowerSampler):
                 "plist",
             ]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            assert proc.stdout is not None
             for doc in iter_plist_documents(iter(proc.stdout.readline, b"")):
                 sample = parse_plist_buffer(doc)
                 if sample:
@@ -91,7 +94,7 @@ def run_powermetrics(sampler: PowerSampler):
             time.sleep(5)
 
 
-def iter_plist_documents(lines):
+def iter_plist_documents(lines: Iterator[bytes]) -> Iterator[str]:
     """Yield one plist document per powermetrics sample.
 
     Samples are split on the closing ``</plist>`` tag. The previous split on a
@@ -113,9 +116,9 @@ def iter_plist_documents(lines):
             buf = []
 
 
-def parse_plist_buffer(text: str) -> dict | None:
+def parse_plist_buffer(text: str) -> dict[str, float] | None:
     try:
-        sample = {}
+        sample: dict[str, float] = {}
         # `powermetrics -f plist` reports milliwatts as <real> (e.g. cpu_power
         # 6553.71). combined_power is the CPU+GPU+ANE total, so it is not read.
         for key, attr in [
@@ -137,7 +140,7 @@ def parse_plist_buffer(text: str) -> dict | None:
         return None
 
 
-def serve_socket(sampler: PowerSampler):
+def serve_socket(sampler: PowerSampler) -> None:
     if os.path.exists(SOCKET_PATH):
         os.unlink(SOCKET_PATH)
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -157,7 +160,7 @@ def serve_socket(sampler: PowerSampler):
             print(f"[socket] error: {e}", file=sys.stderr)
 
 
-def main():
+def main() -> None:
     sampler = PowerSampler()
     t = threading.Thread(target=run_powermetrics, args=(sampler,), daemon=True)
     t.start()

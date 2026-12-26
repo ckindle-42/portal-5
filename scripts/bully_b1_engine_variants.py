@@ -36,7 +36,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -238,7 +238,7 @@ def grade_candidates(
     behavior_channel: str,
 ) -> list[dict[str, Any]]:
     """Rank a candidate set under one variant; returns candidates ordered by composite."""
-    scored = []
+    scored: list[dict[str, Any]] = []
     for candidate in candidates.candidates:
         record = candidate["record"]
         decomp = decompose_variant(
@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     # Per-probe truth (scorer-only join inputs) and raw evidence, for twin flagging.
-    truth = {}
+    truth: dict[str, dict[str, Any]] = {}
     for probe in probes:
         truth[probe["specimen_id"]] = {
             "techniques": sorted(discovery_bench._specimen_technique_ids(probe)),  # noqa: SLF001
@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
             snapshot.prepare_knn(queries, k=8, batch_size=32)
             print(f"prepare_knn done in {time.time() - t0:.0f}s", flush=True)
 
-            per_variant = {name: [] for name in VARIANTS}
+            per_variant: dict[str, list[dict[str, Any]]] = {name: [] for name in VARIANTS}
             instrumentation: list[dict[str, Any]] = []
             for i, probe in enumerate(probes):
                 pid = probe["specimen_id"]
@@ -550,7 +550,7 @@ def _summary(per_variant: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
             "twin_hits": sum(v.get("twin", False) for v in verdicts),
             "relationship_distribution": {
                 k: sum(1 for v in verdicts if v.get("relationship") == k)
-                for k in sorted({v.get("relationship") for v in verdicts})
+                for k in sorted({cast(Any, v.get("relationship")) for v in verdicts})
             },
         }
     for name, verdicts in per_variant.items():

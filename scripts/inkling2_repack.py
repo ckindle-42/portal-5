@@ -15,7 +15,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO, cast
 
 DEFAULT_SOURCE = Path("/Volumes/data01/hf-cache/orcarouter-inkling-2-mini-abliterated")
 DEFAULT_OUTPUT = Path("/Volumes/data01/omlx-staging/inkling2-abl-packed")
@@ -145,7 +145,7 @@ class SafetensorsStreamWriter:
         self._current_path: Path | None = None
         self._current_name = ""
         self._current_size = 0
-        self._current_tensors: dict[str, dict[str, object]] = {}
+        self._current_tensors: dict[str, Any] = {}
         self._start_shard()
 
     def _start_shard(self) -> None:
@@ -256,15 +256,17 @@ def expert_format(layer: int) -> str:
     raise ValueError(f"Inkling 2 layer is outside the 24-layer base layout: {layer}")
 
 
-def _mx_bytes(array, mx) -> bytes:
-    return array.view(mx.uint8).__array__().tobytes(order="C")
+def _mx_bytes(array: Any, mx: Any) -> bytes:
+    return cast(bytes, array.view(mx.uint8).__array__().tobytes(order="C"))
 
 
-def _mx_scalar(array) -> float:
+def _mx_scalar(array: Any) -> float:
     return float(array)
 
 
-def _quantize_one_expert(source, fmt: str, mx, with_round_trip: bool):
+def _quantize_one_expert(
+    source: Any, fmt: str, mx: Any, with_round_trip: bool
+) -> tuple[Any, Any, Any, Any, Any]:
     source32 = source.astype(mx.float32)
     if fmt == "nvfp4":
         global_scale = mx.max(mx.abs(source32))
@@ -309,9 +311,9 @@ def _record_round_trip(
     key: str,
     expert: int,
     fmt: str,
-    source32,
-    reconstructed,
-    mx,
+    source32: Any,
+    reconstructed: Any,
+    mx: Any,
 ) -> None:
     error = mx.abs(reconstructed - source32)
     mx.eval(error)
@@ -343,6 +345,7 @@ def _write_quantized_outputs(
     scale_path: Path,
 ) -> None:
     base = info.name[: -len("_weight")]
+    q_shape: tuple[int, ...]
     if fmt == "nvfp4":
         q_dtype, q_shape = "U8", (experts, rows, columns // 2)
         scale_dtype = "F8_E4M3"

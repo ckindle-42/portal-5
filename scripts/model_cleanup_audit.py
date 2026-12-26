@@ -31,6 +31,7 @@ import re
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -67,12 +68,12 @@ def ollama_store() -> Path:
     return Path(env.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models")
 
 
-def hidden_builds(store: Path) -> list[dict]:
+def hidden_builds(store: Path) -> list[dict[str, Any]]:
     """Engine builds under library/llamacpp, which ``ollama list`` never shows.
 
     Owners are the installed tags sharing the build's weights, else the tag its manifest names.
     """
-    builds: list[dict] = []
+    builds: list[dict[str, Any]] = []
     owners: dict[str, set[str]] = {}
     for tree in ("manifests", "manifests-v2"):
         for path in sorted((store / tree).rglob("*")):
@@ -100,7 +101,7 @@ def hidden_builds(store: Path) -> list[dict]:
     return builds
 
 
-def render_hidden_builds(builds: list[dict]) -> list[str]:
+def render_hidden_builds(builds: list[dict[str, Any]]) -> list[str]:
     lines = [
         "",
         f"## Hidden engine builds in the Ollama store ({len(builds)})",
@@ -123,9 +124,9 @@ def base(tag: str) -> str:
     return re.sub(r"-ctx\d+k$", "", tag, flags=re.I).lower()
 
 
-def fetch_on_disk() -> list[dict]:
+def fetch_on_disk() -> list[dict[str, Any]]:
     with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
-        return json.load(r).get("models", [])
+        return cast(list[dict[str, Any]], json.load(r).get("models", []))
 
 
 def read_globs(patterns: list[str]) -> str:
@@ -378,13 +379,13 @@ def evidence_files(
 
 
 def classify(
-    m: dict,
+    m: dict[str, Any],
     *,
-    prod_bases: set,
-    bench_by_base: dict,
+    prod_bases: set[str],
+    bench_by_base: dict[str, Any],
     code_corpus: str,
     result_files: list[tuple[str, str, frozenset[str] | None]],
-    prior_docs: set,
+    prior_docs: set[str],
 ) -> tuple[str, list[str]]:
     """Returns (category, evidence_files) — evidence_files only populated for
     EVALUATED_PENDING, since that's the category a human needs to act on."""
@@ -425,7 +426,7 @@ LEDGER_PATH = REPO_ROOT / "config" / "PENDING_MODEL_VERDICTS.md"
 CHECKED_RE = re.compile(r"^- \[(x| )\] `([^`]+)`")
 
 
-def _existing_state() -> dict[str, dict]:
+def _existing_state() -> dict[str, dict[str, Any]]:
     """Return {tag: {"checked": bool, "extras": [str]}} for entries in the
     tracked ledger, preserving *any* operator-added bullet lines beneath an
     entry (verdict:, reason:, notes:, etc.) across reruns. The audit script
@@ -437,7 +438,7 @@ def _existing_state() -> dict[str, dict]:
     live evidence corpus each run and never preserved."""
     if not LEDGER_PATH.exists():
         return {}
-    state: dict[str, dict] = {}
+    state: dict[str, dict[str, Any]] = {}
     current = None
     for line in LEDGER_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
         m = CHECKED_RE.match(line)
@@ -458,7 +459,7 @@ def _existing_state() -> dict[str, dict]:
     return state
 
 
-def render_ledger(pending: list[tuple[dict, list[str]]]) -> str:
+def render_ledger(pending: list[tuple[dict[str, Any], list[str]]]) -> str:
     """A git-tracked, human-editable checklist for the EVALUATED_PENDING backlog:
     models that were actually benched but never got a promote/decline verdict.
     Regenerating this file (re-running the audit) preserves any `- [x]` already
@@ -499,7 +500,7 @@ def render_ledger(pending: list[tuple[dict, list[str]]]) -> str:
     return "\n".join(lines)
 
 
-def render_report(categorized: dict[str, list[dict]]) -> str:
+def render_report(categorized: dict[str, list[dict[str, Any]]]) -> str:
     lines = ["# Model cleanup audit (dry-run — nothing deleted)", ""]
     order = [
         "PRODUCTION",
@@ -559,11 +560,13 @@ def _canon(tag: str) -> str:
     return t[len("library/") :] if t.startswith("library/") else t
 
 
-def _load_yaml(path: Path) -> dict:
+def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return cast(dict[str, Any], data)
 
 
 def _record(refs: dict[str, list[str]], ident: object, source: str) -> None:
@@ -585,7 +588,7 @@ def _backend_model_ids(repo_root: Path, refs: dict[str, list[str]]) -> None:
                 _record(refs, model.get("id"), f"config/backends.yaml [{bid}].models.id")
 
 
-def _workspace_hints(cfg: dict, source_file: str, refs: dict[str, list[str]]) -> None:
+def _workspace_hints(cfg: dict[str, Any], source_file: str, refs: dict[str, list[str]]) -> None:
     for ws_id, ws in (cfg.get("workspaces") or {}).items():
         if not isinstance(ws, dict):
             continue
@@ -648,7 +651,7 @@ def removed_closed_live_refs(
 
 def render_disposition_report(
     disp: dict[str, str],
-    on_disk: list[dict],
+    on_disk: list[dict[str, Any]],
     live_refs: list[tuple[str, list[str]]] | None = None,
 ) -> str:
     disk_tags = {_canon(m.get("name", "")) for m in on_disk}
@@ -736,8 +739,8 @@ def main() -> int:
     )
     prior_docs = documented_keep_tags()
 
-    categorized: dict[str, list[dict]] = {}
-    pending: list[tuple[dict, list[str]]] = []
+    categorized: dict[str, list[dict[str, Any]]] = {}
+    pending: list[tuple[dict[str, Any], list[str]]] = []
     for m in on_disk:
         cat, evidence = classify(
             m,
