@@ -358,7 +358,7 @@ def _api_key() -> str:
     return os.environ.get("PIPELINE_API_KEY", "")
 
 
-def snapshot_counters(session: httpx.Client, router: str) -> dict[str, float]:
+def snapshot_counters(session: httpx.Client, router: str) -> dict[str, Any]:
     """The router's Prometheus counters, flattened.
 
     Deltas of ``portal_input_tokens_total``/``portal_output_tokens_total``
@@ -950,10 +950,10 @@ def run_cell(
     path = out_dir / f"{name}.json"
     exit_path = out_dir / f"{name}.exit"
     if exit_path.is_file() and path.is_file():
-        record = json.loads(path.read_text())
-        if record.get("campaign_inputs") == _campaign_inputs(seat):
-            record["resumed"] = True
-            return record
+        cached: dict[str, Any] = json.loads(path.read_text())
+        if cached.get("campaign_inputs") == _campaign_inputs(seat):
+            cached["resumed"] = True
+            return cached
         # Stale cell: it was run against a different seat or prompt. Fall
         # through and re-run it — a resume across a config change is how a
         # revision 'passes' without ever executing (the near miss).

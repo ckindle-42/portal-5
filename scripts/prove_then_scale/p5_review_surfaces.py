@@ -122,7 +122,7 @@ def main() -> int:
                 default=str,
             )
         )
-        bands = {}
+        bands: dict[str, int] = {}
         for row in rows:
             bands[row["confidence_band"]] = bands.get(row["confidence_band"], 0) + 1
         print(

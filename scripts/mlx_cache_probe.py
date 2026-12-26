@@ -26,6 +26,7 @@ import wave
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -305,7 +306,7 @@ def judge_retention(
         return "INVALID", None, None, None
     if any(sample is None for sample in samples):
         return "INVALID", None, None, None
-    clean = [int(sample) for sample in samples]
+    clean = [int(sample) for sample in samples if sample is not None]
     end_growth = clean[-1] - warm_baseline
     slope_growth = _projected_growth([warm_baseline, *clean])
     observed = max(end_growth, slope_growth, 0)
@@ -403,9 +404,7 @@ def _dry_run_report(args: argparse.Namespace, port: int, label: str) -> int:
     return 0
 
 
-def _plan(
-    args: argparse.Namespace, port: int
-) -> tuple[Callable[..., None], list[object], list[object]]:
+def _plan(args: argparse.Namespace, port: int) -> tuple[Callable[..., None], list[Any], list[Any]]:
     host = args.host
     if _is_transcribe(args.service):
 

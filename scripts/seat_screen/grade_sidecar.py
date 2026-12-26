@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 BASE_DEFAULT = "e75095ef"
 SUITE = Path("live/wfe/suites/reasoning_hard_production.jsonl")
@@ -135,7 +136,7 @@ def _stray_files(changed: set[str], derived_regenerated: list[str]) -> list[str]
     return sorted(changed - ALLOWED - set(derived_regenerated) - ignored)
 
 
-def _temporary_suite_build(repo: Path, base: str) -> tuple[dict, str]:
+def _temporary_suite_build(repo: Path, base: str) -> tuple[dict[str, Any], str]:
     py = _python(repo)
     head = _run(["git", "show", f"{base}:{SUITE.as_posix()}"], repo)
     original_path = repo / SUITE
@@ -159,7 +160,7 @@ def _temporary_suite_build(repo: Path, base: str) -> tuple[dict, str]:
     }, output
 
 
-def grade(repo: Path, base: str, log_path: Path | None = None) -> dict:
+def grade(repo: Path, base: str, log_path: Path | None = None) -> dict[str, Any]:
     g, _build_output = _temporary_suite_build(repo, base)
     py = _python(repo)
     tests = _run(

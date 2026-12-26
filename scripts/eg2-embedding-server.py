@@ -99,7 +99,7 @@ class SentenceTransformersBackend:
 
     def __init__(self, model_id: str, modalities: tuple[str, ...]) -> None:
         import torch
-        from sentence_transformers import SentenceTransformer
+        from sentence_transformers import SentenceTransformer  # type: ignore[import-not-found]
 
         if torch.backends.mps.is_available():
             device = "mps"

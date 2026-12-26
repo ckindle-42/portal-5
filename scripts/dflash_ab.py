@@ -438,13 +438,14 @@ def put_settings(ctx: DflashCtx, model: str, payload: Mapping[str, Any]) -> dict
     """PUT one model's settings through oMLX's admin API (0.8.0)."""
     url = f"{ctx.omlx_url}/admin/api/models/{urllib.parse.quote(model, safe='')}/settings"
     try:
-        return ctx.http.json(
+        result: dict[str, Any] = ctx.http.json(
             url,
             method="PUT",
             payload=dict(payload),
             headers=_bearer(ctx.omlx_key),
             timeout=CALL_TIMEOUT_S,
         )
+        return result
     except urllib.error.HTTPError as exc:
         raise AbortedError(f"oMLX settings PUT failed for {model}: {_http_error(exc)}") from exc
     except READ_ERRORS as exc:
@@ -874,7 +875,9 @@ def probe_seat(ctx: DflashCtx, seat: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------------- verdict
 
 
-def _tool_problems(off_tool: Mapping[str, Any], on_tool: Mapping[str, Any]) -> tuple[list, list]:
+def _tool_problems(
+    off_tool: Mapping[str, Any], on_tool: Mapping[str, Any]
+) -> tuple[list[str], list[str]]:
     problems: list[str] = []
     notes: list[str] = []
     if not on_tool.get("valid"):
@@ -905,7 +908,9 @@ ANSWER_PROBES = (
 )
 
 
-def _answer_problems(name: str, off: Mapping[str, Any], on: Mapping[str, Any]) -> tuple[list, list]:
+def _answer_problems(
+    name: str, off: Mapping[str, Any], on: Mapping[str, Any]
+) -> tuple[list[str], list[str]]:
     problems: list[str] = []
     notes: list[str] = []
     off_matched, on_matched = bool(off.get("matched")), bool(on.get("matched"))
@@ -931,7 +936,9 @@ def baseline_problems(off: Mapping[str, Any]) -> list[str]:
     return reasons
 
 
-def correctness_problems(off: Mapping[str, Any], on: Mapping[str, Any]) -> tuple[list, list]:
+def correctness_problems(
+    off: Mapping[str, Any], on: Mapping[str, Any]
+) -> tuple[list[str], list[str]]:
     """Regressions from OFF to ON, plus observations that are not regressions."""
     problems, notes = _tool_problems(off.get("tool") or {}, on.get("tool") or {})
     for name, _expected in ANSWER_PROBES:
@@ -1007,7 +1014,7 @@ def compare_arms(
     *,
     backend: str | None = None,
     model: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Per-size gain against the run-to-run band, then the pass bar."""
     rows = []
     for size in sizes:
@@ -1096,7 +1103,9 @@ def run_arm(
     return record
 
 
-def resolve_targets(seat: str, model: str | None, hunt_seat: str) -> tuple[dict, dict]:
+def resolve_targets(
+    seat: str, model: str | None, hunt_seat: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Resolve the seat and the hunt seat through the Pipeline's own routing config."""
     from scripts import speed_bench
 

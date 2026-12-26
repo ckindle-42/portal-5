@@ -14,6 +14,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -42,7 +43,7 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _append_result(path: Path, value: dict) -> None:
+def _append_result(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as stream:
         stream.write(json.dumps(value, sort_keys=True) + "\n")
@@ -174,7 +175,7 @@ def _prepare_worktree(args: argparse.Namespace, slug: str, role: str) -> tuple[P
 
 def _dispatch_and_grade(
     args: argparse.Namespace, slug: str, role: str, wt: Path, seat_base: str
-) -> dict:
+) -> dict[str, Any]:
     task_dir = wt / "coding_task"
     task_dir.mkdir(exist_ok=True)
     shutil.copy2(ROOT / "coding_task/WORKER_CONTRACT.md", task_dir / "WORKER_CONTRACT.md")
@@ -215,6 +216,7 @@ def _dispatch_and_grade(
     if log_path:
         grade_command.insert(3, str(log_path))
     graded = _run(grade_command, ROOT, env=environment)
+    report: dict[str, Any]
     try:
         report = json.loads(graded.stdout.splitlines()[-1])
     except (IndexError, json.JSONDecodeError):

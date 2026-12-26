@@ -15,8 +15,9 @@ import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
 
-from lib.grafana_panels import (
+from lib.grafana_panels import (  # type: ignore[import-not-found]
     GRAY,
     GREEN,
     RED,
@@ -47,7 +48,7 @@ STATUS_COLOR = {
 # ── Parsing (mirrors tests/uat_dashboard.py) ──────────────────────────────────
 
 
-def _parse_uat_results(path: Path) -> dict:
+def _parse_uat_results(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"error": f"{path} not found", "rows": [], "summary": {}, "run_ts": ""}
 
@@ -66,7 +67,7 @@ def _parse_uat_results(path: Path) -> dict:
         r"^\|\s*\d+\s*\|\s*(\w+)\s*\|\s*\[([^\]]+)\]\(([^)]*)\)\s*\|"
         r"\s*`([^`]*)`\s*\|\s*(.*?)\s*\|\s*([\d.]+)s\s*\|"
     )
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for line in text.split("\n"):
         m = row_re.match(line)
         if not m:
@@ -96,13 +97,13 @@ def _parse_uat_results(path: Path) -> dict:
     return {"run_ts": run_ts, "summary": summary, "rows": rows}
 
 
-def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict]:
+def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict[str, Any]]:
     if not corpus_dir.exists():
         return []
     files = sorted(corpus_dir.glob("uat_*.jsonl"), key=lambda p: p.stat().st_mtime)[-last_n:]
-    runs = []
+    runs: list[dict[str, Any]] = []
     for f in files:
-        entries = []
+        entries: list[dict[str, Any]] = []
         try:
             for line in f.read_text().split("\n"):
                 line = line.strip()
@@ -113,7 +114,7 @@ def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict]:
         if not entries:
             continue
         run_id = entries[0].get("corpus_run_id", f.stem.replace("uat_", ""))
-        counts = Counter(e.get("status", "?") for e in entries)
+        counts: Counter[str] = Counter(e.get("status", "?") for e in entries)
         total = len(entries)
         eligible = total - counts.get("SKIP", 0) - counts.get("MANUAL", 0)
         pass_pct = round(100 * counts.get("PASS", 0) / eligible) if eligible else 0
@@ -132,8 +133,8 @@ def _parse_corpus_runs(corpus_dir: Path, last_n: int = 10) -> list[dict]:
 # ── Panel assembly ────────────────────────────────────────────────────────────
 
 
-def _build_summary_panel(summary: dict, total: int) -> str:
-    return summary_panel(
+def _build_summary_panel(summary: dict[str, int], total: int) -> str:
+    return summary_panel(  # type: ignore[no-any-return]
         summary,
         total,
         eligible_extra=("SKIP", "MANUAL"),
@@ -146,7 +147,7 @@ def _build_summary_panel(summary: dict, total: int) -> str:
 
 
 def _build_metadata_panel(run_ts: str, total: int, fail_ct: int, blocked_ct: int) -> str:
-    return metadata_panel(
+    return metadata_panel(  # type: ignore[no-any-return]
         [("Source run", run_ts), ("Total tests", str(total))],
         fail_ct=fail_ct,
         blocked_ct=blocked_ct,
@@ -169,8 +170,8 @@ _SECTION_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def _build_section_table(rows: list[dict]) -> str:
-    return section_table(
+def _build_section_table(rows: list[dict[str, Any]]) -> str:
+    return section_table(  # type: ignore[no-any-return]
         rows,
         _SECTION_DESCRIPTIONS,
         eligible_extra=("SKIP", "MANUAL"),
@@ -181,13 +182,13 @@ def _build_section_table(rows: list[dict]) -> str:
     )
 
 
-def _build_model_table(rows: list[dict]) -> str:
-    models: dict[str, Counter] = defaultdict(Counter)
+def _build_model_table(rows: list[dict[str, Any]]) -> str:
+    models: dict[str, Counter[str]] = defaultdict(Counter)
     for r in rows:
-        key = (r["model"] or "unknown").split("/")[-1]
-        models[key][r["status"]] += 1
+        key = str(r["model"] or "unknown").split("/")[-1]
+        models[key][str(r["status"])] += 1
 
-    def sort_key(kv: tuple) -> tuple:
+    def sort_key(kv: tuple[str, Counter[str]]) -> tuple[int, int]:
         c = kv[1]
         return (-(c.get("FAIL", 0) + c.get("BLOCKED", 0)), -sum(c.values()))
 
@@ -239,7 +240,7 @@ def _build_model_table(rows: list[dict]) -> str:
     )
 
 
-def _build_failures_table(rows: list[dict]) -> str:
+def _build_failures_table(rows: list[dict[str, Any]]) -> str:
     html, _count = failures_panel(
         rows,
         status_order=STATUS_ORDER,
@@ -250,11 +251,11 @@ def _build_failures_table(rows: list[dict]) -> str:
         max_height=580,
         extra_cells=[("model", "")],
     )
-    return html
+    return html  # type: ignore[no-any-return]
 
 
-def _build_trend_table(runs: list[dict]) -> str:
-    return trend_table(
+def _build_trend_table(runs: list[dict[str, Any]]) -> str:
+    return trend_table(  # type: ignore[no-any-return]
         runs,
         empty_note="No corpus JSONL files found in tests/uat_corpus/.",
         include_sha=False,

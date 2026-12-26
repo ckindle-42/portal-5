@@ -144,8 +144,8 @@ def _selected_pairs(
 
 
 def _token_census(metrics: list[dict[str, Any]]) -> dict[str, Any]:
-    category_union = Counter()
-    category_diverging = Counter()
+    category_union: Counter[str] = Counter()
+    category_diverging: Counter[str] = Counter()
     feature_category = {"entity_ids": "entity_id"}
     for item in metrics:
         for category in ("provenance", "behavioral", "entity_ids", "other"):

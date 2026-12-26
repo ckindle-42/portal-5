@@ -81,7 +81,7 @@ def _count(search: str) -> int:
 
 def cousin_inventory() -> dict[str, Any]:
     rows = export_rows(COUNTS_SEARCH)
-    counts = [
+    counts: list[dict[str, Any]] = [
         {
             "source": str(row.get("source", "")),
             "sourcetype": str(row.get("sourcetype", "")),

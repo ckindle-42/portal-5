@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
+from typing import Any
 
 import httpx
 import yaml
@@ -137,7 +138,8 @@ def _load_draft_model_map() -> dict[str, str]:
     try:
         with open(_backends_yaml_path()) as f:
             cfg = yaml.safe_load(f.read())
-        return cfg.get("speculative_decoding", {}).get("draft_models", {})
+        raw = cfg.get("speculative_decoding", {}).get("draft_models", {})
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
     except Exception:
         return {}
 
@@ -188,7 +190,7 @@ print(
 )
 
 
-def _load_mlx_kv_config() -> dict[str, dict]:
+def _load_mlx_kv_config() -> dict[str, dict[str, Any]]:
     """Read per-model KV config from backends.yaml mlx_models[].
 
     Each entry may carry any/all of: kv_bits, kv_quant_scheme, max_kv_size.
@@ -203,9 +205,9 @@ def _load_mlx_kv_config() -> dict[str, dict]:
     mlx_be = next((b for b in cfg.get("backends", []) if b.get("type") == "mlx"), None)
     if not mlx_be:
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for it in mlx_be.get("mlx_models", []):
-        sub: dict = {}
+        sub: dict[str, Any] = {}
         if "kv_bits" in it:
             sub["kv_bits"] = str(it["kv_bits"])
         if "kv_quant_scheme" in it:
@@ -217,7 +219,7 @@ def _load_mlx_kv_config() -> dict[str, dict]:
     return out
 
 
-MODEL_KV_CONFIG: dict[str, dict] = _load_mlx_kv_config()
+MODEL_KV_CONFIG: dict[str, dict[str, Any]] = _load_mlx_kv_config()
 if MODEL_KV_CONFIG:
     print(f"[proxy] KV config loaded for {len(MODEL_KV_CONFIG)} models", flush=True)
 
@@ -259,7 +261,7 @@ _request_semaphore = threading.Semaphore(MAX_WORKERS + MAX_QUEUE)
 class MLXState:
     """Thread-safe state machine tracking MLX server health and lifecycle."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self._active_server: str | None = None  # "lm" | "vlm" | None
         self._loaded_model: str | None = None
@@ -305,7 +307,7 @@ class MLXState:
         with self._lock:
             return self._last_error
 
-    def set_ready(self, server: str, model: str | None = None):
+    def set_ready(self, server: str, model: str | None = None) -> None:
         with self._lock:
             old = self._active_server
             self._active_server = server
@@ -322,28 +324,28 @@ class MLXState:
             self._state_since = time.time()
             self._last_health_check = time.time()
 
-    def set_switching(self, target: str):
+    def set_switching(self, target: str) -> None:
         with self._lock:
             self._state = "switching"
             self._state_since = time.time()
             self._last_error = None
             print(f"[proxy] switching to mlx_{target}...", flush=True)
 
-    def set_degraded(self, error: str):
+    def set_degraded(self, error: str) -> None:
         with self._lock:
             self._state = "degraded"
             self._consecutive_failures += 1
             self._last_error = error
             self._state_since = time.time()
 
-    def set_down(self, error: str):
+    def set_down(self, error: str) -> None:
         with self._lock:
             self._state = "down"
             self._consecutive_failures += 1
             self._last_error = error
             self._state_since = time.time()
 
-    def record_health_check(self, healthy: bool):
+    def record_health_check(self, healthy: bool) -> None:
         with self._lock:
             self._last_health_check = time.time()
             if healthy:
@@ -355,7 +357,7 @@ class MLXState:
             else:
                 self._consecutive_failures += 1
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "active_server": self._active_server,
@@ -384,14 +386,14 @@ class MemoryMonitor:
     POLL_INTERVAL = 30  # seconds between samples
     MAX_HISTORY = 2880  # 24 hours at 30s intervals
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._current: dict = {}
-        self._history: list[dict] = []
+        self._current: dict[str, Any] = {}
+        self._history: list[dict[str, Any]] = []
         self._last_pressure: str = ""
         self._peak_used_pct: float = 0.0
 
-    def sample(self) -> dict:
+    def sample(self) -> dict[str, Any]:
         """Take a memory snapshot. Returns the sample dict."""
         sample = _get_memory_stats()
         sample["timestamp"] = time.time()
@@ -421,7 +423,7 @@ class MemoryMonitor:
             )
         return sample
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "current": self._current,
@@ -430,14 +432,14 @@ class MemoryMonitor:
                 "history_minutes": round(len(self._history) * self.POLL_INTERVAL / 60, 1),
             }
 
-    def get_recent(self, n: int = 20) -> list[dict]:
+    def get_recent(self, n: int = 20) -> list[dict[str, Any]]:
         with self._lock:
             return self._history[-n:]
 
 
-def _get_memory_stats() -> dict:
+def _get_memory_stats() -> dict[str, Any]:
     """Get current memory statistics from vm_stat and memory_pressure."""
-    stats: dict = {}
+    stats: dict[str, Any] = {}
     page_size = 16384  # Apple Silicon
     try:
         result = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5)
@@ -771,7 +773,7 @@ def _wait_for_model_loaded(
     stype: str,
     model: str = "",
     timeout: float = 600.0,
-    proc: subprocess.Popen | None = None,
+    proc: subprocess.Popen[Any] | None = None,
 ) -> bool:
     """Wait for the MLX server to actually be serving inference requests.
 
@@ -786,7 +788,7 @@ def _wait_for_model_loaded(
     log_file = os.path.join(_server_log_dir, f"mlx_{stype}.log")
     deadline = time.time() + timeout
     last_size = 0
-    last_log = 0
+    last_log = 0.0
 
     while time.time() < deadline:
         # Fast-fail: child process exited before printing the ready signal.
@@ -862,7 +864,7 @@ def _wait_for_model_loaded(
     return False
 
 
-def perform_unload(evict_ollama: bool = False) -> dict:
+def perform_unload(evict_ollama: bool = False) -> dict[str, Any]:
     """Graceful unload of all MLX servers + optional Ollama eviction.
 
     Wraps existing primitives (stop_all, _wait_for_gpu_memory_reclaim,
@@ -919,13 +921,13 @@ def perform_unload(evict_ollama: bool = False) -> dict:
     }
 
 
-def stop_all():
+def stop_all() -> None:
     """Gracefully stop any running MLX server on LM_PORT or VLM_PORT.
 
     Uses SIGTERM (not SIGKILL) to let Metal release GPU memory properly.
     Waits for process exit, then waits for GPU memory reclamation.
     """
-    pids_to_kill = []
+    pids_to_kill: list[int] = []
     for port in [LM_PORT, VLM_PORT]:
         try:
             r = httpx.get(f"http://127.0.0.1:{port}/health", timeout=3)
@@ -956,14 +958,14 @@ def stop_all():
             pass
 
     # Graceful kill all — SIGTERM first, then wait
-    for pid in pids_to_kill:
-        _graceful_kill(pid)
+    for proc_pid in pids_to_kill:
+        _graceful_kill(proc_pid)
 
     # Wait for Metal GPU memory reclamation
     _wait_for_gpu_memory_reclaim()
 
 
-def _resolve_kv_config(stype: str, model: str) -> dict:
+def _resolve_kv_config(stype: str, model: str) -> dict[str, Any]:
     """Resolve effective KV configuration for a (server-type, model) pair.
 
     Precedence: per-model YAML > env-var default > off.
@@ -1061,9 +1063,9 @@ def start_server(stype: str, model: str = "") -> int:
     )
 
     if kv["bits"] and "--kv-bits" in help_out:
-        cmd.extend(["--kv-bits", kv["bits"]])
+        cmd.extend(["--kv-bits", str(kv["bits"])])
         if "--kv-quant-scheme" in help_out:
-            cmd.extend(["--kv-quant-scheme", kv["scheme"]])
+            cmd.extend(["--kv-quant-scheme", str(kv["scheme"])])
         print(
             f"[proxy] kv-quant enabled for {model!r}: bits={kv['bits']} "
             f"scheme={kv['scheme']} source={kv['source']}",
@@ -1443,7 +1445,7 @@ def ensure_server(model: str) -> int:
             raise
 
 
-def _watchdog_loop():
+def _watchdog_loop() -> None:
     """Background thread: probe both MLX servers and sample memory.
 
     Responsibility: keep mlx_state accurate for the /health endpoint.
@@ -1505,7 +1507,7 @@ def _watchdog_loop():
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send_json(self, code: int, data: dict):
+    def _send_json(self, code: int, data: dict[str, Any]) -> None:
         body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -1513,7 +1515,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _handle_post(self):
+    def _handle_post(self) -> None:
         clen = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(clen)
         try:
@@ -1563,7 +1565,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
 
-    def _handle_get_forward(self):
+    def _handle_get_forward(self) -> bool:
         active = detect_server()
         if active:
             port = VLM_PORT if active == "vlm" else LM_PORT
@@ -1578,7 +1580,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if not _request_semaphore.acquire(blocking=False):
             self._send_json(503, {"error": "MLX proxy overloaded — too many concurrent requests"})
             return
@@ -1617,7 +1619,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _request_semaphore.release()
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if self.path == "/health":
             state_info = mlx_state.to_dict()
             state_info["memory"] = memory_monitor.to_dict()
@@ -1733,7 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._handle_get_forward():
             self._send_json(503, {"error": "no server"})
 
-    def log_message(self, format, *args):
+    def log_message(self, format: str, *args: Any) -> None:
         pass
 
 
@@ -1743,7 +1745,7 @@ class BoundedThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, *args, max_workers=MAX_WORKERS, **kwargs):
+    def __init__(self, *args: Any, max_workers: int = MAX_WORKERS, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -1756,10 +1758,10 @@ class BoundedThreadingHTTPServer(ThreadingMixIn, HTTPServer):
         )
         self.watchdog_thread.start()
 
-    def process_request(self, request, client_address):
+    def process_request(self, request: Any, client_address: Any) -> None:
         self.executor.submit(self.process_request_thread, request, client_address)
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self.executor.shutdown(wait=False)
         super().shutdown()
 
@@ -1777,7 +1779,7 @@ if __name__ == "__main__":
     # this handler, the new proxy re-attaches to the surviving child with a large
     # model still loaded, negating any memory recovery benefit of the restart.
     # This handler calls stop_all() before exit so children are killed first.
-    def _sigterm_handler(signum, frame):  # noqa: ARG001
+    def _sigterm_handler(signum: int, frame: Any) -> None:  # noqa: ARG001
         print("[mlx-proxy] SIGTERM received — stopping child servers before exit", flush=True)
         try:
             stop_all()

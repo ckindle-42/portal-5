@@ -55,6 +55,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 # Bootstrap the repo root onto sys.path so the scripts.validation package can be
@@ -157,7 +158,7 @@ class CheckResult:
     status: str  # "PASS" | "FAIL" | "SKIP" | "WARN"
     detail: str = ""
     elapsed_ms: int = 0
-    sub_results: list[dict] = field(default_factory=list)
+    sub_results: list[dict[str, Any]] = field(default_factory=list)
     slug: str = ""
 
 
@@ -187,7 +188,7 @@ class Validator:
         self.started_at = time.time()
 
     def run(
-        self, name: str, fn: Callable[[], tuple[str, str, list[dict]]], *, slug: str = ""
+        self, name: str, fn: Callable[[], tuple[str, str, list[dict[str, Any]]]], *, slug: str = ""
     ) -> CheckResult:
         """Run a single check. fn returns (status, detail, sub_results)."""
         t0 = time.time()
@@ -234,7 +235,7 @@ class Validator:
                 )
                 print(f"      {sub_icon} {sub.get('name', '?')}: {sub.get('detail', '')}")
 
-    def _open_findings(self) -> dict[str, dict]:
+    def _open_findings(self) -> dict[str, dict[str, Any]]:
         """One entry per failing or warning check — the build board's row set."""
         return {
             (r.slug or r.name): {"label": r.name, "status": r.status, "detail": r.detail}
@@ -388,7 +389,12 @@ def main() -> int:
     }
     for slug, label, fn in all_checks():
         if skip.get(slug):
-            v.run(label, lambda d=skip_detail[slug]: ("SKIP", d, []), slug=slug)
+            detail = skip_detail[slug]
+
+            def _skip(detail: str = detail) -> tuple[str, str, list[dict[str, Any]]]:
+                return "SKIP", detail, []
+
+            v.run(label, _skip, slug=slug)
         else:
             v.run(label, fn, slug=slug)
 

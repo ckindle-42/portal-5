@@ -19,10 +19,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 WORKSPACES = REPO / "imports" / "openwebui" / "workspaces"
-Fetch = Callable[[str], dict | None]
+Fetch = Callable[[str], dict[str, Any] | None]
 
 
 def _env(name: str) -> str:
@@ -36,7 +37,7 @@ def _env(name: str) -> str:
     return ""
 
 
-def fetch_live(model_id: str) -> dict | None:
+def fetch_live(model_id: str) -> dict[str, Any] | None:
     """The live preset for `model_id`, or None when Open WebUI has none (a 404/401)."""
     base = os.environ.get("OWUI_URL") or f"http://localhost:{_env('OPENWEBUI_PORT') or '8080'}"
     req = urllib.request.Request(
@@ -51,7 +52,7 @@ def fetch_live(model_id: str) -> dict | None:
     return body if isinstance(body, dict) and body.get("id") == model_id else None
 
 
-def drift(expected: dict, live: dict | None) -> list[str]:
+def drift(expected: dict[str, Any], live: dict[str, Any] | None) -> list[str]:
     """Differences between a seeded preset file and the live preset (empty = in sync)."""
     if live is None:
         return ["missing from Open WebUI"]
@@ -70,7 +71,7 @@ def drift(expected: dict, live: dict | None) -> list[str]:
     return out
 
 
-def expected_personas(personas: Path = REPO / "config" / "personas") -> list[dict]:
+def expected_personas(personas: Path = REPO / "config" / "personas") -> list[dict[str, Any]]:
     """The preset each persona file seeds — the seeder's own builder, so the expectation
     cannot diverge from what a seed writes (variant tool resolution and skips included)."""
     import importlib.util
@@ -80,11 +81,13 @@ def expected_personas(personas: Path = REPO / "config" / "personas") -> list[dic
     owi_spec = importlib.util.spec_from_file_location(
         "openwebui_init", REPO / "scripts" / "openwebui_init.py"
     )
+    assert owi_spec is not None and owi_spec.loader is not None
     owi = importlib.util.module_from_spec(owi_spec)
     owi_spec.loader.exec_module(owi)
     uwt_spec = importlib.util.spec_from_file_location(
         "uwt", REPO / "scripts" / "update_workspace_tools.py"
     )
+    assert uwt_spec is not None and uwt_spec.loader is not None
     uwt = importlib.util.module_from_spec(uwt_spec)
     uwt_spec.loader.exec_module(uwt)
     ws_tools = uwt.load_workspace_raw_tools()
@@ -104,7 +107,7 @@ def workspace_ids() -> set[str]:
     return set(yaml.safe_load((REPO / "config" / "portal.yaml").read_text())["workspaces"])
 
 
-def shadowed_personas(expected: list[dict] | None = None) -> list[str]:
+def shadowed_personas(expected: list[dict[str, Any]] | None = None) -> list[str]:
     """Personas whose slug is also a workspace id: Open WebUI already has a model of that id
     (the pipeline's), so the seeder skips the persona ('already registered') and it never
     reaches users. Reported, not drift."""
@@ -117,7 +120,7 @@ def shadowed_personas(expected: list[dict] | None = None) -> list[str]:
 
 
 def check_personas(
-    fetch: Fetch = fetch_live, expected: list[dict] | None = None
+    fetch: Fetch = fetch_live, expected: list[dict[str, Any]] | None = None
 ) -> dict[str, list[str]]:
     exp_all = expected if expected is not None else expected_personas()
     shadowed = set(shadowed_personas(exp_all))

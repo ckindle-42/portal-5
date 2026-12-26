@@ -33,18 +33,19 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 CFG = REPO / "config"
 
 
 # ── declared inventory (loaded from the repo) ────────────────────────────────
-def _model_hints(portal: dict) -> dict[str, list[str]]:
+def _model_hints(portal: dict[str, Any]) -> dict[str, list[str]]:
     """hint -> list of workspace names referencing it (bench-reachability signal)."""
     hints: dict[str, list[str]] = {}
     ws = portal.get("workspaces") or {}
 
-    def walk(node, ws_name, module):
+    def walk(node: object, ws_name: str, module: str) -> None:
         if isinstance(node, dict):
             h = node.get("model_hint")
             if isinstance(h, str):
@@ -66,7 +67,7 @@ def _model_hints(portal: dict) -> dict[str, list[str]]:
     return hints
 
 
-def load_declared() -> dict:
+def load_declared() -> dict[str, Any]:
     import yaml
 
     portal = yaml.safe_load((CFG / "portal.yaml").read_text())
@@ -96,8 +97,8 @@ def load_declared() -> dict:
 
 
 # ── discovery (live) ─────────────────────────────────────────────────────────
-def discover() -> dict:
-    out: dict = {
+def discover() -> dict[str, Any]:
+    out: dict[str, Any] = {
         "ollama_models": [],
         "mcp_health": {},
         "lab_hosts": [],
@@ -192,7 +193,7 @@ def _is_bench(refs: list[str]) -> bool:
     return any("[security]" in r for r in refs)
 
 
-def compute_plan(declared: dict, disc: dict) -> dict:
+def compute_plan(declared: dict[str, Any], disc: dict[str, Any]) -> dict[str, Any]:
     pulled = disc.get("ollama_models", [])
     pulled_set = set(pulled)
     live_ips = {h.get("ip") for h in disc.get("lab_hosts", [])}
@@ -200,7 +201,7 @@ def compute_plan(declared: dict, disc: dict) -> dict:
     vulhub = set(disc.get("vulhub_deployed", []))
 
     # models
-    m = {"keep": [], "pull": [], "remap": [], "nonbench": []}
+    m: dict[str, list[Any]] = {"keep": [], "pull": [], "remap": [], "nonbench": []}
     for hint, refs in declared["model_hints"].items():
         if not _is_bench(refs):
             m["nonbench"].append(hint)
@@ -214,7 +215,7 @@ def compute_plan(declared: dict, disc: dict) -> dict:
                 m["remap"].append({"from": hint, "to": tgt, "workspaces": refs})
 
     # targets
-    t = {"active": [], "aspirational": [], "ip_set": []}
+    t: dict[str, list[Any]] = {"active": [], "aspirational": [], "ip_set": []}
     for tg in declared["targets"]:
         tid = tg.get("id")
         ip = tg.get("host") or tg.get("ip") or tg.get("address")
@@ -238,7 +239,7 @@ def compute_plan(declared: dict, disc: dict) -> dict:
             t["aspirational"].append(tid)
 
     # challenges
-    c = {"active": [], "aspirational": []}
+    c: dict[str, list[Any]] = {"active": [], "aspirational": []}
     for cl in declared["challenges"]:
         cid = cl.get("id")
         pb = (cl.get("purpose_built") or "").rstrip("/")
@@ -248,7 +249,7 @@ def compute_plan(declared: dict, disc: dict) -> dict:
         (c["active"] if backed else c["aspirational"]).append(cid)
 
     # fleet
-    f = {"up": [], "start": [], "port_update": []}
+    f: dict[str, list[Any]] = {"up": [], "start": [], "port_update": []}
     health = disc.get("mcp_health", {})
     for e in declared["fleet"]:
         port = str(e.get("port")) if e.get("port") else None
@@ -268,7 +269,7 @@ def compute_plan(declared: dict, disc: dict) -> dict:
     }
 
 
-def render_report(declared: dict, disc: dict, plan: dict) -> str:
+def render_report(declared: dict[str, Any], disc: dict[str, Any], plan: dict[str, Any]) -> str:
     lines = ["# Security-Arm Reconciliation Report", ""]
     lines.append(f"- ollama models discovered: {len(disc.get('ollama_models', []))}")
     lines.append(
@@ -298,9 +299,9 @@ def render_report(declared: dict, disc: dict, plan: dict) -> str:
 
 
 # ── apply (config-first) ─────────────────────────────────────────────────────
-def apply_plan(plan: dict) -> list[str]:
+def apply_plan(plan: dict[str, Any]) -> list[str]:
     try:
-        from ruamel.yaml import YAML  # preserves comments/order
+        from ruamel.yaml import YAML  # type: ignore[import-not-found]  # preserves comments/order
 
         yaml_rt = YAML()
         yaml_rt.preserve_quotes = True

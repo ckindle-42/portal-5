@@ -29,6 +29,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pymupdf
 
@@ -74,7 +75,9 @@ def _load_source(name: str, expected_prefix: str) -> bytes:
     raise FileNotFoundError(f"no verified source bytes for {name!r}")
 
 
-def _register_revision(repo: Repository, logical_id: str, title: str, name: str, content: bytes):
+def _register_revision(
+    repo: Repository, logical_id: str, title: str, name: str, content: bytes
+) -> str:
     repo.upsert_source_document(
         SourceDocument(
             logical_id=logical_id,
@@ -98,7 +101,7 @@ def _register_revision(repo: Repository, logical_id: str, title: str, name: str,
 def _bundle_sections(
     repo: Repository,
     revision_id: str,
-    bundle,
+    bundle: Any,
     extractor_version: str,
 ) -> dict[str, int]:
     """Persist every extracted component as a role-typed section + spans.
@@ -108,7 +111,14 @@ def _bundle_sections(
     revision bytes)."""
     counts = {"sections": 0, "spans": 0}
 
-    def _add(label: str, role: str, text: str, page_start: int, page_end: int, offsets) -> None:
+    def _add(
+        label: str,
+        role: str,
+        text: str,
+        page_start: int | None,
+        page_end: int | None,
+        offsets: tuple[int, int],
+    ) -> None:
         section_id = _id("section-", revision_id + label)
         repo.add_source_section(
             SourceSection(
@@ -190,7 +200,7 @@ def _bundle_sections(
     return counts
 
 
-def _find_offsets(bundle, text: str) -> tuple[int, int]:
+def _find_offsets(bundle: Any, text: str) -> tuple[int, int]:
     """Offsets of ``text`` in the normalized document text, or (-1, -1)."""
     from portal.modules.compliance.core.regulatory_bundle import _doc_text
 
@@ -202,7 +212,7 @@ def _find_offsets(bundle, text: str) -> tuple[int, int]:
 def _duty_rows(
     repo: Repository,
     revision_id: str,
-    bundle,
+    bundle: Any,
     requirements: tuple[str, ...],
 ) -> int:
     conn = repo._conn
@@ -318,9 +328,14 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.time()
     repo = Repository()
-    receipt: dict = {"started_at": now_iso(), "revisions": {}, "lineage": {}, "r2_inspection": []}
+    receipt: dict[str, Any] = {
+        "started_at": now_iso(),
+        "revisions": {},
+        "lineage": {},
+        "r2_inspection": [],
+    }
 
-    revisions: dict[str, tuple[str, object]] = {}
+    revisions: dict[str, tuple[str, Any]] = {}
     for name, title, logical_id in (
         (
             "cip-007-6.pdf",

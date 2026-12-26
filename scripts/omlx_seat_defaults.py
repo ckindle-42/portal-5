@@ -37,7 +37,9 @@ import json
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -60,7 +62,7 @@ _FIELDS = {
 }
 
 
-def _seats(portal: dict):
+def _seats(portal: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
     for ws_id, ws in (portal.get("workspaces") or {}).items():
         if not isinstance(ws, dict):
             continue
@@ -72,9 +74,9 @@ def _seats(portal: dict):
                 yield f"{ws_id}::{vname}", merged
 
 
-def _declared_settings(backends: dict) -> dict[str, dict]:
+def _declared_settings(backends: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """{model id: non-sampling settings} from the oMLX entries' ``omlx_settings``."""
-    declared: dict[str, dict] = {}
+    declared: dict[str, dict[str, Any]] = {}
     for b in backends.get("backends", []):
         if b.get("type") != "omlx":
             continue
@@ -85,7 +87,9 @@ def _declared_settings(backends: dict) -> dict[str, dict]:
     return declared
 
 
-def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[str]]:
+def seat_defaults(
+    portal: dict[str, Any], backends: dict[str, Any]
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """{omlx model id: {field: value}} plus human-readable conflict notes."""
     aliases: dict[str, str] = {}
     omlx_ids: set[str] = set()
@@ -96,7 +100,7 @@ def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[s
             omlx_ids.add(m["id"] if isinstance(m, dict) else m)
         if b.get("priority") == 10:
             aliases.update(b.get("aliases") or {})
-    per_model: dict[str, list[tuple[str, dict]]] = {}
+    per_model: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for seat_id, ws in _seats(portal):
         hint = ws["model_hint"]
         target = aliases.get(hint) or (hint if hint in omlx_ids else None)
@@ -106,7 +110,7 @@ def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[s
         if ws.get("think") is not None:
             values["enable_thinking"] = bool(ws["think"])
         per_model.setdefault(target, []).append((seat_id, values))
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     notes: list[str] = []
     for model, seats in per_model.items():
         prod = [(sid, v) for sid, v in seats if not sid.startswith("bench-")]
@@ -123,7 +127,7 @@ def seat_defaults(portal: dict, backends: dict) -> tuple[dict[str, dict], list[s
     return out, notes
 
 
-def apply(defaults: dict[str, dict], dry_run: bool) -> bool:
+def apply(defaults: dict[str, dict[str, Any]], dry_run: bool) -> bool:
     """Write the defaults; return True when the file changed."""
     data = json.loads(SETTINGS.read_text()) if SETTINGS.exists() else {"models": {}}
     models = data.setdefault("models", {})
