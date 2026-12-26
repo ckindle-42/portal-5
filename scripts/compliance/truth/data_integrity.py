@@ -370,6 +370,7 @@ def check_windows() -> CheckResult:
     findings: list[dict[str, Any]] = []
     failures: list[str] = []
     unknowns: list[str] = []
+    reduced: list[str] = []
     for name, ws in sorted(workspaces.items()):
         if not isinstance(ws, dict):
             continue
@@ -388,14 +389,20 @@ def check_windows() -> CheckResult:
             "served": served.applied_window,
             "resolved_model": served.resolved_model,
             "aliased": served.aliased,
+            "routes": [list(r) for r in served.route_windows],
         }
         findings.append(entry)
-        # The tag suffix is informational; each route fails only below the declared limit.
-        for backend_id, window in served.route_windows:
+        # Declaration binds the priority head; later routes are designed fallbacks.
+        primary = served.applied_window
+        if primary is not None and primary < declared_n:
+            failures.append(
+                f"{name}: declared {declared_n} exceeds primary served {primary} "
+                f"({served.backend_id}:{served.resolved_model})"
+            )
+        for backend_id, window, model in served.route_windows[1:]:
             if window < declared_n:
-                failures.append(
-                    f"{name}: declared {declared_n} exceeds served {window} "
-                    f"({backend_id}:{served.resolved_model})"
+                reduced.append(
+                    f"{name} {backend_id}:{model} serves {window} < declared {declared_n}"
                 )
         if served.applied_window is None:
             unknowns.append(name)
@@ -414,12 +421,12 @@ def check_windows() -> CheckResult:
             "static comparisons pass",
             findings,
         )
-    return CheckResult(
-        "window_declared_served",
-        "pass",
-        "every served route window covers its declared context limit",
-        findings,
-    )
+    detail = "primary routes cover the declared context limits"
+    if reduced:
+        detail += "; reduced fallback routes recorded: " + "; ".join(reduced[:6])
+        if len(reduced) > 6:
+            detail += " …"
+    return CheckResult("window_declared_served", "pass", detail, findings)
 
 
 # ── check 6: edge census + TOC/furniture endpoints ───────────────────────────

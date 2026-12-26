@@ -45,9 +45,8 @@ class ServedWindow:
     #: static alias observation: the hint routes to a model whose id is not the
     #: hint, so any window baked into the hint's tag describes another model.
     aliased: bool = False
-    #: every in-group route that answered, as (backend_id, applied_window) in
-    #: priority order (highest priority first; ties keep config order).
-    route_windows: list[tuple[str, int]] = field(default_factory=list)
+    #: answered in-group routes as (backend_id, applied_window, resolved_model), priority order.
+    route_windows: list[tuple[str, int, str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -244,7 +243,7 @@ def served_window_for_hint(
             continue
         answered += 1
         if route.applied_window is not None:
-            result.route_windows.append((route.backend_id, route.applied_window))
+            result.route_windows.append((route.backend_id, route.applied_window, model_id))
         if result.applied_window is None:
             result.applied_window = route.applied_window
             result.ceiling_window = route.ceiling_window
