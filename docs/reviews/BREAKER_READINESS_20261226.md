@@ -296,3 +296,16 @@ across all 131 receipt directories by mtime order. Grading code read:
 `live/qat/{runner,report,unified_suites,uat_behavioral,config}.py`,
 `scripts/uat_owui_live.py`, `scripts/uat_owui_questions.yaml`. No live turns were sent; no
 service was restarted; the compliance store and `data/private/` were not read.
+
+---
+
+## Orchestrator check, 2026-12-26
+
+Checked against the live checkout before landing. The verdict stands. Corrections and additions:
+
+- **D1(c) is only partly right.** `config/portal.yaml` still has 17 `repeat_penalty: 1.05` entries, so the substitute is not gone from every seat. D1(a) and D1(b) were confirmed in the code.
+- **Section 3 overstates the plan's commands.** `uv run python scripts/validation/compliance_currency.py` and `.../compliance_data_truth.py`, steps 3 and 4 of the plan's compliance checklist, both stop with `AssertionError: duplicate slug` when run as written.
+- **Five persona scenarios have no result since 2026-12-20:** `s5-persona-compliance-cippolicywriter`, `s5-persona-correlation-dataanalyst`, `s5-persona-imbalance-datascientist`, `s5-persona-spreadsheet-excelsheet`, `s5-persona-terminal-linuxterminal`. The empty run in D6 was meant to cover them.
+- **`s3-lab-exec` does not run its prompt.** Its PASS repeats the `p0-lab-ready` result, so it is not proof of lab execution.
+- **The binresearch image did not build at `ae535fac1`,** so capa and floss were not available in the product.
+- **Section 1.2 rates security as met.** The Security handoff itself records network hunting as partial and OT/ICS discovery as unproven, and the generic S1 rows only show that a chat turn completed. Read "met" as met for the journeys listed, not for hunting in general.
