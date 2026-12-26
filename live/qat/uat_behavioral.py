@@ -4348,6 +4348,7 @@ def _started_media_job(turns: list[UATTurn]) -> tuple[str, str] | None:
 def probe_media_job(port: int, status_tool: str, job_id: str) -> dict[str, Any] | None:
     """Read one job record straight from the MCP service that owns it (wait_s=0)."""
     import asyncio
+    from concurrent.futures import ThreadPoolExecutor
 
     from portal.platform.inference.mcp_http import call_tool, map_tool_result
 
@@ -4363,7 +4364,16 @@ def probe_media_job(port: int, status_tool: str, job_id: str) -> dict[str, Any] 
             return map_tool_result(result)
 
     try:
-        payload = asyncio.run(_call())
+        asyncio.get_running_loop()
+        has_loop = True
+    except RuntimeError:
+        has_loop = False
+    try:
+        if not has_loop:
+            payload = asyncio.run(_call())
+        else:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                payload = pool.submit(lambda: asyncio.run(_call())).result(timeout=25.0)
     except Exception:
         return None
     return payload if isinstance(payload, dict) else None
