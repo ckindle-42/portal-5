@@ -167,7 +167,7 @@ def reading_route_ceiling() -> int | None:
 
             routing_workspace_id = workspace_id.partition("::")[0]
             served = served_window_for_hint(hint, groups=routing.get(routing_workspace_id))
-            windows = [int(w) for _backend, w in served.route_windows if w]
+            windows = [int(w) for _backend, w, _model in served.route_windows if w]
             ceiling = min(windows) if windows else None
     except Exception:  # noqa: BLE001 - an unreachable probe is a recorded gap
         ceiling = None
