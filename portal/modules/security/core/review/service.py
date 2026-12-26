@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -370,6 +371,37 @@ def _decode_request(payload: Mapping[str, Any]) -> ReviewRequest:
     )
 
 
+def explain_concern(store: ReviewStore, concern_id: str) -> dict[str, Any]:
+    """Claims and verbatim cited events for one stored concern."""
+    concern = store.get_concern(concern_id)
+    if concern is None:
+        raise ValueError(f"unknown concern {concern_id!r}")
+    judge = concern.payload.get("judge") or {}
+    claims = judge.get("claims") or [] if isinstance(judge, Mapping) else []
+    cited_ids = {
+        str(event_id)
+        for claim in claims
+        if isinstance(claim, Mapping)
+        for event_id in claim.get("evidence_ids", [])
+    }
+    evidence = concern.payload.get("evidence") or []
+    cited_ids.update(
+        str(item["event_id"])
+        for item in evidence
+        if isinstance(item, Mapping) and item.get("event_id")
+    )
+    event_ids = sorted(cited_ids)
+    stored_events = concern.record.get("evidence_events") or {}
+    missing = [event_id for event_id in event_ids if event_id not in stored_events]
+    if missing:
+        raise ValueError(f"verbatim evidence text is unavailable for cited events: {missing}")
+    return {
+        "concern_id": concern_id,
+        "claims": claims,
+        "events": {event_id: stored_events[event_id] for event_id in event_ids},
+    }
+
+
 class ReviewRuntime:
     """Durable analyst-facing lifecycle around the sole ``run_review`` product path."""
 
@@ -401,15 +433,12 @@ class ReviewRuntime:
         self.reasoning_model_probe = reasoning_model_probe
         self._calibration_refresh_error: str | None = None
         self._calibration_path = self.review_dir / "calibration_slice.json"
-        self.calibration_window = reference.calibration_window
+        self._calibration_lock = threading.Lock()
+        self._calibration_window: IntakeResult | None = reference.calibration_window
+        self._calibration_loaded = False
         if calibration_records_by_source is not None:
             self._write_calibration_records(calibration_records_by_source)
             self.calibration_window = build_window_units(calibration_records_by_source)
-        elif self._calibration_path.exists():
-            raw = json.loads(self._calibration_path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise ValueError("recorded calibration slice must be a JSON object")
-            self.calibration_window = build_window_units(_recorded_sources(raw))
 
         self.run_store = RunStore(self.review_dir / "runs.sqlite3")
         self.review_store = ReviewStore(self.review_dir / "review.sqlite3")
@@ -423,6 +452,25 @@ class ReviewRuntime:
         temporary = self._calibration_path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(records, sort_keys=True, default=str), encoding="utf-8")
         temporary.replace(self._calibration_path)
+
+    @property
+    def calibration_window(self) -> IntakeResult | None:
+        if self._calibration_loaded:
+            return self._calibration_window
+        with self._calibration_lock:
+            if not self._calibration_loaded and self._calibration_path.exists():
+                raw = json.loads(self._calibration_path.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("recorded calibration slice must be a JSON object")
+                self._calibration_window = build_window_units(_recorded_sources(raw))
+            self._calibration_loaded = True
+        return self._calibration_window
+
+    @calibration_window.setter
+    def calibration_window(self, value: IntakeResult | None) -> None:
+        with self._calibration_lock:
+            self._calibration_window = value
+            self._calibration_loaded = True
 
     def close(self) -> None:
         self.run_store.close()
@@ -480,33 +528,7 @@ class ReviewRuntime:
         return self.review_store.queue() if limit is None else self.review_store.queue(limit=limit)
 
     def explain(self, concern_id: str) -> dict[str, Any]:
-        concern = self.review_store.get_concern(concern_id)
-        if concern is None:
-            raise ValueError(f"unknown concern {concern_id!r}")
-        judge = concern.payload.get("judge") or {}
-        claims = judge.get("claims") or [] if isinstance(judge, Mapping) else []
-        cited_ids = {
-            str(event_id)
-            for claim in claims
-            if isinstance(claim, Mapping)
-            for event_id in claim.get("evidence_ids", [])
-        }
-        evidence = concern.payload.get("evidence") or []
-        cited_ids.update(
-            str(item["event_id"])
-            for item in evidence
-            if isinstance(item, Mapping) and item.get("event_id")
-        )
-        event_ids = sorted(cited_ids)
-        stored_events = concern.record.get("evidence_events") or {}
-        missing = [event_id for event_id in event_ids if event_id not in stored_events]
-        if missing:
-            raise ValueError(f"verbatim evidence text is unavailable for cited events: {missing}")
-        return {
-            "concern_id": concern_id,
-            "claims": claims,
-            "events": {event_id: stored_events[event_id] for event_id in event_ids},
-        }
+        return explain_concern(self.review_store, concern_id)
 
     def doctor(self, *, fix: bool = False) -> dict[str, Any]:
         fix_result: dict[str, Any] = {"attempted": fix, "applied": False}
