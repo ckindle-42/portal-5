@@ -25,6 +25,7 @@ import os
 import pathlib
 import sys
 import time
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA_ROOT = pathlib.Path(
@@ -78,7 +79,7 @@ def main() -> int:
     else:
         standards = all_standards
 
-    links_report: dict[str, dict] = {}
+    links_report: dict[str, dict[str, Any]] = {}
     if args.resume and args.out.is_file():
         links_report = dict(json.loads(args.out.read_text()).get("links", {}))
 

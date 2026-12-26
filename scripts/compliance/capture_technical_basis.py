@@ -37,6 +37,7 @@ import json
 import pathlib
 import sqlite3
 import sys
+from collections.abc import Callable
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -117,8 +118,8 @@ def _latest_revision(repo: Repository, logical_id: str, *, us_only: bool = False
 def _anchor_gtb_attachments(
     repo: Repository,
     register: Register,
-    logical_id_of,
-    anchor_fn,
+    logical_id_of: Callable[[str], str],
+    anchor_fn: Callable[[Any, str, list[Any]], tuple[list[Any], list[dict[str, Any]]]],
     *,
     us_only: bool = False,
 ) -> dict[str, dict[str, Any]]:

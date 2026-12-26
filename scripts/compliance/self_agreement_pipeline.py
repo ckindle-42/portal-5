@@ -71,7 +71,7 @@ def _run_arm(
         started = time.time()
         payloads: dict[str, dict[str, Any]] = {}
 
-        def _read(ref: str, payloads: dict = payloads) -> None:
+        def _read(ref: str, payloads: dict[str, dict[str, Any]] = payloads) -> None:
             payloads[ref] = sweep.map_read(repo, ref, model=SEAT, fixed=fixed, write=False)
 
         if concurrency > 1:
@@ -138,10 +138,12 @@ def _triples_of(payload: dict[str, Any], contract: Any) -> list[dict[str, Any]]:
     return out
 
 
-def _compare(refs: list[str], a: dict[str, list], b: dict[str, list]) -> dict[str, Any]:
+def _compare(
+    refs: list[str], a: dict[str, list[dict[str, Any]]], b: dict[str, list[dict[str, Any]]]
+) -> dict[str, Any]:
     identical_sets, identical_answers = 0, 0
-    added: set[tuple] = set()
-    removed: set[tuple] = set()
+    added: set[tuple[tuple[str, Any], ...]] = set()
+    removed: set[tuple[tuple[str, Any], ...]] = set()
     for ref in refs:
         ta = {tuple(sorted(t.items())) for t in a.get(ref, [])}
         tb = {tuple(sorted(t.items())) for t in b.get(ref, [])}
@@ -185,7 +187,7 @@ def main() -> int:
     arm_b, triples_b = _run_arm(repo, refs, fixed, contracts, args.concurrency, args.runs)
     repo.close()
 
-    def _pair_report(arm_triples: list[dict[str, list]]) -> dict[str, Any]:
+    def _pair_report(arm_triples: list[dict[str, list[dict[str, Any]]]]) -> dict[str, Any]:
         if len(arm_triples) < 2:
             return {"error": "fewer than two runs"}
         report = _compare(refs, arm_triples[0], arm_triples[1])

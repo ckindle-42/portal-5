@@ -43,14 +43,18 @@ import datetime as _dt
 import json
 import pathlib
 import sys
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import httpx  # noqa: E402
-from ask_conversational import _grounding  # noqa: E402
-from compliance_acceptance import WorkspaceThread, router_base_url  # noqa: E402
+from ask_conversational import _grounding  # type: ignore[import-not-found]  # noqa: E402
+from compliance_acceptance import (  # type: ignore[import-not-found]  # noqa: E402
+    WorkspaceThread,
+    router_base_url,
+)
 
 from portal.modules.compliance.core.repository import Repository  # noqa: E402
 
@@ -65,7 +69,7 @@ GROUNDING_DECISION = (
     "one grounding rule, applied to late turns for the first time."
 )
 
-SESSIONS: list[dict[str, object]] = [
+SESSIONS: list[dict[str, Any]] = [
     {
         "key": "patching",
         "path": (
@@ -216,16 +220,16 @@ def main() -> int:  # noqa: PLR0915
     sessions = SESSIONS
     if args.only:
         wanted = {k.strip() for k in args.only.split(",") if k.strip()}
-        sessions = [s for s in SESSIONS if s["key"] in wanted]  # type: ignore[union-attr]
+        sessions = [s for s in SESSIONS if s["key"] in wanted]
 
     store = Repository()
-    session_rows: list[dict] = []
+    session_rows: list[dict[str, Any]] = []
     try:
         with httpx.Client(timeout=httpx.Timeout(args.timeout, connect=10.0)) as http:
             for spec in sessions:
                 thread = WorkspaceThread(http, args.workspace, router)
-                turns: list[dict] = []
-                for i, (shape, question) in enumerate(spec["turns"], start=1):  # type: ignore[union-attr]
+                turns: list[dict[str, Any]] = []
+                for i, (shape, question) in enumerate(spec["turns"], start=1):
                     try:
                         record = thread.turn(question, timeout=args.timeout)
                     except Exception as exc:  # noqa: BLE001 - a dead turn is a recorded failure
@@ -239,7 +243,7 @@ def main() -> int:  # noqa: PLR0915
                             }
                         )
                         continue
-                    (tdir / f"{spec['key']}_turn{i}.json").write_text(  # type: ignore[union-attr]
+                    (tdir / f"{spec['key']}_turn{i}.json").write_text(
                         json.dumps(
                             {
                                 "session": spec["key"],

@@ -36,9 +36,9 @@ _MODALS = frozenset({"shall", "must", "should", "may", "might", "can", "could", 
 _MEANING = re.compile(r"\d[\d.,]*|[a-z']+", re.I)
 
 
-def meaning_tokens(text: str) -> Counter:
+def meaning_tokens(text: str) -> Counter[str]:
     """Numbers, negations and modals of ``text`` - the tokens whose change flips a requirement."""
-    out: Counter = Counter()
+    out: Counter[str] = Counter()
     for raw in _MEANING.findall(text.lower()):
         word = raw.replace("can't", "cannot").replace("won't", "will not").strip("'")
         if word.endswith("n't"):
@@ -67,7 +67,7 @@ def score_copy(source: str, copy: str) -> dict[str, Any]:
     }
 
 
-def sample_passages(store: Any, n: int, seed: int) -> list[dict]:
+def sample_passages(store: Any, n: int, seed: int) -> list[dict[str, Any]]:
     """``n`` passages of 40-120 words, alternating operator and regulatory sections."""
     from portal.modules.compliance.core.citation_by_quote import _folded_index
     from portal.modules.compliance.core.section_index import resolve_sections
@@ -82,7 +82,7 @@ def sample_passages(store: Any, n: int, seed: int) -> list[dict]:
         side = _section_side(store, sid)
         if side in by_side and len(words) >= MIN_WORDS:
             by_side[side].append((sid, words))
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     sides = [s for s in ("operator", "regulatory") if by_side[s]]
     if not sides:
         return out
@@ -133,7 +133,7 @@ def build_prompt(passage: str, pad: str) -> str:
 
 def ask(
     session: Any, router: str, key: str, workspace: str, build: str, prompt: str, mode: str
-) -> dict:
+) -> dict[str, Any]:
     import urllib.parse
 
     body: dict[str, Any] = {
@@ -163,7 +163,7 @@ def ask(
         return {"text": "", "error": str(exc)[:300], "route": ""}
 
 
-def summarise(rows: list[dict]) -> dict:
+def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
     ok = [r for r in rows if not r.get("error")]
     chars = sum(len(" ".join(r["source"].split())) for r in ok)
     return {
@@ -189,7 +189,7 @@ def run(
     n: int,
     seed: int,
     concurrency: int,
-) -> dict:
+) -> dict[str, Any]:
     passages = sample_passages(store, n, seed)
     target = int(pressure * window * CHARS_PER_TOKEN)
 
@@ -199,14 +199,14 @@ def run(
         for i, p in enumerate(passages)
     ]
 
-    def one(item: tuple[int, dict]) -> dict:
+    def one(item: tuple[int, dict[str, Any]]) -> dict[str, Any]:
         idx, passage = item
         pad = pads[idx]
         got = ask(session, router, key, workspace, build, build_prompt(passage["text"], pad), mode)
         reply = got["text"].strip()
         match = re.search(r"<<<BEGIN PASSAGE>>>\s*(.*?)\s*(?:<<<END PASSAGE>>>|$)", reply, re.S)
         copy = match.group(1) if match else reply
-        row = {
+        row: dict[str, Any] = {
             "section_id": passage["section_id"],
             "side": passage["side"],
             "source": passage["text"],

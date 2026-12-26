@@ -38,13 +38,18 @@ import datetime as _dt
 import json
 import pathlib
 import sys
+from collections.abc import Callable
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import httpx  # noqa: E402
-from compliance_acceptance import WorkspaceThread, router_base_url  # noqa: E402
+from compliance_acceptance import (  # type: ignore[import-not-found]  # noqa: E402
+    WorkspaceThread,
+    router_base_url,
+)
 
 from portal.modules.compliance.core.repository import Repository  # noqa: E402
 from scripts.compliance.truth import _local  # noqa: E402
@@ -70,7 +75,7 @@ DEFAULT_ANCHORS = {
 }
 
 
-def _question_specs(ref: str) -> list[dict]:
+def _question_specs(ref: str) -> list[dict[str, Any]]:
     return [
         {
             "key": "coverage_gap",
@@ -111,7 +116,9 @@ def _question_specs(ref: str) -> list[dict]:
     ]
 
 
-def _checks(repo, spec: dict, record: dict) -> tuple[dict[str, bool], dict]:
+def _checks(
+    repo: Repository, spec: dict[str, Any], record: dict[str, Any]
+) -> tuple[dict[str, bool], dict[str, Any]]:
     """Citation-integrity checks for one answer, all from the ONE diagnostic
     (``citation_integrity.integrity``): a quote of a section's own words or a
     resolving id is a citation; a requirement address is not (it evidences no
@@ -140,7 +147,9 @@ def _checks(repo, spec: dict, record: dict) -> tuple[dict[str, bool], dict]:
     return checks, result
 
 
-def _row(repo, standard: str, ref: str, spec: dict, record: dict) -> dict:
+def _row(
+    repo: Repository, standard: str, ref: str, spec: dict[str, Any], record: dict[str, Any]
+) -> dict[str, Any]:
     checks, result = _checks(repo, spec, record)
     answer = str(record.get("answer") or "")
     verdict = "PASS" if all(checks.values()) else "FAIL"
@@ -167,14 +176,14 @@ def _ask_one(
     session: httpx.Client,
     router: str,
     workspace: str,
-    repo,
+    repo: Repository,
     standard: str,
     ref: str,
     timeout: float,
     out_dir: pathlib.Path,
     only: frozenset[str] = frozenset(),
-) -> list[dict]:
-    rows: list[dict] = []
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     for spec in _question_specs(ref):
         if only and f"{standard}:{spec['key']}" not in only:
             continue
@@ -201,7 +210,11 @@ def _ask_one(
     return rows
 
 
-def _rescore_receipt(out_dir: pathlib.Path, receipt_name: str, rescore_row) -> int:
+def _rescore_receipt(
+    out_dir: pathlib.Path,
+    receipt_name: str,
+    rescore_row: Callable[[dict[str, Any]], dict[str, Any] | None],
+) -> int:
     """Recompute every row's mechanical checks from its saved transcript with
     the CURRENT check code, in place. The as-run verdict and checks are kept on
     each row (``as_run``), and the receipt records when, at which commit and
@@ -210,7 +223,7 @@ def _rescore_receipt(out_dir: pathlib.Path, receipt_name: str, rescore_row) -> i
 
     path = out_dir / receipt_name
     receipt = json.loads(path.read_text())
-    rows = []
+    rows: list[dict[str, Any]] = []
     for row in receipt["rows"]:
         as_run = row.get("as_run") or {"verdict": row.get("verdict"), "checks": row.get("checks")}
         new = rescore_row(row)
@@ -233,7 +246,7 @@ def _rescore_receipt(out_dir: pathlib.Path, receipt_name: str, rescore_row) -> i
 def _rescore(out_dir: pathlib.Path) -> int:
     repo = Repository()
 
-    def rescore_row(row: dict) -> dict | None:
+    def rescore_row(row: dict[str, Any]) -> dict[str, Any] | None:
         transcript = out_dir / "transcripts" / f"{row['standard']}__{row['key']}.json"
         if not transcript.is_file():
             return None
@@ -282,7 +295,7 @@ def main() -> int:
 
     repo = Repository()
     counts_before = store_counts(repo)
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     try:
         with httpx.Client(timeout=httpx.Timeout(args.timeout, connect=10.0)) as session:
             for standard in standards:

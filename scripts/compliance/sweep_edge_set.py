@@ -76,8 +76,10 @@ def _read_ref_of(requirement_id: str, refs: set[str]) -> bool:
     return any(requirement_id == ref or requirement_id.startswith(ref + " ") for ref in refs)
 
 
-def compare(baseline_rows: list[dict[str, Any]], refs: set[str], affirmed: set[str]) -> dict:
-    by_std: dict[str, dict[str, collections.Counter]] = collections.defaultdict(
+def compare(
+    baseline_rows: list[dict[str, Any]], refs: set[str], affirmed: set[str]
+) -> dict[str, Any]:
+    by_std: dict[str, dict[str, collections.Counter[str]]] = collections.defaultdict(
         lambda: collections.defaultdict(collections.Counter)
     )
     for row in baseline_rows:
@@ -88,7 +90,7 @@ def compare(baseline_rows: list[dict[str, Any]], refs: set[str], affirmed: set[s
         else:
             state = "requirement_not_reread"
         by_std[str(row["standard"])][state][str(row.get("verdict"))] += 1
-    family: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    family: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     for states in by_std.values():
         for state, verdicts in states.items():
             family[state].update(verdicts)

@@ -27,8 +27,8 @@ import sys
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import _local  # noqa: E402
-import answer_key  # noqa: E402
+import _local  # type: ignore[import-not-found]  # noqa: E402
+import answer_key  # type: ignore[import-not-found]  # noqa: E402
 
 FACT_VERDICTS = {"correct", "wrong", "omitted"}
 CLAIM_VERDICTS = {"correct", "incorrect", "unverifiable"}
@@ -202,7 +202,7 @@ def aggregate(
     primary = score(primary_records, entries)
     by_group: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     by_split: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
-    confusion: collections.Counter = collections.Counter()
+    confusion: collections.Counter[str] = collections.Counter()
     for s in primary:
         meta = unblind.get(s["item_id"], {})
         by_group[f"{meta.get('run_dir', '?')}|{meta.get('suite', '?')}"].append(s)

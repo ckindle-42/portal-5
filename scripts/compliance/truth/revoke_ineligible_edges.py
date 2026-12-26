@@ -22,18 +22,19 @@ import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import data_integrity as di  # noqa: E402 - scripts/ truth module
+import data_integrity as di  # type: ignore[import-not-found]  # noqa: E402 - scripts/ truth module
 
 
-def find_ineligible(conn: sqlite3.Connection, full: dict[str, str]) -> list[dict]:
+def find_ineligible(conn: sqlite3.Connection, full: dict[str, str]) -> list[dict[str, Any]]:
     edges = conn.execute(
         "select assertion_id, relation_type, src_ref, dst_ref, derivation, rationale"
         " from relationship_assertions where status not in ('revoked','rejected')"
     ).fetchall()
-    hits: list[dict] = []
+    hits: list[dict[str, Any]] = []
     for edge in edges:
         reasons = {}
         for side in ("src_ref", "dst_ref"):
@@ -65,7 +66,7 @@ def backup_store() -> Path:
     return dest
 
 
-def apply_revocations(store_path: str, hits: list[dict]) -> int:
+def apply_revocations(store_path: str, hits: list[dict[str, Any]]) -> int:
     stamp = datetime.now(UTC).isoformat()
     conn = sqlite3.connect(store_path)
     try:
@@ -102,7 +103,7 @@ def main() -> int:
         hits = find_ineligible(conn, full)
     finally:
         conn.close()
-    receipt: dict = {
+    receipt: dict[str, Any] = {
         "tool": "revoke_ineligible_edges",
         "mode": "apply" if args.apply else "dry_run",
         "live_edges_revoked": len(hits),

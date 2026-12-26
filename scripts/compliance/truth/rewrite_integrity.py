@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import _local  # noqa: E402
+import _local  # type: ignore[import-not-found]  # noqa: E402
 
 MARKER = "[operator text removed]"
 ZERO = "0" * 40
@@ -99,7 +99,7 @@ class _Blobs:
 
 def _judge(
     status: str, path: str, old_blob: str, kept: set[str], globs: list[str], blobs: _Blobs
-) -> tuple[str, bool | None] | None:
+) -> tuple[str | None, bool | None] | None:
     """The rule a change violates, or None; plus whether rule 3 could be decided."""
     if _protected(path, globs):
         return "1:protected path changed", True
@@ -175,7 +175,8 @@ def check(
 
 def _load_callable(spec: str) -> Callable[[str], bool]:
     module, _, name = spec.partition(":")
-    return getattr(importlib.import_module(module), name)
+    func: Callable[[str], bool] = getattr(importlib.import_module(module), name)
+    return func
 
 
 def main(argv: list[str] | None = None) -> int:

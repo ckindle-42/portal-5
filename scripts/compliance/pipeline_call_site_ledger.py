@@ -67,7 +67,8 @@ def _trace(cid: str) -> dict[str, Any]:
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
-            return json.load(response)
+            trace: dict[str, Any] = json.load(response)
+            return trace
     except Exception as exc:  # noqa: BLE001 — a missing trace is recorded, not fatal
         return {"error": f"{type(exc).__name__}: {exc}"}
 
@@ -81,7 +82,7 @@ def _cascade(trace: dict[str, Any]) -> dict[str, Any]:
         for s in spans
         if s.get("name") == "backend.attempt"
     ]
-    selected = next((s for s in spans if s.get("name") == "backend.selected"), {})
+    selected: dict[str, Any] = next((s for s in spans if s.get("name") == "backend.selected"), {})
     return {
         "failed_attempts": attempts,
         "selected_backend": selected.get("backend"),
@@ -330,8 +331,11 @@ def _run_reading_and_alignment(repo: Repository, rows: list[dict[str, Any]], ref
 def _run_explain(repo: Repository, rows: list[dict[str, Any]], ref: str) -> None:
     """assessment_report.explain — the coverage reporter's transport."""
     from portal.modules.compliance.core.assessment_report import explain
-    from portal.modules.compliance.core.determination import AssessmentContext, AssessmentRequest
-    from portal.modules.compliance.core.obligation_alignment import AlignmentResult
+    from portal.modules.compliance.core.determination import (
+        AlignmentResult,
+        AssessmentContext,
+        AssessmentRequest,
+    )
     from portal.modules.compliance.core.runtime_config import seat_roster
 
     roster = seat_roster()

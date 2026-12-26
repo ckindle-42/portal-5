@@ -42,7 +42,7 @@ def _load(path: pathlib.Path | None) -> dict[str, Any] | None:
 
 
 def _per_standard(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    tally: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    tally: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     for row in rows:
         tally[str(row["standard"])][str(row.get("verdict"))] += 1
     return {
@@ -68,7 +68,7 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def _question_set(receipt: dict[str, Any] | None) -> dict[str, Any]:
     if receipt is None:
         return {"passed": None, "total": None, "failures_by_check": {}}
-    failures: collections.Counter = collections.Counter()
+    failures: collections.Counter[str] = collections.Counter()
     for row in receipt.get("rows", []):
         if row.get("verdict") == "FAIL":
             failures.update(k for k, v in (row.get("checks") or {}).items() if v is False)

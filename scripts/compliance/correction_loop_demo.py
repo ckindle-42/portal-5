@@ -25,6 +25,7 @@ import datetime as _dt
 import json
 import pathlib
 import sys
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -55,14 +56,15 @@ CORRECTION = (
 ACCOUNTING_MARKERS = ("30 calendar days", "30-day", "30 day")
 
 
-def _mcp(base: str, tool: str, args: dict, timeout: float = 900.0) -> dict:
+def _mcp(base: str, tool: str, args: dict[str, Any], timeout: float = 900.0) -> dict[str, Any]:
     response = httpx.post(
         f"{base}/tools/{tool}",
         json={"arguments": args},
         timeout=httpx.Timeout(timeout, connect=10.0),
     )
     response.raise_for_status()
-    return response.json()
+    payload: dict[str, Any] = response.json()
+    return payload
 
 
 def main() -> int:
@@ -76,15 +78,15 @@ def main() -> int:
     )
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    transcript: dict[str, object] = {
+    transcript: dict[str, Any] = {
         "run_id": _dt.datetime.now(_dt.UTC).isoformat(),
         "ref": REF,
         "mcp": args.mcp,
         "steps": [],
     }
 
-    def step(name: str, payload: dict) -> None:
-        transcript["steps"].append({"step": name, **payload})  # type: ignore[union-attr]
+    def step(name: str, payload: dict[str, Any]) -> None:
+        transcript["steps"].append({"step": name, **payload})
         (args.out_dir / "correction_loop_transcript.json").write_text(
             json.dumps(transcript, indent=2, default=str)
         )

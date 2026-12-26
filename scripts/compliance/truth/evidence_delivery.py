@@ -36,6 +36,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -505,7 +506,7 @@ def run_offline(split: str, key_path: Path | None = None) -> list[dict[str, Any]
 # ── in-run delivery ──────────────────────────────────────────────────────────
 
 
-def _strings(value: Any):
+def _strings(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -693,7 +694,9 @@ def aggregate_offline(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def aggregate_inrun(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    def _side_summary(rows: list[dict[str, Any]], field: str, hits_key: str = "hits") -> dict:
+    def _side_summary(
+        rows: list[dict[str, Any]], field: str, hits_key: str = "hits"
+    ) -> dict[str, Any]:
         hits = sum(row[field]["hits"] for row in rows)
         total = sum(row[field]["total"] for row in rows)
         return {

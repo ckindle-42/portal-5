@@ -155,7 +155,7 @@ def main() -> int:
 def workspace_of(tag: str, doc: dict[str, Any]) -> str:
     for ws_id, cfg in (doc.get("workspaces") or {}).items():
         if isinstance(cfg, dict) and cfg.get("model_hint") == tag:
-            return ws_id
+            return str(ws_id)
     return ""
 
 

@@ -25,7 +25,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import _local  # noqa: E402
+import _local  # type: ignore[import-not-found]  # noqa: E402
 
 
 def _tables(conn: sqlite3.Connection) -> list[str]:

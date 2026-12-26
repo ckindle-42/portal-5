@@ -22,6 +22,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -84,14 +85,14 @@ def main() -> int:
     args = parser.parse_args()
     art: Path = args.out
 
-    existing: dict = {}
+    existing: dict[str, Any] = {}
     if art.exists():
         existing = json.loads(art.read_text())
     done = {s["standard"] for s in existing.get("standards", []) if not s.get("error")}
 
     revisions = [args.only] if args.only else revisions_in_order()
     repo = Repository()
-    standards: list[dict] = list(existing.get("standards", []))
+    standards: list[dict[str, Any]] = list(existing.get("standards", []))
     try:
         started = time.time()
         for revision in revisions:

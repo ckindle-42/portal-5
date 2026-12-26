@@ -24,7 +24,10 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import httpx  # noqa: E402
-from compliance_acceptance import WorkspaceThread, router_base_url  # noqa: E402
+from compliance_acceptance import (  # type: ignore[import-not-found]  # noqa: E402
+    WorkspaceThread,
+    router_base_url,
+)
 
 from portal.modules.compliance.core import dual_document  # noqa: E402
 from portal.modules.compliance.core.repository import Repository  # noqa: E402

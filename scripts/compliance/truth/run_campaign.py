@@ -17,6 +17,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from typing import Any
 
 import yaml
 
@@ -28,7 +29,7 @@ from scripts.compliance.truth import _local, store_snapshot  # noqa: E402
 REPO = pathlib.Path(__file__).resolve().parents[3]
 
 
-def index_state() -> dict:
+def index_state() -> dict[str, Any]:
     """Full compliance table catalog, versions and counts; no index mutation."""
     from portal.platform.retrieval.store import RAG_DIR, get_db, table_names
 
@@ -50,7 +51,7 @@ def index_state() -> dict:
         return {"error": str(exc)}
 
 
-def prepare_rep(snapshot_path: pathlib.Path, db: pathlib.Path, expected: str) -> dict:
+def prepare_rep(snapshot_path: pathlib.Path, db: pathlib.Path, expected: str) -> dict[str, Any]:
     """Refuse a moved campaign snapshot and prove restoration before inference."""
     if store_snapshot.digest(snapshot_path)["sha256"] != expected:
         raise RuntimeError("the pinned campaign snapshot changed")
@@ -77,7 +78,7 @@ def _receipt_problems(out: pathlib.Path, suites: list[str]) -> list[str]:
     return problems
 
 
-def run_rep(out: pathlib.Path, key: pathlib.Path, build: str) -> dict:
+def run_rep(out: pathlib.Path, key: pathlib.Path, build: str) -> dict[str, Any]:
     """Dev-only harness invocations; validate the final served model per turn."""
     reference = yaml.safe_load(key.read_text())
     if reference.get("status") not in ("AGENT_FINAL", "OPERATOR_REVIEWED"):
@@ -147,7 +148,9 @@ def run_rep(out: pathlib.Path, key: pathlib.Path, build: str) -> dict:
     }
 
 
-def _pin_indexes(snapshot: pathlib.Path, db: pathlib.Path, expected: str, indexes: dict) -> None:
+def _pin_indexes(
+    snapshot: pathlib.Path, db: pathlib.Path, expected: str, indexes: dict[str, Any]
+) -> None:
     """One external-index pin shared by every arm using this SQLite snapshot."""
     index_pin = snapshot.with_suffix(snapshot.suffix + ".indexes.json")
     if index_pin.exists():

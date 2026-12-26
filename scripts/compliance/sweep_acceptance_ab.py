@@ -24,11 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from portal.modules.compliance.core import reading_material, sweep
-from portal.modules.compliance.core.candidate_links import _norm_for_verbatim
 from portal.modules.compliance.core.cip_register import Register
 from portal.modules.compliance.core.jurisdiction import is_operator_side
 from portal.modules.compliance.core.repository import Repository
 from portal.modules.compliance.core.section_index import resolve_sections
+from portal.platform.verbatim import normalize_verbatim as _norm_for_verbatim
 
 SEAT = "gemma4:26b-a4b-it-q4_K_M-ctx32k"
 
@@ -78,7 +78,7 @@ def main() -> int:
         )
         error = parse_error or payload.get("failure") or payload.get("error") or ""
         totals["parse_errors"] += bool(error)
-        scored = []
+        scored: list[dict[str, Any]] = []
         for entry in entries:
             verdict, raw, section_id = _verdict(repo, contract, entry)
             totals["entries"] += 1

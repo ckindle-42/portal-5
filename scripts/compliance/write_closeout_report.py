@@ -339,7 +339,7 @@ def _sec_open(root: pathlib.Path) -> str:
     n_decided = "?"
     a = (agree or {}).get("agreement_after_sweep")
     if isinstance(a, dict):
-        n_decided = a.get("n_decided", a.get("n", "?"))
+        n_decided = str(a.get("n_decided", a.get("n", "?")))
     adj = _read(root, "p6/refusal_adjudication.json") or {}
     checker_n = adj.get("totals", {}).get("checker_strictness", "?")
     out = ["## §9 — What is still open\n"]

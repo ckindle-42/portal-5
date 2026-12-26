@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import _local  # noqa: E402
+import _local  # type: ignore[import-not-found]  # noqa: E402
 
 SUITES = {"product", "conversational", "acceptance"}
 CONFIDENCE = {"high", "medium", "low"}
@@ -258,9 +258,9 @@ def manifest(key: dict[str, Any], key_bytes: bytes) -> dict[str, Any]:
 def verify_store(key: dict[str, Any]) -> list[str]:
     """Every quoted text is verbatim in its section (same fold as the store's
     own verbatim check) and every section id resolves. Store-dependent."""
-    from portal.modules.compliance.core.candidate_links import _norm_for_verbatim as fold
     from portal.modules.compliance.core.repository import Repository
     from portal.modules.compliance.core.section_index import resolve_sections
+    from portal.platform.verbatim import normalize_verbatim as fold
 
     problems: list[str] = []
     repo = Repository()

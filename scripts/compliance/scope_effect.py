@@ -30,6 +30,7 @@ import json
 import pathlib
 import re
 import sys
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -51,10 +52,10 @@ def _verdict_pairs(adj_path: pathlib.Path) -> dict[tuple[str, str], str]:
 
 def _mechanical(
     repo: Repository, scope: dict[str, set[str]], verdicts: dict[tuple[str, str], str]
-) -> tuple[dict[str, dict[str, int]], list[dict]]:
+) -> tuple[dict[str, dict[str, int]], list[dict[str, Any]]]:
     """Every adjudicated pair against the scope table — no model, exact."""
     mechanical: dict[str, dict[str, int]] = {}
-    detail: list[dict] = []
+    detail: list[dict[str, Any]] = []
     for (req, section_id), verdict in verdicts.items():
         family_m = FAMILY.match(req)
         if not family_m:
@@ -87,12 +88,12 @@ def _run_live_arms(
     scope: dict[str, set[str]],
     verdicts: dict[tuple[str, str], str],
     standards: list[str],
-) -> dict[str, dict]:
-    live: dict[str, dict] = {}
+) -> dict[str, dict[str, Any]]:
+    live: dict[str, dict[str, Any]] = {}
     for standard in standards:
         family = FAMILY.match(standard).group(1)  # type: ignore[union-attr]
         arms: dict[str, set[tuple[str, str]]] = {}
-        arm_stats: dict[str, dict] = {}
+        arm_stats: dict[str, dict[str, Any]] = {}
         for mode in ("off", "filter", "prior"):
             links = candidate_links.build_links(repo, standard, scope=scope, scope_mode=mode)
             arms[mode] = {(link.ref, c.section_id) for link in links for c in link.proposed}
@@ -119,8 +120,8 @@ def _run_live_arms(
                 f"excluded={arm_stats[mode]['n_excluded_by_scope']:3d} "
                 f"boosted={boosted}"
             )
-        cross: dict[str, dict[str, int]] = {}
-        pair_changes: list[dict] = []
+        cross: dict[str, dict[str, dict[str, int]]] = {}
+        pair_changes: list[dict[str, Any]] = []
         for mode in ("filter", "prior"):
             counts: dict[str, dict[str, int]] = {}
             for change, pair_set in (

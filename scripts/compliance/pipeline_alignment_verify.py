@@ -91,7 +91,7 @@ def _seat_check(rows: list[dict[str, Any]]) -> bool:
         )
         trace = _LAST_TRACE[-1]
         applied = trace.get("applied_options") or {}
-        row = {
+        row: dict[str, Any] = {
             "seat": seat_id,
             "model_tag": seat["model"],
             "addressed_as": str(seat.get("workspace") or seat["model"]),

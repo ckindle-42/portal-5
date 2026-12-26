@@ -441,7 +441,7 @@ def _regulator_source_shingles(source: Path | None = None) -> set[str]:
     return out
 
 
-def _revisions(repo: Any, jurisdictions: tuple[str, ...]) -> list[tuple[str, str]]:
+def _revisions(repo: Any, jurisdictions: tuple[str, ...]) -> list[str]:
     placeholders = ",".join("?" for _ in jurisdictions)
     rows = repo._conn.execute(
         f"""SELECT r.revision_id FROM document_revisions r
@@ -498,7 +498,7 @@ def _docx_text(data: bytes) -> str:
 
 
 def _pdf_text(data: bytes) -> str:
-    import fitz  # pymupdf
+    import fitz  # type: ignore[import-untyped]  # pymupdf
 
     with fitz.open(stream=data, filetype="pdf") as pdf:
         return "\n".join(page.get_text() for page in pdf)
@@ -634,6 +634,10 @@ def _span_lines(match: str, replacement: str) -> list[str]:
     return out
 
 
+def _re_unescape(body: str) -> str:
+    return re.sub(r"\\(.)", r"\1", body)
+
+
 def parse_replacement_lines(lines: list[str]) -> list[tuple[str, str]]:
     """The inverse of the line writer — the round-trip half of the tests."""
     pairs: list[tuple[str, str]] = []
@@ -641,7 +645,7 @@ def parse_replacement_lines(lines: list[str]) -> list[tuple[str, str]]:
         if line.startswith("regex:"):
             body, _, repl = line[len("regex:") :].rpartition("==>")
 
-            pairs.append((re.unescape(body), repl))
+            pairs.append((_re_unescape(body), repl))
         else:
             literal, _, repl = line.partition("==>")
 

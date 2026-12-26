@@ -167,7 +167,8 @@ def operator_headings(repo: Any, indexed_parents: set[str] | None = None) -> lis
 
 def _load_cache() -> dict[str, list[float]]:
     if CACHE_PATH.is_file():
-        return json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        cache: dict[str, list[float]] = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        return cache
     return {}
 
 

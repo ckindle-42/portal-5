@@ -255,7 +255,7 @@ def main() -> int:
     finally:
         repo.close()
 
-    receipt = {
+    receipt: dict[str, Any] = {
         "run_id": _dt.datetime.now(_dt.UTC).isoformat(),
         "sweep_receipt": str(args.sweep),
         "quote_measure": "token_set_containment (text_match.quote_containment)",

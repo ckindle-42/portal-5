@@ -19,6 +19,7 @@ import datetime as _dt
 import json
 import pathlib
 import sys
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -62,7 +63,7 @@ def main() -> int:
 
     register = Register.load()
     repo = Repository()
-    receipt: dict[str, object] = {"run_id": _dt.datetime.now(_dt.UTC).isoformat()}
+    receipt: dict[str, Any] = {"run_id": _dt.datetime.now(_dt.UTC).isoformat()}
     try:
         receipt["coverage"] = coverage(repo, register)
         gaps: dict[str, list[dict[str, str]]] = {}
@@ -116,7 +117,7 @@ def main() -> int:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(receipt, indent=2, default=str) + "\n")
-    for standard, counts in receipt["coverage"].items():  # type: ignore[index]
+    for standard, counts in receipt["coverage"].items():
         flag = "" if counts["with_technical_basis"] == counts["requirements"] else "  <-- gap"
         print(
             f"{standard:14s} {counts['with_technical_basis']:>3d}/{counts['requirements']:<3d}{flag}"

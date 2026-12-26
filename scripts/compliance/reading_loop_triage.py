@@ -57,7 +57,8 @@ def _pipeline_key() -> str:
 
 def _workspace() -> dict[str, Any]:
     cfg = yaml.safe_load((_REPO / "config" / "portal.yaml").read_text())
-    return cfg["workspaces"][WORKSPACE]
+    ws: dict[str, Any] = cfg["workspaces"][WORKSPACE]
+    return ws
 
 
 def _alias_target(hint: str) -> str:
@@ -73,7 +74,7 @@ def _sampling(ws: dict[str, Any], arm: str) -> dict[str, Any]:
         # google/gemma-4 model card + unsloth: temperature 1.0, top_p 0.95,
         # top_k 64; no repetition penalty is published.
         return {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0}
-    out = {k: ws[k] for k in ("temperature", "top_p", "top_k", "min_p") if k in ws}
+    out: dict[str, Any] = {k: ws[k] for k in ("temperature", "top_p", "top_k", "min_p") if k in ws}
     if "repeat_penalty" in ws:
         out["repeat_penalty"] = ws["repeat_penalty"]
     if arm == "current":
@@ -400,7 +401,8 @@ def _arguments() -> argparse.Namespace:
 
 def _private_path(args: argparse.Namespace) -> Path:
     if args.private_out is not None:
-        return args.private_out
+        private_out: Path = args.private_out
+        return private_out
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     return (
         _REPO

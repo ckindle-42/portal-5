@@ -105,7 +105,7 @@ def _lance_rows() -> dict[str, list[dict[str, Any]]]:
             )
         except Exception as exc:  # noqa: BLE001 - an absent corpus is a finding
             out[name] = []
-            out[f"__error__{name}"] = [{"error": str(exc)}]  # type: ignore[assignment]
+            out[f"__error__{name}"] = [{"error": str(exc)}]
     return out
 
 
@@ -161,7 +161,10 @@ def check_index_resolution(
 def _load_exclusion_table() -> list[dict[str, Any]]:
     if not EXCLUSION_TABLE_PATH.is_file():
         return []
-    return json.loads(EXCLUSION_TABLE_PATH.read_text(encoding="utf-8")).get("classes", [])
+    classes: list[dict[str, Any]] = json.loads(
+        EXCLUSION_TABLE_PATH.read_text(encoding="utf-8")
+    ).get("classes", [])
+    return classes
 
 
 def _class_matches(

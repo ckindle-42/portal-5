@@ -22,6 +22,7 @@ import datetime as _dt
 import json
 import pathlib
 import sys
+from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
@@ -54,7 +55,7 @@ SCHEMA_HINT = (
 )
 
 
-def _ask_seat(model: str, material: str) -> dict:
+def _ask_seat(model: str, material: str) -> dict[str, Any]:
     from portal.modules.compliance.core.reading_transport import chat
 
     result = chat(
@@ -77,7 +78,7 @@ def _ask_seat(model: str, material: str) -> dict:
     return parsed if isinstance(parsed, dict) else {"_parse_error": content[:2000]}
 
 
-def _read_one(repo: Repository, model: str, logical_id: str, i: int, n: int) -> dict:
+def _read_one(repo: Repository, model: str, logical_id: str, i: int, n: int) -> dict[str, Any]:
     """One document: read, validate, store. Returns the receipt row."""
     material = document_scope.reading_material_for(repo, logical_id)
     if "error" in material:
@@ -142,7 +143,7 @@ def main() -> int:
         f"{len(docs)} operator documents, {len(already)} scoped, {len(todo)} to read; seat={model}"
     )
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     try:
         for i, logical_id in enumerate(todo, 1):
             rows.append(_read_one(repo, model, logical_id, i, len(todo)))
