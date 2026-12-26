@@ -13,7 +13,8 @@ use_default_settings: true
 general:
   instance_name: "Portal5 Search"
   privacypolicy_url: false
-  contact_url: false
+  # Wikimedia/SearXNG 2026.x requires a non-empty contact_url to register wikipedia.
+  contact_url: "mailto:admin@localhost"
   enable_metrics: false
 
 search:
@@ -27,6 +28,7 @@ search:
 server:
   bind_address: "0.0.0.0:8080"
   image_proxy: false
+  limiter: false
   secret_key: 6HCmosmGtaE3RN88792PlXNcrFqP0cACyxWCt315Sw
   # (SearXNG reads from settings.yml, NOT from env vars)
 
