@@ -18,8 +18,9 @@ RUN apt-get update \
         yara ssdeep poppler-utils \
         apktool jadx dex2jar \
         openssl hashdeep \
-        python3 python3-pip python3-venv ca-certificates git \
+        python3 python3-pip python3-venv python3-dev ca-certificates git \
         python3-keystone-engine python3-tlsh \
+        g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # ropper depends on filebytes>=0.10.0, whose setup.py calls the long-removed
@@ -46,6 +47,28 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     || pip3 install --no-cache-dir \
         lief pefile macholib capstone ropper python-magic unblob
 
+# capa: standalone v10.0.0 binary with embedded rules+sigs (offline). Do NOT
+# pip-install flare-capa — the pip package omits capa-rules/sigs and fails
+# offline (--network none) with "default embedded rules not found!".
+RUN arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+         arm64) capa_zip="capa-v10.0.0-linux-arm64.zip" ;; \
+         amd64) capa_zip="capa-v10.0.0-linux.zip" ;; \
+         *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+       esac \
+    && url="https://github.com/mandiant/capa/releases/download/v10.0.0/${capa_zip}" \
+    && python3 -c "import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/capa.zip')" "$url" \
+    && python3 -c "import zipfile; zipfile.ZipFile('/tmp/capa.zip').extractall('/tmp/capa')" \
+    && install -m 0755 /tmp/capa/capa /usr/local/bin/capa \
+    && rm -rf /tmp/capa.zip /tmp/capa
+
+# FLOSS: no linux-arm64 standalone release; install via pip. binary2strings
+# (pybind11 C++ sdist, no arm64 wheel) needs g++ + python3-dev (apt layer).
+# If a transitive arm64/py3.14 build fails, fallback is an isolated /opt/flare
+# venv with symlinks into /usr/local/bin.
+RUN pip3 install --no-cache-dir --break-system-packages flare-floss \
+    || pip3 install --no-cache-dir flare-floss
+
 RUN useradd -m -s /bin/bash analyst
 USER analyst
 WORKDIR /work
@@ -53,4 +76,7 @@ WORKDIR /work
 RUN radare2 -v >/dev/null \
     && binwalk --help >/dev/null 2>&1 \
     && yara --version >/dev/null \
+    && capa --version >/dev/null \
+    && floss --version >/dev/null \
+    && capa -j /bin/true >/dev/null \
     && python3 -c "import lief, capstone, pefile, macholib, ropper, tlsh; print('re-pylibs ok')"

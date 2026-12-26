@@ -67,6 +67,8 @@ _DECLARED_TOOLS = [
     "unsquashfs",
     "yara",
     "ssdeep",
+    "capa",
+    "floss",
     "apktool",
     "jadx",
     "openssl",
