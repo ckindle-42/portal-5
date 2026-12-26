@@ -309,3 +309,4 @@ Checked against the live checkout before landing. The verdict stands. Correction
 - **`s3-lab-exec` does not run its prompt.** Its PASS repeats the `p0-lab-ready` result, so it is not proof of lab execution.
 - **The binresearch image did not build at `ae535fac1`,** so capa and floss were not available in the product.
 - **Section 1.2 rates security as met.** The Security handoff itself records network hunting as partial and OT/ICS discovery as unproven, and the generic S1 rows only show that a chat turn completed. Read "met" as met for the journeys listed, not for hunting in general.
+- **D7 is not a defect.** The `ocr` module is `enabled: false` in `config/portal.yaml`, so `mcp_ocr` is expected to be down. It is only a precondition if 1.0 ships with OCR on.
