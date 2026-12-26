@@ -68,7 +68,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import httpx
 
@@ -292,7 +292,7 @@ async def _pgrep(pattern: str) -> list[int]:
 
 async def _http_get_json(
     client: httpx.AsyncClient, url: str, timeout: float
-) -> tuple[int | None, dict | None]:
+) -> tuple[int | None, dict[str, Any] | None]:
     """GET a URL, return (status_code, parsed_json) or (None, None) on any failure."""
     try:
         r = await client.get(url, timeout=timeout)
@@ -721,7 +721,7 @@ class NotificationBus:
         ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
         full_with_ts = f"{full_message}\n{ts}"
 
-        tasks: list[asyncio.Task] = []
+        tasks: list[asyncio.Task[None]] = []
         if self.config.telegram_bot_token:
             tasks.append(asyncio.create_task(self._telegram(full_with_ts)))
         if self.config.pushover_token and self.config.pushover_user:
@@ -937,7 +937,7 @@ async def _serve_metrics(metrics: WatchdogMetrics, port: int) -> None:
 # ── Singleton lock ──────────────────────────────────────────────────────────
 
 
-def acquire_singleton_lock(config: Config):
+def acquire_singleton_lock(config: Config) -> TextIO:
     """Acquire exclusive flock on the lock file. Returns the open file handle.
 
     On failure (another instance holds the lock), exits with code 0 — this is
@@ -1014,7 +1014,7 @@ async def watchdog_cycle(
     bus: NotificationBus,
     metrics: WatchdogMetrics,
     last_known_proxy: ProxyHealth | None,
-) -> ProxyHealth:
+) -> ProxyHealth | None:
     """One monitoring cycle.
 
     Returns the proxy health snapshot from this cycle (or last_known_proxy if
@@ -1329,7 +1329,7 @@ async def main_async() -> None:
         metrics.observe_notification(startup_dispatched)
 
         # Spin up metrics endpoint as a background task
-        metrics_task: asyncio.Task | None = None
+        metrics_task: asyncio.Task[None] | None = None
         if config.metrics_enabled:
             try:
                 metrics_task = asyncio.create_task(_serve_metrics(metrics, config.metrics_port))
