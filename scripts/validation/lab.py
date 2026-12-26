@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ._shared import REPO_ROOT
 from .registry import register
 
 
 @register("lab_target", "R. lab target catalog", order=17)
-def check_lab_target_catalog() -> tuple[str, str, list[dict]]:
+def check_lab_target_catalog() -> tuple[str, str, list[dict[str, Any]]]:
     """U. lab_targets.yaml entries have source + ground_truth; challenge_classes.yaml no orphans."""
     import yaml
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     problems: list[str] = []
 
     # Check lab_targets.yaml
@@ -53,12 +55,12 @@ def check_lab_target_catalog() -> tuple[str, str, list[dict]]:
 
 
 @register("lab_setup", "T. lab setup readiness", order=19)
-def check_lab_setup_readiness() -> tuple[str, str, list[dict]]:
+def check_lab_setup_readiness() -> tuple[str, str, list[dict[str, Any]]]:
     """V. Lab setup/readiness scripts import and parse correctly."""
     import contextlib
     import io
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     try:
         from scripts.lab_setup import run_setup
 

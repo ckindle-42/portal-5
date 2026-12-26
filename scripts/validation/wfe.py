@@ -34,7 +34,7 @@ def _cells() -> list[dict[str, Any]]:
     return [c for c in (doc.get("cells") or []) if isinstance(c, dict)]
 
 
-def _campaign_engine(campaign_id: str) -> str:
+def _campaign_engine(campaign_id: Any) -> str:
     """The engine a campaign ran under, or 'missing' when it is not on disk."""
     manifest = CAMPAIGNS / str(campaign_id) / "manifest.json"
     if not manifest.exists():
@@ -87,7 +87,7 @@ def _content_today(backend: str, model: str) -> tuple[str, str]:
     return ident["content"], why
 
 
-def _stale(where: str, workspace: str, model: str, served: dict) -> list[str]:
+def _stale(where: str, workspace: str, model: str, served: dict[str, Any]) -> list[str]:
     """Why this cell no longer describes what production serves, if it does not."""
     now = _served_today(workspace, model)
     if not now:
@@ -109,7 +109,8 @@ def _ledger_findings(cells: list[dict[str, Any]]) -> tuple[list[str], list[str]]
     for c in cells:
         where = f"{c.get('workspace')}/{c.get('model')}"
         engine = _campaign_engine(c.get("campaign"))
-        served = c.get("served") if isinstance(c.get("served"), dict) else {}
+        raw_served = c.get("served")
+        served: dict[str, Any] = raw_served if isinstance(raw_served, dict) else {}
         if engine != "pipeline":
             fails.append(f"{where}: campaign {c.get('campaign')!r} is {engine}, not pipeline")
         elif not served.get("content"):

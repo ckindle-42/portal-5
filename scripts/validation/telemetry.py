@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 from ._shared import REPO_ROOT
 from .registry import register
 
 
 @register("complexity_census", "BU. complexity ceilings (census totals vs ceilings)", order=71)
-def check_complexity_census() -> tuple[str, str, list[dict]]:
+def check_complexity_census() -> tuple[str, str, list[dict[str, Any]]]:
     """BU. Complexity ceilings — census totals vs the operator-set ceilings.
 
     `scripts/complexity_report.py --gate` fails when any gated total
@@ -21,7 +22,7 @@ def check_complexity_census() -> tuple[str, str, list[dict]]:
     """
     try:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
-        from complexity_report import gate, run_census
+        from complexity_report import gate, run_census  # type: ignore[import-not-found]
 
         rc = gate(run_census())
         if rc == 0:

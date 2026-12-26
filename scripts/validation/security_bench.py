@@ -7,14 +7,16 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-from ._shared import REPO_ROOT, _pyproject_duplicate_dep_contexts
+from ._shared import REPO_ROOT, _pyproject_duplicate_dep_contexts, module_getattr
 from .registry import register
 
 
 @register("shim_contract", "I. shim contract", order=8)
-def check_shim_contract() -> tuple[str, str, list[dict]]:
+def check_shim_contract() -> tuple[str, str, list[dict[str, Any]]]:
     """I. Historical symbols imported through router_pipe still resolve."""
     from portal.platform.inference import router_pipe
 
@@ -58,11 +60,13 @@ def check_shim_contract() -> tuple[str, str, list[dict]]:
 
 
 @register("bench_security_catalog", "J. bench_security catalog", order=9)
-def check_bench_security_catalog() -> tuple[str, str, list[dict]]:
+def check_bench_security_catalog() -> tuple[str, str, list[dict[str, Any]]]:
     """J. bench_security catalog covers every live security workspace."""
     try:
-        from portal.modules.security.core import DEFAULT_WORKSPACES
+        import portal.modules.security.core as security_core
         from portal.platform.inference.config import load_portal_config
+
+        default_workspaces = module_getattr(security_core, "DEFAULT_WORKSPACES")
     except ImportError as e:
         return "SKIP", f"import: {e}", []
 
@@ -75,7 +79,7 @@ def check_bench_security_catalog() -> tuple[str, str, list[dict]]:
         if ws_id.startswith("auto-")
         and any(t in ws_id for t in ("sec", "pentest", "redteam", "blueteam", "purpleteam"))
     }
-    missing = prod_sec - set(DEFAULT_WORKSPACES)
+    missing = prod_sec - set(default_workspaces)
     if missing:
         return (
             "FAIL",
@@ -95,7 +99,7 @@ def _known_workspace_ids() -> set[str]:
 
 
 @register("persona_workspace", "L. persona workspace refs", order=11)
-def check_persona_workspace_resolution() -> tuple[str, str, list[dict]]:
+def check_persona_workspace_resolution() -> tuple[str, str, list[dict[str, Any]]]:
     """L. Every persona's workspace_model resolves to a live workspace."""
     try:
         import pathlib
@@ -132,7 +136,7 @@ def check_persona_workspace_resolution() -> tuple[str, str, list[dict]]:
 
 
 @register("no_undefined", "M. ruff F821 (undefined names)", order=12)
-def check_no_undefined_names() -> tuple[str, str, list[dict]]:
+def check_no_undefined_names() -> tuple[str, str, list[dict[str, Any]]]:
     """M. Ruff F821 — no undefined-name violations anywhere in the repo.
 
     Hard gate against decomposition-leftover bugs of the class where
@@ -162,7 +166,7 @@ def check_no_undefined_names() -> tuple[str, str, list[dict]]:
 
 
 @register("valid_workspaces", "N. VALID_WORKSPACES resolution", order=13)
-def check_valid_workspaces_resolve() -> tuple[str, str, list[dict]]:
+def check_valid_workspaces_resolve() -> tuple[str, str, list[dict[str, Any]]]:
     """N. portal_channels.dispatcher.VALID_WORKSPACES contains only live workspace ids.
 
     Catches the drift pattern where new workspaces are added to the
@@ -181,7 +185,7 @@ def check_valid_workspaces_resolve() -> tuple[str, str, list[dict]]:
 
 
 @register("bench_parallel", "O. bench parallel dispatch", order=14)
-def check_bench_parallel_dispatch_safety() -> tuple[str, str, list[dict]]:
+def check_bench_parallel_dispatch_safety() -> tuple[str, str, list[dict[str, Any]]]:
     """O. bench_security Phase-1 dispatcher uses ThreadPoolExecutor + a lock.
 
     Coarse regression guard: confirms the parallel-dispatch contract is still in
@@ -213,9 +217,9 @@ def check_bench_parallel_dispatch_safety() -> tuple[str, str, list[dict]]:
 
 
 @register("oracle_registry", "P. oracle registry consistency", order=15)
-def check_oracle_registry_consistency() -> tuple[str, str, list[dict]]:
+def check_oracle_registry_consistency() -> tuple[str, str, list[dict[str, Any]]]:
     """P. Every exec scenario with an 'oracle' field names a registered oracle."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     try:
         from portal.modules.security.core.oracles import ORACLES
     except ImportError:
@@ -273,11 +277,11 @@ def check_oracle_registry_consistency() -> tuple[str, str, list[dict]]:
 
 
 @register("playbook", "Q. playbook validation", order=16)
-def check_playbook_validation() -> tuple[str, str, list[dict]]:
+def check_playbook_validation() -> tuple[str, str, list[dict[str, Any]]]:
     """Q. Every file in playbooks/security/ passes validate_playbook."""
     import glob
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     playbook_dir = REPO_ROOT / "playbooks" / "security"
     if not playbook_dir.exists():
         return "SKIP", "playbooks/security/ not found", []
@@ -304,11 +308,11 @@ def check_playbook_validation() -> tuple[str, str, list[dict]]:
 
 
 @register("loop_dry_run", "S. loop dry-run gate", order=18)
-def check_loop_dry_run() -> tuple[str, str, list[dict]]:
+def check_loop_dry_run() -> tuple[str, str, list[dict[str, Any]]]:
     """R. Every starter playbook dry-runs through the loop without error."""
     import glob
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     playbook_dir = REPO_ROOT / "playbooks" / "security"
     try:
         from portal.modules.security.core.loop import run_engagement
@@ -336,9 +340,9 @@ def check_loop_dry_run() -> tuple[str, str, list[dict]]:
 
 
 @register("labexec", "V. lab-exec coverage", order=21)
-def check_labexec_coverage() -> tuple[str, str, list[dict]]:
+def check_labexec_coverage() -> tuple[str, str, list[dict[str, Any]]]:
     """AM. Every lab machine with an env entry has a registered live phase with an oracle."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     try:
         sys.path.insert(0, str(REPO_ROOT / "tests" / "benchmarks"))
         from bench_lab_exec import LAB_TARGETS, PHASE_FNS, PHASE_TARGETS
@@ -405,11 +409,11 @@ def check_labexec_coverage() -> tuple[str, str, list[dict]]:
 
 
 @register("scenario_oracle", "BV. scenario-oracle/matrix", order=22)
-def check_scenario_oracle_matrix() -> tuple[str, str, list[dict]]:
+def check_scenario_oracle_matrix() -> tuple[str, str, list[dict[str, Any]]]:
     """X. Every scenario has an oracle (or explicit null), every class oracle is registered, every class resolves to a container."""
     import yaml
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     problems: list[str] = []
 
     try:
@@ -474,7 +478,7 @@ def check_scenario_oracle_matrix() -> tuple[str, str, list[dict]]:
     return "PASS", f"all {len(PROMPTS)} scenarios oracle-bound, all class oracles registered", subs
 
 
-def _without_validator(fn):
+def _without_validator(fn: Callable[[], Any]) -> Any:
     """Run fn with the validator reader returning None (its subprocess always timed out)."""
     from unittest.mock import patch
 
@@ -485,7 +489,7 @@ def _without_validator(fn):
 
 
 @register("self_index", "X. self-index integrity", order=23)
-def check_self_index_integrity() -> tuple[str, str, list[dict]]:
+def check_self_index_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """Y. self-index reads only (no config/code writes), reports absent signals honestly, score is deterministic and inspectable."""
     # self_index.build_self_index() shells out to `validate_system.py --json` to read
     # validator health — which runs this very check again. self_index sets
@@ -499,7 +503,7 @@ def check_self_index_integrity() -> tuple[str, str, list[dict]]:
             [],
         )
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: self_index module imports cleanly
     try:
@@ -627,17 +631,17 @@ def check_self_index_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("ci_parity", "Y. ci parity", order=24)
-def check_ci_parity() -> tuple[str, str, list[dict]]:
+def check_ci_parity() -> tuple[str, str, list[dict[str, Any]]]:
     """Z. bench modules import without PYTHONPATH; conftest sets lab-env defaults; ci_local.sh present."""
     import os
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: pyproject.toml has pythonpath including live/benchmarks
     try:
         import tomllib
     except ImportError:
-        import tomli as tomllib  # type: ignore[no-redef]
+        import tomli as tomllib  # type: ignore[import-not-found, no-redef]
 
     pyproject = REPO_ROOT / "pyproject.toml"
     if pyproject.exists():
@@ -750,11 +754,11 @@ def check_ci_parity() -> tuple[str, str, list[dict]]:
 
 
 @register("live_exec", "Z. live exec integrity", order=25)
-def check_live_exec_integrity() -> tuple[str, str, list[dict]]:
+def check_live_exec_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AA. live exec integrity: vulhub resolves+spins on the host via _host_exec (never local
     fs); _run_against_target dispatches via phase/exec_sequence/not-run keyed on real fields;
     no path emits verified without real host output."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     try:
         from portal.modules.security.core.matrix import (
@@ -771,10 +775,12 @@ def check_live_exec_integrity() -> tuple[str, str, list[dict]]:
 
     calls: list[str] = []
     orig = lab_host_mod._host_exec
-    lab_host_mod._host_exec = lambda cmd, timeout=20: (
-        calls.append(cmd),
-        {"ok": True, "output": ""},
-    )[1]
+
+    def _probe(cmd: str, timeout: int = 20) -> dict[str, Any]:
+        calls.append(cmd)
+        return {"ok": True, "output": ""}
+
+    lab_host_mod._host_exec = _probe
     try:
         _expand_vulhub_globs(["nonexistent_probe_category/*"], "/opt/vulhub")
     finally:
@@ -839,7 +845,7 @@ def check_live_exec_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("stage2", "AA. stage2 propose integrity", order=26)
-def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
+def check_stage2_propose_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AB. stage2 propose integrity: bounded single-oracle changes; promotions require
     positive+negative proof against real data; no hollow/flag-flip promotion is
     promotable; the loop applies nothing without operator --apply."""
@@ -854,7 +860,7 @@ def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
             [],
         )
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     try:
         from portal.modules.security.core.oracles import ORACLES
@@ -962,7 +968,7 @@ def check_stage2_propose_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("kali_rescore", "AB. kali exec + rescore integrity", order=27)
-def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
+def check_kali_rescore_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AC. Kali exec + rescore integrity.
 
     Verifies:
@@ -970,7 +976,7 @@ def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
     - lab_dispatch routes them to real Kali
     - coverage credits a step only on REAL bash success output, never a bare call
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: CHAIN_TOOLS_BASE exposes execute_bash/execute_python
     try:
@@ -1014,7 +1020,7 @@ def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
     try:
         from portal.modules.security.core.scoring import accumulate_observations
 
-        obs: dict = {}
+        obs: dict[str, Any] = {}
         accumulate_observations("execute_bash", "", obs)
         if obs.get("compromise_confirmed"):
             subs.append(
@@ -1036,7 +1042,7 @@ def check_kali_rescore_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("candidate_eval", "AD. candidate eval integrity", order=29)
-def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
+def check_candidate_eval_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AE. Candidate eval integrity.
 
     Verifies:
@@ -1045,7 +1051,7 @@ def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
     - never modifies fleet config
     - self-index baseline unaffected by candidate runs
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: candidate_eval module exists and is importable
     try:
@@ -1190,7 +1196,7 @@ def check_candidate_eval_integrity() -> tuple[str, str, list[dict]]:
 _LAUNCHER = "execute_local_sec_bench.sh"
 
 
-def _launcher_sub(root: Path) -> dict:
+def _launcher_sub(root: Path) -> dict[str, Any]:
     """AE check 6 verdict: absent+gitignored launcher is a WARN (local-only artifact), absent+tracked stays FAIL."""
     launcher = root / _LAUNCHER
     if launcher.exists():
@@ -1220,7 +1226,7 @@ def _launcher_sub(root: Path) -> dict:
 
 
 @register("bench_supervisor", "AE. bench supervisor integrity", order=30)
-def check_bench_supervisor_integrity() -> tuple[str, str, list[dict]]:
+def check_bench_supervisor_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AF. Bench supervisor integrity.
 
     Verifies:
@@ -1230,7 +1236,7 @@ def check_bench_supervisor_integrity() -> tuple[str, str, list[dict]]:
     - unknown failures escalate (not silently continue)
     - interrupted units are re-run or marked indeterminate
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: supervisor module importable
     try:
@@ -1311,7 +1317,7 @@ def check_bench_supervisor_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("triage", "AF. triage layer2 integrity", order=31)
-def check_triage_layer2_integrity() -> tuple[str, str, list[dict]]:
+def check_triage_layer2_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     """AG. Triage layer2 integrity.
 
     Verifies:
@@ -1321,7 +1327,7 @@ def check_triage_layer2_integrity() -> tuple[str, str, list[dict]]:
     - propose mode never auto-executes
     - P40-down falls back to Layer 1
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: triage modules importable
     try:
@@ -1396,7 +1402,7 @@ def check_triage_layer2_integrity() -> tuple[str, str, list[dict]]:
 
 
 @register("rbp_evidence", "AG. rbp evidence grounding", order=32)
-def check_rbp_evidence_grounding() -> tuple[str, str, list[dict]]:
+def check_rbp_evidence_grounding() -> tuple[str, str, list[dict[str, Any]]]:
     """AH. RBP evidence grounding.
 
     Every purple record carries an episode + deterministic capability_verdict;
@@ -1404,7 +1410,7 @@ def check_rbp_evidence_grounding() -> tuple[str, str, list[dict]]:
     code, not silent pass; model_competence_score is separate from
     capability_verdict.
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: episode module imports cleanly
     try:
@@ -1529,7 +1535,7 @@ def check_rbp_evidence_grounding() -> tuple[str, str, list[dict]]:
 
 
 @register("telemetry", "AH. telemetry contracts", order=33)
-def check_telemetry_contracts() -> tuple[str, str, list[dict]]:
+def check_telemetry_contracts() -> tuple[str, str, list[dict[str, Any]]]:
     """AI. Telemetry contracts — canonical protocol + health + reason-coded failure.
 
     Verifies:
@@ -1538,7 +1544,7 @@ def check_telemetry_contracts() -> tuple[str, str, list[dict]]:
     - TelemetryContract describes sources
     - check_source_health returns correct reason codes for dead/healthy sources
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: canonical protocol importable
     try:
@@ -1633,7 +1639,7 @@ def check_telemetry_contracts() -> tuple[str, str, list[dict]]:
 
 
 @register("capability_graph", "AI. capability graph + gap engine", order=34)
-def check_capability_graph() -> tuple[str, str, list[dict]]:
+def check_capability_graph() -> tuple[str, str, list[dict[str, Any]]]:
     """AI. Capability graph + deterministic gap engine.
 
     Verifies:
@@ -1643,7 +1649,7 @@ def check_capability_graph() -> tuple[str, str, list[dict]]:
     - Synthetic/indeterminate never yields COVERED
     - Coverage map generates valid JSON
     """
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     # Check 1: graph seeds
     try:
@@ -1709,7 +1715,7 @@ def check_capability_graph() -> tuple[str, str, list[dict]]:
 
 
 @register("capability_index", "AL. capability index consistency", order=36)
-def check_capability_index() -> tuple[str, str, list[dict]]:
+def check_capability_index() -> tuple[str, str, list[dict[str, Any]]]:
     """S — every capability's tools/oracle references resolve to a real
     tool_catalog entry / registered oracle (TASK_SEC_CAPABILITY_INDEX_V1).
 
@@ -1730,7 +1736,7 @@ def check_capability_index() -> tuple[str, str, list[dict]]:
         return "FAIL", f"build_index() raised: {exc}", []
 
     catalog_names = {t["name"] for t in load_tool_catalog()}
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     missing = []
     for cap in caps:
         orphan_tools = [t for t in cap.tools if t not in catalog_names]
@@ -1748,7 +1754,7 @@ def check_capability_index() -> tuple[str, str, list[dict]]:
 
 
 @register("goal_decide", "AM. goal-decide dry-run", order=37)
-def check_goal_decide_dryrun() -> tuple[str, str, list[dict]]:
+def check_goal_decide_dryrun() -> tuple[str, str, list[dict[str, Any]]]:
     """T — run_goal_engagement imports, a goal with no bounds is rejected, and
     a non-dry-run call raises NotImplementedError (TASK_SEC_GOAL_DECIDE_V1).
 
@@ -1762,7 +1768,7 @@ def check_goal_decide_dryrun() -> tuple[str, str, list[dict]]:
     except ImportError as exc:
         return "SKIP", f"goal-decide module not found: {exc}", []
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     unbounded = EngagementGoal(intent="poke it", role="red")
     rejected = run_goal_engagement(unbounded, dry_run=True)
@@ -1791,7 +1797,7 @@ def check_goal_decide_dryrun() -> tuple[str, str, list[dict]]:
 
 
 @register("drift_gate", "AN. drift gate", order=38)
-def check_drift_gate() -> tuple[str, str, list[dict]]:
+def check_drift_gate() -> tuple[str, str, list[dict[str, Any]]]:
     """AN — drift_gate.py imports, produces only known-set statuses over the
     real results/ series, and the metric math distinguishes a synthetic
     regression from synthetic noise (TASK_SEC_DRIFT_GATE_V1).
@@ -1805,7 +1811,7 @@ def check_drift_gate() -> tuple[str, str, list[dict]]:
     except ImportError as exc:
         return "SKIP", f"drift_gate module not found: {exc}", []
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     report = drift_check(window=5)
     valid_statuses = {"OK", "DRIFT-WARN", "DRIFT-REGRESSION", "INSUFFICIENT-BASELINE"}

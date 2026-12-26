@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ._shared import REPO_ROOT
 from .registry import register
 
 
 @register("agent_core", "AO. agent core", order=39)
-def check_agent_core() -> tuple[str, str, list[dict]]:
+def check_agent_core() -> tuple[str, str, list[dict[str, Any]]]:
     """AO. Platform agent loop is core + inverted.
 
     (1) portal.platform.agent imports cleanly.
@@ -18,7 +20,7 @@ def check_agent_core() -> tuple[str, str, list[dict]]:
     import ast
     import importlib
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     try:
         importlib.import_module("portal.platform.agent")

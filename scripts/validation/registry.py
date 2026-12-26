@@ -15,18 +15,19 @@ parameterized decorator ``@register(slug, label, order=N)``.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
-_CHECKS: list[tuple[str, str, Callable]] = []
+_CHECKS: list[tuple[str, str, Callable[..., Any]]] = []
 _ORDER: dict[str, int] = {}
 
 
 def register(
-    slug: str, label: str, fn: Callable | None = None, *, order: int | None = None
-) -> Callable:
+    slug: str, label: str, fn: Callable[..., Any] | None = None, *, order: int | None = None
+) -> Callable[..., Any]:
     assert slug not in {s for s, _, _ in _CHECKS}, f"duplicate slug {slug}"
     assert label not in {lb for _, lb, _ in _CHECKS}, f"duplicate label {label}"
 
-    def _decorate(func: Callable) -> Callable:
+    def _decorate(func: Callable[..., Any]) -> Callable[..., Any]:
         _CHECKS.append((slug, label, func))
         if order is not None:
             _ORDER[slug] = order
@@ -37,7 +38,7 @@ def register(
     return _decorate
 
 
-def all_checks() -> list[tuple[str, str, Callable]]:
+def all_checks() -> list[tuple[str, str, Callable[..., Any]]]:
     if _ORDER:
         return sorted(_CHECKS, key=lambda c: _ORDER.get(c[0], len(_CHECKS)))
     return list(_CHECKS)

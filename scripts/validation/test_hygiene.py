@@ -12,6 +12,7 @@ import ast
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from ._shared import REPO_ROOT
 from .registry import register
@@ -106,15 +107,18 @@ def _scan_tests(base: Path) -> tuple[list[str], list[str], list[tuple[str, str, 
         lines = source.splitlines()
         spans = _statements(tree)
         for node in _string_nodes(tree, _prose_ids(tree)):
+            value = node.value
+            if not isinstance(value, str):
+                continue
             where = f"{rel}:{node.lineno}"
-            if "coding_task/" in node.value:
+            if "coding_task/" in value:
                 coding.append(where)
-            absolute.extend(f"{where} ({match.group(0)})" for match in _HOME.finditer(node.value))
+            absolute.extend(f"{where} ({match.group(0)})" for match in _HOME.finditer(value))
             stmt = spans.get(id(node))
             exempt = stmt is not None and any(
                 _MARKER.search(line) for line in lines[stmt.lineno - 1 : stmt.end_lineno]
             )
-            for match in _TOKEN.finditer(node.value):
+            for match in _TOKEN.finditer(value):
                 token = match.group(1)
                 if token.split("/", 1)[0] in top:
                     refs.append((where, token, exempt))
@@ -122,7 +126,7 @@ def _scan_tests(base: Path) -> tuple[list[str], list[str], list[tuple[str, str, 
 
 
 @register("test_paths_tracked", "HX. tests cite only tracked paths", order=213)
-def check_test_paths_tracked(root: Path | None = None) -> tuple[str, str, list[dict]]:
+def check_test_paths_tracked(root: Path | None = None) -> tuple[str, str, list[dict[str, Any]]]:
     """HX. No test names a gitignored `coding_task/` path, an absolute home path, or an ignored path."""
     base = root or REPO_ROOT
     coding, absolute, refs = _scan_tests(base)

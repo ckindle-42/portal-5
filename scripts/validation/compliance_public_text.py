@@ -74,8 +74,8 @@ def _compliance_row_with_text(data: Any) -> bool:
     return any(isinstance(t, dict) and t.get("content") for t in data.get("transcript") or [])
 
 
-def _structural(root: Path, files: list[str]) -> list[dict]:
-    findings: list[dict] = []
+def _structural(root: Path, files: list[str]) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
     for rel in files:
         parts = rel.split("/")
         name = parts[-1].lower()
@@ -110,7 +110,9 @@ def _structural(root: Path, files: list[str]) -> list[dict]:
     return findings
 
 
-def _content(root: Path, *, files: list[str] | None = None) -> tuple[bool, str, list[dict]]:
+def _content(
+    root: Path, *, files: list[str] | None = None
+) -> tuple[bool, str, list[dict[str, Any]]]:
     if importlib.util.find_spec(DETECTOR) is None:
         return False, "detector absent", []
     try:
@@ -148,7 +150,7 @@ def audit(
     *,
     content: bool = True,
     _changed_only: bool | None = None,
-) -> tuple[str, str, list[dict]]:
+) -> tuple[str, str, list[dict[str, Any]]]:
     files = _tracked(root)
     findings = _structural(root, files)
     if content:
@@ -183,5 +185,5 @@ def audit(
     "HK. public tree holds outcome summaries only; run data and operator content stay local",
     order=202,
 )
-def check_compliance_public_text() -> tuple[str, str, list[dict]]:
+def check_compliance_public_text() -> tuple[str, str, list[dict[str, Any]]]:
     return audit()

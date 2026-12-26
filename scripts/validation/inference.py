@@ -14,12 +14,12 @@ from typing import Any
 
 import yaml
 
-from ._shared import REPO_ROOT
+from ._shared import REPO_ROOT, module_getattr
 from .registry import register
 
 
 @register("imports", "A. python imports", order=0)
-def check_imports() -> tuple[str, str, list[dict]]:
+def check_imports() -> tuple[str, str, list[dict[str, Any]]]:
     """A. Every public package imports cleanly."""
     modules = [
         "portal.platform.inference.router_pipe",
@@ -59,9 +59,11 @@ def check_imports() -> tuple[str, str, list[dict]]:
 
 
 @register("pipeline_assembles", "B. pipeline assembles", order=1)
-def check_pipeline_assembles() -> tuple[str, str, list[dict]]:
+def check_pipeline_assembles() -> tuple[str, str, list[dict[str, Any]]]:
     """B. FastAPI app instantiates with all expected routes."""
-    from portal.platform.inference.router_pipe import app
+    import portal.platform.inference.router_pipe as router_pipe
+
+    app = module_getattr(router_pipe, "app")
 
     expected_routes = {
         ("/health", "GET"),
@@ -98,7 +100,7 @@ def check_pipeline_assembles() -> tuple[str, str, list[dict]]:
 
 
 @register("hint_validator", "E. hint validator", order=4)
-def check_hint_validator() -> tuple[str, str, list[dict]]:
+def check_hint_validator() -> tuple[str, str, list[dict[str, Any]]]:
     """E. _validate_workspace_hints returns 0 errors."""
     try:
         from portal.platform.inference.cluster_backends import BackendRegistry
@@ -117,11 +119,14 @@ def check_hint_validator() -> tuple[str, str, list[dict]]:
 
 
 @register("lifespan", "F. lifespan startup", order=5)
-def check_lifespan() -> tuple[str, str, list[dict]]:
+def check_lifespan() -> tuple[str, str, list[dict[str, Any]]]:
     """F. FastAPI lifespan starts and stops cleanly."""
-    from portal.platform.inference.router_pipe import app, lifespan
+    import portal.platform.inference.router_pipe as router_pipe
 
-    async def _run():
+    app = module_getattr(router_pipe, "app")
+    lifespan = module_getattr(router_pipe, "lifespan")
+
+    async def _run() -> tuple[bool, str | None]:
         try:
             async with lifespan(app):
                 pass
@@ -136,7 +141,7 @@ def check_lifespan() -> tuple[str, str, list[dict]]:
 
 
 @register("cli", "G. CLI introspection", order=6)
-def check_cli_introspection() -> tuple[str, str, list[dict]]:
+def check_cli_introspection() -> tuple[str, str, list[dict[str, Any]]]:
     """G. The portal CLI's help + introspection commands work."""
     subs = []
     failed = 0
@@ -181,7 +186,7 @@ _UNIT_SUITE_BUDGET_S = 500
 
 
 @register("unit_tests", "H. unit test suite", order=7)
-def check_unit_tests(*, skip_env_only: bool = True) -> tuple[str, str, list[dict]]:
+def check_unit_tests(*, skip_env_only: bool = True) -> tuple[str, str, list[dict[str, Any]]]:
     """H. Run pytest tests/unit (optionally excluding environment-only files).
 
     Runs pytest under the project venv, not ``sys.executable``: validate_system.py
@@ -269,7 +274,7 @@ def check_unit_tests(*, skip_env_only: bool = True) -> tuple[str, str, list[dict
     "HI. turn trace is read-only telemetry (Ground Rule 4)",
     order=200,
 )
-def check_trace_never_routes() -> tuple[str, str, list[dict]]:
+def check_trace_never_routes() -> tuple[str, str, list[dict[str, Any]]]:
     """HI. The trace read surface is confined to its own module and the endpoints.
 
     Ground Rule 4 keeps conversation state out of routing. The trace store is
@@ -283,7 +288,7 @@ def check_trace_never_routes() -> tuple[str, str, list[dict]]:
         "portal/platform/inference/router/trace.py",
         "portal/platform/inference/router/handlers.py",
     }
-    offenders: list[dict] = []
+    offenders: list[dict[str, Any]] = []
     for path in REPO_ROOT.glob("portal/**/*.py"):
         rel = path.relative_to(REPO_ROOT).as_posix()
         if rel in allowed:
@@ -439,9 +444,9 @@ def _fleet_findings(
     aliased: set[str],
     families: list[dict[str, set[str]]],
     reasons: set[str],
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """WARN findings for the fleet fallback rule, one sub-result per finding."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     for mid, entry in sorted(seats.items()):
         exempt = bool(entry.get("keep_reason")) or bool(_DRAFT_RE.search(mid))
         if mid in aliased or exempt:
@@ -473,7 +478,7 @@ def _fleet_findings(
     return subs
 
 
-def _finding_summary(subs: list[dict]) -> str:
+def _finding_summary(subs: list[dict[str, Any]]) -> str:
     """First three finding names as one truncated line, for the check detail."""
     sample = "; ".join(s["name"] for s in subs[:3])
     if len(sample) > 180:
@@ -485,7 +490,7 @@ def _finding_summary(subs: list[dict]) -> str:
 @register("fleet_fallback_rule", "HY. fleet fallback rule", order=214)
 def check_fleet_fallback_rule(
     config_path: str | Path | None = None,
-) -> tuple[str, str, list[dict]]:
+) -> tuple[str, str, list[dict[str, Any]]]:
     """HY. One oMLX checkpoint + one Ollama GGUF fallback per model family.
 
     A family joins the `aliases:` pairs to ids sharing a normalised lineage key
@@ -552,9 +557,11 @@ def _mtp_twins_by_family(backends: list[dict[str, Any]]) -> dict[str, set[str]]:
     return family_of
 
 
-def _mtp_findings(seats: dict[str, dict[str, Any]], family_of: dict[str, set[str]]) -> list[dict]:
+def _mtp_findings(
+    seats: dict[str, dict[str, Any]], family_of: dict[str, set[str]]
+) -> list[dict[str, Any]]:
     """WARN findings for the MTP intake rule, one sub-result per finding."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     for mid, entry in sorted(seats.items()):
         if not _mtp_eligible(mid) or _MTP_RE.search(mid) or _DRAFT_RE.search(mid):
             continue
@@ -591,7 +598,7 @@ def _mtp_findings(seats: dict[str, dict[str, Any]], family_of: dict[str, set[str
 @register("mtp_intake_rule", "HZ. MTP intake rule", order=215)
 def check_mtp_intake_rule(
     config_path: str | Path | None = None,
-) -> tuple[str, str, list[dict]]:
+) -> tuple[str, str, list[dict[str, Any]]]:
     """HZ. Qualifying dense/light-MoE oMLX seats carry an MTP twin or a decline.
 
     Eligibility is the proven -oQ4e-mtp profile (24-32B total params, dense or

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ._shared import REPO_ROOT
 from .registry import register
@@ -49,7 +50,7 @@ def _headings(text: str) -> list[tuple[int, int, str]]:
 _GUARDED_DOCS = ("README.md",)
 
 
-def _guarded_docs() -> list:
+def _guarded_docs() -> list[Any]:
     return [REPO_ROOT / rel for rel in _GUARDED_DOCS]
 
 
@@ -102,7 +103,7 @@ def _doc_failures(rel: str, text: str) -> list[str]:
 
 
 @register("doc_voice_guard", "HF. doc voice + structure integrity", order=79)
-def check_doc_voice() -> tuple[str, str, list[dict]]:
+def check_doc_voice() -> tuple[str, str, list[dict[str, Any]]]:
     """HF. Four hard-fail axes on `README.md` (widen to all Tier-1 once T2/T5–T10
     clear the pre-migration debt in the other docs).
 

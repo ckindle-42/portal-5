@@ -23,6 +23,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from scripts.validation.registry import register
 
@@ -49,7 +50,7 @@ def _when(stamp: str) -> datetime | None:
         return None
 
 
-def _problems(data: dict) -> list[str]:
+def _problems(data: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     basis = data.get("verdict_basis")
     if basis not in VERDICT_BASES:
@@ -64,9 +65,11 @@ def _problems(data: dict) -> list[str]:
     return problems
 
 
-def audit(roots: tuple[Path, ...] = ROOTS, cutoff: str = CUTOFF_UTC) -> tuple[str, str, list[dict]]:
+def audit(
+    roots: tuple[Path, ...] = ROOTS, cutoff: str = CUTOFF_UTC
+) -> tuple[str, str, list[dict[str, Any]]]:
     limit = _when(cutoff)
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     checked = 0
     for root in roots:
         if not root.is_dir():
@@ -107,5 +110,5 @@ def audit(roots: tuple[Path, ...] = ROOTS, cutoff: str = CUTOFF_UTC) -> tuple[st
     "HJ. compliance suite receipts declare how verdicts were reached and what ran",
     order=201,
 )
-def check_compliance_receipts_declare_basis() -> tuple[str, str, list[dict]]:
+def check_compliance_receipts_declare_basis() -> tuple[str, str, list[dict[str, Any]]]:
     return audit()

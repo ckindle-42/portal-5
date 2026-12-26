@@ -51,15 +51,15 @@ def _passthrough_names(tree: ast.AST) -> set[str]:
     changed = True
     while changed:
         changed = False
-        for names, value in bindings:
-            direct_base = any("/ollama" in val for val in _strings(value)) or any(
+        for names, bound in bindings:
+            direct_base = any("/ollama" in val for val in _strings(bound)) or any(
                 isinstance(node, ast.Call)
                 and getattr(node.func, "id", "") in {"native_ollama_base", "_native_ollama_base"}
-                for node in ast.walk(value)
+                for node in ast.walk(bound)
             )
             refs = {
                 node.id if isinstance(node, ast.Name) else node.attr
-                for node in ast.walk(value)
+                for node in ast.walk(bound)
                 if isinstance(node, (ast.Name, ast.Attribute))
             }
             if (direct_base or refs & passthrough) and not names <= passthrough:

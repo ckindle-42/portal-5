@@ -7,13 +7,14 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from ._shared import REPO_ROOT
 from .registry import register
 
 
 @register("workspace_module_tag", "AP. workspace module tag", order=40)
-def check_workspace_module_tag() -> tuple[str, str, list[dict]]:
+def check_workspace_module_tag() -> tuple[str, str, list[dict[str, Any]]]:
     """AP. Every workspace in portal.yaml + bench_workspaces.yaml carries a module: tag."""
     import yaml
 
@@ -34,7 +35,7 @@ def check_workspace_module_tag() -> tuple[str, str, list[dict]]:
 
 
 @register("mcp_module_tag", "AQ. mcp module tag", order=41)
-def check_mcp_module_tag() -> tuple[str, str, list[dict]]:
+def check_mcp_module_tag() -> tuple[str, str, list[dict[str, Any]]]:
     """AQ. Every mcp_fleet entry in config/portal.yaml carries a module: tag (hard-fail)."""
     import yaml
 
@@ -49,7 +50,7 @@ def check_mcp_module_tag() -> tuple[str, str, list[dict]]:
 
 
 @register("persona_module_tag", "AR. persona module tag", order=42)
-def check_persona_module_tag() -> tuple[str, str, list[dict]]:
+def check_persona_module_tag() -> tuple[str, str, list[dict[str, Any]]]:
     """AR. Every persona YAML carries a module: tag (hard-fail)."""
     import glob
 
@@ -75,7 +76,7 @@ def check_persona_module_tag() -> tuple[str, str, list[dict]]:
 
 
 @register("persona_prompt_uniqueness", "AS. persona prompt uniqueness", order=43)
-def check_persona_prompt_uniqueness() -> tuple[str, str, list[dict]]:
+def check_persona_prompt_uniqueness() -> tuple[str, str, list[dict[str, Any]]]:
     """AS. No two personas share a byte-identical system_prompt.
 
     Personas using `prompt_template:` are excluded from the hash comparison —
@@ -111,7 +112,7 @@ def check_persona_prompt_uniqueness() -> tuple[str, str, list[dict]]:
 
 
 @register("alias_ratchet", "AT. alias ratchet", order=44)
-def check_alias_ratchet() -> tuple[str, str, list[dict]]:
+def check_alias_ratchet() -> tuple[str, str, list[dict[str, Any]]]:
     """AT. Zero live-code references to a retired pre-collapse workspace alias.
 
     Hard assertion: zero non-comment occurrences of any of the 23 retired
@@ -129,7 +130,7 @@ def check_alias_ratchet() -> tuple[str, str, list[dict]]:
     distinction precise instead of guessing.
     """
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
-    from alias_census import run_census
+    from alias_census import run_census  # type: ignore[import-not-found]
 
     result = run_census()
     code_hits = result["code_hits_by_file"]
@@ -150,7 +151,7 @@ def check_alias_ratchet() -> tuple[str, str, list[dict]]:
 
 
 @register("routing_regression", "AU. routing regression (served model)", order=45)
-def check_routing_regression() -> tuple[str, str, list[dict]]:
+def check_routing_regression() -> tuple[str, str, list[dict[str, Any]]]:
     """AU. Routing decisions match the versioned baseline (served model, not just id).
 
     Runs the committed corpus (tests/routing/corpus.json) through the current
@@ -186,7 +187,7 @@ def check_routing_regression() -> tuple[str, str, list[dict]]:
 
 
 @register("persona_intent", "AV. persona intent (identity vs served model)", order=46)
-def check_persona_intent() -> tuple[str, str, list[dict]]:
+def check_persona_intent() -> tuple[str, str, list[dict[str, Any]]]:
     """AV. A persona's system_prompt identity claim matches its served model.
 
     Catches the bug class "right workspace, wrong served model" — a persona
@@ -223,7 +224,7 @@ _CTX_HYGIENE_GRANDFATHERED = {
 
 
 @register("eval_workspace_config_hygiene", "BW. eval-workspace config hygiene", order=72)
-def check_eval_workspace_config_hygiene() -> tuple[str, str, list[dict]]:
+def check_eval_workspace_config_hygiene() -> tuple[str, str, list[dict[str, Any]]]:
     """BW. eval/bench-* workspaces don't repeat the Deepwen CAD config churn.
 
     Two footguns cost three benching passes (TASK-BENCH-FOLLOWUP-001):

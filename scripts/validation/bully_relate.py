@@ -9,8 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 from .registry import register
+
+if TYPE_CHECKING:
+    from portal.modules.security.core.bully.artifact_graph import GradeableUnit
 
 _DATA_ROOT = Path(
     os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data"))
@@ -23,7 +27,7 @@ def _run_evidence(name: str) -> Path | None:
 
 
 @register("bully_capability_denial", "BY. capability status never denies a read", order=74)
-def check_capability_never_denies_read() -> tuple[str, str, list[dict]]:
+def check_capability_never_denies_read() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.connectors import IterableIngestConnector, QueryIntent
     from portal.modules.security.core.bully.data_plane import CAPABILITIES, DataPlane
 
@@ -45,7 +49,7 @@ def check_capability_never_denies_read() -> tuple[str, str, list[dict]]:
 
 
 @register("bully_score_eligibility", "BZ. score never claimed without eligibility", order=75)
-def check_score_requires_eligibility() -> tuple[str, str, list[dict]]:
+def check_score_requires_eligibility() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import measurement
     from portal.modules.security.core.bully.anchors import AnchorLibrary
 
@@ -71,7 +75,7 @@ def check_score_requires_eligibility() -> tuple[str, str, list[dict]]:
 @register(
     "bully_pairwise_relational", "CA. relational properties are pairwise, not per-source", order=76
 )
-def check_relational_properties_pairwise() -> tuple[str, str, list[dict]]:
+def check_relational_properties_pairwise() -> tuple[str, str, list[dict[str, Any]]]:
     import inspect
 
     from portal.modules.security.core.bully import measurement
@@ -90,7 +94,7 @@ def check_relational_properties_pairwise() -> tuple[str, str, list[dict]]:
 
 
 @register("bully_lineage_corroboration", "CB. lineage prevents cross-corroboration", order=77)
-def check_lineage_prevents_corroboration() -> tuple[str, str, list[dict]]:
+def check_lineage_prevents_corroboration() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import measurement
 
     groups = measurement.LineageGroups(groups={"a": "shared", "b": "shared"})
@@ -104,7 +108,7 @@ def check_lineage_prevents_corroboration() -> tuple[str, str, list[dict]]:
 @register(
     "bully_anchor_provenance_required", "CC. anchor never asserted without provenance", order=78
 )
-def check_anchor_requires_provenance() -> tuple[str, str, list[dict]]:
+def check_anchor_requires_provenance() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.anchors import PROVENANCE_TIERS, make_anchor
 
     anchor = make_anchor("advisory", {}, source_id="x")
@@ -120,7 +124,7 @@ def check_anchor_requires_provenance() -> tuple[str, str, list[dict]]:
 
 
 @register("bully_outcome_write_back", "CD. every outcome is written back as an anchor", order=79)
-def check_outcome_always_written_back() -> tuple[str, str, list[dict]]:
+def check_outcome_always_written_back() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import compounding
     from portal.modules.security.core.bully import signatures as sig_mod
     from portal.modules.security.core.bully.anchors import AnchorLibrary
@@ -143,7 +147,7 @@ def check_outcome_always_written_back() -> tuple[str, str, list[dict]]:
     "CE. SYSTEM_GENERATED never scores or raises confidence",
     order=80,
 )
-def check_system_generated_never_ground_truth() -> tuple[str, str, list[dict]]:
+def check_system_generated_never_ground_truth() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import measurement, provenance
     from portal.modules.security.core.bully.anchors import AnchorLibrary
 
@@ -162,7 +166,7 @@ def check_system_generated_never_ground_truth() -> tuple[str, str, list[dict]]:
 
 
 @register("bully_depth_cap_enforced", "CF. anchor generation depth cap enforced", order=81)
-def check_depth_cap_enforced() -> tuple[str, str, list[dict]]:
+def check_depth_cap_enforced() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import provenance
     from portal.modules.security.core.bully.anchors import make_anchor
 
@@ -184,7 +188,7 @@ def check_depth_cap_enforced() -> tuple[str, str, list[dict]]:
     "CG. held-out canary set never appears in the anchor library",
     order=82,
 )
-def check_canary_never_written_back() -> tuple[str, str, list[dict]]:
+def check_canary_never_written_back() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import canary
 
     protected = canary.CanarySet(protected_record_ids=frozenset({"heldout-1"}))
@@ -202,7 +206,7 @@ def check_canary_never_written_back() -> tuple[str, str, list[dict]]:
     "CH. a consumer ignoring relation confidence is rejected",
     order=83,
 )
-def check_consumer_honours_confidence() -> tuple[str, str, list[dict]]:
+def check_consumer_honours_confidence() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import calibration
 
     ignoring_confidence = calibration.gate_escalation(0.1, has_independent_evidence=True)
@@ -219,7 +223,7 @@ def check_consumer_honours_confidence() -> tuple[str, str, list[dict]]:
     "CI. uncertainty_reasons is never constant across inputs",
     order=84,
 )
-def check_uncertainty_reasons_vary() -> tuple[str, str, list[dict]]:
+def check_uncertainty_reasons_vary() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import degeneracy
 
     constant = [
@@ -245,7 +249,7 @@ def check_uncertainty_reasons_vary() -> tuple[str, str, list[dict]]:
 # input still passes (N4: a guard that cannot fail is a defect).
 
 
-def _cousin_arrival(**kwargs):
+def _cousin_arrival(**kwargs: Any) -> SimpleNamespace:
     defaults = dict(
         signature_id="s1",
         action_sequence=[],
@@ -259,7 +263,7 @@ def _cousin_arrival(**kwargs):
     return SimpleNamespace(**defaults)
 
 
-def _cousin_corpus() -> list[dict]:
+def _cousin_corpus() -> list[dict[str, Any]]:
     """A small anchor corpus with a majority-boilerplate window and one
     distinguishable parent -- the same shape the C.1 contract tests use, so
     IDF weighting behaves predictably across these checks."""
@@ -290,7 +294,7 @@ def _cousin_corpus() -> list[dict]:
     "CJ. cousin coverage never gates classification",
     order=85,
 )
-def check_cousin_coverage_never_gates() -> tuple[str, str, list[dict]]:
+def check_cousin_coverage_never_gates() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -316,7 +320,7 @@ def check_cousin_coverage_never_gates() -> tuple[str, str, list[dict]]:
     "CK. cousin distance is normalized and comparable across coverage",
     order=86,
 )
-def check_cousin_distance_normalized() -> tuple[str, str, list[dict]]:
+def check_cousin_distance_normalized() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -342,7 +346,7 @@ def check_cousin_distance_normalized() -> tuple[str, str, list[dict]]:
     "CL. cousin attack axis is never required of the arrival",
     order=87,
 )
-def check_cousin_attack_axis_output_only() -> tuple[str, str, list[dict]]:
+def check_cousin_attack_axis_output_only() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -362,7 +366,7 @@ def check_cousin_attack_axis_output_only() -> tuple[str, str, list[dict]]:
     "CM. cousin delta is present on every COUSIN_CANDIDATE",
     order=88,
 )
-def check_cousin_delta_mandatory() -> tuple[str, str, list[dict]]:
+def check_cousin_delta_mandatory() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -382,7 +386,7 @@ def check_cousin_delta_mandatory() -> tuple[str, str, list[dict]]:
     "CN. no parent named outside a cousin verdict",
     order=89,
 )
-def check_cousin_no_overclaim() -> tuple[str, str, list[dict]]:
+def check_cousin_no_overclaim() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -406,7 +410,7 @@ def check_cousin_no_overclaim() -> tuple[str, str, list[dict]]:
     "CO. INSUFFICIENT_VIEW and NOVEL_NOTABLE are both reachable and distinct",
     order=90,
 )
-def check_cousin_bin_split_reachable() -> tuple[str, str, list[dict]]:
+def check_cousin_bin_split_reachable() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import cousin_relation as cr
 
     anchors = _cousin_corpus()
@@ -440,7 +444,7 @@ def check_cousin_bin_split_reachable() -> tuple[str, str, list[dict]]:
     "CP. compounding is never scored on SYSTEM_GENERATED truth",
     order=91,
 )
-def check_compounding_external_only() -> tuple[str, str, list[dict]]:
+def check_compounding_external_only() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import measurement
     from portal.modules.security.core.bully.anchors import AnchorLibrary
 
@@ -468,7 +472,7 @@ def check_compounding_external_only() -> tuple[str, str, list[dict]]:
     "CQ. uncertainty reasons vary within a source, not just across sources",
     order=92,
 )
-def check_uncertainty_varies_within_source() -> tuple[str, str, list[dict]]:
+def check_uncertainty_varies_within_source() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import degeneracy
 
     constant_within_each = []
@@ -503,7 +507,7 @@ def check_uncertainty_varies_within_source() -> tuple[str, str, list[dict]]:
 # ── CR-DA: M.2 unknown-cousin invariants (TASK_BULLY_UNKNOWN_COUSIN_V1) ────
 
 
-def _unit_from_verbs(verbs: list[str], entity: str) -> object:
+def _unit_from_verbs(verbs: list[str], entity: str) -> GradeableUnit:
     from portal.modules.security.core.bully.artifact_graph import build_graph, enumerate_units
 
     records = [
@@ -519,7 +523,7 @@ def _unit_from_verbs(verbs: list[str], entity: str) -> object:
     "CR. not in the library is never treated as not a concern (P2)",
     order=93,
 )
-def check_library_absence_never_suppresses_concern() -> tuple[str, str, list[dict]]:
+def check_library_absence_never_suppresses_concern() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import unit_outcome as uo
 
@@ -542,7 +546,7 @@ def check_library_absence_never_suppresses_concern() -> tuple[str, str, list[dic
     "CS. no classification gate reads coverage (carried from C.5)",
     order=94,
 )
-def check_channel_coverage_never_gates_classification() -> tuple[str, str, list[dict]]:
+def check_channel_coverage_never_gates_classification() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import unit_relation as ur
 
     unit = _unit_from_verbs(["AssumeRole", "ListBuckets", "AttachUserPolicy"], "attacker")
@@ -557,7 +561,7 @@ def check_channel_coverage_never_gates_classification() -> tuple[str, str, list[
     relation = ur.grade_unit_against_type(unit, anchor)
     if relation.shape.relation == "NOT_AT_ALL" and relation.shape.coverage == 1.0:
         return "FAIL", "a fully-observed shape channel was downgraded to NOT_AT_ALL", []
-    empty_anchor: dict = {"record_id": "t2"}
+    empty_anchor: dict[str, Any] = {"record_id": "t2"}
     unobservable_relation = ur.grade_unit_against_type(unit, empty_anchor)
     if unobservable_relation.vocabulary.relation != "NOT_AT_ALL":
         return "FAIL", "an unobservable channel produced a relation other than NOT_AT_ALL", []
@@ -571,7 +575,7 @@ def check_channel_coverage_never_gates_classification() -> tuple[str, str, list[
     "CT. every concern-raising outcome carries a non-empty ConcernBrief",
     order=95,
 )
-def check_every_concern_carries_a_brief() -> tuple[str, str, list[dict]]:
+def check_every_concern_carries_a_brief() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.anchors import AnchorLibrary
     from portal.modules.security.core.bully.unit_outcome import (
@@ -604,7 +608,7 @@ def check_every_concern_carries_a_brief() -> tuple[str, str, list[dict]]:
     "CU. KNOWN_INSTANCE never ranks above COUSIN/NOVEL (P1)",
     order=96,
 )
-def check_known_instance_never_headlines() -> tuple[str, str, list[dict]]:
+def check_known_instance_never_headlines() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.anchors import AnchorLibrary
     from portal.modules.security.core.bully.unit_outcome import (
@@ -641,7 +645,7 @@ def check_known_instance_never_headlines() -> tuple[str, str, list[dict]]:
     "CV. INSUFFICIENT_VIEW and NOVEL are distinct and both reachable",
     order=97,
 )
-def check_insufficient_view_and_novel_are_distinct() -> tuple[str, str, list[dict]]:
+def check_insufficient_view_and_novel_are_distinct() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.artifact_graph import (
         GradeableUnit,
@@ -715,7 +719,7 @@ def check_insufficient_view_and_novel_are_distinct() -> tuple[str, str, list[dic
     "CW. shape and vocabulary channels stay separable (P3)",
     order=98,
 )
-def check_shape_and_vocabulary_channels_are_separable() -> tuple[str, str, list[dict]]:
+def check_shape_and_vocabulary_channels_are_separable() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import unit_relation as ur
 
     # Same class shape, entirely disjoint literal vocabulary.
@@ -739,7 +743,7 @@ def check_shape_and_vocabulary_channels_are_separable() -> tuple[str, str, list[
     "CX. temporal adjacency never creates an edge without a shared entity (P4)",
     order=99,
 )
-def check_temporal_adjacency_requires_shared_entity() -> tuple[str, str, list[dict]]:
+def check_temporal_adjacency_requires_shared_entity() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.artifact_graph import build_graph
 
     records = [
@@ -763,7 +767,7 @@ def check_temporal_adjacency_requires_shared_entity() -> tuple[str, str, list[di
     "CY. leave-one-family-out is computed and published whenever a full-library number is",
     order=100,
 )
-def check_leave_one_out_published_beside_full_library() -> tuple[str, str, list[dict]]:
+def check_leave_one_out_published_beside_full_library() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import unit_measurement as um
     from portal.modules.security.core.bully.anchors import AnchorLibrary
@@ -795,7 +799,7 @@ def check_leave_one_out_published_beside_full_library() -> tuple[str, str, list[
     "CZ. evaluation artifacts never originate from type-contributing datasets (T.2)",
     order=101,
 )
-def check_evaluation_datasets_never_contaminate_types() -> tuple[str, str, list[dict]]:
+def check_evaluation_datasets_never_contaminate_types() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import unit_measurement as um
 
     unsplit = um.HeldOutSplit(
@@ -821,7 +825,7 @@ def check_evaluation_datasets_never_contaminate_types() -> tuple[str, str, list[
     "DA. NOVEL requires positive remarkability against the baseline, never mere absence",
     order=102,
 )
-def check_novel_requires_positive_remarkability() -> tuple[str, str, list[dict]]:
+def check_novel_requires_positive_remarkability() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.unit_outcome import resolve_unit_outcome
 
@@ -840,7 +844,7 @@ def check_novel_requires_positive_remarkability() -> tuple[str, str, list[dict]]
     "DB. no unit is emitted from a source whose role map is invalid (Q1)",
     order=103,
 )
-def check_no_unit_from_invalid_role_map() -> tuple[str, str, list[dict]]:
+def check_no_unit_from_invalid_role_map() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.artifact_graph import build_graph, enumerate_units
 
     unextractable = [
@@ -874,7 +878,7 @@ def check_no_unit_from_invalid_role_map() -> tuple[str, str, list[dict]]:
     "DC. field roles resolve for >=3 disjoint schemas (Q2), against the E.3 fixture",
     order=104,
 )
-def check_field_roles_resolve_plural_schemas() -> tuple[str, str, list[dict]]:
+def check_field_roles_resolve_plural_schemas() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import blend
     from portal.modules.security.core.bully.artifact_graph import build_graph
 
@@ -893,7 +897,7 @@ def check_field_roles_resolve_plural_schemas() -> tuple[str, str, list[dict]]:
     "DD. an extraction failure never produces a shared shape feature (the RC1 pattern)",
     order=105,
 )
-def check_extraction_failure_never_shared_shape() -> tuple[str, str, list[dict]]:
+def check_extraction_failure_never_shared_shape() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.artifact_graph import build_graph, enumerate_units
 
     # Two unrelated unextractable sources -- under the RC1 defect both would
@@ -917,7 +921,7 @@ def check_extraction_failure_never_shared_shape() -> tuple[str, str, list[dict]]
     "DE. remarkability of an identical fitted+scored unit is ~0.0 (RC3)",
     order=106,
 )
-def check_identical_fit_score_near_zero() -> tuple[str, str, list[dict]]:
+def check_identical_fit_score_near_zero() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
 
     unit = _unit_from_verbs(["AssumeRole", "ListBuckets", "AttachUserPolicy"], "attacker")
@@ -934,7 +938,7 @@ def check_identical_fit_score_near_zero() -> tuple[str, str, list[dict]]:
     "DF. the falsification ladder is validated on shape_distance, the deciding variable (RC4)",
     order=107,
 )
-def check_ladder_validated_on_shape_distance() -> tuple[str, str, list[dict]]:
+def check_ladder_validated_on_shape_distance() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import unit_ladder as ul
 
     parent_verbs = ["AssumeRole", "ListBuckets", "AttachUserPolicy"]
@@ -955,7 +959,7 @@ def check_ladder_validated_on_shape_distance() -> tuple[str, str, list[dict]]:
     "DG. neither-channel-observable never surfaces as a concern, only INSUFFICIENT_VIEW (RC5)",
     order=108,
 )
-def check_neither_channel_never_a_concern() -> tuple[str, str, list[dict]]:
+def check_neither_channel_never_a_concern() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.artifact_graph import GradeableUnit
     from portal.modules.security.core.bully.unit_outcome import resolve_unit_outcome
@@ -986,7 +990,7 @@ def check_neither_channel_never_a_concern() -> tuple[str, str, list[dict]]:
     "DH. cousin_recall excludes NOVEL outcomes (RC6)",
     order=109,
 )
-def check_cousin_recall_excludes_novel() -> tuple[str, str, list[dict]]:
+def check_cousin_recall_excludes_novel() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import unit_measurement as um
 
@@ -1025,7 +1029,7 @@ def check_cousin_recall_excludes_novel() -> tuple[str, str, list[dict]]:
     "DI. absolute recall is published whenever conditional recall is (RC6)",
     order=110,
 )
-def check_absolute_recall_published() -> tuple[str, str, list[dict]]:
+def check_absolute_recall_published() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import unit_measurement as um
     from portal.modules.security.core.bully.anchors import AnchorLibrary
@@ -1057,7 +1061,9 @@ def check_absolute_recall_published() -> tuple[str, str, list[dict]]:
     "DJ. generated ground truth reaches scoring only through the sealed wall (Q3)",
     order=111,
 )
-def check_ground_truth_only_through_sealed_wall(tmp_path=None) -> tuple[str, str, list[dict]]:
+def check_ground_truth_only_through_sealed_wall(
+    tmp_path: Any = None,
+) -> tuple[str, str, list[dict[str, Any]]]:
     import tempfile
     from pathlib import Path
 
@@ -1095,7 +1101,7 @@ def check_ground_truth_only_through_sealed_wall(tmp_path=None) -> tuple[str, str
     "DK. injected artifacts carry family/technique/chain/step labels (Q4)",
     order=112,
 )
-def check_injected_artifacts_carry_labels() -> tuple[str, str, list[dict]]:
+def check_injected_artifacts_carry_labels() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import blend
 
     _records, provenance = blend.compose_blend()
@@ -1119,7 +1125,7 @@ def check_injected_artifacts_carry_labels() -> tuple[str, str, list[dict]]:
     "DL. retired hunt orchestrator and CLI remain absent after consolidation",
     order=113,
 )
-def check_retired_hunt_orchestrator_absent() -> tuple[str, str, list[dict]]:
+def check_retired_hunt_orchestrator_absent() -> tuple[str, str, list[dict[str, Any]]]:
     from pathlib import Path
 
     core = Path(__file__).resolve().parents[2] / "portal" / "modules" / "security" / "core"
@@ -1138,7 +1144,7 @@ def check_retired_hunt_orchestrator_absent() -> tuple[str, str, list[dict]]:
     "DM. SAME never arises from a non-behavioural (L1/L2-only) match (R3)",
     order=114,
 )
-def check_same_requires_behavioural_match() -> tuple[str, str, list[dict]]:
+def check_same_requires_behavioural_match() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import loop_grader, pyramid
 
     l1_only_subj = [pyramid.level_feature("sourcetype=x", "CONSTANT")]
@@ -1166,7 +1172,7 @@ def check_same_requires_behavioural_match() -> tuple[str, str, list[dict]]:
     "DN. extraction blindness -> ANOMALOUS_UNCLASSIFIED+INDETERMINATE, never DIFFERENT (Q1)",
     order=115,
 )
-def check_blindness_is_indeterminate() -> tuple[str, str, list[dict]]:
+def check_blindness_is_indeterminate() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import loop_grader
 
     seeded = loop_grader.grade_for_loop([], None, None, distance=None)
@@ -1190,7 +1196,7 @@ def check_blindness_is_indeterminate() -> tuple[str, str, list[dict]]:
     "DO. a cross-vocabulary cousin (disjoint tokens, shared spine) grades SIMILAR",
     order=116,
 )
-def check_cross_vocabulary_cousin_grades_similar() -> tuple[str, str, list[dict]]:
+def check_cross_vocabulary_cousin_grades_similar() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import loop_grader, pyramid
 
     aws = [
@@ -1219,7 +1225,7 @@ def check_cross_vocabulary_cousin_grades_similar() -> tuple[str, str, list[dict]
     "DP. ANOMALOUS_UNCLASSIFIED reaches the scoreboard discovery axis end to end",
     order=117,
 )
-def check_anomalous_reaches_discovery_axis() -> tuple[str, str, list[dict]]:
+def check_anomalous_reaches_discovery_axis() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import scoreboard as scoreboard_mod
 
     same_record = {
@@ -1253,10 +1259,10 @@ def check_anomalous_reaches_discovery_axis() -> tuple[str, str, list[dict]]:
     "DQ. a confirmed cousin reaches a handoff detection draft",
     order=118,
 )
-def check_confirmed_cousin_reaches_handoff() -> tuple[str, str, list[dict]]:
+def check_confirmed_cousin_reaches_handoff() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import handoff as handoff_mod
 
-    def _fake_call_model(model: str, messages: list[dict]) -> dict:
+    def _fake_call_model(model: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "content": "```spl\nindex=* sourcetype=windows:security EventCode=4672\n```\n"
             "```sigma\ntitle: seeded\n```"
@@ -1291,7 +1297,7 @@ def check_confirmed_cousin_reaches_handoff() -> tuple[str, str, list[dict]]:
     "DR. the milestone run's plane is live or the run is BLOCKED with a reason (R4)",
     order=119,
 )
-def check_milestone_run_plane_live_or_blocked() -> tuple[str, str, list[dict]]:
+def check_milestone_run_plane_live_or_blocked() -> tuple[str, str, list[dict[str, Any]]]:
     import json
 
     path = _run_evidence("BULLY_LOOP_MILESTONE_RUN_R6_V1.json")
@@ -1311,7 +1317,7 @@ def check_milestone_run_plane_live_or_blocked() -> tuple[str, str, list[dict]]:
     "DS. every match carries a pyramid level and robustness",
     order=120,
 )
-def check_every_match_carries_level_and_robustness() -> tuple[str, str, list[dict]]:
+def check_every_match_carries_level_and_robustness() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import pyramid
 
     empty_match = pyramid.match_level([], [])
@@ -1341,12 +1347,11 @@ _SCOREBOARD_CONFORMANCE_HISTORICAL_RUN_DOCS = (
 )
 
 
-def _scoreboard_conformance_docs_dir():
-
+def _scoreboard_conformance_docs_dir() -> Path:
     return _DATA_ROOT / "docs"
 
 
-def _scoreboard_conformance_new_run_docs():
+def _scoreboard_conformance_new_run_docs() -> list[tuple[str, Any]]:
     """Every `docs/BULLY_*RUN*.json` that is NOT one of the five grandfathered
     historical runs -- i.e. a run this task's conformance guard must hold to
     the real contract, not merely tolerate with an errata pointer."""
@@ -1367,7 +1372,9 @@ def _scoreboard_conformance_new_run_docs():
     "W.0-errata'd historical run",
     order=121,
 )
-def check_scoreboard_conformance_every_run_conforms_or_errata() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_every_run_conforms_or_errata() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully.scoreboard_conformance import check_run
 
     for name, run_json in _scoreboard_conformance_new_run_docs():
@@ -1388,7 +1395,7 @@ def check_scoreboard_conformance_every_run_conforms_or_errata() -> tuple[str, st
     "DU. no run publishes a 'scoreboard' block whose keys are not scoreboard.update()'s contract",
     order=122,
 )
-def check_scoreboard_conformance_no_proxy_block() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_no_proxy_block() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.scoreboard_conformance import check_run
 
     for name, run_json in _scoreboard_conformance_new_run_docs():
@@ -1410,7 +1417,9 @@ def check_scoreboard_conformance_no_proxy_block() -> tuple[str, str, list[dict]]
     "DV. trust_mean_rank and false_flag_count are present in every new run (W.2)",
     order=123,
 )
-def check_scoreboard_conformance_correctness_axis_present() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_correctness_axis_present() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully.scoreboard_conformance import check_run
 
     for name, run_json in _scoreboard_conformance_new_run_docs():
@@ -1425,7 +1434,7 @@ def check_scoreboard_conformance_correctness_axis_present() -> tuple[str, str, l
     "DW. per_row retains the full score_record contract",
     order=124,
 )
-def check_scoreboard_conformance_per_row_full_contract() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_per_row_full_contract() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.scoreboard_conformance import check_run
 
     for name, run_json in _scoreboard_conformance_new_run_docs():
@@ -1440,7 +1449,7 @@ def check_scoreboard_conformance_per_row_full_contract() -> tuple[str, str, list
     "DX. the trust axis is not fed hardcoded nulls (W.3)",
     order=125,
 )
-def check_scoreboard_conformance_trust_axis_not_nulled() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_trust_axis_not_nulled() -> tuple[str, str, list[dict[str, Any]]]:
     """`trust_axis_fed_nulls` is WARN-severity in the underlying guard by
     design (task residual risks): a live run where BIN genuinely was never
     driven for any assessment looks identical, on this signal alone, to the
@@ -1469,7 +1478,7 @@ def check_scoreboard_conformance_trust_axis_not_nulled() -> tuple[str, str, list
     "(drift guard, never hardcoded from prose)",
     order=126,
 )
-def check_scoreboard_conformance_contract_no_drift() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_contract_no_drift() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import scoreboard as scoreboard_mod
     from portal.modules.security.core.bully.scoreboard_conformance import (
         SCOREBOARD_UPDATE_CONTRACT,
@@ -1492,7 +1501,7 @@ def check_scoreboard_conformance_contract_no_drift() -> tuple[str, str, list[dic
     "DZ. the conformance guard FAILs all five historical runs (W.5 permanent regression)",
     order=127,
 )
-def check_scoreboard_conformance_fails_historical_runs() -> tuple[str, str, list[dict]]:
+def check_scoreboard_conformance_fails_historical_runs() -> tuple[str, str, list[dict[str, Any]]]:
     import json
 
     from portal.modules.security.core.bully.scoreboard_conformance import check_run
@@ -1520,13 +1529,13 @@ def check_scoreboard_conformance_fails_historical_runs() -> tuple[str, str, list
     "EA. every notifying class (SAME/SIMILAR/ANOMALOUS_UNCLASSIFIED) fires; DIFFERENT never does (X1)",
     order=128,
 )
-def check_analyst_loop_notifying_classes() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_notifying_classes() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import analyst_loop as al
     from portal.modules.security.core.bully.contracts import RELATIONSHIPS
 
     fired: dict[str, bool] = {}
     for relationship in RELATIONSHIPS:
-        notified = []
+        notified: list[dict[str, Any]] = []
         concern = al.raise_concern(
             assessment_id="as-ci",
             entity_id="e-ci",
@@ -1555,7 +1564,7 @@ def check_analyst_loop_notifying_classes() -> tuple[str, str, list[dict]]:
     "EB. should_escalate is the ONLY suppression path -- no threshold/gate on attention",
     order=129,
 )
-def check_analyst_loop_only_suppressor() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_only_suppressor() -> tuple[str, str, list[dict[str, Any]]]:
     import inspect
 
     from portal.modules.security.core.bully import analyst_loop as al
@@ -1571,7 +1580,7 @@ def check_analyst_loop_only_suppressor() -> tuple[str, str, list[dict]]:
         return "FAIL", f"raise_concern exposes a threshold-shaped parameter: {suspicious}", []
 
     # should_escalate=False is the only way to suppress a notifying class.
-    notified = []
+    notified: list[dict[str, Any]] = []
     suppressed = al.raise_concern(
         assessment_id="as-ci",
         entity_id="e-ci",
@@ -1582,7 +1591,7 @@ def check_analyst_loop_only_suppressor() -> tuple[str, str, list[dict]]:
     if suppressed is not None or notified:
         return "FAIL", "should_escalate=False did not suppress", []
 
-    notified2 = []
+    notified2: list[dict[str, Any]] = []
     unsuppressed = al.raise_concern(
         assessment_id="as-ci",
         entity_id="e-ci",
@@ -1600,7 +1609,7 @@ def check_analyst_loop_only_suppressor() -> tuple[str, str, list[dict]]:
     "EC. all three verdicts write back; BENIGN writes BENIGN_CLOSE at ANALYST_CONFIRMED",
     order=130,
 )
-def check_analyst_loop_verdicts_write_back() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_verdicts_write_back() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import analyst_loop as al
     from portal.modules.security.core.bully import signatures as sig_mod
     from portal.modules.security.core.bully.anchors import AnchorLibrary
@@ -1619,7 +1628,7 @@ def check_analyst_loop_verdicts_write_back() -> tuple[str, str, list[dict]]:
             assessment_id="as-ci", entity_id="e-ci", relationship="SAME", notify=lambda _p: None
         )
         _closed, anchor = al.record_verdict(
-            concern, verdict, anchor_library=lib, signature=signature
+            cast(al.Concern, concern), verdict, anchor_library=lib, signature=signature
         )
         if anchor is None:
             return "FAIL", f"{verdict} produced no anchor", []
@@ -1643,7 +1652,7 @@ def check_analyst_loop_verdicts_write_back() -> tuple[str, str, list[dict]]:
     "ED. UNSURE writes weak/SYSTEM_GENERATED and cannot raise confidence (G.2)",
     order=131,
 )
-def check_analyst_loop_unsure_weak() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_unsure_weak() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import analyst_loop as al
     from portal.modules.security.core.bully import signatures as sig_mod
     from portal.modules.security.core.bully.anchors import AnchorLibrary
@@ -1658,7 +1667,9 @@ def check_analyst_loop_unsure_weak() -> tuple[str, str, list[dict]]:
         relationship="ANOMALOUS_UNCLASSIFIED",
         notify=lambda _p: None,
     )
-    _closed, anchor = al.record_verdict(concern, al.UNSURE, anchor_library=lib, signature=signature)
+    _closed, anchor = al.record_verdict(
+        cast(al.Concern, concern), al.UNSURE, anchor_library=lib, signature=signature
+    )
     if anchor is None:
         return "FAIL", "UNSURE produced no anchor -- uncertainty was discarded, not retained", []
     if anchor.grade != "weak":
@@ -1683,10 +1694,10 @@ def check_analyst_loop_unsure_weak() -> tuple[str, str, list[dict]]:
     "EE. the notification payload carries concern_class distinguishing known_bad from unknown_cousin (X4)",
     order=132,
 )
-def check_analyst_loop_payload_carries_concern_class() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_payload_carries_concern_class() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import analyst_loop as al
 
-    payloads = []
+    payloads: list[dict[str, Any]] = []
     for relationship in ("SAME", "SIMILAR", "ANOMALOUS_UNCLASSIFIED"):
         al.raise_concern(
             assessment_id="as-ci",
@@ -1715,7 +1726,7 @@ def check_analyst_loop_payload_carries_concern_class() -> tuple[str, str, list[d
     "EF. a run publishing concerns publishes the maturation report (X6)",
     order=133,
 )
-def check_analyst_loop_run_publishes_maturation_report() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_run_publishes_maturation_report() -> tuple[str, str, list[dict[str, Any]]]:
     import json
     import os
     from pathlib import Path
@@ -1755,7 +1766,7 @@ def check_analyst_loop_run_publishes_maturation_report() -> tuple[str, str, list
     "EG. handoff/BIN are never imported by the concern-notification path (X.6 design note)",
     order=134,
 )
-def check_analyst_loop_handoff_bin_off_path() -> tuple[str, str, list[dict]]:
+def check_analyst_loop_handoff_bin_off_path() -> tuple[str, str, list[dict[str, Any]]]:
     import ast
     from pathlib import Path
 
@@ -1787,7 +1798,7 @@ def check_analyst_loop_handoff_bin_off_path() -> tuple[str, str, list[dict]]:
     "EH. X.6's per_row yields INVALID from truth_acceptance (permanent regression, Y.1)",
     order=135,
 )
-def check_truth_x6_per_row_yields_invalid() -> tuple[str, str, list[dict]]:
+def check_truth_x6_per_row_yields_invalid() -> tuple[str, str, list[dict[str, Any]]]:
     import json
     import os
     from pathlib import Path
@@ -1816,7 +1827,7 @@ def check_truth_x6_per_row_yields_invalid() -> tuple[str, str, list[dict]]:
     "EI. no acceptance criterion is satisfiable without a sealed-truth join (Y.1)",
     order=136,
 )
-def check_truth_acceptance_requires_sealed_truth_join() -> tuple[str, str, list[dict]]:
+def check_truth_acceptance_requires_sealed_truth_join() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import truth_acceptance as ta
 
     # Seeded violation: a run whose grader's own labels split into two
@@ -1842,7 +1853,7 @@ def check_truth_acceptance_requires_sealed_truth_join() -> tuple[str, str, list[
     "EJ. a background-only graded population is INVALID (Y.1)",
     order=137,
 )
-def check_truth_background_only_population_invalid() -> tuple[str, str, list[dict]]:
+def check_truth_background_only_population_invalid() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import truth_acceptance as ta
 
     rows = [{"implant_class_ground_truth": "background", "relationship": "NONE"} for _ in range(20)]
@@ -1863,7 +1874,9 @@ def check_truth_background_only_population_invalid() -> tuple[str, str, list[dic
     "EK. selection_report is published whenever implants were shipped (Y.3)",
     order=138,
 )
-def check_truth_selection_report_published_when_implants_shipped() -> tuple[str, str, list[dict]]:
+def check_truth_selection_report_published_when_implants_shipped() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     import json
 
     path = _run_evidence("BULLY_TRUTH_ACCEPTANCE_RUN_Y6_V1.json")
@@ -1902,7 +1915,7 @@ def check_truth_selection_report_published_when_implants_shipped() -> tuple[str,
     order=139,
 )
 def check_truth_scripted_verdict_contradicting_truth_writes_no_anchor() -> tuple[
-    str, str, list[dict]
+    str, str, list[dict[str, Any]]
 ]:
     from portal.modules.security.core.bully import analyst_loop as al
     from portal.modules.security.core.bully import signatures as sig_mod
@@ -1923,7 +1936,7 @@ def check_truth_scripted_verdict_contradicting_truth_writes_no_anchor() -> tuple
         notify=lambda _p: None,
     )
     closed, anchor = al.record_verdict(
-        concern,
+        cast(al.Concern, concern),
         al.CONFIRMED,
         anchor_library=lib,
         signature=signature,
@@ -1936,7 +1949,11 @@ def check_truth_scripted_verdict_contradicting_truth_writes_no_anchor() -> tuple
         return "FAIL", "refused write did not record a reason on the closed concern", []
     # Same verdict from a real analyst (scripted=False, default) must still write.
     closed2, anchor2 = al.record_verdict(
-        concern, al.CONFIRMED, anchor_library=lib, signature=signature, ground_truth="background"
+        cast(al.Concern, concern),
+        al.CONFIRMED,
+        anchor_library=lib,
+        signature=signature,
+        ground_truth="background",
     )
     if anchor2 is None:
         return "FAIL", "a REAL analyst verdict was wrongly blocked by the truth guard", []
@@ -1949,7 +1966,7 @@ def check_truth_scripted_verdict_contradicting_truth_writes_no_anchor() -> tuple
     order=140,
 )
 def check_truth_alignment_below_coverage_never_grades_exact_or_cousin() -> tuple[
-    str, str, list[dict]
+    str, str, list[dict[str, Any]]
 ]:
     from portal.modules.security.core.bully.series_cousin import (
         BehaviouralSeries,
@@ -2001,7 +2018,9 @@ def check_truth_alignment_below_coverage_never_grades_exact_or_cousin() -> tuple
     "EN. classifier output distribution and entropy are published every run (Y.5)",
     order=141,
 )
-def check_truth_classifier_distribution_and_entropy_published() -> tuple[str, str, list[dict]]:
+def check_truth_classifier_distribution_and_entropy_published() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     import json
 
     path = _run_evidence("BULLY_TRUTH_ACCEPTANCE_RUN_Y6_V1.json")
@@ -2033,14 +2052,14 @@ def check_truth_classifier_distribution_and_entropy_published() -> tuple[str, st
     "EO. JSON-shaped _raw captures the real payload, never silently dropped (D5, Y.6)",
     order=142,
 )
-def check_truth_json_raw_parsed_not_dropped() -> tuple[str, str, list[dict]]:
+def check_truth_json_raw_parsed_not_dropped() -> tuple[str, str, list[dict[str, Any]]]:
     import sys
     from pathlib import Path
 
     scripts_dir = Path(__file__).resolve().parents[2] / "scripts"
     if str(scripts_dir) not in sys.path:
         sys.path.insert(0, str(scripts_dir))
-    import bully_loop_milestone_run as r6
+    import bully_loop_milestone_run as r6  # type: ignore[import-not-found]
 
     rec = {"_raw": '{"actor.id": "adv8370", "detail": {"src_id": "adv5738"}}'}
     parsed = r6._parse_raw_kv(rec)
@@ -2065,7 +2084,7 @@ def check_truth_json_raw_parsed_not_dropped() -> tuple[str, str, list[dict]]:
 # ── D-CI: TASK_BULLY_DISCOVERY_FIRST_V1 invariants ─────────────────────────
 
 
-def _majority_and_attack_units() -> tuple[list, list]:
+def _majority_and_attack_units() -> tuple[list[Any], list[Any]]:
     """A baseline fit ONLY on a routine majority shape, plus a small attack
     shape sharing every structural boilerplate token (edge mix, span, size,
     entity role) but none of its behavioural bigrams -- the fixture several
@@ -2106,7 +2125,7 @@ def _majority_and_attack_units() -> tuple[list, list]:
     "EP. discover() accepts no anchor library (D2, signature check)",
     order=143,
 )
-def check_discovery_no_anchor_library_param() -> tuple[str, str, list[dict]]:
+def check_discovery_no_anchor_library_param() -> tuple[str, str, list[dict[str, Any]]]:
     import inspect
 
     from portal.modules.security.core.bully import discovery as disc
@@ -2126,7 +2145,7 @@ def check_discovery_no_anchor_library_param() -> tuple[str, str, list[dict]]:
     "EQ. no code path makes surfacing conditional on a catalogue match alone (D1)",
     order=144,
 )
-def check_library_never_sole_trigger() -> tuple[str, str, list[dict]]:
+def check_library_never_sole_trigger() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import anchors as anc
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully.unit_outcome import resolve_unit_outcome
@@ -2158,7 +2177,7 @@ def check_library_never_sole_trigger() -> tuple[str, str, list[dict]]:
     "ER. a discovery with resembles_nothing is still surfaced, never a miss (D4)",
     order=145,
 )
-def check_resembles_nothing_still_surfaced() -> tuple[str, str, list[dict]]:
+def check_resembles_nothing_still_surfaced() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import discovery as disc
 
@@ -2189,7 +2208,7 @@ def check_resembles_nothing_still_surfaced() -> tuple[str, str, list[dict]]:
     "ES. cousin clusters are computed without the library (D3, signature check)",
     order=146,
 )
-def check_cousin_clusters_library_free() -> tuple[str, str, list[dict]]:
+def check_cousin_clusters_library_free() -> tuple[str, str, list[dict[str, Any]]]:
     import inspect
 
     from portal.modules.security.core.bully import discovery as disc
@@ -2209,7 +2228,7 @@ def check_cousin_clusters_library_free() -> tuple[str, str, list[dict]]:
     "ET. cousin-cluster ranking is by remarkability, not cluster size (D5)",
     order=147,
 )
-def check_ranked_by_rarity_not_cluster_size() -> tuple[str, str, list[dict]]:
+def check_ranked_by_rarity_not_cluster_size() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import discovery as disc
     from portal.modules.security.core.bully.artifact_graph import GradeableUnit
@@ -2268,7 +2287,7 @@ def check_ranked_by_rarity_not_cluster_size() -> tuple[str, str, list[dict]]:
     "EU. >90% of units in one outcome bucket FAILS the run (D.4)",
     order=148,
 )
-def check_degeneracy_gate() -> tuple[str, str, list[dict]]:
+def check_degeneracy_gate() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import truth_acceptance as ta
 
     degenerate_rows = [{"relationship": "SAME"} for _ in range(95)] + [
@@ -2295,7 +2314,7 @@ def check_degeneracy_gate() -> tuple[str, str, list[dict]]:
     "EV. tail_remarkability beats mean remarkability on the seeded attack case (D.1)",
     order=149,
 )
-def check_tail_remarkability_beats_mean() -> tuple[str, str, list[dict]]:
+def check_tail_remarkability_beats_mean() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import baseline as bl
     from portal.modules.security.core.bully import discovery as disc
 
@@ -2325,7 +2344,7 @@ def check_tail_remarkability_beats_mean() -> tuple[str, str, list[dict]]:
     "EW. every behaviour-table label classifies to itself",
     order=150,
 )
-def check_behavior_table_self_recognition() -> tuple[str, str, list[dict]]:
+def check_behavior_table_self_recognition() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import pyramid as p
 
     labels = ("auth", "enumerate", "execute", "destroy", "escalate", "collect", "c2_exfil")
@@ -2347,7 +2366,7 @@ def check_behavior_table_self_recognition() -> tuple[str, str, list[dict]]:
     "EX. a run below the haystack floor, or without Lane A, is not a haystack (C1)",
     order=151,
 )
-def check_corpus_bed_below_floor_or_no_lane_a_is_invalid() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_below_floor_or_no_lane_a_is_invalid() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     small = cb.assess_bed({"portal5_lab": 500}, records_read=500, units_fitted=0, units_scored=0)
@@ -2374,7 +2393,7 @@ def check_corpus_bed_below_floor_or_no_lane_a_is_invalid() -> tuple[str, str, li
     "EY. every planned cousin's parent technique is drawn from the answer key (C2)",
     order=152,
 )
-def check_corpus_bed_cousin_parent_in_answer_key() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_cousin_parent_in_answer_key() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
     from portal.modules.security.core.bully.bots_answer_key import BOTS_ANSWER_KEY
 
@@ -2403,7 +2422,7 @@ def check_corpus_bed_cousin_parent_in_answer_key() -> tuple[str, str, list[dict]
     "EZ. floor, product and cost are published separately, never averaged (C3)",
     order=153,
 )
-def check_corpus_bed_floor_product_cost_never_averaged() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_floor_product_cost_never_averaged() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     real_bed = cb.assess_bed(
@@ -2437,7 +2456,7 @@ def check_corpus_bed_floor_product_cost_never_averaged() -> tuple[str, str, list
     "FA. the BOTS answer key is never imported by grading modules (C4/Q3)",
     order=154,
 )
-def check_corpus_bed_answer_key_never_reaches_grader() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_answer_key_never_reaches_grader() -> tuple[str, str, list[dict[str, Any]]]:
     import ast
     from pathlib import Path
 
@@ -2471,7 +2490,9 @@ def check_corpus_bed_answer_key_never_reaches_grader() -> tuple[str, str, list[d
     "FB. the baseline fit population exceeds the scored population (C5, fit wide/score narrow)",
     order=155,
 )
-def check_corpus_bed_fit_population_exceeds_scored_population() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_fit_population_exceeds_scored_population() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from pathlib import Path
 
     path = Path(__file__).resolve().parents[2] / "scripts" / "bully_analyst_loop_run.py"
@@ -2494,7 +2515,7 @@ def check_corpus_bed_fit_population_exceeds_scored_population() -> tuple[str, st
     "FC. resolve_indexes() includes every installed BOTS index (Lane A)",
     order=156,
 )
-def check_corpus_bed_resolve_indexes_includes_all_bots() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_resolve_indexes_includes_all_bots() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     indexes = cb.resolve_indexes()
@@ -2509,7 +2530,7 @@ def check_corpus_bed_resolve_indexes_includes_all_bots() -> tuple[str, str, list
     "FD. D.4's own record counts still yield is_haystack=False (permanent regression)",
     order=157,
 )
-def check_corpus_bed_d4_counts_never_a_haystack() -> tuple[str, str, list[dict]]:
+def check_corpus_bed_d4_counts_never_a_haystack() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     bed = cb.assess_bed({"portal5_lab": 2000}, records_read=2000, units_fitted=0, units_scored=0)
@@ -2542,10 +2563,12 @@ def check_corpus_bed_d4_counts_never_a_haystack() -> tuple[str, str, list[dict]]
     "sourcetype semantics, not a verb-substring table (T1)",
     order=158,
 )
-def check_real_telemetry_captured_records_use_telemetry_behavior() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_captured_records_use_telemetry_behavior() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import artifact_graph as ag
 
-    records = [
+    records: list[dict[str, Any]] = [
         {"__source_id": "lab-splunk:wineventlog:security", "EventCode": "4624", "host": "h1"},
         {"__source_id": "lab-splunk:wineventlog:security", "EventCode": "4672", "host": "h1"},
         {"__source_id": "lab-splunk:xmlwineventlog:sysmon", "EventCode": "3", "host": "h1"},
@@ -2572,7 +2595,7 @@ def check_real_telemetry_captured_records_use_telemetry_behavior() -> tuple[str,
     "'unknown' or a majority-class guess (T2)",
     order=159,
 )
-def check_real_telemetry_unmapped_sourcetype_is_empty() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_unmapped_sourcetype_is_empty() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import telemetry_behavior as tb
 
     cls = tb.classify_record({"anything": 1}, "Perfmon:CPU")
@@ -2595,7 +2618,9 @@ def check_real_telemetry_unmapped_sourcetype_is_empty() -> tuple[str, str, list[
     "output-class entropy is a detectable failure (T3)",
     order=160,
 )
-def check_real_telemetry_coverage_report_degenerate_fails() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_coverage_report_degenerate_fails() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import telemetry_behavior as tb
 
     # C.6's exact shape: every real record resolves to one class -- entropy
@@ -2626,7 +2651,9 @@ def check_real_telemetry_coverage_report_degenerate_fails() -> tuple[str, str, l
     "not run (T4)",
     order=161,
 )
-def check_real_telemetry_assess_bed_requires_scale_inputs() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_assess_bed_requires_scale_inputs() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     try:
@@ -2651,7 +2678,9 @@ def check_real_telemetry_assess_bed_requires_scale_inputs() -> tuple[str, str, l
     "is_haystack:true)",
     order=162,
 )
-def check_real_telemetry_zero_records_read_never_a_haystack() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_zero_records_read_never_a_haystack() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     # C.6's exact shape: a 281M-record corpus, zero records actually read.
@@ -2680,7 +2709,9 @@ def check_real_telemetry_zero_records_read_never_a_haystack() -> tuple[str, str,
     "recall reported beside it (T5)",
     order=163,
 )
-def check_real_telemetry_zero_floor_recall_fails_acceptance() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_zero_floor_recall_fails_acceptance() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     bed = cb.assess_bed(
@@ -2717,7 +2748,9 @@ def check_real_telemetry_zero_floor_recall_fails_acceptance() -> tuple[str, str,
     "from a genuine finding",
     order=164,
 )
-def check_real_telemetry_all_unclassified_cluster_is_detectable() -> tuple[str, str, list[dict]]:
+def check_real_telemetry_all_unclassified_cluster_is_detectable() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     """T.3's live diagnostic run against the real corpus bed produced three
     cousin clusters whose `shared_shape` was entirely `""` (honest per T2 --
     every record in them came from a sourcetype `telemetry_behavior` does
@@ -2757,7 +2790,7 @@ def check_real_telemetry_all_unclassified_cluster_is_detectable() -> tuple[str, 
     "window raises rather than defaulting to earliest=0 (I1/I2)",
     order=165,
 )
-def check_investigation_no_earliest_zero() -> tuple[str, str, list[dict]]:
+def check_investigation_no_earliest_zero() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.connectors import QueryIntent
     from portal.modules.security.core.bully.live_connect import _search_from_intent
 
@@ -2785,7 +2818,7 @@ def check_investigation_no_earliest_zero() -> tuple[str, str, list[dict]]:
     "filters cannot discover a source it was not told to look at (I6)",
     order=166,
 )
-def check_investigation_no_sourcetype_filter() -> tuple[str, str, list[dict]]:
+def check_investigation_no_sourcetype_filter() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.investigation_pivot import PivotQuery
 
     q = PivotQuery(
@@ -2811,7 +2844,7 @@ def check_investigation_no_sourcetype_filter() -> tuple[str, str, list[dict]]:
     "truncated reconstruction is never presented as complete (I4)",
     order=167,
 )
-def check_investigation_publishes_truncation_state() -> tuple[str, str, list[dict]]:
+def check_investigation_publishes_truncation_state() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import investigation_pivot as ip
 
     anchor = ip.Anchor(
@@ -2824,10 +2857,10 @@ def check_investigation_publishes_truncation_state() -> tuple[str, str, list[dic
         index="botsv3",
     )
 
-    def execute(query: ip.PivotQuery) -> list[dict]:
+    def execute(query: ip.PivotQuery) -> list[dict[str, Any]]:
         return [{"_time": 1534737600.0, "sourcetype": "st", "entity": query.entity}]
 
-    def extract(row: dict) -> list[tuple[str, str]]:
+    def extract(row: dict[str, Any]) -> list[tuple[str, str]]:
         # always discovers a NEW entity, so a query beyond the cap is always
         # pending -- otherwise max_queries=1 never gets a chance to bind.
         return [("host", f"{row['entity']}-next")]
@@ -2847,7 +2880,7 @@ def check_investigation_publishes_truncation_state() -> tuple[str, str, list[dic
     "is refused, never silently shipped (I5)",
     order=168,
 )
-def check_investigation_cousin_outside_range_refused() -> tuple[str, str, list[dict]]:
+def check_investigation_cousin_outside_range_refused() -> tuple[str, str, list[dict[str, Any]]]:
     import dataclasses
 
     from portal.modules.security.core.bully import corpus_bed as cb
@@ -2871,7 +2904,7 @@ def check_investigation_cousin_outside_range_refused() -> tuple[str, str, list[d
     "FP. pivot recursion is load-bearing -- depth-1 misses what depth-3 reaches",
     order=169,
 )
-def check_investigation_pivot_recursion_load_bearing() -> tuple[str, str, list[dict]]:
+def check_investigation_pivot_recursion_load_bearing() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import investigation_pivot as ip
 
     # entity_a -> entity_b -> entity_c, a two-hop chain only depth>=2 reaches
@@ -2880,11 +2913,12 @@ def check_investigation_pivot_recursion_load_bearing() -> tuple[str, str, list[d
         "entity_b": [("host", "entity_c")],
     }
 
-    def execute(query: ip.PivotQuery) -> list[dict]:
+    def execute(query: ip.PivotQuery) -> list[dict[str, Any]]:
         return [{"_time": query.earliest + 1, "sourcetype": "st", "entity": query.entity}]
 
-    def extract(row: dict) -> list[tuple[str, str]]:
-        return chain.get(row.get("entity"), [])
+    def extract(row: dict[str, Any]) -> list[tuple[str, str]]:
+        entity = row.get("entity")
+        return chain.get(entity, []) if isinstance(entity, str) else []
 
     anchor = ip.Anchor(
         anchor_id="a-1",
@@ -2913,17 +2947,17 @@ def check_investigation_pivot_recursion_load_bearing() -> tuple[str, str, list[d
     "FQ. coverage_report fails on class or source concentration, not just entropy (I5)",
     order=170,
 )
-def check_investigation_classifier_concentration() -> tuple[str, str, list[dict]]:
+def check_investigation_classifier_concentration() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import telemetry_behavior as tb
 
-    records: list[tuple[dict, str]] = []
+    records: list[tuple[dict[str, Any], str]] = []
     records += [({"EventCode": "4624"}, "wineventlog:security")] * 12000
     records += [({"EventCode": "4688"}, "wineventlog:security")] * 6000
     records += [({"EventCode": "1"}, "xmlwineventlog:sysmon")] * 4000
     records += [({"query": "x"}, "stream:dns")] * 3356
     records += [({"_raw": "{}"}, "suricata")] * 20317
 
-    def stub(record: dict, sourcetype: str) -> str:
+    def stub(record: dict[str, Any], sourcetype: str) -> str:
         if sourcetype == "suricata":
             return "evade"
         return tb.classify_record(record, sourcetype)
@@ -2946,13 +2980,13 @@ def check_investigation_classifier_concentration() -> tuple[str, str, list[dict]
     "case for the concentration checks",
     order=171,
 )
-def check_investigation_t3_distribution_regression() -> tuple[str, str, list[dict]]:
+def check_investigation_t3_distribution_regression() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import telemetry_behavior as tb
 
-    records: list[tuple[dict, str]] = [({"_raw": "{}"}, "suricata")] * 20317
+    records: list[tuple[dict[str, Any], str]] = [({"_raw": "{}"}, "suricata")] * 20317
     records += [({"EventCode": "4624"}, "wineventlog:security")] * 25039
 
-    def stub(record: dict, sourcetype: str) -> str:
+    def stub(record: dict[str, Any], sourcetype: str) -> str:
         if sourcetype == "suricata":
             return "evade"
         return tb.classify_record(record, sourcetype)
@@ -2973,7 +3007,9 @@ def check_investigation_t3_distribution_regression() -> tuple[str, str, list[dic
     "plan_cousins -- proven by import-scan, not asserted (I7)",
     order=172,
 )
-def check_investigation_no_discovery_path_imports_curated() -> tuple[str, str, list[dict]]:
+def check_investigation_no_discovery_path_imports_curated() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     import ast
     from pathlib import Path
 
@@ -3007,7 +3043,7 @@ def check_investigation_no_discovery_path_imports_curated() -> tuple[str, str, l
     "(I8)",
     order=173,
 )
-def check_investigation_inference_no_curated_input() -> tuple[str, str, list[dict]]:
+def check_investigation_inference_no_curated_input() -> tuple[str, str, list[dict[str, Any]]]:
     import inspect
 
     from portal.modules.security.core.bully import behavior_inference as bi
@@ -3027,7 +3063,9 @@ def check_investigation_inference_no_curated_input() -> tuple[str, str, list[dic
     "sourcetype count beside every recall figure (I9)",
     order=174,
 )
-def check_investigation_run_publishes_inference_and_unmapped() -> tuple[str, str, list[dict]]:
+def check_investigation_run_publishes_inference_and_unmapped() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     import json
 
     path = _run_evidence("BULLY_INVESTIGATION_RUN_I6_V1.json")
@@ -3050,7 +3088,7 @@ def check_investigation_run_publishes_inference_and_unmapped() -> tuple[str, str
     "classified by behavior_inference",
     order=175,
 )
-def check_investigation_unseen_schema_profiled() -> tuple[str, str, list[dict]]:
+def check_investigation_unseen_schema_profiled() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import behavior_inference as bi
 
     records = []
@@ -3088,7 +3126,7 @@ def check_investigation_unseen_schema_profiled() -> tuple[str, str, list[dict]]:
     "per depth so query one cannot spend what a deeper pivot needs (A2)",
     order=176,
 )
-def check_adaptive_reach_depth_budget_required() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_depth_budget_required() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import adaptive_scope as ascope
     from portal.modules.security.core.bully import investigation_pivot as ip
 
@@ -3102,7 +3140,7 @@ def check_adaptive_reach_depth_budget_required() -> tuple[str, str, list[dict]]:
         index="botsv3",
     )
 
-    def execute(query: ip.PivotQuery) -> list[dict]:
+    def execute(query: ip.PivotQuery) -> list[dict[str, Any]]:
         # A large, constant result regardless of window -- the I.6 shape.
         return [{"_time": query.earliest + 1, "sourcetype": "st", "entity": query.entity}] * 100
 
@@ -3126,7 +3164,7 @@ def check_adaptive_reach_depth_budget_required() -> tuple[str, str, list[dict]]:
     "-- I.6 treated a large result as budget spent (A1)",
     order=177,
 )
-def check_adaptive_reach_saturation_narrows() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_saturation_narrows() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import adaptive_scope as ascope
 
     decision = ascope.next_window(
@@ -3149,7 +3187,7 @@ def check_adaptive_reach_saturation_narrows() -> tuple[str, str, list[dict]]:
     "so a non-pivoting reconstruction is never read as complete (A2)",
     order=178,
 )
-def check_adaptive_reach_publishes_pivot_ran() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_publishes_pivot_ran() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import investigation_pivot as ip
 
     anchor = ip.Anchor(
@@ -3176,7 +3214,9 @@ def check_adaptive_reach_publishes_pivot_ran() -> tuple[str, str, list[dict]]:
     "-- I.6 published reach_recall 1.0 on exactly this shape (A3)",
     order=179,
 )
-def check_adaptive_reach_reach_report_refuses_single_entity() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_reach_report_refuses_single_entity() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully import investigation_pivot as ip
 
     anchor = ip.Anchor(
@@ -3211,7 +3251,7 @@ def check_adaptive_reach_reach_report_refuses_single_entity() -> tuple[str, str,
     "reaching only 0-hop cousins is flagged zero_hop_only (A4)",
     order=180,
 )
-def check_adaptive_reach_distance_recovery_published() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_distance_recovery_published() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import adaptive_scope as ascope
 
     # I.6's exact shape: every cousin recovered, all at 0 hops.
@@ -3237,7 +3277,7 @@ def check_adaptive_reach_distance_recovery_published() -> tuple[str, str, list[d
     "is_haystack: true with 0 scored units (A5)",
     order=181,
 )
-def check_adaptive_reach_zero_scored_units_forces_false() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_zero_scored_units_forces_false() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import corpus_bed as cb
 
     # I.6's exact bed shape.
@@ -3261,7 +3301,7 @@ def check_adaptive_reach_zero_scored_units_forces_false() -> tuple[str, str, lis
     "saturating a flat cap) is a permanent regression case for pivot_ran",
     order=182,
 )
-def check_adaptive_reach_i6_density_permanent_regression() -> tuple[str, str, list[dict]]:
+def check_adaptive_reach_i6_density_permanent_regression() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import investigation_pivot as ip
 
     chain = {"busy-host": [("user", "stage-1-user")], "stage-1-user": [("resource", "stage-2")]}
@@ -3275,7 +3315,7 @@ def check_adaptive_reach_i6_density_permanent_regression() -> tuple[str, str, li
         index="botsv3",
     )
 
-    def execute(query: ip.PivotQuery) -> list[dict]:
+    def execute(query: ip.PivotQuery) -> list[dict[str, Any]]:
         span_hours = max(query.latest - query.earliest, 1.0) / 3600.0
         n = max(1, int(span_hours * 900))  # I.6's real measured ~900 rows/hour
         return [
@@ -3283,8 +3323,9 @@ def check_adaptive_reach_i6_density_permanent_regression() -> tuple[str, str, li
             for _ in range(n)
         ]
 
-    def extract(row: dict) -> list[tuple[str, str]]:
-        return chain.get(row.get("entity"), [])
+    def extract(row: dict[str, Any]) -> list[tuple[str, str]]:
+        entity = row.get("entity")
+        return chain.get(entity, []) if isinstance(entity, str) else []
 
     inv = ip.investigate(anchor, ["botsv3"], execute, extract)
     if inv.saturation_report is None or not inv.saturation_report.pivot_ran:
@@ -3310,7 +3351,7 @@ def check_adaptive_reach_i6_density_permanent_regression() -> tuple[str, str, li
     "GD. the analytical path receives a stratified sample, never a single batch (K1)",
     order=183,
 )
-def check_scorer_feed_stratified_never_single_batch() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_stratified_never_single_batch() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.score_sample import StratifiedSample
 
     stream = [({"i": i}, f"st-{i % 50}") for i in range(2_000)]
@@ -3329,7 +3370,7 @@ def check_scorer_feed_stratified_never_single_batch() -> tuple[str, str, list[di
     "GE. scorer_input_verdict is published every run and STARVED fails it",
     order=184,
 )
-def check_scorer_feed_verdict_starved_fails() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_verdict_starved_fails() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.score_sample import scorer_input_verdict
 
     starved_report = {
@@ -3357,7 +3398,7 @@ def check_scorer_feed_verdict_starved_fails() -> tuple[str, str, list[dict]]:
     "GF. per-stage records-received is published alongside timing (K2/K3)",
     order=185,
 )
-def check_scorer_feed_records_received_published() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_records_received_published() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.full_pipeline import (
         STAGE_OK,
         PipelineReport,
@@ -3383,7 +3424,7 @@ def check_scorer_feed_records_received_published() -> tuple[str, str, list[dict]
     "a permanent STARVED regression case",
     order=186,
 )
-def check_scorer_feed_f4_profile_permanent_regression() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_f4_profile_permanent_regression() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.full_pipeline import (
         STAGE_OK,
         PipelineReport,
@@ -3414,7 +3455,7 @@ def check_scorer_feed_f4_profile_permanent_regression() -> tuple[str, str, list[
     "GH. a head or tail slice fails the stratification check (K3)",
     order=187,
 )
-def check_scorer_feed_head_or_tail_slice_fails() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_head_or_tail_slice_fails() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.score_sample import scorer_input_verdict
 
     # a flat 1,878-record head slice of a 6,678-record, 325-sourcetype
@@ -3435,7 +3476,7 @@ def check_scorer_feed_head_or_tail_slice_fails() -> tuple[str, str, list[dict]]:
     "GI. docs/BULLY_REVIEW_PROGRAM.md defines the product and derived state (Phase F)",
     order=188,
 )
-def check_scorer_feed_review_program_exists() -> tuple[str, str, list[dict]]:
+def check_scorer_feed_review_program_exists() -> tuple[str, str, list[dict[str, Any]]]:
     from pathlib import Path
 
     path = Path(__file__).resolve().parents[2] / "docs" / "BULLY_REVIEW_PROGRAM.md"
@@ -3453,7 +3494,7 @@ def check_scorer_feed_review_program_exists() -> tuple[str, str, list[dict]]:
 # seeds a violation, confirms rejection, then confirms clean input passes. ──
 
 
-def _scripts_dir():
+def _scripts_dir() -> Path:
     import sys
     from pathlib import Path
 
@@ -3468,7 +3509,7 @@ def _scripts_dir():
     "GJ. the sweep attempts every in-scope entry, or reports it not-attempted (H1)",
     order=189,
 )
-def check_hunt_sweep_every_entry_attempted_or_reported() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_every_entry_attempted_or_reported() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import run_preflight as rpf
 
     progress = rpf.EntryProgress()
@@ -3496,11 +3537,11 @@ def check_hunt_sweep_every_entry_attempted_or_reported() -> tuple[str, str, list
     "GK. a hunt window is read completely; a sampled window raises (H2)",
     order=190,
 )
-def check_hunt_sweep_sampled_window_raises() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_sampled_window_raises() -> tuple[str, str, list[dict[str, Any]]]:
     from unittest.mock import patch
 
     _scripts_dir()
-    import bully_full_assembly_run as fa
+    import bully_full_assembly_run as fa  # type: ignore[import-not-found]
 
     class _Result:
         records = [{"host": "h1", "sourcetype": "wineventlog:security", "_time": 1.0}] * 5
@@ -3532,7 +3573,7 @@ def check_hunt_sweep_sampled_window_raises() -> tuple[str, str, list[dict]]:
     "GL. calibration runs before the sweep and NARROW_SPAN blocks it (H3)",
     order=191,
 )
-def check_hunt_sweep_narrow_span_blocks() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_narrow_span_blocks() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import run_preflight as rpf
 
     over_budget = rpf.calibrate_span(
@@ -3578,7 +3619,7 @@ def check_hunt_sweep_narrow_span_blocks() -> tuple[str, str, list[dict]]:
     "GM. per-entry results are checkpointed and published incrementally (H4)",
     order=192,
 )
-def check_hunt_sweep_incremental_checkpoint() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_incremental_checkpoint() -> tuple[str, str, list[dict[str, Any]]]:
     import tempfile
     from pathlib import Path
 
@@ -3616,7 +3657,7 @@ def check_hunt_sweep_incremental_checkpoint() -> tuple[str, str, list[dict]]:
     "GN. a resumed run never re-plants a cousin",
     order=193,
 )
-def check_hunt_sweep_resumed_run_never_replants() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_resumed_run_never_replants() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully import run_preflight as rpf
 
     progress = rpf.EntryProgress()
@@ -3661,7 +3702,7 @@ def check_hunt_sweep_resumed_run_never_replants() -> tuple[str, str, list[dict]]
     "GO. no claim is published from a zero-record stage (H4)",
     order=194,
 )
-def check_hunt_sweep_no_claim_from_zero_record_stage() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_no_claim_from_zero_record_stage() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.full_pipeline import (
         STAGE_OK,
         PipelineReport,
@@ -3704,7 +3745,7 @@ def check_hunt_sweep_no_claim_from_zero_record_stage() -> tuple[str, str, list[d
     "GP. Crogl is reported as comprehension, not exposure",
     order=195,
 )
-def check_hunt_sweep_crogl_comprehension_not_exposure() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_crogl_comprehension_not_exposure() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.security.core.bully.full_pipeline import ClaimEvidence
 
     fields = ClaimEvidence.__dataclass_fields__
@@ -3739,7 +3780,9 @@ def check_hunt_sweep_crogl_comprehension_not_exposure() -> tuple[str, str, list[
     "GQ. K.4's one-entry shape remains a permanent regression case (GJ)",
     order=196,
 )
-def check_hunt_sweep_k4_one_entry_shape_permanent_regression() -> tuple[str, str, list[dict]]:
+def check_hunt_sweep_k4_one_entry_shape_permanent_regression() -> tuple[
+    str, str, list[dict[str, Any]]
+]:
     from portal.modules.security.core.bully.full_pipeline import (
         STAGE_OK,
         PipelineReport,

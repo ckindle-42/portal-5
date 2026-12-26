@@ -19,9 +19,18 @@ import re
 import subprocess  # noqa: F401  (re-export for family modules)
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
+
+
+def module_getattr(module: Any, name: str) -> Any:
+    return getattr(module, name)
+
+
+def module_setattr(module: Any, name: str, value: Any) -> None:
+    setattr(module, name, value)
 
 
 def _pyproject_duplicate_dep_contexts(pyproject: Path | None) -> list[str]:
@@ -35,7 +44,7 @@ def _pyproject_duplicate_dep_contexts(pyproject: Path | None) -> list[str]:
     try:
         import tomllib
     except ImportError:
-        import tomli as tomllib  # type: ignore[no-redef]
+        import tomli as tomllib  # type: ignore[import-not-found, no-redef]
 
     try:
         data = tomllib.loads(pyproject.read_text())
@@ -46,7 +55,7 @@ def _pyproject_duplicate_dep_contexts(pyproject: Path | None) -> list[str]:
         return re.split(r"[><=!;[ ]", dep.strip())[0].lower().replace("-", "_")
 
     dup: list[str] = []
-    contexts: list[tuple[str, list]] = [
+    contexts: list[tuple[str, list[Any]]] = [
         ("[project.dependencies]", data.get("project", {}).get("dependencies", []))
     ]
     for extra, deps in data.get("project", {}).get("optional-dependencies", {}).items():

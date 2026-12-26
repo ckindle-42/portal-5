@@ -17,6 +17,7 @@ matters is the task's own D-step gates.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from scripts.validation import compliance_acceptance
 from scripts.validation.registry import register
@@ -30,7 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
     "windows, edges) verify against the canonical store",
     order=200,
 )
-def check_compliance_data_integrity() -> tuple[str, str, list[dict]]:
+def check_compliance_data_integrity() -> tuple[str, str, list[dict[str, Any]]]:
     import sys
 
     if str(REPO_ROOT) not in sys.path:
@@ -38,7 +39,7 @@ def check_compliance_data_integrity() -> tuple[str, str, list[dict]]:
     from scripts.compliance.truth.data_integrity import data_integrity_report
 
     report = data_integrity_report()
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     failed: list[str] = []
     warned: list[str] = []
     for result in report["results"]:

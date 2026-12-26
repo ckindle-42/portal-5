@@ -16,13 +16,14 @@ import re
 import subprocess
 import urllib.error
 import urllib.request
+from typing import Any
 
 from ._shared import REPO_ROOT
 from .registry import register
 
 
 @register("vl_retrieval_ready", "GY. VL retrieval server", order=47)
-def check_vl_retrieval_ready() -> tuple[str, str, list[dict]]:
+def check_vl_retrieval_ready() -> tuple[str, str, list[dict[str, Any]]]:
     """GY — the retrieval surface RAG and compliance embed through
     (``VL_RETRIEVAL_URL``, default EG2's ``:8946/vl``) answers /ready with the
     expected embedding dim. WARN (not FAIL) when nothing is listening at all —
@@ -68,7 +69,7 @@ def check_vl_retrieval_ready() -> tuple[str, str, list[dict]]:
 
 
 @register("memory_graph_intact", "HB. memory graph intact", order=50)
-def check_memory_graph_intact() -> tuple[str, str, list[dict]]:
+def check_memory_graph_intact() -> tuple[str, str, list[dict[str, Any]]]:
     """HB — the memory MCP's store has its graph tables, not just `memory`
     (C2). A restore that brings back the memory table but not
     memory_entities/relations shows as stored>0 with entities==0 — the exact
@@ -90,7 +91,7 @@ def check_memory_graph_intact() -> tuple[str, str, list[dict]]:
 
 
 @register("lance_volume_mounted", "GZ. LanceDB volume mounted", order=48)
-def check_lance_volume_mounted() -> tuple[str, str, list[dict]]:
+def check_lance_volume_mounted() -> tuple[str, str, list[dict[str, Any]]]:
     """GZ — the configured PORTAL5_LANCE_DIR passes require_lance_dir: if it is
     under /Volumes/<vol>, <vol> is a real mount, not a stray boot-disk tree."""
     from portal.platform.lance_guard import LanceStoreUnavailableError, require_lance_dir
@@ -104,7 +105,7 @@ def check_lance_volume_mounted() -> tuple[str, str, list[dict]]:
 
 
 @register("venv_lock_no_drift", "HA. venv/lock drift", order=49)
-def check_venv_lock_no_drift() -> tuple[str, str, list[dict]]:
+def check_venv_lock_no_drift() -> tuple[str, str, list[dict[str, Any]]]:
     """HA — the project venv matches uv.lock. A bench/acceptance run against a
     silently-diverged runtime is how the VL runtime was lost. Same probe as
     scripts/lib/venv_preflight.sh and check_updates.check_python_deps."""
@@ -135,7 +136,7 @@ def check_venv_lock_no_drift() -> tuple[str, str, list[dict]]:
 
 
 @register("evidence_headers", "HC. reports/runtime evidence headers", order=51)
-def check_evidence_headers() -> tuple[str, str, list[dict]]:
+def check_evidence_headers() -> tuple[str, str, list[dict[str, Any]]]:
     """HC — every evidence file under reports/runtime/ carries the C3 header
     (command / inputs / resolved-versions / timestamp) and is non-empty. A
     fingerprint without versions cannot say what it fingerprinted; an empty
@@ -153,7 +154,7 @@ def check_evidence_headers() -> tuple[str, str, list[dict]]:
 
 
 @register("kb_stage_set_stamp", "HD. KB stage-set stamps current", order=52)
-def check_kb_stage_set_stamp() -> tuple[str, str, list[dict]]:
+def check_kb_stage_set_stamp() -> tuple[str, str, list[dict[str, Any]]]:
     """HD — every KB's meta stamp carries a ``stage_set`` matching the running
     rag_multimodal composition (SEAM V1 P6). A KB indexed under a different
     chunker / figure policy / fusion mode is a stale index against the shipped
@@ -223,7 +224,7 @@ _SECURITY_KB_RE = re.compile(
 
 
 @register("contextualize_security_gate", "HE. contextualize off on security KBs", order=53)
-def check_contextualize_not_on_security_kb() -> tuple[str, str, list[dict]]:
+def check_contextualize_not_on_security_kb() -> tuple[str, str, list[dict[str, Any]]]:
     """HE — no KB whose id names a security / discovery / corroboration path has
     ``contextualize: true`` in its stamped stage set. Seeded-violation covered by
     ``tests/unit/test_retrieval_contextualize_gate.py`` in the style of the
@@ -260,7 +261,7 @@ def check_contextualize_not_on_security_kb() -> tuple[str, str, list[dict]]:
 
 
 @register("eg2_embedding_ready", "HN. EG2 platform embedder", order=48)
-def check_eg2_embedding_ready() -> tuple[str, str, list[dict]]:
+def check_eg2_embedding_ready() -> tuple[str, str, list[dict[str, Any]]]:
     """HN — the EmbeddingGemma 2 platform embedder (:8946) answers /ready
     with the expected model and native dim and all readiness probes passing
     (NaN-free, prefix asymmetry, Matryoshka renormalization). WARN when nothing

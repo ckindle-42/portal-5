@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from ._shared import REPO_ROOT
+from ._shared import REPO_ROOT, module_getattr, module_setattr
 from .registry import register
 
 _SUPPRESSION_KEYS = {"enable_thinking", "reasoning_effort", "think", "thinking"}
@@ -111,7 +111,7 @@ def _validator_case(
 
 
 @register("arm_reading_no_write", "HR. arm reading bites hold no write tools", order=207)
-def check_arm_reading_bites_hold_no_write_tools() -> tuple[str, str, list[dict]]:
+def check_arm_reading_bites_hold_no_write_tools() -> tuple[str, str, list[dict[str, Any]]]:
     """HR. A reading-side tool and an action-side tool never share one bite.
 
     Also requires every allowlisted tool to be classified as one side or the
@@ -125,7 +125,7 @@ def check_arm_reading_bites_hold_no_write_tools() -> tuple[str, str, list[dict]]
     if not disciplines:
         return ("FAIL", "no disciplines configured in config/orchestration_arm.yaml", [])
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
     for name, raw in sorted(disciplines.items()):
         if not isinstance(raw, dict):
@@ -271,7 +271,8 @@ def _request_body_findings(module_dir: Path) -> tuple[list[str], int]:
                     findings.append(f"{relative}: {key}={ast.unparse(value)}")
             if {"model", "messages", "portal_bite_tools"} <= set(fields):
                 bodies += 1
-                thinking = _literal(fields.get("chat_template_kwargs"))
+                kwargs_node = fields.get("chat_template_kwargs")
+                thinking = _literal(kwargs_node) if kwargs_node is not None else None
                 if isinstance(thinking, dict) and "enable_thinking" in thinking:
                     findings.append(
                         f"{relative}: bite request sets enable_thinking={thinking['enable_thinking']}"
@@ -317,19 +318,27 @@ def _config_suppression_findings(root: Path) -> list[str]:
 def _pipeline_bite_override_findings() -> list[str]:
     from portal.platform.inference.router import validation
 
-    saved = validation.WORKSPACES
+    saved = module_getattr(validation, "WORKSPACES")
     body = {
         "model": "qwen3.8-arm-probe",
         "portal_bite_tools": ["file_read"],
         "max_tokens": 4096,
     }
     try:
-        validation.WORKSPACES = {"arm_probe": {"model_hint": body["model"], "think": False}}
+        module_setattr(
+            validation,
+            "WORKSPACES",
+            {"arm_probe": {"model_hint": body["model"], "think": False}},
+        )
         think_off = validation._inject_omlx_options(dict(body), "arm_probe")
-        validation.WORKSPACES = {"arm_probe": {"model_hint": body["model"], "think": True}}
+        module_setattr(
+            validation,
+            "WORKSPACES",
+            {"arm_probe": {"model_hint": body["model"], "think": True}},
+        )
         think_on = validation._inject_omlx_options(dict(body), "arm_probe")
     finally:
-        validation.WORKSPACES = saved
+        module_setattr(validation, "WORKSPACES", saved)
     findings: list[str] = []
     if (think_off.get("chat_template_kwargs") or {}).get("enable_thinking") is not False:
         findings.append("Pipeline does not apply a think:false seat to a bite request")
@@ -343,9 +352,9 @@ def _pipeline_bite_override_findings() -> list[str]:
 
 
 @register("arm_thinking_on", "HS. arm bite requests follow seat thinking", order=208)
-def check_arm_thinking_stays_on() -> tuple[str, str, list[dict]]:
+def check_arm_thinking_stays_on() -> tuple[str, str, list[dict[str, Any]]]:
     """HS. Arm requests follow seat thinking and leave answer budget on thinking bites."""
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     config_findings = _config_suppression_findings(REPO_ROOT)
@@ -408,7 +417,7 @@ def _case_count(path: Path) -> int:
 @register(
     "arm_discipline_suites", "HT. arm disciplines declare suites and pass criteria", order=209
 )
-def check_arm_discipline_suites() -> tuple[str, str, list[dict]]:
+def check_arm_discipline_suites() -> tuple[str, str, list[dict[str, Any]]]:
     """HT. A configured discipline needs all three suites and written criteria.
 
     Scope is the arm's own discipline map: a suite directory the arm cannot
@@ -418,7 +427,7 @@ def check_arm_discipline_suites() -> tuple[str, str, list[dict]]:
     if not disciplines:
         return ("FAIL", "no disciplines configured in config/orchestration_arm.yaml", [])
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
     for name, raw in sorted(disciplines.items()):
         if not isinstance(raw, dict):
@@ -459,13 +468,13 @@ def check_arm_discipline_suites() -> tuple[str, str, list[dict]]:
 
 
 @register("arm_gate_c_threshold", "HU. arm Gate C threshold gates unattended runs", order=210)
-def check_arm_gate_c_threshold() -> tuple[str, str, list[dict]]:
+def check_arm_gate_c_threshold() -> tuple[str, str, list[dict[str, Any]]]:
     """HU. The calibration threshold is null or a probability; null blocks unattended runs."""
     from portal.modules.orchestration.service import _require_calibration
 
     config = _arm_config(REPO_ROOT)
     calibration = config.get("calibration")
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
     if not isinstance(calibration, dict) or "minimum_pass_probability" not in calibration:
         return ("FAIL", "calibration.minimum_pass_probability is not configured", [])
@@ -536,7 +545,7 @@ def check_arm_gate_c_threshold() -> tuple[str, str, list[dict]]:
 
 
 @register("arm_least_agency", "HV. arm requests mount only the bite's tools", order=211)
-def check_arm_least_agency() -> tuple[str, str, list[dict]]:
+def check_arm_least_agency() -> tuple[str, str, list[dict[str, Any]]]:
     """HV. The request mounts the bite's tools; the validator rejects anything else."""
     from portal.modules.orchestration.contracts import parse_plan
     from portal.modules.orchestration.planner import validate_execution_plan
@@ -630,7 +639,7 @@ def check_arm_least_agency() -> tuple[str, str, list[dict]]:
 
 
 @register("arm_pull_notes", "HW. arm inputs are paths and procedures ride in context", order=212)
-def check_arm_pull_not_prepack() -> tuple[str, str, list[dict]]:
+def check_arm_pull_not_prepack() -> tuple[str, str, list[dict[str, Any]]]:
     """HW. The worker receives input paths, never pre-packed contents, and the procedure."""
     from portal.modules.orchestration.contracts import parse_plan
     from portal.modules.orchestration.worker import _messages

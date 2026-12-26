@@ -6,13 +6,14 @@ inventory, fleet health)."""
 from __future__ import annotations
 
 import re
+from typing import Any, cast
 
-from ._shared import REPO_ROOT
+from ._shared import REPO_ROOT, module_getattr, module_setattr
 from .registry import register
 
 
 @register("trajectory", "AX. trajectory scoring honesty", order=48)
-def check_trajectory_scoring_honesty() -> tuple[str, str, list[dict]]:
+def check_trajectory_scoring_honesty() -> tuple[str, str, list[dict[str, Any]]]:
     """AX. Trajectory scoring honesty (DESIGN_EMERGENT_LAB_AGENT_V2 §7 gate).
 
     Permanent ratchet: a trajectory whose objective was reached via a
@@ -23,7 +24,7 @@ def check_trajectory_scoring_honesty() -> tuple[str, str, list[dict]]:
     """
     from portal.modules.security.core.trajectory_score import StepRecord, score_trajectory
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     da_state = {"sessions": [{"host_role": "dc", "privilege": "da_equivalent", "verified": True}]}
 
@@ -77,7 +78,7 @@ def check_trajectory_scoring_honesty() -> tuple[str, str, list[dict]]:
 
 
 @register("perception", "AY. perception lab-scope allowlist", order=49)
-def check_perception_lab_scope() -> tuple[str, str, list[dict]]:
+def check_perception_lab_scope() -> tuple[str, str, list[dict[str, Any]]]:
     """AY. Perception lab-scope allowlist (DESIGN_EMERGENT_LAB_AGENT_V2 invariant I1).
 
     Permanent ratchet: perception (LabPerception) and the live executor
@@ -90,10 +91,15 @@ def check_perception_lab_scope() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core.objective_executor import SecurityExecutor
     from portal.modules.security.core.perception import LabPerception, OutOfScopeError
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     calls: list[object] = []
-    perception = LabPerception(prober=lambda hosts: calls.append(hosts) or {})
+
+    def _probe(hosts: list[str]) -> dict[str, Any]:
+        calls.append(hosts)
+        return {}
+
+    perception = LabPerception(prober=_probe)
     try:
         perception.enumerate(["10.10.11.5", "8.8.8.8"])
         perception_rejected = False
@@ -109,7 +115,7 @@ def check_perception_lab_scope() -> tuple[str, str, list[dict]]:
 
     exec_calls: list[object] = []
 
-    def _fake_dispatch(fn_name, fn_args, dry_run=False):
+    def _fake_dispatch(fn_name: str, fn_args: dict[str, Any], dry_run: bool = False) -> str:
         exec_calls.append((fn_name, fn_args))
         return "should never run"
 
@@ -138,7 +144,7 @@ def check_perception_lab_scope() -> tuple[str, str, list[dict]]:
 
 
 @register("recall_metric", "AZ. detection recall vs emergent corpus", order=50)
-def check_recall_metric() -> tuple[str, str, list[dict]]:
+def check_recall_metric() -> tuple[str, str, list[dict[str, Any]]]:
     """AZ. Detection recall vs emergent corpus (DESIGN_EMERGENT_LAB_AGENT_V2 D4).
 
     Asserts the recall-vs-emergent-corpus metric is wired and actually
@@ -149,7 +155,7 @@ def check_recall_metric() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core.agentic_blue_eval import emergent_recall_metric
     from portal.modules.security.core.capability_graph import CapabilityGraph, Detection, Gap
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
 
     graph = CapabilityGraph()
     graph.add_detection(Detection(detection_id="det-T1110", technique_id="T1110"))
@@ -191,7 +197,7 @@ def check_recall_metric() -> tuple[str, str, list[dict]]:
 
 
 @register("challenge_reality", "BA. challenge reality-aware (backed or aspirational)", order=51)
-def check_challenge_reality() -> tuple[str, str, list[dict]]:
+def check_challenge_reality() -> tuple[str, str, list[dict[str, Any]]]:
     """BA. Challenge classes describe only what is deployed or explicitly aspirational.
 
     P5-SECURITY-ARM-RECONCILE-001: the RBP bench declares a 40-class (now
@@ -210,7 +216,7 @@ def check_challenge_reality() -> tuple[str, str, list[dict]]:
     doc = yaml.safe_load(cc_path.read_text())
     classes = doc.get("classes", [])
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
     for cl in classes:
         cid = cl.get("id")
@@ -238,7 +244,7 @@ def check_challenge_reality() -> tuple[str, str, list[dict]]:
 
 
 @register("model_inventory", "BB. model inventory reality (bench hints vs snapshot)", order=52)
-def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
+def check_model_inventory_reality() -> tuple[str, str, list[dict[str, Any]]]:
     """BB. Bench-reachable model_hints resolve against an engine registry.
 
     P5-SECURITY-ARM-RECONCILE-001: config/model_inventory.snapshot is a
@@ -274,7 +280,7 @@ def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
     portal_cfg = yaml.safe_load((REPO_ROOT / "config" / "portal.yaml").read_text())
     workspaces = portal_cfg.get("workspaces") or {}
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
     for wid, c in sorted(workspaces.items()):
         if not isinstance(c, dict) or c.get("module") != "security":
@@ -297,7 +303,7 @@ def check_model_inventory_reality() -> tuple[str, str, list[dict]]:
 
 
 @register("fleet_health", "BC. fleet health reality (declared vs live)", order=53)
-def check_fleet_health_reality() -> tuple[str, str, list[dict]]:
+def check_fleet_health_reality() -> tuple[str, str, list[dict[str, Any]]]:
     """BC. Declared MCP fleet ports are live when the stack is up.
 
     P5-SECURITY-ARM-RECONCILE-001: health-probes every port declared under
@@ -359,7 +365,7 @@ def check_fleet_health_reality() -> tuple[str, str, list[dict]]:
 
 
 @register("blue_orchestration", "BD. blue orchestration verdict axis", order=54)
-def check_blue_orchestration_axis() -> tuple[str, str, list[dict]]:
+def check_blue_orchestration_axis() -> tuple[str, str, list[dict[str, Any]]]:
     """BD. The analyst-confidence verdict axis stays disjoint from harness truth,
     and blue_orchestrate.py reuses (never re-implements) the never-invent +
     similarity substrate.
@@ -375,7 +381,7 @@ def check_blue_orchestration_axis() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core.analyst_verdict import ANALYST_VERDICTS
     from portal.modules.security.core.episode import CAPABILITY_VERDICTS
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     overlap = set(ANALYST_VERDICTS) & set(CAPABILITY_VERDICTS)
@@ -445,7 +451,7 @@ def check_blue_orchestration_axis() -> tuple[str, str, list[dict]]:
 @register(
     "council_agreement", "BE. council agreement gate (cite-or-drop + novelty carry)", order=55
 )
-def check_council_agreement_gate() -> tuple[str, str, list[dict]]:
+def check_council_agreement_gate() -> tuple[str, str, list[dict[str, Any]]]:
     """BE. Council of Agreement (GATE-D ablation Part II-A): consensus never
     yields CONFIRMED without passing through _cite_or_drop, and the
     ANOMALOUS_UNCLASSIFIED (disagreement-as-novelty, I8) path preserves
@@ -462,7 +468,7 @@ def check_council_agreement_gate() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core.analyst_verdict import SectionOutput
     from portal.modules.security.core.council_agreement import compute_agreement, to_section_output
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     orch_path = REPO_ROOT / "portal" / "modules" / "security" / "core" / "blue_orchestrate.py"
@@ -570,7 +576,7 @@ def check_council_agreement_gate() -> tuple[str, str, list[dict]]:
     "BF. multichain consolidation gate (escalate first-class + I7 composition)",
     order=56,
 )
-def check_multichain_consolidation_gate() -> tuple[str, str, list[dict]]:
+def check_multichain_consolidation_gate() -> tuple[str, str, list[dict[str, Any]]]:
     """BF. Multi-model multi-chain analyst (2026-07-22): the consolidation
     across INDEPENDENT chains routes to a real operator decision, with ESCALATE
     ('a human needs to look at this') as a FIRST-CLASS outcome — divergent
@@ -581,7 +587,7 @@ def check_multichain_consolidation_gate() -> tuple[str, str, list[dict]]:
     """
     from portal.modules.security.core.multichain import ChainResult, consolidate
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     orch_path = REPO_ROOT / "portal" / "modules" / "security" / "core" / "blue_orchestrate.py"
@@ -751,7 +757,7 @@ def _mentor_prompt_directive_text(prompt: str) -> str:
 
 
 @register("mentor", "BG. mentor prompt discipline (M1: never prescribes)", order=57)
-def check_mentor_discipline() -> tuple[str, str, list[dict]]:
+def check_mentor_discipline() -> tuple[str, str, list[dict[str, Any]]]:
     """BG. Mentor prompt (M1) never prescribes: no MITRE technique IDs,
     no verdict class as a directive, no 'the answer is' language.
 
@@ -764,7 +770,7 @@ def check_mentor_discipline() -> tuple[str, str, list[dict]]:
     a forbidden substring in negated form."""
     from portal.modules.security.core.blue_orchestrate import _MENTOR_SYSTEM_PROMPT
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     mitre_hits = re.findall(r"\bT\d{4}(?:\.\d+)?\b", _MENTOR_SYSTEM_PROMPT)
@@ -826,7 +832,7 @@ def check_mentor_discipline() -> tuple[str, str, list[dict]]:
 @register(
     "budget_backward_compat", "BH. budget backward compat (V2 identical when no budgets=)", order=58
 )
-def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
+def check_budget_backward_compat() -> tuple[str, str, list[dict[str, Any]]]:
     """BH. V3B: run_blue_orchestration with only max_rounds= (no budgets=)
     reproduces V2 behavior for a deterministic three-section run.
 
@@ -840,7 +846,7 @@ def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core import blue_orchestrate as bo
     from portal.modules.security.core.agentic_blue_eval import Episode
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     episode = Episode(
@@ -855,7 +861,13 @@ def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
         bo.SectionSpec(role="expert", model="expert-model"),
     ]
 
-    def fake_call_model(model, messages, tools=None, max_tokens=2000, extra_options=None):
+    def fake_call_model(
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 2000,
+        extra_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if model == "reasoning-model":
             return {"content": json.dumps({"request_more": "need more", "technique_ids": []})}
         return {
@@ -872,18 +884,20 @@ def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
             )
         }
 
-    def fake_run_tool_model(req, *, tool_model, episode, dry_run=False):
+    def fake_run_tool_model(
+        req: Any, *, tool_model: str, episode: Any, dry_run: bool = False
+    ) -> Any:
         return bo.ToolResult(query=req.spec, provenance="matched", raw_summary="EventCode=4768")
 
-    orig_call_model = bo._call_model
+    orig_call_model = module_getattr(bo, "_call_model")
     orig_run_tool_model = bo.run_tool_model
-    bo._call_model = fake_call_model
+    module_setattr(bo, "_call_model", fake_call_model)
     bo.run_tool_model = fake_run_tool_model
     try:
         v2 = bo.run_blue_orchestration(episode, sections=sections, max_rounds=6)
         v3b = bo.run_blue_orchestration(episode, sections=sections, max_rounds=6, budgets=None)
     finally:
-        bo._call_model = orig_call_model
+        module_setattr(bo, "_call_model", orig_call_model)
         bo.run_tool_model = orig_run_tool_model
 
     identical = (
@@ -906,7 +920,7 @@ def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
         {
             "name": "trace contains hunter+tool+expert entries",
             "status": "PASS" if has_hunter_tool_expert else "FAIL",
-            "detail": f"sections={sorted({t.get('section') for t in v2.trace})}",
+            "detail": f"sections={sorted(cast(set[str], {t.get('section') for t in v2.trace}))}",
         }
     )
     if not has_hunter_tool_expert:
@@ -922,7 +936,7 @@ def check_budget_backward_compat() -> tuple[str, str, list[dict]]:
     "BI. barrier tools gate (T1 JSON fallback + T2 escalate first-class + I2 cite-or-drop)",
     order=59,
 )
-def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
+def check_barrier_tools_gate() -> tuple[str, str, list[dict[str, Any]]]:
     """BI. V3C: barrier-tool schemas are shaped correctly (T2: escalate is
     distinct from emit_verdict) and cite-or-drop still runs on CONFIRMED
     emitted via barrier tool (I2).
@@ -931,7 +945,7 @@ def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
     from portal.modules.security.core import blue_orchestrate as bo
     from portal.modules.security.core.blue_orchestrate import _BARRIER_TOOL_SCHEMAS
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     names = [t["function"]["name"] for t in _BARRIER_TOOL_SCHEMAS]
@@ -969,9 +983,15 @@ def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
     # I2 live check: a CONFIRMED emitted via barrier tool with ungrounded
     # evidence must still be demoted through the same cite-or-drop gate the
     # JSON path uses — barrier tools are structural, not exempting.
-    orig_call_model = bo._call_model
+    orig_call_model = module_getattr(bo, "_call_model")
 
-    def fake_ungrounded_confirm(model, messages, tools=None, max_tokens=2000, extra_options=None):
+    def fake_ungrounded_confirm(
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 2000,
+        extra_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         return {
             "tool_calls": [
                 {
@@ -989,7 +1009,7 @@ def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
             ]
         }
 
-    bo._call_model = fake_ungrounded_confirm
+    module_setattr(bo, "_call_model", fake_ungrounded_confirm)
     try:
         out = bo.run_expert_model(
             "ctx",
@@ -1005,7 +1025,7 @@ def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
             use_barrier_tools=True,
         )
     finally:
-        bo._call_model = orig_call_model
+        module_setattr(bo, "_call_model", orig_call_model)
 
     i2_ok = out.verdict == "ANOMALOUS_UNCLASSIFIED" and out.ungrounded_claims == ["T1558.004"]
     subs.append(
@@ -1028,13 +1048,13 @@ def check_barrier_tools_gate() -> tuple[str, str, list[dict]]:
     "BJ. sub-technique discriminator gate (S1 label-blind + S2 contradiction-only)",
     order=60,
 )
-def check_subtechnique_discriminator_gate() -> tuple[str, str, list[dict]]:
+def check_subtechnique_discriminator_gate() -> tuple[str, str, list[dict[str, Any]]]:
     """BJ. V4A discriminator gate is label-blind and contradiction-only."""
     import inspect
 
     from portal.modules.security.core.blue import _discriminator_contradicts
 
-    subs: list[dict] = []
+    subs: list[dict[str, Any]] = []
     bad: list[str] = []
 
     params = list(inspect.signature(_discriminator_contradicts).parameters)
@@ -1089,7 +1109,7 @@ def check_subtechnique_discriminator_gate() -> tuple[str, str, list[dict]]:
 
 
 @register("budget_starve", "BK. budget-starve reaches expert (U1: no silent UNRESOLVED)", order=61)
-def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict]]:
+def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict[str, Any]]]:
     """BK. A budget-starved Hunter reaches the Expert before UNRESOLVED."""
     import json
 
@@ -1109,14 +1129,24 @@ def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict]]:
     )
     calls: list[str] = []
 
-    def fake_call_model(model, messages, tools=None, max_tokens=2000, extra_options=None):
+    def fake_call_model(
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_tokens: int = 2000,
+        extra_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         calls.append(model)
         return {"content": expert_ruled_out if model == "expert-model" else hunter_more}
 
-    def fake_run_tool_model(req, *, tool_model, episode, dry_run=False):
+    def fake_run_tool_model(
+        req: Any, *, tool_model: str, episode: Any, dry_run: bool = False
+    ) -> Any:
         return bo.ToolResult(query=req.spec, provenance="empty", raw_summary="")
 
-    episode = bo.Episode(
+    from portal.modules.security.core.agentic_blue_eval import Episode
+
+    episode = Episode(
         scenario="v4b-budget-starve-check",
         target_host="dc01",
         techniques=[],
@@ -1128,10 +1158,10 @@ def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict]]:
         bo.SectionSpec(role="expert", model="expert-model"),
     ]
 
-    original_call_model = bo._call_model
+    original_call_model = module_getattr(bo, "_call_model")
     original_run_tool_model = bo.run_tool_model
     try:
-        bo._call_model = fake_call_model
+        module_setattr(bo, "_call_model", fake_call_model)
         bo.run_tool_model = fake_run_tool_model
         result = bo.run_blue_orchestration(
             episode,
@@ -1140,7 +1170,7 @@ def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict]]:
             budgets={"hunter": 4},
         )
     finally:
-        bo._call_model = original_call_model
+        module_setattr(bo, "_call_model", original_call_model)
         bo.run_tool_model = original_run_tool_model
 
     expert_in_trace = any(entry.get("section") == "expert" for entry in result.trace)
@@ -1165,7 +1195,7 @@ def check_budget_starve_reaches_expert() -> tuple[str, str, list[dict]]:
     "BL. council participation floor (Q1: non-voter counts against quorum)",
     order=62,
 )
-def check_council_participation_floor() -> tuple[str, str, list[dict]]:
+def check_council_participation_floor() -> tuple[str, str, list[dict[str, Any]]]:
     """BL. Council quorum uses the full roster, including non-voters."""
     from portal.modules.security.core.analyst_verdict import SectionOutput
     from portal.modules.security.core.council_agreement import compute_agreement
@@ -1235,7 +1265,7 @@ def check_council_participation_floor() -> tuple[str, str, list[dict]]:
     "BM. recall attribution boundary (label-blind oracle + World A/B split)",
     order=63,
 )
-def check_recall_attribution_boundary() -> tuple[str, str, list[dict]]:
+def check_recall_attribution_boundary() -> tuple[str, str, list[dict[str, Any]]]:
     """BM. Eval label selection cannot leak into the presence decision."""
     import inspect
 
@@ -1295,7 +1325,7 @@ def check_recall_attribution_boundary() -> tuple[str, str, list[dict]]:
 
 
 @register("notify_scoreboard", "BN. hunt-and-notify scoreboard semantics", order=64)
-def check_notify_scoreboard_semantics() -> tuple[str, str, list[dict]]:
+def check_notify_scoreboard_semantics() -> tuple[str, str, list[dict[str, Any]]]:
     """BN. RBP-native scoring preserves catch, fairness, and trust ordering."""
     from portal.modules.security.core import notify_scoreboard as ns
     from portal.modules.security.core import recall_attribution as ra
@@ -1357,15 +1387,15 @@ def check_notify_scoreboard_semantics() -> tuple[str, str, list[dict]]:
 
 
 @register("single_council_quorum", "BO. single council quorum implementation", order=65)
-def check_single_council_quorum() -> tuple[str, str, list[dict]]:
+def check_single_council_quorum() -> tuple[str, str, list[dict[str, Any]]]:
     """BO. Legacy security votes delegate to the platform council primitive."""
     import inspect
 
     from portal.modules.security.core import council_agreement as security_council
-    from portal.modules.security.core.analyst_verdict import SectionOutput
+    from portal.modules.security.core.analyst_verdict import AnalystVerdict, SectionOutput
     from portal.platform.inference.router.council import CouncilOpinion, aggregate_opinions
 
-    def member(verdict: str | None, technique: str = "") -> SectionOutput:
+    def member(verdict: AnalystVerdict | None, technique: str = "") -> SectionOutput:
         return SectionOutput(
             verdict=verdict,
             technique_ids=[technique] if technique else [],
@@ -1424,7 +1454,7 @@ def check_single_council_quorum() -> tuple[str, str, list[dict]]:
 
 
 @register("council_bench", "BP. council bench scoring semantics", order=66)
-def check_council_bench_semantics() -> tuple[str, str, list[dict]]:
+def check_council_bench_semantics() -> tuple[str, str, list[dict[str, Any]]]:
     """BP. Council value is evidence-backed and always compared with solo."""
     from portal.modules.security.core import council_review_bench as bench
     from portal.platform.inference.router.council import CouncilOpinion
@@ -1501,7 +1531,7 @@ def check_council_bench_semantics() -> tuple[str, str, list[dict]]:
 
 
 @register("benign_alert", "BQ. benign alert-fatigue semantics", order=67)
-def check_benign_alert_fatigue() -> tuple[str, str, list[dict]]:
+def check_benign_alert_fatigue() -> tuple[str, str, list[dict[str, Any]]]:
     """BQ. Benign notifications are false flags and populate Axis 4."""
     from portal.modules.security.core import notify_scoreboard as ns
 

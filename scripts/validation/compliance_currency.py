@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from scripts.validation import compliance_acceptance
 from scripts.validation.registry import register
@@ -56,7 +57,7 @@ def _age_hours(stamp: str) -> float | None:
     "projection of the section population",
     order=197,
 )
-def check_compliance_corpus_currency() -> tuple[str, str, list[dict]]:
+def check_compliance_corpus_currency() -> tuple[str, str, list[dict[str, Any]]]:
     status, detail, findings = _compliance_corpus_currency()
     if status == "FAIL" and not compliance_acceptance.IN_SERVICE:
         return (
@@ -68,11 +69,11 @@ def check_compliance_corpus_currency() -> tuple[str, str, list[dict]]:
     return status, detail, findings
 
 
-def _compliance_corpus_currency() -> tuple[str, str, list[dict]]:
+def _compliance_corpus_currency() -> tuple[str, str, list[dict[str, Any]]]:
     from portal.modules.compliance.core.projections import retrieval_projection_status
     from portal.modules.compliance.core.repository import Repository
 
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
 
     if not STATE_PATH.is_file():
         return (
@@ -155,7 +156,7 @@ def _compliance_corpus_currency() -> tuple[str, str, list[dict]]:
     "the jurisdiction domain has no value this module does not classify",
     order=198,
 )
-def check_jurisdiction_domain() -> tuple[str, str, list[dict]]:
+def check_jurisdiction_domain() -> tuple[str, str, list[dict[str, Any]]]:
     """FAIL when the store carries a jurisdiction outside {US, internal,
     operator_note, derived} — the exact failure mode that made ``operator_note``
     silently score as regulatory for the life of the module (CONTRACT_AND_CLOSE_V1
@@ -179,7 +180,7 @@ def check_jurisdiction_domain() -> tuple[str, str, list[dict]]:
     "section-id shape, jurisdiction side and requirement address are decided in exactly one place",
     order=199,
 )
-def check_citation_derivation_singleton() -> tuple[str, str, list[dict]]:
+def check_citation_derivation_singleton() -> tuple[str, str, list[dict[str, Any]]]:
     """FAIL when a second module-level ``section-`` id regex exists outside
     ``answer_contract.py``, or a two-valued ``jurisdiction ==/!= "internal"``
     predicate survives anywhere. This is the guard against the habit
@@ -193,7 +194,7 @@ def check_citation_derivation_singleton() -> tuple[str, str, list[dict]]:
     section_regex = re.compile(r"section-\s*[\[\(]?\s*[0-9a-f]")
     jurisdiction_predicate = re.compile(r"""jurisdiction[^=!\n]{0,40}[=!]=\s*["']internal["']""")
 
-    offenders: list[dict] = []
+    offenders: list[dict[str, Any]] = []
     for base in (repo_root / "portal", repo_root / "scripts"):
         for path in base.rglob("*.py"):
             if path.name in ("answer_contract.py", "compliance_currency.py"):

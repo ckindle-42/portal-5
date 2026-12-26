@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from scripts.validation.registry import register
 
@@ -135,7 +135,7 @@ def _acceptance_runs() -> list[dict[str, Any]]:
     "HG. compliance acceptance has run at or after the last commit touching the module",
     order=198,
 )
-def check_compliance_acceptance_currency() -> tuple[str, str, list[dict]]:
+def check_compliance_acceptance_currency() -> tuple[str, str, list[dict[str, Any]]]:
     status, detail, findings = _compliance_acceptance_currency()
     if status == "FAIL" and not IN_SERVICE:
         return (
@@ -148,7 +148,7 @@ def check_compliance_acceptance_currency() -> tuple[str, str, list[dict]]:
     return status, detail, findings
 
 
-def _compliance_acceptance_currency() -> tuple[str, str, list[dict]]:
+def _compliance_acceptance_currency() -> tuple[str, str, list[dict[str, Any]]]:
     try:
         last_touch = _git("log", "-1", "--format=%H", "--", MODULE_PATH)
     except subprocess.SubprocessError as exc:
@@ -197,7 +197,9 @@ def _compliance_acceptance_currency() -> tuple[str, str, list[dict]]:
     )
 
 
-def _pipeline_pin_template_identity(pinned: dict[str, Any]) -> tuple[str, str, list[dict]]:
+def _pipeline_pin_template_identity(
+    pinned: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]]]:
     """HH against the pipeline-era pin: per seat, per engine on the seat's
     serving route, the live template must match the pin for THAT engine.
 
@@ -262,7 +264,7 @@ def _pipeline_pin_template_identity(pinned: dict[str, Any]) -> tuple[str, str, l
     "HH. the compliance seat's live chat template matches the one the campaign pinned",
     order=199,
 )
-def check_compliance_seat_template_identity() -> tuple[str, str, list[dict]]:
+def check_compliance_seat_template_identity() -> tuple[str, str, list[dict[str, Any]]]:
     # Short-circuited pre-service, BEFORE the probe rather than after it. HG
     # downgrades its verdict because its evidence is already on disk and costs
     # nothing to read; HH's evidence is a live `/api/show` per seat, so the only
@@ -287,7 +289,7 @@ def _newest_per_run_pin() -> dict[str, Any] | None:
         per_run = ACCEPTANCE_ROOT / str(run["dir"]) / "preflight.json"
         if per_run.is_file():
             try:
-                return json.loads(per_run.read_text(encoding="utf-8"))
+                return cast(dict[str, Any], json.loads(per_run.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 continue
     return None
@@ -295,7 +297,7 @@ def _newest_per_run_pin() -> dict[str, Any] | None:
 
 def _read_pin(path: Path) -> dict[str, Any] | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
 
@@ -328,7 +330,7 @@ def _select_pinned() -> tuple[dict[str, Any] | None, str]:
     )
 
 
-def _compliance_seat_template_identity() -> tuple[str, str, list[dict]]:
+def _compliance_seat_template_identity() -> tuple[str, str, list[dict[str, Any]]]:
     pinned, missing = _select_pinned()
     if pinned is None:
         return "FAIL", missing, []
