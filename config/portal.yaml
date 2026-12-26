@@ -2323,6 +2323,7 @@ workspaces:
         top_p: 0.8
         temperature: 0.7
         min_p: 0.0
+        presence_penalty: 1.5
         name: 🔵 Portal Blue Team · Council Seat (Qwen3.6 27B)
         description: 'Security-role-scoped seat binding for the HEART/council
           member tag qwen3.6:27b-q4_K_M — not user-facing, not auto-routed.'

@@ -7,6 +7,7 @@ from typing import Any
 from portal.modules.compliance.core import search_service
 from portal.modules.compliance.core.gap_analysis.elements import GapAnalysisError
 from portal.modules.compliance.core.gap_analysis.records import Candidate
+from portal.modules.compliance.core.jurisdiction import is_operator_side
 from portal.modules.compliance.core.section_index import parent_section_id, resolve_sections
 
 
@@ -43,7 +44,11 @@ def candidates_for(
     texts: list[str] = []
     for section_id in ordered:
         entry = resolved.get(section_id)
-        if entry is None or not entry.get("text") or str(entry.get("jurisdiction")) != "internal":
+        if (
+            entry is None
+            or not entry.get("text")
+            or not is_operator_side(entry.get("jurisdiction"))
+        ):
             continue
         full = str(entry["text"])
         candidates.append(
