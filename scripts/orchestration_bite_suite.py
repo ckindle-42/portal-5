@@ -14,12 +14,12 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
 import yaml
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -167,11 +167,13 @@ def load_config(path: Path) -> dict[str, Any]:
 
 def load_suite(path: Path) -> list[dict[str, Any]]:
     text = path.read_text(encoding="utf-8")
+    raw: Any
     if path.suffix == ".jsonl":
-        cases = [json.loads(line) for line in text.splitlines() if line.strip()]
+        raw = [json.loads(line) for line in text.splitlines() if line.strip()]
     else:
-        raw = yaml.safe_load(text)
-        cases = raw.get("cases", raw.get("controls")) if isinstance(raw, dict) else raw
+        loaded = yaml.safe_load(text)
+        raw = loaded.get("cases", loaded.get("controls")) if isinstance(loaded, dict) else loaded
+    cases = raw
     if not isinstance(cases, list) or not cases or not all(isinstance(x, dict) for x in cases):
         raise ValueError(f"{path} must contain a non-empty cases list")
     ids = [case.get("id") for case in cases]
@@ -432,7 +434,7 @@ def _verdict(content: str) -> str:
     verdict = value.get("verdict") if isinstance(value, dict) else None
     if verdict not in {"PASS", "REJECT"}:
         raise ValueError("response JSON must contain verdict PASS or REJECT")
-    return verdict
+    return cast(str, verdict)
 
 
 def _score_json_verdict(content: str, label: str) -> tuple[str, str, dict[str, Any]]:
@@ -792,7 +794,7 @@ def _case_requests(
     discipline: str,
     run_dir: Path,
 ) -> list[tuple[str, dict[str, Any], str, list[dict[str, str]], list[str], Path]]:
-    requests = []
+    requests: list[tuple[str, dict[str, Any], str, list[dict[str, str]], list[str], Path]] = []
     if suite_name == "bite":
         for case in cases:
             case_dir = run_dir / "cases" / _safe_name(case["id"])
@@ -1025,7 +1027,9 @@ def main() -> int:
     fake = None
     if args.dry_run:
         sys.path.insert(0, str(ROOT / "tests" / "unit"))
-        from orchestration_fake_pipeline import FakePipeline
+        from orchestration_fake_pipeline import (  # type: ignore[import-not-found]
+            FakePipeline,
+        )
 
         fake = FakePipeline()
         pipeline_url = fake.url

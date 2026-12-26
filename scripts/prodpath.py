@@ -12,7 +12,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 REPO = Path(__file__).resolve().parents[1]
 OWUI_ID: dict[str, str | None] = {
@@ -280,9 +280,12 @@ def _http_stream(
 
 
 def _trace_data(payload: Any) -> dict[str, Any]:
-    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
-        return payload["data"]
-    return payload if isinstance(payload, dict) else {}
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, dict):
+            return data
+        return payload
+    return {}
 
 
 def _epoch(value: Any) -> float:
@@ -349,10 +352,10 @@ def _request_json(url: str, key: str, timeout: float, client: Any = None) -> dic
     if client is not None:
         response = client.get(url, headers=headers, timeout=timeout)
         response.raise_for_status()
-        return response.json()
+        return cast(dict[str, Any], response.json())
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-        return json.load(response)
+        return cast(dict[str, Any], json.load(response))
 
 
 def fetch_trace(

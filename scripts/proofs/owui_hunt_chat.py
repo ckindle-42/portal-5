@@ -238,7 +238,9 @@ def wait_for_terminal(review_mcp_url: str, job_id: str) -> dict[str, Any]:
     return asyncio.run(poll())
 
 
-def find_turn_trace(pipe_url: str, pipe_key: str, workspace: str, since: float) -> dict | None:
+def find_turn_trace(
+    pipe_url: str, pipe_key: str, workspace: str, since: float
+) -> dict[str, Any] | None:
     """The pipeline trace record for this turn, or None (fallback evidence source)."""
     try:
         listing = http_json(f"{pipe_url}/v1/trace?limit=20", pipe_key)
@@ -255,15 +257,15 @@ def find_turn_trace(pipe_url: str, pipe_key: str, workspace: str, since: float) 
     return None
 
 
-def calls_from_trace(record: dict) -> list[dict[str, Any]]:
+def calls_from_trace(record: dict[str, Any]) -> list[dict[str, Any]]:
     """Rebuild the turn's tool calls from trace spans (+ bodies when captured)."""
     flat_args: list[tuple[str, Any]] = []
     entries = (record.get("bodies") or {}).get("tool_arguments") or []
     for entry in entries if isinstance(entries, list) else [entries]:
         if isinstance(entry, dict):
             flat_args.extend(entry.items())
-    completed: dict[str, dict] = {}
-    requested: list[dict] = []
+    completed: dict[str, dict[str, Any]] = {}
+    requested: list[dict[str, Any]] = []
     for span in record.get("spans") or []:
         if span.get("name") == "tool.requested":
             requested.append(span)
@@ -294,7 +296,7 @@ def calls_from_trace(record: dict) -> list[dict[str, Any]]:
     return calls
 
 
-def _output_obj(call: dict) -> dict | None:
+def _output_obj(call: dict[str, Any]) -> dict[str, Any] | None:
     raw = call.get("output")
     if isinstance(raw, dict):
         return raw
@@ -307,22 +309,23 @@ def _output_obj(call: dict) -> dict | None:
     return None
 
 
-def _args(call: dict) -> dict:
+def _args(call: dict[str, Any]) -> dict[str, Any]:
     args = call.get("arguments")
     return args if isinstance(args, dict) else {}
 
 
-def _start_job_id(calls: list[dict], answer: str) -> str:
+def _start_job_id(calls: list[dict[str, Any]], answer: str) -> str:
     for call in calls:
         if call.get("tool") == "hunt_start":
             out = _output_obj(call)
-            if out and isinstance(out.get("job_id"), str):
-                return out["job_id"]
+            job = out.get("job_id") if out else None
+            if isinstance(job, str):
+                return job
     match = JOB_RE.search(answer)
     return match.group(0) if match else ""
 
 
-def answer_cites_leads(calls: list[dict], answer: str) -> tuple[bool, str]:
+def answer_cites_leads(calls: list[dict[str, Any]], answer: str) -> tuple[bool, str]:
     """Whether the final answer cites the leads the hunt returned."""
     if not answer.strip():
         return False, "the answer is empty"
@@ -345,7 +348,7 @@ def answer_cites_leads(calls: list[dict], answer: str) -> tuple[bool, str]:
     return False, "hunt_leads returned no notable ids"
 
 
-def answer_cites_case(calls: list[dict], answer: str) -> tuple[bool, str]:
+def answer_cites_case(calls: list[dict[str, Any]], answer: str) -> tuple[bool, str]:
     """Whether the final answer cites the first case's returned id."""
     case_ids = [
         str(output["case_id"])
@@ -362,7 +365,7 @@ def answer_cites_case(calls: list[dict], answer: str) -> tuple[bool, str]:
     return False, "hunt_case returned no case id to cite"
 
 
-def _check_job_arguments(calls: list[dict], tool: str, job_id: str) -> list[str]:
+def _check_job_arguments(calls: list[dict[str, Any]], tool: str, job_id: str) -> list[str]:
     selected = [call for call in calls if call.get("tool") == tool]
     if not selected:
         return [f"{tool} was never called"]
@@ -379,7 +382,9 @@ def _check_job_arguments(calls: list[dict], tool: str, job_id: str) -> list[str]
     return reasons
 
 
-def _check_output_job_ids(calls: list[dict], tools: tuple[str, ...], job_id: str) -> list[str]:
+def _check_output_job_ids(
+    calls: list[dict[str, Any]], tools: tuple[str, ...], job_id: str
+) -> list[str]:
     reasons = []
     for call in calls:
         tool = str(call.get("tool") or "")
@@ -397,7 +402,9 @@ def _required_result_tools(require_sources: bool) -> tuple[str, ...]:
     return REQUIRED_RESULT_TOOLS
 
 
-def _check_result_arguments(calls: list[dict], job_id: str, required: tuple[str, ...]) -> list[str]:
+def _check_result_arguments(
+    calls: list[dict[str, Any]], job_id: str, required: tuple[str, ...]
+) -> list[str]:
     called = {str(call.get("tool") or "") for call in calls}
     reasons: list[str] = []
     for tool in RESULT_TOOLS:
@@ -406,7 +413,9 @@ def _check_result_arguments(calls: list[dict], job_id: str, required: tuple[str,
     return reasons
 
 
-def _check_terminal_status(calls: list[dict], status: dict | None, state: str) -> list[str]:
+def _check_terminal_status(
+    calls: list[dict[str, Any]], status: dict[str, Any] | None, state: str
+) -> list[str]:
     if not any(call.get("tool") == "hunt_status" for call in calls):
         return []
     if status is None:
@@ -416,7 +425,7 @@ def _check_terminal_status(calls: list[dict], status: dict | None, state: str) -
     return []
 
 
-def _check_view_outputs(calls: list[dict], tools: tuple[str, ...]) -> list[str]:
+def _check_view_outputs(calls: list[dict[str, Any]], tools: tuple[str, ...]) -> list[str]:
     reasons: list[str] = []
     for tool in tools:
         outputs = [_output_obj(call) for call in calls if call.get("tool") == tool]
@@ -430,7 +439,9 @@ def _check_view_outputs(calls: list[dict], tools: tuple[str, ...]) -> list[str]:
     return reasons
 
 
-def grade_progress(calls: list[dict], answer: str) -> tuple[bool, list[str], dict[str, Any]]:
+def grade_progress(
+    calls: list[dict[str, Any]], answer: str
+) -> tuple[bool, list[str], dict[str, Any]]:
     """Grade the first turn's progress response before any result views are read."""
     names = [str(c.get("tool") or "") for c in calls]
     reasons: list[str] = []
@@ -460,7 +471,7 @@ def grade_progress(calls: list[dict], answer: str) -> tuple[bool, list[str], dic
 
 
 def grade_results(
-    calls: list[dict], answer: str, job_id: str, require_sources: bool = False
+    calls: list[dict[str, Any]], answer: str, job_id: str, require_sources: bool = False
 ) -> tuple[bool, list[str], dict[str, Any]]:
     """Grade the later turn on the result views its prompt asked for."""
     names = [str(call.get("tool") or "") for call in calls]
@@ -513,9 +524,9 @@ def print_receipt(
     model: str,
     prompt: str,
     turn: Turn,
-    calls: list[dict],
+    calls: list[dict[str, Any]],
     source: str,
-    details: dict,
+    details: dict[str, Any],
     peak: PromptPeak,
 ) -> None:
     print(f"== OWUI hunt chat proof: {label} ==")
@@ -546,7 +557,9 @@ def print_receipt(
     )
 
 
-def _turn_calls(turn: Turn, pipe_url: str, pipe_key: str, model: str) -> tuple[list[dict], str]:
+def _turn_calls(
+    turn: Turn, pipe_url: str, pipe_key: str, model: str
+) -> tuple[list[dict[str, Any]], str]:
     if turn.calls:
         return turn.calls, "exec_audit event in the OWUI stream"
     record = find_turn_trace(pipe_url, pipe_key, model, turn.t0) if pipe_key else None
@@ -605,7 +618,7 @@ def _results_turn(
     progress: dict[str, str] | None,
     peak: PromptPeak,
 ) -> int:
-    job_id = args.job_id or progress["job_id"]
+    job_id = args.job_id or (progress or {}).get("job_id", "")
     print("-- native MCP wait --")
     try:
         terminal = wait_for_terminal(args.review_mcp_url, job_id)

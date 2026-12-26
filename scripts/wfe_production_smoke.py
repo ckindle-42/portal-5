@@ -33,8 +33,10 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from scripts import prodpath
 
@@ -132,7 +134,7 @@ CASES: list[Case] = [
     Case("transcribe_audio", "Transcribe smoke_audio.wav", "portal"),
 ]
 
-GARBAGE = [
+GARBAGE: list[tuple[str, Callable[[str, Case], bool]]] = [
     ("zero-width space", lambda a, c: "​" in a),
     ("raw <tool_call> text", lambda a, c: "<tool_call>" in a),
     (
@@ -148,7 +150,12 @@ GARBAGE = [
 ]
 
 
-def http(url: str, body: dict | None = None, headers: dict | None = None, timeout: int = 900):
+def http(
+    url: str,
+    body: dict[str, Any] | None = None,
+    headers: dict[str, Any] | None = None,
+    timeout: int = 900,
+) -> Any:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
@@ -177,7 +184,7 @@ def upload(path: Path) -> str:
         },
     )
     with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310
-        return json.load(r)["id"]
+        return cast(str, json.load(r)["id"])
 
 
 def delete_file(fid: str) -> None:
@@ -274,7 +281,7 @@ def stream_turn(
     return receipt.raw_lines, receipt.first_token_s, receipt.wall_s, receipt
 
 
-def suite_case(case_id: str) -> tuple[dict, str]:
+def suite_case(case_id: str) -> tuple[dict[str, Any], str]:
     """The WFE suite entry named ``case_id`` and the file it came from."""
     for path in sorted((REPO / "live/wfe/suites").glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -287,7 +294,9 @@ def suite_case(case_id: str) -> tuple[dict, str]:
     raise KeyError(f"no WFE suite entry {case_id!r}")
 
 
-def trace_reasons(trace: dict | None, ws: str, required: list[str], audit: list[dict]) -> list[str]:
+def trace_reasons(
+    trace: dict[str, Any] | None, ws: str, required: list[str], audit: list[dict[str, Any]]
+) -> list[str]:
     """What the trace must prove: served identity, completion, and the dispatched tools."""
     target = prodpath.configured_target(ws)
     reasons = prodpath.trace_failures(target, trace)
@@ -407,6 +416,7 @@ def run_owui_bench(case_id: str, ws: str, runs: int) -> int:
         f"{'run':>3}  {'ttft_s':>7}  {'total_s':>8}  {'decode_tps':>10}  {'prompt':>7}  trace / served"
     )
     for run, ttft, total, decode, prompt_tokens, trace in rows:
+        assert trace is not None
         served = f"{trace.get('backend')}/{trace.get('model')}"
         print(
             f"{run:>3}  {'-' if ttft is None else f'{ttft:.2f}':>7}  {total:>8.2f}  "

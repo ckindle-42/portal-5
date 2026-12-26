@@ -55,6 +55,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -74,9 +75,9 @@ def _resolve(raw: str | None) -> tuple[str | None, str | None]:
     return _unpack_synthetic_workspace(raw)
 
 
-def _build_corpus() -> list[dict]:
+def _build_corpus() -> list[dict[str, Any]]:
     """Assemble the fixed regression corpus from all in-repo sources."""
-    corpus: list[dict] = []
+    corpus: list[dict[str, Any]] = []
 
     # 1. config/routing_examples.json — the router's own few-shot examples.
     examples_path = REPO_ROOT / "config" / "routing_examples.json"
@@ -181,7 +182,7 @@ def _build_corpus() -> list[dict]:
     return corpus
 
 
-def deterministic_then_keywords(messages: list[dict]) -> str | None:
+def deterministic_then_keywords(messages: list[dict[str, Any]]) -> str | None:
     """Pre-layer claim, else keyword scoring — the order before the LLM layer."""
     from portal.platform.inference.router.routing import _detect_workspace, claim_pre_layer
 
@@ -190,8 +191,8 @@ def deterministic_then_keywords(messages: list[dict]) -> str | None:
     return _detect_workspace(messages)
 
 
-async def _run_keywords(corpus: list[dict]) -> dict[str, list]:
-    results: dict[str, list] = {}
+async def _run_keywords(corpus: list[dict[str, Any]]) -> dict[str, list[str | None]]:
+    results: dict[str, list[str | None]] = {}
     for item in corpus:
         messages = [{"role": "user", "content": item["message"]}]
         raw = deterministic_then_keywords(messages)
@@ -242,7 +243,7 @@ async def _routing_client() -> AsyncIterator[None]:
             routing._http_client = None
 
 
-async def _run_llm(corpus: list[dict]) -> dict:
+async def _run_llm(corpus: list[dict[str, Any]]) -> dict[str, Any]:
     import portal.platform.inference.router.routing as routing
 
     # Warm first so cold-load latency does not fail prompt 0 on _route_with_llm.
@@ -250,7 +251,7 @@ async def _run_llm(corpus: list[dict]) -> dict:
         await routing.warm_router_model()
         correct = 0
         total = 0
-        per_prompt: dict[str, list] = {}
+        per_prompt: dict[str, list[str | None]] = {}
         seconds: list[float] = []
         for item in corpus:
             expected = item.get("expected_workspace")
@@ -273,7 +274,7 @@ async def _run_llm(corpus: list[dict]) -> dict:
         }
 
 
-async def _run_embedding(corpus: list[dict]) -> dict:
+async def _run_embedding(corpus: list[dict[str, Any]]) -> dict[str, Any]:
     """Layer 1.5 over the corpus through the live embedder, sharing the client like ``_run_llm``."""
     import portal.platform.inference.router.routing as routing
 
@@ -283,7 +284,7 @@ async def _run_embedding(corpus: list[dict]) -> dict:
         total = 0
         decided_labeled = 0
         fired = 0
-        per_prompt: dict[str, list] = {}
+        per_prompt: dict[str, list[str | None]] = {}
         seconds: list[float] = []
         for item in corpus:
             expected = item.get("expected_workspace")
@@ -330,13 +331,13 @@ def _latency_stats(seconds: list[float]) -> dict[str, float]:
     }
 
 
-async def _run_agreement(corpus: list[dict] | None = None) -> int:
+async def _run_agreement(corpus: list[dict[str, Any]] | None = None) -> int:
     """Replay the corpus through Layer 1.5 and Layer 1 and report where they differ."""
     corpus = corpus if corpus is not None else _build_corpus()
     lane = await _run_embedding(corpus)
     classifier = await _run_llm(corpus)
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     agreed = decided = differed = 0
     for item in corpus:
         pid = item["id"]
@@ -387,7 +388,7 @@ async def _run_agreement(corpus: list[dict] | None = None) -> int:
     return 0
 
 
-def _fmt_accuracy(run: dict) -> str:
+def _fmt_accuracy(run: dict[str, Any]) -> str:
     labeled = run["labeled_total"]
     if not labeled:
         return "no labeled rows"
@@ -406,22 +407,22 @@ def _resolve_served_model(base: str | None, variant: str | None) -> str | None:
     import yaml
 
     portal_yaml = REPO_ROOT / "config" / "portal.yaml"
-    d = yaml.safe_load(portal_yaml.read_text())
+    d = cast(dict[str, Any], yaml.safe_load(portal_yaml.read_text()))
     entry = d.get("workspaces", {}).get(base)
     if entry is None:
         return None
     if variant:
-        return entry.get("variants", {}).get(variant, {}).get("model_hint")
-    return entry.get("model_hint")
+        return cast("str | None", entry.get("variants", {}).get(variant, {}).get("model_hint"))
+    return cast("str | None", entry.get("model_hint"))
 
 
-def _run_baseline_corpus() -> dict[str, dict]:
+def _run_baseline_corpus() -> dict[str, dict[str, Any]]:
     """Resolve the corpus through handoff, specialist intent, then keywords."""
 
     corpus_path = REPO_ROOT / "tests" / "routing" / "corpus.json"
     corpus = json.loads(corpus_path.read_text())
 
-    results: dict[str, dict] = {}
+    results: dict[str, dict[str, Any]] = {}
     for item in corpus:
         messages = [{"role": "user", "content": item["message"]}]
         raw = deterministic_then_keywords(messages)
@@ -459,7 +460,7 @@ def _assert_baseline(rebless: bool) -> int:
         return 1
 
     baseline = json.loads(baseline_path.read_text())
-    mismatches = []
+    mismatches: list[tuple[str, Any, Any]] = []
     for pid, expected in baseline.items():
         actual = current.get(pid)
         if actual is None:

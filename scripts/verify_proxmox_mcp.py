@@ -47,23 +47,23 @@ YELLOW = "\033[33m"
 RESET = "\033[0m"
 BOLD = "\033[1m"
 
-passed = []
-failed = []
+passed: list[str] = []
+failed: list[str] = []
 
 
-def ok(label: str, detail: str = ""):
+def ok(label: str, detail: str = "") -> None:
     passed.append(label)
     suffix = f"  {detail}" if detail else ""
     print(f"  {GREEN}✓{RESET} {label}{suffix}")
 
 
-def fail(label: str, detail: str = ""):
+def fail(label: str, detail: str = "") -> None:
     failed.append(label)
     suffix = f"  {detail}" if detail else ""
     print(f"  {RED}✗{RESET} {label}{suffix}")
 
 
-async def main():
+async def main() -> None:
     print(f"\n{BOLD}Proxmox MCP — live verification{RESET}")
     print(f"  URL:   {PROXMOX_URL}")
     print(f"  Token: {PROXMOX_TOKEN_ID or '(not set)'}")

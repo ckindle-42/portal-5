@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = REPO_ROOT / "deploy" / "browser-mcp" / "Dockerfile"
@@ -86,7 +87,8 @@ class Report:
         return self.status in ("behind", "error")
 
 
-def _get(url: str) -> dict | list:
+def _get(url: str) -> Any:
+    """Fetch JSON from a fixed upstream host; the shape varies per endpoint."""
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     token = os.environ.get("GITHUB_TOKEN", "")
     if token:
@@ -414,7 +416,10 @@ def check_python_deps() -> Report:
             try:
                 from scripts.venv_lock_direction import classify_sync_diff, drift_message
             except ImportError:
-                from venv_lock_direction import classify_sync_diff, drift_message
+                from venv_lock_direction import (  # type: ignore[import-not-found, no-redef]
+                    classify_sync_diff,
+                    drift_message,
+                )
             rep.lines.append("VENV/LOCK DRIFT — " + drift_message(classify_sync_diff(diff_text)))
             rep.lines.extend(f"  {ln}" for ln in diff_lines)
         else:
@@ -457,12 +462,12 @@ def _uv() -> str:
     return shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
 
 
-def _post_json(url: str, body: dict) -> dict:
+def _post_json(url: str, body: dict[str, Any]) -> dict[str, Any]:
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - fixed api.osv.dev host
-        return json.loads(r.read().decode())
+        return cast("dict[str, Any]", json.loads(r.read().decode()))
 
 
 def _resolution_markers(head: str) -> tuple[str, ...]:
@@ -649,7 +654,7 @@ def _dockerhub_latest_tag(repo: str, current: str) -> tuple[str, str]:
             with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 - fixed Docker Hub host
                 data = json.loads(response.read().decode())
         except (OSError, ValueError, urllib.error.URLError):
-            return ""
+            return "", ""
         for result in data.get("results", []):
             name = str(result.get("name", ""))
             version = _stable_image_version(repo, name)
@@ -747,10 +752,12 @@ def _all_image_pins() -> list[tuple[str, str]]:
         except OSError:
             continue
         args = dict(re.findall(r"(?m)^ARG\s+(\w+)=([^\s]+)", text))
+
+        def substitute_arg(match: re.Match[str], args: dict[str, str] = args) -> str:
+            return args.get(match.group(1), "")
+
         for raw in re.findall(r"(?m)^FROM\s+(?:--platform=\S+\s+)?(\S+)", text):
-            ref = re.sub(
-                r"\$\{?(\w+)\}?", lambda match, args=args: args.get(match.group(1), ""), raw
-            )
+            ref = re.sub(r"\$\{?(\w+)\}?", substitute_arg, raw)
             repo, tag = _split_image_ref(ref)
             if (
                 repo
@@ -999,7 +1006,7 @@ def check_models() -> Report:
     return rep
 
 
-def _model_fetch():
+def _model_fetch() -> Any:
     from scripts.model_upstream import default_fetch
 
     return default_fetch
@@ -1981,7 +1988,7 @@ def _storage_records(
         "staging/backups",
         "other/unclassified",
     )
-    records = {label: [] for label in labels}
+    records: dict[str, list[_StorageRecord]] = {label: [] for label in labels}
     roots = {item.path.name: item for item in usage.children}
     ollama_verified = _record_ollama(records, root, roots, ollama_tags, installed_blobs)
     checkpoints = _record_omlx(records, root, roots, omlx_models)

@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -87,7 +88,7 @@ _CODE_RISK_CATEGORIES = frozenset({"shim", "integration", "personas"})
 _COMMENT_MARKERS = ("#", "//")
 
 
-def _classify_hit_lines(text: str, alias_pattern: re.Pattern) -> tuple[int, int]:
+def _classify_hit_lines(text: str, alias_pattern: re.Pattern[str]) -> tuple[int, int]:
     """Return (code_hits, comment_hits) for all matches in ``text``.
 
     A match is a "comment" hit if a comment marker appears anywhere before
@@ -184,7 +185,7 @@ def _tracked_files() -> list[str]:
     ]
 
 
-def run_census() -> dict:
+def run_census() -> dict[str, Any]:
     aliases = _load_alias_ids()
     alias_pattern = re.compile(r"\b(" + "|".join(re.escape(a) for a in aliases) + r")\b")
 

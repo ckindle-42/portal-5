@@ -9,6 +9,7 @@ import time
 import urllib.request
 import zlib
 from fractions import Fraction
+from typing import Any, cast
 
 SYS = "You are a deep reasoning AI. Break down complex problems step-by-step. Show your work. Acknowledge uncertainty. Distinguish between facts and inferences."
 SUFFIX = "\n\nEnd your reply with a final line of exactly this form: ANSWER: <answer>"
@@ -31,19 +32,21 @@ ARMS = {
 }
 
 
-def post(url, body, timeout=3600):
+def post(url: str, body: dict[str, Any], timeout: int = 3600) -> dict[str, Any]:
     req = urllib.request.Request(
         url, json.dumps(body).encode(), {"content-type": "application/json"}
     )
-    return json.load(urllib.request.urlopen(req, timeout=timeout))
+    return cast("dict[str, Any]", json.load(urllib.request.urlopen(req, timeout=timeout)))
 
 
-def swap_mb():
+def swap_mb() -> float:
     out = subprocess.run(["sysctl", "vm.swapusage"], capture_output=True, text=True).stdout
-    return float(re.search(r"used = ([\d.]+)M", out).group(1))
+    match = re.search(r"used = ([\d.]+)M", out)
+    assert match is not None, f"could not parse swap usage: {out!r}"
+    return float(match.group(1))
 
 
-def norm(s):
+def norm(s: str) -> str:
     s = s.strip().strip("`*. ").replace(" ", "").upper()
     try:
         return str(Fraction(s))
@@ -51,12 +54,12 @@ def norm(s):
         return s
 
 
-def answer(content):
+def answer(content: str) -> str | None:
     m = re.findall(r"ANSWER:\s*(.+)", content or "")
     return m[-1].strip() if m else None
 
 
-def looped(text):
+def looped(text: str) -> bool:
     tail = (text or "")[-4000:]
     return len(tail) >= 2000 and len(zlib.compress(tail.encode())) / len(tail) < 0.12
 
@@ -128,7 +131,7 @@ for r in range(repeats):
             repeat=r,
             expected=p["a"],
             answer=ans,
-            correct=bool(ans) and norm(ans) == norm(p["a"]),
+            correct=bool(ans) and norm(ans or "") == norm(p["a"]),
             finish=finish,
             completion_tokens=ntok,
             reasoning_chars=len(reasoning),
