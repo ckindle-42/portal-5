@@ -28,11 +28,12 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,10 +53,10 @@ def _fast_rows(only: set[str] | None) -> list[tuple[str, str, str]]:
         if only and cid not in only:
             continue
         with tempfile.TemporaryDirectory() as tmp:
-            repo = acc.Repository(Path(tmp) / f"{cid}.db")
+            repo = acc.Repository(Path(tmp) / f"{cid}.db")  # type: ignore[attr-defined]
             try:
-                outcome = acc.run_case(case, repo)
-                checks = acc.evaluate_checks(case, outcome)
+                outcome = acc.run_case(case, repo)  # type: ignore[attr-defined]
+                checks = acc.evaluate_checks(case, outcome)  # type: ignore[attr-defined]
             except Exception as exc:  # noqa: BLE001 - a runner crash is a failed case
                 rows.append((cid, "FAIL", f"runner error: {exc!r}"))
                 continue
@@ -90,7 +91,8 @@ def _print_table(rows: list[tuple[str, str, str]]) -> None:
 
 def _load_manifest() -> dict[str, Any]:
     path = REPO_ROOT / "tests/data/compliance_reading_acceptance.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
 def _materialize_case_fixtures(
@@ -119,7 +121,7 @@ def _materialize_case_fixtures(
 def _scope_text(manifest: dict[str, Any], case: dict[str, Any]) -> str:
     if case["scope"] == "derived":
         return ""
-    return manifest["scope"]["applicable_text"]
+    return cast(str, manifest["scope"]["applicable_text"])
 
 
 def _live_case_via_gaps(
@@ -131,7 +133,9 @@ def _live_case_via_gaps(
     sync path), so this is the real routed assessment: start, poll status, fetch
     the persisted result. No speculative rows while pending.
     """
-    from portal.modules.compliance.tools.compliance_mcp import compliance_gaps
+    from portal.modules.compliance.tools.compliance_mcp import (  # type: ignore[attr-defined]
+        compliance_gaps,
+    )
 
     # Scope the routed call to THIS case's Part: a full "R2" call assesses all
     # four Parts (each minutes of model time) when only one is under test.
@@ -174,7 +178,7 @@ def _live_case_via_gaps(
     )
     for row in payload.get("rows", []):
         if row.get("requirement_id") == case["requirement_id"]:
-            return row
+            return cast(dict[str, Any], row)
     return {"error": "part not returned by compliance_gaps", "payload": payload}
 
 
@@ -259,7 +263,7 @@ def _traced_seat(inner: Any, trace_dir: Path | None) -> Any:
         started = time.monotonic()
         print(f"model_call={sequence} stage={stage} model={model} START", flush=True)
         try:
-            raw = inner(model, system, user)
+            raw: str = inner(model, system, user)
             event.update(status="COMPLETE", response=raw)
             return raw
         except Exception as exc:
@@ -294,7 +298,9 @@ def _verify_fixture_load(loaded: dict[str, Any], case: dict[str, Any], kb_id: st
 
 
 @contextmanager
-def _controlled_route(case: dict[str, Any], kb_id: str, trace_dir: Path | None = None):
+def _controlled_route(
+    case: dict[str, Any], kb_id: str, trace_dir: Path | None = None
+) -> Iterator[list[Any]]:
     """Control acquisition evidence/faults, while executing the actual async route.
 
     Completeness is proved only for this isolated, fully enumerated fixture KB.
@@ -350,7 +356,8 @@ def _controlled_route(case: dict[str, Any], kb_id: str, trace_dir: Path | None =
                 raise TimeoutError("controlled council timeout")
             if case["id"] == "24" and system == _ALIGNMENT_SYSTEM:
                 return "not a json object"
-            return real(model, system, user)
+            result: str = real(model, system, user)
+            return result
 
         return _traced_seat(invoke, trace_dir)
 

@@ -27,6 +27,7 @@ import argparse
 import importlib
 import json
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -62,7 +63,7 @@ def _rankings(
     return out
 
 
-def _ordering(per_seat: dict[str, dict]) -> list[dict]:
+def _ordering(per_seat: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Order seats only when their cross-prompt score ranges are disjoint."""
     names = sorted(per_seat)
     pairs = []
@@ -80,8 +81,8 @@ def _ordering(per_seat: dict[str, dict]) -> list[dict]:
     return pairs
 
 
-def _roster_check(seated: list[str], measured: list[str]) -> dict:
-    out = {
+def _roster_check(seated: list[str], measured: list[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {
         "seated": seated,
         "measured": measured,
         "seated_not_measured": sorted(set(seated) - set(measured)),
@@ -93,8 +94,8 @@ def _roster_check(seated: list[str], measured: list[str]) -> dict:
     return out
 
 
-def _cautions(summary: dict, rankings: dict) -> list[str]:
-    out = []
+def _cautions(summary: dict[str, Any], rankings: dict[str, Any]) -> list[str]:
+    out: list[str] = []
     if not summary["complete"]:
         out.append("incomplete or roster-drifted sweep; no F2 verdict issued")
     if summary["degenerate_sweep"]:
@@ -122,7 +123,12 @@ def _cautions(summary: dict, rankings: dict) -> list[str]:
     return out
 
 
-def _summary(variants: dict, incomplete: list, threshold: float, seated: list[str]) -> dict:
+def _summary(
+    variants: dict[str, dict[str, float]],
+    incomplete: list[Any],
+    threshold: float,
+    seated: list[str],
+) -> dict[str, Any]:
     seats = sorted({m for v in variants.values() for m in v})
     paraphrases = [v for v in variants if v not in NOT_A_PARAPHRASE]
     roster = _roster_check(seated, seats)
@@ -132,7 +138,7 @@ def _summary(variants: dict, incomplete: list, threshold: float, seated: list[st
         and all(len(v) == len(seats) for v in variants.values())
         and roster["current"]
     )
-    per_seat = {}
+    per_seat: dict[str, dict[str, Any]] = {}
     rankings = _rankings(variants, paraphrases) if complete else {}
     if complete:
         for seat in seats:
@@ -151,10 +157,8 @@ def _summary(variants: dict, incomplete: list, threshold: float, seated: list[st
     ranges = [v["f2_range"] for v in per_seat.values()]
     maxr = max(ranges) if ranges else None
     # Identical F2 maps can indicate that the prompt variant was ignored.
-    degenerate = (
-        complete and len({tuple(sorted(v.items())) for v in map(variants.get, paraphrases)}) == 1
-    )
-    summary = {
+    degenerate = complete and len({tuple(sorted(variants[v].items())) for v in paraphrases}) == 1
+    summary: dict[str, Any] = {
         "paraphrase_variants": sorted(paraphrases),
         "non_paraphrase_variants": sorted(v for v in variants if v in NOT_A_PARAPHRASE),
         "seats": seats,
@@ -181,7 +185,7 @@ def _summary(variants: dict, incomplete: list, threshold: float, seated: list[st
     return summary
 
 
-def _print(summary: dict) -> None:
+def _print(summary: dict[str, Any]) -> None:
     print(f"variants: {summary['paraphrase_variants'] + summary['non_paraphrase_variants']}")
     for seat, v in summary["per_seat"].items():
         print(

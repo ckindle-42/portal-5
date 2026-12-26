@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from portal.modules.compliance.core import internal_corpus as ic
 from portal.modules.compliance.core.internal_corpus import InternalSection
@@ -50,7 +52,7 @@ EXTRACTOR = "internal_corpus"
 EXTRACTOR_VERSION = "2"  # BILATERAL_CORPUS_V1 P1: complete tiling + positional columns
 
 
-def _control_dict(control: ic.DocumentControl) -> dict:
+def _control_dict(control: ic.DocumentControl) -> dict[str, Any]:
     return {
         "title": control.title,
         "document_number": control.document_number,
@@ -68,7 +70,7 @@ def _control_dict(control: ic.DocumentControl) -> dict:
     }
 
 
-def _section_dict(section: InternalSection, assertions: int) -> dict:
+def _section_dict(section: InternalSection, assertions: int) -> dict[str, Any]:
     return {
         "path": section.path,
         "title": section.title,
@@ -91,7 +93,9 @@ def _snapshot(backup: bool) -> str:
     return str(pre)
 
 
-def _materialize_document(repo: Repository, corpus: Path, pdf: Path, inv: dict) -> dict:
+def _materialize_document(
+    repo: Repository, corpus: Path, pdf: Path, inv: dict[str, Any]
+) -> dict[str, Any]:
     """Record sourced metadata, re-derive classified sections, and type the
     legacy whole-document section for one on-disk controlled document."""
     from portal.modules.compliance.core.temporal import now_iso
@@ -99,7 +103,7 @@ def _materialize_document(repo: Repository, corpus: Path, pdf: Path, inv: dict) 
     conn = repo._conn
     revision_id = inv["sha256"]
     control = inv["control"]
-    entry: dict = {
+    entry: dict[str, Any] = {
         "path": str(pdf.relative_to(corpus)),
         "sha256": revision_id,
         "pages": inv["pages"],
@@ -133,7 +137,9 @@ def _materialize_document(repo: Repository, corpus: Path, pdf: Path, inv: dict) 
     return entry
 
 
-def _update_logical_document(repo: Repository, conn, corpus: Path, pdf: Path, inv: dict) -> None:
+def _update_logical_document(
+    repo: Repository, conn: sqlite3.Connection, corpus: Path, pdf: Path, inv: dict[str, Any]
+) -> None:
     """The sourced kind and title (the document's own title block when it
     states one, else the filename stem it was registered with)."""
     logical_id = str(pdf.relative_to(corpus))
@@ -152,7 +158,9 @@ def _update_logical_document(repo: Repository, conn, corpus: Path, pdf: Path, in
     )
 
 
-def _rederive_sections(repo: Repository, conn, pdf: Path, inv: dict) -> None:
+def _rederive_sections(
+    repo: Repository, conn: sqlite3.Connection, pdf: Path, inv: dict[str, Any]
+) -> None:
     """Same-fingerprint rebuild: a changed classification never leaves stale
     sections beside fresh ones. Every role must be in the vocabulary."""
     revision_id = inv["sha256"]
@@ -224,7 +232,7 @@ def _rederive_sections(repo: Repository, conn, pdf: Path, inv: dict) -> None:
 
 
 def _type_legacy_document_section(
-    repo: Repository, conn, revision_id: str, document_role: str
+    repo: Repository, conn: sqlite3.Connection, revision_id: str, document_role: str
 ) -> None:
     """Give the pre-P4 whole-document section the document's own role so
     historical anchors carry the function too."""
@@ -245,7 +253,7 @@ def materialize(
     *,
     repository: Repository | None = None,
     backup: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     from portal.modules.compliance.core.temporal import now_iso
 
     backup_path = _snapshot(backup)
@@ -256,7 +264,7 @@ def materialize(
     known_revisions = {
         row[0] for row in conn.execute("SELECT revision_id FROM document_revisions").fetchall()
     }
-    receipt: dict = {
+    receipt: dict[str, Any] = {
         "materialized_at": now_iso(),
         "corpus": str(corpus.resolve()),
         "backup": backup_path,
@@ -302,7 +310,7 @@ def materialize(
     return receipt
 
 
-def _quarantine(repo: Repository, conn) -> dict:
+def _quarantine(repo: Repository, conn: sqlite3.Connection) -> dict[str, Any]:
     """P4 exit: no Cartesian assertion may survive in established trace or
     deterministic impact. The v3 folder pass produced IMPLEMENTS proposals
     (node x document per standard folder) and placeholder org-graph edges —
@@ -325,7 +333,7 @@ def _quarantine(repo: Repository, conn) -> dict:
     }
 
 
-def _metadata_census(documents: list[dict], on_disk: int) -> dict:
+def _metadata_census(documents: list[dict[str, Any]], on_disk: int) -> dict[str, Any]:
     materialized = [d for d in documents if d.get("status") == "MATERIALIZED"]
     return {
         "documents_on_disk": on_disk,
@@ -341,7 +349,7 @@ def _metadata_census(documents: list[dict], on_disk: int) -> dict:
     }
 
 
-def _role_census(documents: list[dict]) -> dict[str, int]:
+def _role_census(documents: list[dict[str, Any]]) -> dict[str, int]:
     census: dict[str, int] = {}
     for d in documents:
         for s in d.get("sections", []):

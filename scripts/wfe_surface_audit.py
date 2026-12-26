@@ -68,7 +68,7 @@ READ_ONLY = (
 )
 
 
-def load_portal() -> dict:
+def load_portal() -> dict[str, Any]:
     import yaml
 
     from portal.platform.inference.config import load_bench_workspaces_raw
@@ -81,8 +81,8 @@ def load_portal() -> dict:
     return portal
 
 
-def manifests() -> dict[Path, list[dict]]:
-    out = {}
+def manifests() -> dict[Path, list[dict[str, Any]]]:
+    out: dict[Path, list[dict[str, Any]]] = {}
     for f in sorted((REPO / "config" / "inference").glob("*manifest*.json")):
         data = json.loads(f.read_text())
         tools = data if isinstance(data, list) else data.get("tools", [])
@@ -151,7 +151,7 @@ def class1() -> list[Row]:
 def functions_for(manifest: Path) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
     """The function definitions in the python files that load this manifest."""
     stem = manifest.stem
-    found = {}
+    found: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
     for py in (REPO / "portal").rglob("*.py"):
         text = py.read_text(errors="ignore")
         if stem not in text:
@@ -164,7 +164,7 @@ def functions_for(manifest: Path) -> dict[str, ast.FunctionDef | ast.AsyncFuncti
     return found
 
 
-def params_of(fn) -> tuple[set[str], set[str], bool]:
+def params_of(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[set[str], set[str], bool]:
     """(all named params, params without a default, takes **kwargs)."""
     a = fn.args
     pos = [x.arg for x in a.posonlyargs + a.args]
@@ -195,7 +195,12 @@ ADAPTED = {
 }
 
 
-def signature_rows(subject: str, props: dict, req: set, fn) -> list[Row]:
+def signature_rows(
+    subject: str,
+    props: dict[str, Any],
+    req: set[str],
+    fn: ast.FunctionDef | ast.AsyncFunctionDef | None,
+) -> list[Row]:
     """manifest vs the function's own signature."""
     if fn is None:
         return [("2", subject, "info", "no function found to compare against")]
@@ -219,7 +224,7 @@ def signature_rows(subject: str, props: dict, req: set, fn) -> list[Row]:
     return rows
 
 
-def shape_rows(subject: str, props: dict) -> list[Row]:
+def shape_rows(subject: str, props: dict[str, Any]) -> list[Row]:
     """array/object parameters whose keys the model has to guess."""
     rows = []
     for p, spec in props.items():
@@ -262,7 +267,10 @@ def class2() -> list[Row]:
 # --------------------------------------------------------------------------
 
 
-def dummy(spec: dict):
+def dummy(spec: dict[str, Any]) -> Any:
+    t = spec.get("type")
+    if not isinstance(t, str):
+        return "x"
     return {
         "string": "x",
         "integer": 1,
@@ -270,7 +278,7 @@ def dummy(spec: dict):
         "boolean": False,
         "array": [],
         "object": {},
-    }.get(spec.get("type"), "x")
+    }.get(t, "x")
 
 
 FILTERING = re.compile(r"for\s+k,\s*v\s+in\s+(?:arguments|args)\.items\(\)\s+if\s+k\s+in\b")
@@ -292,7 +300,7 @@ def filtering_dispatchers() -> list[Row]:
     ]
 
 
-def _native_tool_list(base: str) -> list[dict] | None:
+def _native_tool_list(base: str) -> list[dict[str, Any]] | None:
     """Native tools/list, or None when that surface does not answer."""
     import asyncio
 
@@ -300,7 +308,7 @@ def _native_tool_list(base: str) -> list[dict] | None:
 
     from portal.platform.inference.mcp_http import list_tools
 
-    async def fetch() -> list[dict]:
+    async def fetch() -> list[dict[str, Any]]:
         async with httpx.AsyncClient() as client:
             return await list_tools(client, base, 3.0)
 
@@ -310,7 +318,7 @@ def _native_tool_list(base: str) -> list[dict] | None:
         return None
 
 
-def _listed_tools(base: str) -> tuple[list[dict] | None, str]:
+def _listed_tools(base: str) -> tuple[list[dict[str, Any]] | None, str]:
     """Tools from native tools/list, else the REST /tools manifest."""
     native = _native_tool_list(base)
     if native is not None:
@@ -324,14 +332,14 @@ def _listed_tools(base: str) -> tuple[list[dict] | None, str]:
     return [t for t in tools if isinstance(t, dict)], "rest"
 
 
-def _invoke_native_tool(base: str, name: str, args: dict) -> tuple[str, int]:
+def _invoke_native_tool(base: str, name: str, args: dict[str, Any]) -> tuple[str, int]:
     import asyncio
 
     import httpx
 
     from portal.platform.inference.mcp_http import MCPHTTPError, call_tool
 
-    async def fetch() -> dict:
+    async def fetch() -> dict[str, Any]:
         async with httpx.AsyncClient() as client:
             return await call_tool(client, base, name, args, 30.0)
 
@@ -341,7 +349,7 @@ def _invoke_native_tool(base: str, name: str, args: dict) -> tuple[str, int]:
         return str(exc), exc.status_code or 500
 
 
-def _invoke_listed_tool(base: str, mode: str, name: str, args: dict) -> tuple[str, int]:
+def _invoke_listed_tool(base: str, mode: str, name: str, args: dict[str, Any]) -> tuple[str, int]:
     if mode == "native":
         return _invoke_native_tool(base, name, args)
     request = urllib.request.Request(
@@ -471,21 +479,23 @@ def class3_pipeline() -> list[Row]:
             rows = []
             for name in names:
                 tool = registry.get(name)
+                if tool is None:
+                    continue
                 subject = f"{tool.server_id} / {name}"
                 schema = tool.parameters or {}
                 if not name.startswith(READ_ONLY):
                     rows.append(("3", subject, "skipped", "not a read-only tool: not called live"))
                     continue
-                if not schema.get("properties"):
+                properties = schema.get("properties") or {}
+                if not properties:
                     rows.append(("3", subject, "ok", "takes no arguments: nothing can be dropped"))
                     continue
-                args = {
-                    k: dummy(schema.get("properties").get(k, {}))
-                    for k in schema.get("required", [])
+                args: dict[str, Any] = {
+                    k: dummy(properties.get(k) or {}) for k in schema.get("required", [])
                 }
                 args["zz_unknown_probe"] = 1
                 rows.append(_pipeline_row(subject, await registry.dispatch(name, args)))
-            seen = {registry.get(n).server_id for n in names}
+            seen = {t.server_id for n in names if (t := registry.get(n)) is not None}
             rows += [
                 ("3", sid, "info", "no tools discovered through the pipeline")
                 for sid in sorted(set(MCP_SERVERS) - seen)
@@ -539,7 +549,7 @@ def class4() -> list[Row]:
 
 
 def class5() -> list[Row]:
-    import check_owui_preset_drift as drift
+    import check_owui_preset_drift as drift  # type: ignore[import-not-found]
 
     if not drift._env("OWUI_API_KEY"):
         return [("5", "open-webui", "info", "no OWUI_API_KEY: nothing compared")]

@@ -34,7 +34,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "unit")]
 
 os.environ.setdefault("PIPELINE_API_KEY", "wfe-acceptance-rig-key")
 
-from orchestration_fake_pipeline import (  # noqa: E402
+from orchestration_fake_pipeline import (  # type: ignore[import-not-found]  # noqa: E402
     FakePipeline,
     SignalResponse,
     finish_response,
@@ -168,7 +168,9 @@ def _write_arm_config(
     path: Path, *, calibration_overrides: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    config = yaml.safe_load((ROOT / "config" / "orchestration_arm.yaml").read_text())
+    config: dict[str, Any] = yaml.safe_load(
+        (ROOT / "config" / "orchestration_arm.yaml").read_text()
+    )
     config["calibration"]["minimum_pass_probability"] = 0.01
     config["calibration"]["rates_by_discipline"] = {
         name: {
@@ -316,7 +318,8 @@ def _run_live_task(
         root,
         unattended=False,
     )
-    return json.loads((task / "receipt.json").read_text(encoding="utf-8"))
+    receipt: dict[str, Any] = json.loads((task / "receipt.json").read_text(encoding="utf-8"))
+    return receipt
 
 
 def _failures(receipt: dict[str, Any], bite_id: str = "b1") -> list[str]:
@@ -340,10 +343,12 @@ def _bite_failure(receipt: dict[str, Any], bite_id: str = "b1") -> str:
 # --- Phase 1 (Gate B) Scenarios ---
 
 
-def scenario_happy_path(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_happy_path(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         receipt = _run_live_task(root, task_id, [_live_bite()], **kw)
-        result = next((row for row in receipt.get("results", []) if row.get("bite_id") == "b1"), {})
+        result: dict[str, Any] = next(
+            (row for row in receipt.get("results", []) if row.get("bite_id") == "b1"), {}
+        )
         if receipt["status"] != "PASS" or result.get("attempts") != 1:
             raise AssertionError(_bite_failure(receipt, "b1"))
         return "one live Fast request returned the token its goal asked for"
@@ -354,7 +359,7 @@ def scenario_happy_path(root: Path, task_id: str, live: bool, pipeline: Any, **k
     return f"one {SEAT_TAGS['fast']} request passed through the fake Pipeline port"
 
 
-def scenario_red_flag_retry(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_red_flag_retry(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable responses")
     receipt, _ = _run_task(
@@ -377,7 +382,9 @@ def _attempt_failures(root: Path, task_id: str, bite_id: str, attempt: int) -> l
     return list(record.get("failures", []))
 
 
-def scenario_budget_exhaustion(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_budget_exhaustion(
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
+) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable responses")
     responses = [
@@ -389,7 +396,7 @@ def scenario_budget_exhaustion(root: Path, task_id: str, live: bool, pipeline: A
     return "output-token cap blocked the bite after the failure ladder"
 
 
-def scenario_wandering_bite(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_wandering_bite(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable responses")
     responses = [(seat, text_response("working")) for seat in ("fast", "fast", "fast", "deep")]
@@ -399,7 +406,9 @@ def scenario_wandering_bite(root: Path, task_id: str, live: bool, pipeline: Any,
     return "missing finish call blocked the bite"
 
 
-def scenario_pipeline_failure(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_pipeline_failure(
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
+) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable responses")
     receipt, pipeline = _run_task(
@@ -413,7 +422,7 @@ def scenario_pipeline_failure(root: Path, task_id: str, live: bool, pipeline: An
     return "HTTP 500 mid-bite retried through the Pipeline and passed"
 
 
-def scenario_sigterm_resume(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_sigterm_resume(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable SIGTERM injection")
     pipeline = FakePipeline()
@@ -458,7 +467,9 @@ def scenario_sigterm_resume(root: Path, task_id: str, live: bool, pipeline: Any,
     return "SIGTERM left a running bite; resume requeued it and passed"
 
 
-def scenario_identity_mismatch(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_identity_mismatch(
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
+) -> str:
     if live:
         raise ScenarioSkippedError("requires reproducible build/digest mismatch")
     pipeline = FakePipeline()
@@ -523,7 +534,7 @@ def scenario_identity_mismatch(root: Path, task_id: str, live: bool, pipeline: A
 
 
 def scenario_blocked_branch_independent_pass(
-    root: Path, task_id: str, live: bool, pipeline: Any, **kw
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
 ) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable responses")
@@ -576,7 +587,7 @@ def _valid_planned_plan() -> dict[str, Any]:
 
 
 def scenario_planner_missing_check(
-    root: Path, task_id: str, live: bool, pipeline: Any, **kw
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
 ) -> str:
     config = yaml.safe_load((ROOT / "config" / "orchestration_arm.yaml").read_text())
     raw = _valid_planned_plan()
@@ -590,7 +601,7 @@ def scenario_planner_missing_check(
 
 
 def scenario_planner_context_overflow(
-    root: Path, task_id: str, live: bool, pipeline: Any, **kw
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
 ) -> str:
     config = yaml.safe_load((ROOT / "config" / "orchestration_arm.yaml").read_text())
     raw = _valid_planned_plan()
@@ -604,7 +615,7 @@ def scenario_planner_context_overflow(
 
 
 def scenario_planner_mixed_read_and_action(
-    root: Path, task_id: str, live: bool, pipeline: Any, **kw
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
 ) -> str:
     config = yaml.safe_load((ROOT / "config" / "orchestration_arm.yaml").read_text())
     raw = _valid_planned_plan()
@@ -618,7 +629,7 @@ def scenario_planner_mixed_read_and_action(
 
 
 def scenario_planner_missing_assembly_and_review(
-    root: Path, task_id: str, live: bool, pipeline: Any, **kw
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
 ) -> str:
     config = yaml.safe_load((ROOT / "config" / "orchestration_arm.yaml").read_text())
     raw = _valid_planned_plan()
@@ -657,7 +668,7 @@ class _FakeApproveNotices(DryRunNoticeSink):
         return True
 
 
-def scenario_deep_vote_split(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_deep_vote_split(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         raise ScenarioSkippedError("requires controllable Deep responses")
     responses = [("fast", finish_response({"answer": "right"}))]
@@ -676,7 +687,7 @@ def scenario_deep_vote_split(root: Path, task_id: str, live: bool, pipeline: Any
     return "configured 2-of-3 Deep vote passed with one dissent"
 
 
-def scenario_telegram_deny(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_telegram_deny(root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any) -> str:
     if live:
         raise ScenarioSkippedError("requires Telegram integration")
     notices = _FakeDenyNotices()
@@ -693,7 +704,9 @@ def scenario_telegram_deny(root: Path, task_id: str, live: bool, pipeline: Any, 
     return "fake Telegram deny blocked the write before any Pipeline bite ran"
 
 
-def scenario_telegram_approve(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_telegram_approve(
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
+) -> str:
     if live:
         raise ScenarioSkippedError("requires Telegram integration")
     notices = _FakeApproveNotices()
@@ -713,7 +726,9 @@ def scenario_telegram_approve(root: Path, task_id: str, live: bool, pipeline: An
     return "fake Telegram approval opened the gate before the high-risk write"
 
 
-def scenario_calibration_pause(root: Path, task_id: str, live: bool, pipeline: Any, **kw) -> str:
+def scenario_calibration_pause(
+    root: Path, task_id: str, live: bool, pipeline: Any, **kw: Any
+) -> str:
     if live:
         raise ScenarioSkippedError("requires Gate C rates")
     receipt, pipeline = _run_task(
@@ -857,7 +872,7 @@ def _summary(results: list[dict[str, Any]]) -> dict[str, int]:
         "failed": sum(result["status"] == "FAIL" for result in results),
         "skipped": sum(result["status"] == "SKIP" for result in results),
         "required_skipped": sum(
-            result["status"] == "SKIP" and result.get("required") for result in results
+            1 for result in results if result["status"] == "SKIP" and result.get("required")
         ),
     }
 
@@ -948,9 +963,9 @@ def run_live(
         for name, meta in SCENARIOS.items():
             if phases and meta["phase"] not in phases:
                 continue
-            reason = None if force else _wfe_active()
-            if reason:
-                aborted = f"WFE became active before {name}: {reason}"
+            wfe_reason: str | None = None if force else _wfe_active()
+            if wfe_reason:
+                aborted = f"WFE became active before {name}: {wfe_reason}"
                 print(f"\nABORT: {aborted}", file=sys.stderr, flush=True)
                 break
             print(f"  {name}...", end=" ", flush=True)

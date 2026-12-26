@@ -29,7 +29,7 @@ from pathlib import Path
 
 import httpx
 import numpy as np
-import soundfile as sf
+import soundfile as sf  # type: ignore[import-untyped]
 
 SPEECH_URL = os.getenv("MLX_SPEECH_URL", "http://localhost:8918").rstrip("/")
 _FFMPEG_EXT = {".m4a", ".aac", ".mov", ".mp4", ".caf", ".aiff", ".aif"}

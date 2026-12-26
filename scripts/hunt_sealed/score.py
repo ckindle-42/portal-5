@@ -8,6 +8,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 ROOT = Path(os.environ.get("HUNT_SEALED_ROOT", "/Volumes/data01/hunt_corpora/sealed_20261203"))
 INDEX = Path(__file__).with_name("INDEX_20261203.md")
@@ -30,11 +31,11 @@ def split_cases(text: str) -> list[str]:
     return parts or [text.strip()]
 
 
-def matched_ids(cases: list[str], steps: list[dict[str, object]]) -> list[str]:
+def matched_ids(cases: list[str], steps: list[dict[str, Any]]) -> list[str]:
     blob = "\n".join(cases[:3]).lower()
     found: list[str] = []
     for step in steps:
-        needles = [str(item).lower() for item in step.get("all", [])]  # type: ignore[union-attr]
+        needles = [str(item).lower() for item in step.get("all", [])]
         if needles and all(needle in blob for needle in needles):
             found.append(str(step["id"]))
     return found
@@ -64,8 +65,8 @@ def human_lines(cases: list[str]) -> list[str]:
 
 def score_report(text: str, answer: dict[str, object]) -> dict[str, object]:
     cases = split_cases(text)
-    steps = list(answer.get("steps") or [])
-    found = matched_ids(cases, steps)  # type: ignore[arg-type]
+    steps: list[dict[str, Any]] = list(cast(Any, answer.get("steps") or []))
+    found = matched_ids(cases, steps)
     missed = [str(step["id"]) for step in steps if str(step["id"]) not in found]
     quiet = bool(answer.get("quiet"))
     confirmed: int | None = confirmed_cases(cases) if quiet else None

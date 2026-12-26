@@ -25,6 +25,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -33,7 +34,7 @@ from portal.platform.retrieval import fusion as _fusion
 from portal.platform.retrieval import store as _store
 
 
-def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
+def _patch_fusion(rm: Any, strategy: str) -> None:  # noqa: C901, PLR0915
     """Replace rag_multimodal._search's fusion with a strategy under test (P5).
 
     rrf              — unchanged: sum of 1/(k+rank), text arm inserted first so a
@@ -56,7 +57,7 @@ def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
 
     rrf_k = _fusion.RRF_K
 
-    async def _arms(kb_id, query, top_k):
+    async def _arms(kb_id: str, query: str, top_k: int) -> Any:
         """(rrf, prob, payload) — the per-key RRF weight, the visual reranker
         probability, and the display row, collected the same way the real
         `_search` does before it fuses."""
@@ -65,9 +66,9 @@ def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
             return None
         _store.assert_embedding_space(kb_id, (await _embedding.vl_model_id())[0])
         qvec = await _embedding.vl_embed(text=query, is_query=True)
-        rrf: dict = {}
-        prob: dict = {}
-        payload: dict = {}
+        rrf: dict[tuple[str, Any], float] = {}
+        prob: dict[tuple[str, Any], float] = {}
+        payload: dict[tuple[str, Any], dict[str, Any]] = {}
         top_text_sim = 0.0
         if ttbl is not None:
             trows = ttbl.search(qvec).limit(top_k * 3).to_list()
@@ -117,7 +118,13 @@ def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
     gate = float(os.environ.get("VL_FUSION_GATE", "0.0"))
     text_gate = float(os.environ.get("VL_TEXT_GATE", "0.72"))
 
-    def _fuse(rrf, prob, top_k, top_text_sim, text_gate=text_gate):
+    def _fuse(
+        rrf: dict[Any, Any],
+        prob: dict[Any, Any],
+        top_k: int,
+        top_text_sim: float,
+        text_gate: float = text_gate,
+    ) -> list[Any]:
         if strategy == "rerank_tiebreak":
             # visual wins a tie only if its prob clears the gate (0.0 == always)
             return sorted(
@@ -147,9 +154,9 @@ def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
 
     # The arms (both retrievals + reranker scores) do not depend on tau, so a tau sweep
     # computes them once per query and only re-fuses.
-    arms_cache: dict = rm.__dict__.setdefault("_eval_arms_cache", {})
+    arms_cache: dict[tuple[str, str, int], Any] = rm.__dict__.setdefault("_eval_arms_cache", {})
 
-    async def _search(request):
+    async def _search(request: Any) -> Any:
         args = (await request.json()).get("arguments", {})
         kb_id, query = args.get("kb_id", ""), args.get("query", "")
         top_k = min(int(args.get("top_k", 5)), 20)
@@ -174,32 +181,34 @@ def _patch_fusion(rm, strategy: str) -> None:  # noqa: C901, PLR0915
 
 
 class _Req:
-    def __init__(self, args):
+    def __init__(self, args: dict[str, Any]) -> None:
         self._a = {"arguments": args}
 
-    async def json(self):
+    async def json(self) -> dict[str, Any]:
         return self._a
 
 
-async def _ingest(rm, kb_id: str, corpus: Path) -> dict:
+async def _ingest(rm: Any, kb_id: str, corpus: Path) -> dict[str, Any]:
     r = await rm._ingest(_Req({"kb_id": kb_id, "source_dir": str(corpus), "rebuild": True}))
-    return json.loads(r.body)
+    return dict(json.loads(r.body))
 
 
 async def _search(
-    rm, kb_id: str, query: str, top_k: int = 10, text_gate: float | None = None
-) -> list[dict]:
-    args = {"kb_id": kb_id, "query": query, "top_k": top_k}
+    rm: Any, kb_id: str, query: str, top_k: int = 10, text_gate: float | None = None
+) -> list[dict[str, Any]]:
+    args: dict[str, Any] = {"kb_id": kb_id, "query": query, "top_k": top_k}
     if text_gate is not None:
         args["text_gate"] = text_gate
     r = await rm._search(_Req(args))
     body = json.loads(r.body)
     if "results" not in body:
         raise RuntimeError(body.get("error", body))
-    return body["results"]
+    return list(body["results"])
 
 
-def _rank_of(results: list[dict], targets: list[str], target_page, category: str) -> int | None:
+def _rank_of(
+    results: list[dict[str, Any]], targets: list[str], target_page: int | None, category: str
+) -> int | None:
     """1-indexed rank of the first result matching any accepted target. For
     diagram_only with a target_page, a text hit on the right file does NOT
     count — the figure page must come back.
@@ -220,7 +229,9 @@ def _rank_of(results: list[dict], targets: list[str], target_page, category: str
     return None
 
 
-async def _run_query(rm, kb_id: str, q: dict, top_k: int, text_gate: float | None = None) -> dict:
+async def _run_query(
+    rm: Any, kb_id: str, q: dict[str, Any], top_k: int, text_gate: float | None = None
+) -> dict[str, Any]:
     t0 = time.time()
     for attempt in range(4):  # tolerate a VL-server restart mid-run
         try:
@@ -248,7 +259,7 @@ async def _run_query(rm, kb_id: str, q: dict, top_k: int, text_gate: float | Non
     return row
 
 
-def _arms_cache(rm, path: str, *, save: bool) -> None:
+def _arms_cache(rm: Any, path: str, *, save: bool) -> None:
     """Load (before the run) or write (after it) the tau-independent arms, if a path is given."""
     import pickle
 
@@ -260,13 +271,15 @@ def _arms_cache(rm, path: str, *, save: bool) -> None:
         rm._eval_arms_cache = pickle.loads(Path(path).read_bytes())  # noqa: S301 - own file
 
 
-async def _tau_sweep(rm, kb_id: str, qset: list, top_k: int, taus: list[float]) -> list[dict]:
+async def _tau_sweep(
+    rm: Any, kb_id: str, qset: list[dict[str, Any]], top_k: int, taus: list[float]
+) -> list[dict[str, Any]]:
     """Score every tau on the same arms (cached per query by the patched _search)."""
 
-    def _m(xs: list, k: str) -> float:
-        return round(sum(x[k] for x in xs) / len(xs), 3) if xs else 0.0
+    def _m(xs: list[dict[str, Any]], k: str) -> float:
+        return round(sum(float(x[k]) for x in xs) / len(xs), 3) if xs else 0.0
 
-    sweep = []
+    sweep: list[dict[str, Any]] = []
     for tau in taus:
         rs = [await _run_query(rm, kb_id, q, top_k, text_gate=tau) for q in qset]
         dia = [r for r in rs if r["category"] == "diagram_only"]
@@ -334,7 +347,7 @@ async def main() -> None:
         want = set(a.categories.split(","))
         qset = [q for q in qset if q["category"] in want]
 
-    ingest_info = {"skipped": True}
+    ingest_info: dict[str, Any] = {"skipped": True}
     if not a.reuse or not (Path(a.lance_dir) / "rag" / f"kb_{a.kb_id}.lance").exists():
         t0 = time.time()
         ingest_info = await _ingest(rm, a.kb_id, Path(a.corpus))
@@ -342,11 +355,11 @@ async def main() -> None:
         print("ingest:", json.dumps(ingest_info))
 
     rows = [await _run_query(rm, a.kb_id, q, a.top_k) for q in qset]
-    per_cat: dict[str, list] = {}
+    per_cat: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         per_cat.setdefault(r["category"], []).append(r)
 
-    summary = {}
+    summary: dict[str, Any] = {}
     for cat, rs in sorted(per_cat.items()):
         n = len(rs)
         lat = sorted(r.get("latency_s", 0.0) for r in rs)

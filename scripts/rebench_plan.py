@@ -16,6 +16,7 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_ROOT = Path(os.environ.get("PORTAL_DATA_ROOT", str(Path.home() / "AI_Output" / "portal-data")))
@@ -45,7 +46,7 @@ def newest_analysis() -> Path | None:
     return Path(files[-1]) if files else None
 
 
-def parse_analysis(path: Path) -> list[dict]:
+def parse_analysis(path: Path) -> list[dict[str, Any]]:
     txt = path.read_text(encoding="utf-8")
     # Each entry: ## `TAG` — N.N GB ... Capability category:** `CAT`
     entries = []
@@ -73,7 +74,7 @@ def parse_analysis(path: Path) -> list[dict]:
     return entries
 
 
-def _render_slot_fix_step(slot_blocked: list[dict]) -> list[str]:
+def _render_slot_fix_step(slot_blocked: list[dict[str, Any]]) -> list[str]:
     lines = [f"## Step 1 — slot fixes first ({len(slot_blocked)} workspaces) [GATE]", ""]
     if slot_blocked:
         lines.append(
@@ -87,7 +88,7 @@ def _render_slot_fix_step(slot_blocked: list[dict]) -> list[str]:
     return lines
 
 
-def _render_category_step(by_cat: dict[str, list[dict]]) -> tuple[list[str], list[str]]:
+def _render_category_step(by_cat: dict[str, list[dict[str, Any]]]) -> tuple[list[str], list[str]]:
     lines = ["## Step 2 — category runs (grouped by shared harness)", ""]
     still_owed: list[str] = []
     for cat in sorted(by_cat, key=lambda c: -len(by_cat[c])):
@@ -113,7 +114,7 @@ def _render_category_step(by_cat: dict[str, list[dict]]) -> tuple[list[str], lis
     return lines, still_owed
 
 
-def _render_still_owed(by_cat: dict[str, list[dict]], still_owed: list[str]) -> list[str]:
+def _render_still_owed(by_cat: dict[str, list[dict[str, Any]]], still_owed: list[str]) -> list[str]:
     if not still_owed:
         return []
     lines = ["## ⚠ Categories still owed a dedicated harness (build next, do NOT fake-green):"]
@@ -129,7 +130,7 @@ def main() -> int:
         print("No PENDING_VERDICTS_ANALYSIS_*.md found — run pending_verdicts_report.py first.")
         return 1
     entries = parse_analysis(ap)
-    by_cat: dict[str, list[dict]] = defaultdict(list)
+    by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for e in entries:
         by_cat[e["category"]].append(e)
 

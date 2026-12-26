@@ -20,7 +20,7 @@ import httpx
 import yaml
 
 try:
-    import rag_retrieval_eval as rre  # run as a file from scripts/
+    import rag_retrieval_eval as rre  # type: ignore[import-not-found]  # run as a file from scripts/
 except ImportError:  # run as a module from the repo root
     import scripts.rag_retrieval_eval as rre
 
@@ -130,7 +130,9 @@ def _answer(question: str, results: list[dict[str, Any]], llm: dict[str, str]) -
     }
 
 
-def _select_queries(qset: list[dict], categories: str, prefixes: str) -> list[dict]:
+def _select_queries(
+    qset: list[dict[str, Any]], categories: str, prefixes: str
+) -> list[dict[str, Any]]:
     cats = {c.strip() for c in categories.split(",") if c.strip()}
     prefs = tuple(p.strip() for p in prefixes.split(",") if p.strip())
     return [
@@ -157,7 +159,7 @@ def _cited_gold(
     return {"file": file_hit, "page": page_hit}
 
 
-def _base_row(q: dict) -> dict[str, Any]:
+def _base_row(q: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": q["id"],
         "category": q["category"],
@@ -170,10 +172,11 @@ def _base_row(q: dict) -> dict[str, Any]:
     }
 
 
-async def _search_with_retry(rm: Any, kb_id: str, query: str, top_k: int) -> list[dict]:
+async def _search_with_retry(rm: Any, kb_id: str, query: str, top_k: int) -> list[dict[str, Any]]:
     for attempt in range(4):  # tolerate a VL-server restart mid-run
         try:
-            return await rre._search(rm, kb_id, query, top_k=top_k)
+            results: list[dict[str, Any]] = await rre._search(rm, kb_id, query, top_k=top_k)
+            return results
         except RuntimeError as exc:
             if attempt == 3 or "unavailable" not in str(exc):
                 raise
@@ -182,7 +185,7 @@ async def _search_with_retry(rm: Any, kb_id: str, query: str, top_k: int) -> lis
 
 
 async def _incumbent_rows(
-    a: argparse.Namespace, qset: list[dict], llm: dict[str, str]
+    a: argparse.Namespace, qset: list[dict[str, Any]], llm: dict[str, str]
 ) -> tuple[list[dict[str, Any]], dict[str, Any], float, str | None]:
     """Arm A: ingest, retrieve, answer. Rows carry the ``incumbent`` field."""
     rows: list[dict[str, Any]] = []
@@ -255,7 +258,9 @@ async def _incumbent_rows(
     return rows, ingest, ingest_wall, None
 
 
-def _pageindex_arm(a: argparse.Namespace, qset: list[dict], pdfs: list[Path]) -> dict[str, Any]:
+def _pageindex_arm(
+    a: argparse.Namespace, qset: list[dict[str, Any]], pdfs: list[Path]
+) -> dict[str, Any]:
     """Arm B: bootstrap the isolated venv, then run the PageIndex arm subprocess."""
     venv = _ensure_pageindex_venv(a.pageindex_venv, a.pageindex_spec, a.fresh_venv)
     if venv["status"] != "ok":
@@ -295,7 +300,7 @@ def _pageindex_arm(a: argparse.Namespace, qset: list[dict], pdfs: list[Path]) ->
         check=False,
     )
     if res_path.is_file():
-        arm_b = json.loads(res_path.read_text(encoding="utf-8"))
+        arm_b: dict[str, Any] = json.loads(res_path.read_text(encoding="utf-8"))
         arm_b["returncode"] = proc.returncode
         if proc.returncode != 0:
             arm_b["stderr_tail"] = proc.stderr[-1200:]
@@ -344,7 +349,10 @@ def _answers_identical(row: dict[str, Any], b: dict[str, Any]) -> bool | None:
     pg = b.get("answer")
     if not isinstance(inc, str) or not isinstance(pg, str):
         return None
-    norm = lambda t: re.sub(r"\s+", " ", _CITE_RE.sub(" ", t)).strip().lower()  # noqa: E731
+
+    def norm(t: str) -> str:
+        return re.sub(r"\s+", " ", _CITE_RE.sub(" ", t)).strip().lower()
+
     return norm(inc) == norm(pg)
 
 
@@ -353,8 +361,8 @@ def _rate(values: list[Any]) -> float | None:
 
 
 def _summary(
-    rows: list[dict[str, Any]], arm_b: dict[str, Any], ingest: dict, ingest_wall: float
-) -> dict:
+    rows: list[dict[str, Any]], arm_b: dict[str, Any], ingest: dict[str, Any], ingest_wall: float
+) -> dict[str, Any]:
     def arm_stats(arm: str) -> dict[str, Any]:
         answered = [r[arm] for r in rows if "answer" in r.get(arm, {})]
         failed = [r[arm] for r in rows if "error" in r.get(arm, {})]
@@ -403,10 +411,11 @@ def _summary(
     }
 
 
-def _blind(rows: list[dict[str, Any]], seed: int) -> tuple[dict, dict]:
+def _blind(rows: list[dict[str, Any]], seed: int) -> tuple[dict[str, Any], dict[str, Any]]:
     """X/Y labels randomised per question; the arm mapping lives only in the key."""
     rng = random.Random(seed)
-    questions, key = [], {}
+    questions: list[dict[str, Any]] = []
+    key: dict[Any, dict[str, str]] = {}
     for row in rows:
         flip = rng.random() < 0.5
         labels = {"incumbent": "X" if flip else "Y", "pageindex": "Y" if flip else "X"}
@@ -425,7 +434,7 @@ def _blind(rows: list[dict[str, Any]], seed: int) -> tuple[dict, dict]:
             }
         )
         key[row.get("id")] = {v: k for k, v in labels.items()}
-    package = {
+    package: dict[str, Any] = {
         "brief": "TRIAL_T002_pageindex-tree-rag",
         "grading": "blind: X/Y per question; arm mapping only in the key file",
         "questions": questions,

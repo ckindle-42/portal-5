@@ -32,6 +32,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -40,6 +41,8 @@ import httpx
 _uwt_spec = importlib.util.spec_from_file_location(
     "update_workspace_tools", Path(__file__).parent / "update_workspace_tools.py"
 )
+if _uwt_spec is None or _uwt_spec.loader is None:
+    raise RuntimeError("Could not load update_workspace_tools.py")
 _uwt = importlib.util.module_from_spec(_uwt_spec)
 _uwt_spec.loader.exec_module(_uwt)
 
@@ -107,7 +110,7 @@ def create_admin_account(client: httpx.Client) -> str | None:
         if resp.status_code in (200, 201):
             token = resp.json().get("token")
             print("  Admin account created")
-            return token
+            return token if isinstance(token, str) else None
         elif resp.status_code == 400:
             # User already exists - this is expected on non-first runs
             detail = resp.json().get("detail", "")
@@ -136,7 +139,7 @@ def login(client: httpx.Client) -> str | None:
         if resp.status_code == 200:
             token = resp.json().get("token")
             print("  Login successful")
-            return token
+            return token if isinstance(token, str) else None
         else:
             print(f"  Login failed: HTTP {resp.status_code} - {resp.text[:150]}")
             return None
@@ -145,14 +148,14 @@ def login(client: httpx.Client) -> str | None:
         return None
 
 
-def auth_headers(token: str) -> dict:
+def auth_headers(token: str) -> dict[str, Any]:
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
 # --- Tool Server Registration -------------------------------------------------
 
 
-def _set_tool_server_enabled(connection: dict, enabled: bool) -> bool:
+def _set_tool_server_enabled(connection: dict[str, Any], enabled: bool) -> bool:
     config = connection.get("config")
     if not isinstance(config, dict):
         config = {}
@@ -167,8 +170,8 @@ def _normalize_tool_server_url(url: str) -> str:
 
 
 def _reconcile_tool_servers(
-    current_connections: list[dict], servers: list[dict]
-) -> tuple[list[dict], int, int, int, int]:
+    current_connections: list[dict[str, Any]], servers: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int, int, int, int]:
     current_server_ids = {server.get("id", "") for server in servers}
     kept_connections = []
     removed = 0
@@ -204,7 +207,7 @@ def _reconcile_tool_servers(
             continue
 
         server_id = server.get("id", "")
-        connection: dict = {
+        new_connection: dict[str, Any] = {
             "url": url,
             "path": "mcp",
             "type": "mcp",
@@ -214,8 +217,8 @@ def _reconcile_tool_servers(
             "config": {"enable": bool(server.get("enabled", True))},
         }
         if server_id:
-            connection["info"] = {"id": server_id, "name": server["name"]}
-        current_connections.append(connection)
+            new_connection["info"] = {"id": server_id, "name": server["name"]}
+        current_connections.append(new_connection)
         print(f"  Adding: {server['name']}")
         added += 1
 
@@ -241,7 +244,7 @@ async def register_tool_servers_async(client: httpx.AsyncClient, token: str) -> 
         return
 
     # Get current connections
-    current_connections: list[dict] = []
+    current_connections: list[dict[str, Any]] = []
     try:
         resp = await client.get(
             f"{OPENWEBUI_URL}/api/v1/configs/tool_servers",
@@ -308,7 +311,10 @@ def _same_managed(key: str, have: object, present: bool, want: object) -> bool:
     if key == "profile_image_url" and have not in (None, ""):
         return True  # a user-set avatar is not repo drift
     if key == "toolIds":
-        return sorted(have or []) == sorted((want or []) if present else [])
+        have_list = list(have) if isinstance(have, (list, tuple, set)) else []
+        want_val = (want or []) if present else []
+        want_list = list(want_val) if isinstance(want_val, (list, tuple, set)) else []
+        return sorted(str(x) for x in have_list) == sorted(str(x) for x in want_list)
     if key == "tags":
         return _tag_names(have) == _tag_names(want if present else [])
     if key == "capabilities":
@@ -320,7 +326,9 @@ def _same_managed(key: str, have: object, present: bool, want: object) -> bool:
     return have == want
 
 
-def preset_diff(desired: dict, live: dict, *, kind: str = "persona") -> list[str]:
+def preset_diff(
+    desired: dict[str, Any], live: dict[str, Any], *, kind: str = "persona"
+) -> list[str]:
     """Managed fields that differ. Empty means the row already matches — no write."""
     param_keys, meta_keys = _managed_keys(kind)
     diffs: list[str] = []
@@ -344,7 +352,7 @@ def preset_diff(desired: dict, live: dict, *, kind: str = "persona") -> list[str
 
 
 def preset_upsert_action(
-    desired: dict, live: dict | None, *, owned: bool, kind: str = "persona"
+    desired: dict[str, Any], live: dict[str, Any] | None, *, owned: bool, kind: str = "persona"
 ) -> str:
     """create, update, or skip. skip performs no write. An unowned live row is skip."""
     if live is None:
@@ -356,14 +364,14 @@ def preset_upsert_action(
     return "skip"
 
 
-def portal_persona_owned(live: dict | None) -> bool:
+def portal_persona_owned(live: dict[str, Any] | None) -> bool:
     if not isinstance(live, dict):
         return False
     description = (live.get("meta") or {}).get("description")
     return isinstance(description, str) and description.startswith(PORTAL_PERSONA_MARK)
 
 
-def retired_portal_personas(live_presets: list[dict], catalog_ids: set[str]) -> list[str]:
+def retired_portal_personas(live_presets: list[dict[str, Any]], catalog_ids: set[str]) -> list[str]:
     """Portal persona ids that are no longer in the repo. Reported, not deleted, unless forced."""
     found = []
     for row in live_presets:
@@ -374,8 +382,8 @@ def retired_portal_personas(live_presets: list[dict], catalog_ids: set[str]) -> 
 
 
 def persona_seed_actions(
-    desired: list[dict],
-    live_by_id: dict[str, dict],
+    desired: list[dict[str, Any]],
+    live_by_id: dict[str, dict[str, Any]],
     base_ids: set[str],
     *,
     force: bool = False,
@@ -402,8 +410,8 @@ def persona_seed_actions(
 
 
 def workspace_seed_action(
-    desired: dict,
-    live: dict | None,
+    desired: dict[str, Any],
+    live: dict[str, Any] | None,
     *,
     exists: bool,
     force: bool,
@@ -423,7 +431,9 @@ def workspace_seed_action(
     return "skip"
 
 
-def preset_write_body(desired: dict, live: dict | None, *, kind: str = "persona") -> dict:
+def preset_write_body(
+    desired: dict[str, Any], live: dict[str, Any] | None, *, kind: str = "persona"
+) -> dict[str, Any]:
     """Update body. Repo-managed keys are overwritten; user keys (knowledge, temperature) stay."""
     param_keys, meta_keys = _managed_keys(kind)
     want_p = desired.get("params") or {}
@@ -452,10 +462,13 @@ def preset_write_body(desired: dict, live: dict | None, *, kind: str = "persona"
     }
 
 
-def normalize_preset(raw: dict) -> dict:
+def normalize_preset(raw: dict[str, Any]) -> dict[str, Any]:
     """Flat preset row from /export or /api/v1/models/base (not the public model list)."""
-    info = raw.get("info") if isinstance(raw.get("info"), dict) else {}
-    src = info if any(key in info for key in ("params", "meta", "base_model_id")) else raw
+    info_raw = raw.get("info")
+    info: dict[str, Any] = info_raw if isinstance(info_raw, dict) else {}
+    src: dict[str, Any] = (
+        info if any(key in info for key in ("params", "meta", "base_model_id")) else raw
+    )
     return {
         "id": str(raw.get("id") or src.get("id") or ""),
         "name": src.get("name", raw.get("name")),
@@ -466,7 +479,7 @@ def normalize_preset(raw: dict) -> dict:
     }
 
 
-def _rows_of(data: object) -> list[dict]:
+def _rows_of(data: object) -> list[dict[str, Any]]:
     if isinstance(data, list):
         return [row for row in data if isinstance(row, dict)]
     if isinstance(data, dict):
@@ -475,7 +488,9 @@ def _rows_of(data: object) -> list[dict]:
     return []
 
 
-async def _load_base_presets(client: httpx.AsyncClient, token: str) -> tuple[dict[str, dict], bool]:
+async def _load_base_presets(
+    client: httpx.AsyncClient, token: str
+) -> tuple[dict[str, dict[str, Any]], bool]:
     """Full overlay-preset rows from /api/v1/models/base. (records, readable)."""
     try:
         resp = await client.get(
@@ -502,8 +517,8 @@ async def _apply_persona_plan(
     client: httpx.AsyncClient,
     token: str,
     actions: list[tuple[str, str]],
-    payloads: dict[str, dict],
-    exported: dict[str, dict],
+    payloads: dict[str, dict[str, Any]],
+    exported: dict[str, dict[str, Any]],
 ) -> dict[str, int]:
     """Run persona actions. Unchanged and foreign rows make no request."""
     counts = {"create": 0, "update": 0, "reseed": 0, "delete": 0, "skip": 0, "fail": 0}
@@ -555,7 +570,7 @@ async def _apply_persona_plan(
         *[_one(mid, action) for mid, action in writes], return_exceptions=True
     )
     for result in results:
-        if isinstance(result, Exception):
+        if isinstance(result, BaseException):
             counts["fail"] += 1
             continue
         name, status = result
@@ -574,8 +589,8 @@ async def _apply_preset_action(
     client: httpx.AsyncClient,
     token: str,
     action: str,
-    payload: dict,
-    live: dict | None,
+    payload: dict[str, Any],
+    live: dict[str, Any] | None,
     kind: str,
 ) -> tuple[int, str]:
     """create/update in place, or reseed/delete. Returns (status, response text)."""
@@ -746,12 +761,12 @@ async def create_workspaces_async(client: httpx.AsyncClient, token: str) -> None
 # --- Persona Presets -----------------------------------------------------------
 
 
-def persona_is_role(persona: dict) -> bool:
+def persona_is_role(persona: dict[str, Any]) -> bool:
     """True when the YAML says this persona is delivered as a slash-command role."""
     return persona.get("delivery") == "role"
 
 
-def role_prompt_payload(persona: dict) -> dict[str, str]:
+def role_prompt_payload(persona: dict[str, Any]) -> dict[str, str]:
     """Open WebUI v0.12.3 PromptForm. `name` is the slash-menu title; content is `/slug `."""
     slug = str(persona.get("slug") or "")
     return {
@@ -761,12 +776,12 @@ def role_prompt_payload(persona: dict) -> dict[str, str]:
     }
 
 
-def _load_persona_yaml(personas_dir: Path) -> list[dict]:
+def _load_persona_yaml(personas_dir: Path) -> list[dict[str, Any]]:
     import yaml as _yaml
 
     if not personas_dir.exists():
         return []
-    loaded: list[dict] = []
+    loaded: list[dict[str, Any]] = []
     for path in sorted(personas_dir.glob("*.yaml")):
         try:
             raw = _yaml.safe_load(path.read_text()) or {}
@@ -779,7 +794,7 @@ def _load_persona_yaml(personas_dir: Path) -> list[dict]:
     return loaded
 
 
-async def _fetch_prompts(client: httpx.AsyncClient, token: str) -> list[dict]:
+async def _fetch_prompts(client: httpx.AsyncClient, token: str) -> list[dict[str, Any]]:
     """GET /api/v1/prompts/ — a list on v0.12.3, or a paged {items|data} envelope."""
     try:
         resp = await client.get(
@@ -854,7 +869,7 @@ async def create_role_prompts_async(
             continue
         if current is not None and current.get("id"):
             url = f"{OPENWEBUI_URL}/api/v1/prompts/id/{current['id']}/update"
-            body: dict = payload
+            body: dict[str, Any] = payload
             action = "updated"
         else:
             url = f"{OPENWEBUI_URL}/api/v1/prompts/create"
@@ -881,7 +896,7 @@ async def create_role_prompts_async(
     )
 
 
-def _persona_skips_disabled_variant(persona: dict) -> bool:
+def _persona_skips_disabled_variant(persona: dict[str, Any]) -> bool:
     """True when the persona's variant module is off, so it is not seeded."""
     variant = persona.get("variant")
     workspace = persona.get("workspace_model")
@@ -893,7 +908,7 @@ def _persona_skips_disabled_variant(persona: dict) -> bool:
 
 
 def persona_tool_ids(
-    persona: dict, workspace_model: str, ws_raw_tools: dict[str, list[str]]
+    persona: dict[str, Any], workspace_model: str, ws_raw_tools: dict[str, list[str]]
 ) -> list[str]:
     """tools_allow replaces, tools_deny subtracts; the persona's variant resolves first
     (`workspace::variant`) — the pipeline's _resolve_persona_tools rule."""
@@ -902,15 +917,18 @@ def persona_tool_ids(
     ws_tools = ws_raw_tools.get(workspace_id, ws_raw_tools.get(workspace_model, []))
     allow = persona.get("tools_allow")
     effective = set(ws_tools) if allow is None else set(allow)
-    return _uwt.compute_tool_ids(sorted(effective - set(persona.get("tools_deny") or [])))
+    tool_ids: list[str] = _uwt.compute_tool_ids(
+        sorted(effective - set(persona.get("tools_deny") or []))
+    )
+    return tool_ids
 
 
 def persona_preset_payload(
-    persona: dict,
+    persona: dict[str, Any],
     stem: str,
     ws_raw_tools: dict[str, list[str]],
     prompts_dir: Path = PERSONA_PROMPTS_DIR,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """The model preset seed_personas_async creates for one persona file, or None when it
     is skipped (role, disabled variant, unreadable template). The preset drift checker
     reads this same builder, so its expectation cannot diverge from what a seed writes."""
@@ -1052,7 +1070,7 @@ async def create_persona_presets_async(
     # /export is the full preset row (the public list strips system prompts).
     # It omits pipeline connections. A persona slug that is only a connection id
     # must not be created or deleted — that id is not a preset Portal owns.
-    exported: dict[str, dict] = {}
+    exported: dict[str, dict[str, Any]] = {}
     preset_ids: set[str] = set()
     for attempt in range(3):
         try:
@@ -1394,7 +1412,7 @@ async def main() -> int:
     if PERSONAS_DIR.exists():
         try:
             from portal.platform.inference.config import load_portal_config  # noqa: PLC0415
-            from portal.platform.inference.router_pipe import (
+            from portal.platform.inference.router_pipe import (  # type: ignore[attr-defined]
                 WORKSPACES as _WORKSPACES,  # noqa: PLC0415
             )
 

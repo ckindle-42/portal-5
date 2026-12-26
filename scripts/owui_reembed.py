@@ -94,7 +94,7 @@ def inspect() -> dict[str, Any]:
 
 
 def record(out: Path) -> None:
-    snap = {"taken_at": time.time(), "collections": inspect()}
+    snap: dict[str, Any] = {"taken_at": time.time(), "collections": inspect()}
     out.write_text(json.dumps(snap, indent=1))
     dims: dict[str, int] = {}
     for c in snap["collections"].values():

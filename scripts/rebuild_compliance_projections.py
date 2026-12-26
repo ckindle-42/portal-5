@@ -35,6 +35,7 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -48,7 +49,7 @@ from portal.modules.compliance.core.section_index import (  # noqa: E402
 _PROOF_QUERY = "patch management responsibilities"
 
 
-def _materialization_proof(kb_id: str) -> dict:
+def _materialization_proof(kb_id: str) -> dict[str, Any]:
     """A real query against the rebuilt index — an empty hit is a FAILURE,
     not a pass with zero results."""
     from portal.modules.compliance.tools.compliance_retrieval import search
@@ -58,7 +59,7 @@ def _materialization_proof(kb_id: str) -> dict:
     return {"query": _PROOF_QUERY, "hits": len(hits or [])}
 
 
-def _acquire(corpus: Path, kb_id: str) -> dict:
+def _acquire(corpus: Path, kb_id: str) -> dict[str, Any]:
     """ACQUISITION (optional, explicit): discover documents and derive layer
     and authority tier. Never the projection — the projection re-runs after
     it, and while it runs ingest_folder would refuse anyway."""
@@ -73,7 +74,7 @@ def _acquire(corpus: Path, kb_id: str) -> dict:
     }
 
 
-def _corpus_problem(receipt: dict) -> str | None:
+def _corpus_problem(receipt: dict[str, Any]) -> str | None:
     """Why --require-corpus refuses this receipt, or None when the acquisition ran."""
     acquisition = (receipt.get("projections") or {}).get("acquisition") or {}
     if acquisition.get("ingest_error"):
@@ -83,7 +84,7 @@ def _corpus_problem(receipt: dict) -> str | None:
     return None
 
 
-def _graph_proof() -> dict:
+def _graph_proof() -> dict[str, Any]:
     from portal.modules.compliance.core.cip_register import Register
     from portal.modules.compliance.core.policy_graph import build_policy_graph
 
@@ -91,14 +92,14 @@ def _graph_proof() -> dict:
     return {"nodes": len(graph.nodes), "edges": len(graph.edges)}
 
 
-def rebuild(corpus: Path | None, kb_id: str = "operator_corpus") -> dict:
+def rebuild(corpus: Path | None, kb_id: str = "operator_corpus") -> dict[str, Any]:
     from portal.modules.compliance.core.temporal import now_iso
 
     repo = Repository()
     fingerprint = projections.canonical_fingerprint(repo)
     campaign = f"proj-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     repo.close()
-    receipt: dict = {
+    receipt: dict[str, Any] = {
         "campaign": campaign,
         "materialized_at": now_iso(),
         "canonical_fingerprint": fingerprint,
@@ -113,7 +114,7 @@ def rebuild(corpus: Path | None, kb_id: str = "operator_corpus") -> dict:
     from scripts.project_compliance_sections import project
 
     projection = project(list(CORPUS_FOR_JURISDICTION))
-    corpora_proofs: dict[str, dict] = {}
+    corpora_proofs: dict[str, dict[str, Any]] = {}
     for corpus_record in projection["corpora"]:
         if corpus_record.get("dry_run") or not corpus_record.get("units_indexed", 0):
             continue

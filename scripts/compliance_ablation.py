@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 PROBE = REPO / "tests" / "compliance_probe" / "judgment_probe_v6.jsonl"
@@ -53,12 +54,12 @@ def _f2(tp: int, fp: int, fn: int) -> float:
     return 5 * p * r / (4 * p + r) if (p + r) else 0.0
 
 
-def _cases(limit: int | None) -> list[dict]:
+def _cases(limit: int | None) -> list[dict[str, Any]]:
     rows = [json.loads(x) for x in PROBE.read_text().splitlines() if x.strip()]
     return rows[:limit] if limit else rows
 
 
-def _run_arm(arm: str, cases: list[dict], seats: list[dict[str, str]]) -> dict:
+def _run_arm(arm: str, cases: list[dict[str, Any]], seats: list[dict[str, str]]) -> dict[str, Any]:
     from portal.modules.compliance.core import gate as gate_mod
     from portal.modules.compliance.core import vocabulary_bridge as vb
     from portal.modules.compliance.core.applicability import AssetScope
@@ -74,10 +75,12 @@ def _run_arm(arm: str, cases: list[dict], seats: list[dict[str, str]]) -> dict:
 
     orig_align = vb.align_actor
     if arm == "no_vocabulary_bridge":
-        vb.align_actor = lambda ia, ga, v: vb.ActorAlignment(
-            True, 1.0, ga, ia, [], "bridge ablated"
-        )
-        gate_mod.align_actor = vb.align_actor
+
+        def _ablated_align(ia: str, ga: str, v: Any) -> vb.ActorAlignment:
+            return vb.ActorAlignment(True, 1.0, ga, ia, [], "bridge ablated")
+
+        vb.align_actor = _ablated_align  # type: ignore[assignment]
+        gate_mod.align_actor = _ablated_align  # type: ignore[attr-defined,assignment]
 
     arm_seats = seats[:1] if arm == "single_seat" else seats
     scope = AssetScope(
@@ -135,7 +138,7 @@ def _run_arm(arm: str, cases: list[dict], seats: list[dict[str, str]]) -> dict:
         per_case.append({"id": c["id"], "gold": c["gold_label"], "pred": pred})
 
     vb.align_actor = orig_align
-    gate_mod.align_actor = orig_align
+    gate_mod.align_actor = orig_align  # type: ignore[attr-defined]
     return {
         "arm": arm,
         "F2": round(_f2(tp, fp, fn), 4),

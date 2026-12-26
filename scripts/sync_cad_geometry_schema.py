@@ -5,6 +5,7 @@ import argparse
 import copy
 import json
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "config/inference/cad_geometry_schema.json"
@@ -13,9 +14,9 @@ MANIFEST_PATH = ROOT / "config/inference/tools_manifest_cad_render_mcp.json"
 GEOMETRY_TOOLS = ("generate_scad", "generate_part")
 
 
-def expected_manifest() -> list[dict]:
+def expected_manifest() -> list[dict[str, Any]]:
     schema = json.loads(SCHEMA_PATH.read_text())
-    manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest: list[dict[str, Any]] = json.loads(MANIFEST_PATH.read_text())
     generated = copy.deepcopy(schema)
     generated.pop("$schema", None)
     generated.pop("title", None)

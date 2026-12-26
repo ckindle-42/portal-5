@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import yaml
@@ -29,7 +30,7 @@ QUEUE = Path(__file__).resolve().parent / "queue.yaml"
 EXIT = {"current": 0, "stale": 1, "unknown": 2}
 
 
-def hf_model(repo: str, fetch: upstream.Fetch) -> dict | None:
+def hf_model(repo: str, fetch: upstream.Fetch) -> dict[str, Any] | None:
     """The repo's current commit and lastModified, or None when upstream cannot be read."""
     url = f"https://huggingface.co/api/models/{quote(repo, safe='/')}"
     status, _headers, body = fetch("GET", url)
@@ -76,7 +77,7 @@ def check_tag(
     fetch: upstream.Fetch,
     run: upstream.Runner | None = None,
     binary: str = "ollama",
-) -> dict:
+) -> dict[str, Any]:
     """One installed seat tag against the registry build it was pulled from."""
     split = upstream.split_derived(tag)
     base = split[0] if split else tag
@@ -88,7 +89,7 @@ def check_tag(
         installed = layer[0] if layer is not None else ""
     if not installed:
         installed = upstream.installed_model_sha(models, tag, run, binary)
-    report = {
+    report: dict[str, Any] = {
         "tag": tag,
         "base": base,
         "installed_blob": installed,
@@ -127,12 +128,12 @@ def _worst(verdicts: list[str]) -> str:
 
 
 def check_item(
-    item: dict,
+    item: dict[str, Any],
     models: Path,
     fetch: upstream.Fetch,
     run: upstream.Runner | None = None,
     binary: str = "ollama",
-) -> dict:
+) -> dict[str, Any]:
     """Every tag in one queue item plus the upstream and twin repo metadata."""
     spec = item.get("maintenance") or {}
     tags = [check_tag(tag, models, fetch, run, binary) for tag in spec.get("tags") or []]
@@ -147,7 +148,7 @@ def check_item(
     }
 
 
-def _line(tag: dict) -> str:
+def _line(tag: dict[str, Any]) -> str:
     fields = [
         tag["verdict"],
         tag["tag"],
@@ -158,7 +159,7 @@ def _line(tag: dict) -> str:
     return " ".join(fields) + f" ({tag['reason']})"
 
 
-def _repo_line(label: str, meta: dict | None) -> str | None:
+def _repo_line(label: str, meta: dict[str, Any] | None) -> str | None:
     if not meta:
         return None
     return f"{label} {meta['repo']} sha={meta['sha'] or '-'} lastModified={meta['last_modified'] or '-'}"

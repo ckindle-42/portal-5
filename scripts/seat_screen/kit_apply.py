@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -98,7 +99,7 @@ def render_kit(repo: Path, kit_dir: Path = KIT) -> list[Path]:
     backend_path = repo / "config/backends.yaml"
     backend_text = backend_path.read_text()
 
-    def models(entries: list[dict]) -> str:
+    def models(entries: list[dict[str, Any]]) -> str:
         return "".join(
             f"  - id: {entry['id']}\n    supports_tools: {str(entry['supports_tools']).lower()}\n"
             for entry in entries

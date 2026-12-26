@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 DEFAULT_VENV = Path.home() / "omlx-live" / "venv"
@@ -19,6 +20,7 @@ LATEST_API = "https://api.github.com/repos/jundot/omlx/releases/latest"
 PYTHON_VERSIONS = ("3.13", "3.12", "3.11")
 OMLX_VENV_LABEL = "com.portal5.omlx"
 OMLX_BREW_SERVICE = "jundot/omlx/omlx"
+RunFn = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 
 def venv_service_active(venv: Path | None = None) -> bool:
@@ -45,18 +47,18 @@ def venv_path(value: str | None = None) -> Path:
     return Path(value or os.environ.get("OMLX_VENV_PATH") or DEFAULT_VENV).expanduser()
 
 
-def _run(cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess:
+def _run(cmd: list[str], timeout: int = 1800) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def _checked_run(cmd: list[str], run=_run) -> subprocess.CompletedProcess:
+def _checked_run(cmd: list[str], run: RunFn = _run) -> subprocess.CompletedProcess[str]:
     result = run(cmd)
     if result.returncode:
         raise RuntimeError(f"command failed: {' '.join(cmd)}\n{result.stderr.strip()}")
     return result
 
 
-def verify_framework_python(python: Path, run=_run) -> None:
+def verify_framework_python(python: Path, run: RunFn = _run) -> None:
     machine = _checked_run(
         [str(python), "-c", "import platform; print(platform.machine())"], run
     ).stdout.strip()
@@ -69,7 +71,7 @@ def verify_framework_python(python: Path, run=_run) -> None:
         raise RuntimeError(f"python.org framework interpreter is not signed ARM64: {python}")
 
 
-def find_framework_python(run=_run) -> Path:
+def find_framework_python(run: RunFn = _run) -> Path:
     for version in PYTHON_VERSIONS:
         python = Path(
             f"/Library/Frameworks/Python.framework/Versions/{version}/bin/python{version}"
@@ -99,7 +101,7 @@ def latest_release_version() -> str:
         return str(json.loads(response.read().decode())["tag_name"]).removeprefix("v")
 
 
-def _python_tag(python: Path, run=_run) -> str:
+def _python_tag(python: Path, run: RunFn = _run) -> str:
     result = _checked_run(
         [
             str(python),
@@ -126,7 +128,7 @@ def _release_asset(version: str, tag: str) -> tuple[str, str]:
     raise RuntimeError(f"GitHub release {version} has no {expected} wheel")
 
 
-def _verify_venv(python: Path, version: str, run=_run) -> None:
+def _verify_venv(python: Path, version: str, run: RunFn = _run) -> None:
     result = _checked_run(
         [
             str(python),
@@ -152,7 +154,7 @@ for req in m.distribution("omlx").metadata.get_all("Requires-Dist") or []:
 """
 
 
-def install_grammar_extra(python: Path, run=_run) -> None:
+def install_grammar_extra(python: Path, run: RunFn = _run) -> None:
     """Install xgrammar at the version oMLX's own wheel pins (its `grammar` extra)."""
     # Only xgrammar: the extra also pins apache-tvm-ffi==0.1.11, below the 0.1.16 a working install runs.
     result = _checked_run([str(python), "-c", _GRAMMAR_QUERY], run)
@@ -161,7 +163,7 @@ def install_grammar_extra(python: Path, run=_run) -> None:
         _checked_run([str(python), "-m", "pip", "install", *requirements], run)
 
 
-def install_release_wheel(version: str, python: Path, run=_run) -> None:
+def install_release_wheel(version: str, python: Path, run: RunFn = _run) -> None:
     tag = _python_tag(python, run)
     name, url = _release_asset(version, tag)
     with tempfile.TemporaryDirectory(prefix="omlx-wheel-") as directory:
@@ -172,7 +174,9 @@ def install_release_wheel(version: str, python: Path, run=_run) -> None:
     install_grammar_extra(python, run)
 
 
-def stage_fresh_venv(version: str, target: Path, python: Path | None = None, run=_run) -> Path:
+def stage_fresh_venv(
+    version: str, target: Path, python: Path | None = None, run: RunFn = _run
+) -> Path:
     base_python = find_framework_python(run) if python is None else python
     if python is not None:
         verify_framework_python(base_python, run)
@@ -184,7 +188,7 @@ def stage_fresh_venv(version: str, target: Path, python: Path | None = None, run
     return stage
 
 
-def stage_venv_upgrade(version: str, source: Path, run=_run) -> Path:
+def stage_venv_upgrade(version: str, source: Path, run: RunFn = _run) -> Path:
     stage = source.with_name(f"{source.name}.new")
     shutil.rmtree(stage, ignore_errors=True)
     shutil.copytree(source, stage, symlinks=True)
@@ -222,7 +226,7 @@ def activate_venv(stage: Path, target: Path) -> Path:
     return previous
 
 
-def install(version: str, target: Path, python: Path | None = None, run=_run) -> None:
+def install(version: str, target: Path, python: Path | None = None, run: RunFn = _run) -> None:
     stage = stage_fresh_venv(version, target, python, run)
     activate_venv(stage, target)
 

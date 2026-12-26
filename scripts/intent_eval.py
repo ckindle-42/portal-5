@@ -28,6 +28,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -91,14 +92,14 @@ def resolve_incumbent(workspace: str) -> str:
         d.setdefault("workspaces", {}).update(load_bench_workspaces_raw(REPO_ROOT))
     except Exception:
         return ""
-    return (d.get("workspaces", {}).get(workspace, {}) or {}).get("model_hint", "")
+    return cast(str, (d.get("workspaces", {}).get(workspace, {}) or {}).get("model_hint", ""))
 
 
 # Alias: resolve_incumbent works for any workspace, not just intent incumbents.
 _workspace_model_hint = resolve_incumbent
 
 
-def _load_bench_repair_results() -> list[dict]:
+def _load_bench_repair_results() -> list[dict[str, Any]]:
     """bench_repair.py (coding intent) writes a markdown matrix, not a JSON file
     matching the {"results":[{"model","quality_score"}]} shape every other probe
     uses — cmd_analyze()'s generic _latest() glob can never find it. Parse the
@@ -114,7 +115,7 @@ def _load_bench_repair_results() -> list[dict]:
         r"\s*([\d.]+)%\s*\(\d+\)\s*\|",
         re.MULTILINE,
     )
-    results = []
+    results: list[dict[str, Any]] = []
     for ws, model_hint, one_shot_pct, _repair_pct in row_re.findall(text):
         results.append(
             {
@@ -128,7 +129,7 @@ def _load_bench_repair_results() -> list[dict]:
     return results
 
 
-def _load_bench_capability_results() -> list[dict]:
+def _load_bench_capability_results() -> list[dict[str, Any]]:
     """bench_capability.py (general intent) has no --model flag (--workspace only)
     and writes results/v11_capability_<workspace>_<ts>.json in a nested
     {"results":[{"role","workspace","results":[ProbeResult...]}]} shape — not the
@@ -150,7 +151,7 @@ def _load_bench_capability_results() -> list[dict]:
         # dict preserves insertion order; sorted() above means later files win
         by_workspace[ws] = f
 
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for ws, f in by_workspace.items():
         try:
             data = json.loads(f.read_text())
@@ -184,7 +185,7 @@ def _load_bench_capability_results() -> list[dict]:
     return results
 
 
-def _load_candidate_eval_results() -> list[dict]:
+def _load_candidate_eval_results() -> list[dict[str, Any]]:
     """candidate-eval (security intent) writes to
     portal/modules/security/core/results/candidates/cand_*.json — a directory
     cmd_analyze() never looked at (it only globs RESULTS_DIR under
@@ -212,7 +213,7 @@ def _load_candidate_eval_results() -> list[dict]:
             continue
         by_candidate[cand] = f  # sorted() -> later timestamp overwrites, wins
 
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     for cand, f in by_candidate.items():
         try:
             data = json.loads(f.read_text())
@@ -264,7 +265,8 @@ def load_intent_assignments() -> dict[str, str]:
     """Read the tag->intent map produced by the planning step (Part 3a)."""
     p = REPORTS / "intent_assignments.json"
     if p.exists():
-        return json.loads(p.read_text())
+        assignments: dict[str, str] = json.loads(p.read_text())
+        return assignments
     return {}
 
 
@@ -274,7 +276,7 @@ def _missing_result_note(intent: str, candidate: str) -> str:
     return "no result row"
 
 
-def _render_rows(rows: list[dict]) -> None:
+def _render_rows(rows: list[dict[str, Any]]) -> None:
     print(f"\n{'=' * 104}")
     print(
         "INTENT-ALIGNED EVALUATION — candidate vs incumbent (delta = candidate - incumbent quality)"
@@ -342,12 +344,13 @@ def cmd_plan() -> int:
     return 0
 
 
-def _latest(prefix: str) -> dict | None:
+def _latest(prefix: str) -> dict[str, Any] | None:
     fs = sorted(glob.glob(str(RESULTS_DIR / f"{prefix}_*.json")))
     if not fs:
         return None
     try:
-        return json.loads(Path(fs[-1]).read_text())
+        data: dict[str, Any] = json.loads(Path(fs[-1]).read_text())
+        return data
     except Exception:
         return None
 
@@ -358,7 +361,7 @@ def cmd_analyze() -> int:
     incumbents = {intent: resolve_incumbent(ws) for intent, (ws, _) in INTENT_MAP.items()}
 
     # index every result row by model across the relevant probe files
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for intent in sorted(set(assignments.values())):
         ws, probe = INTENT_MAP.get(intent, ("", "bench_capability"))
         prefix = PROBE_PREFIX.get(probe, probe)

@@ -273,7 +273,7 @@ def _resident_models(data: Any) -> list[dict[str, Any]]:
             continue
         name = model.get("name") or model.get("model") or model.get("id")
         if name:
-            resident = {"name": str(name)}
+            resident: dict[str, Any] = {"name": str(name)}
             for key in (
                 "size",
                 "size_vram",

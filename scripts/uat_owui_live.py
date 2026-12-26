@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -29,7 +30,7 @@ CHECKS = {
 }
 
 
-def env(name):
+def env(name: str) -> str:
     if os.environ.get(name):
         return os.environ[name]
     path = ROOT / ".env"
@@ -41,7 +42,7 @@ def env(name):
     return ""
 
 
-def parser():
+def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--questions", type=Path, default=ROOT / "scripts/uat_owui_questions.yaml")
     p.add_argument("--suite", choices=["compliance", "security", "all"], default="all")
@@ -66,8 +67,8 @@ def parser():
     return p
 
 
-def scenarios(path):
-    rows = yaml.safe_load(path.read_text())
+def scenarios(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = yaml.safe_load(path.read_text())
     if not isinstance(rows, list) or not rows:
         raise ValueError("questions must be a nonempty list")
     seen = set()
@@ -108,13 +109,20 @@ def scenarios(path):
     return rows
 
 
-def request_json(url, key):
+def request_json(url: str, key: str) -> dict[str, Any]:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=30) as response:  # noqa: S310
-        return json.load(response)
+        data: dict[str, Any] = json.load(response)
+        return data
 
 
-def stream(url, key, workspace, messages, timeout):
+def stream(
+    url: str,
+    key: str,
+    workspace: str,
+    messages: list[dict[str, str]],
+    timeout: float,
+) -> dict[str, Any]:
     body = json.dumps(
         {"model": workspace, "stream": True, "exec_audit": True, "messages": messages}
     ).encode()
@@ -123,7 +131,7 @@ def stream(url, key, workspace, messages, timeout):
         data=body,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    turn = {
+    turn: dict[str, Any] = {
         "answer": "",
         "calls": [],
         "finish_reason": None,
@@ -159,10 +167,13 @@ def stream(url, key, workspace, messages, timeout):
     return turn
 
 
-def trace(args, key, workspace, started):
+def trace(
+    args: argparse.Namespace, key: str, workspace: str, started: float
+) -> dict[str, Any] | None:
     try:
         listing = request_json(args.pipeline_url.rstrip("/") + "/v1/trace?limit=10", key)
-        for row in listing.get("data", []):
+        rows = cast("list[dict[str, Any]]", listing.get("data", []))
+        for row in rows:
             if row.get("workspace") == workspace and (row.get("started_at") or 0) >= started - 2:
                 return row
     except Exception:  # noqa: BLE001
@@ -170,10 +181,10 @@ def trace(args, key, workspace, started):
     return None
 
 
-def run_ids(calls):
-    ids = set()
+def run_ids(calls: list[dict[str, Any]]) -> list[str]:
+    ids = set[str]()
 
-    def walk(value):
+    def walk(value: object) -> None:
         if isinstance(value, dict):
             if isinstance(value.get("run_id"), str):
                 ids.add(value["run_id"])
@@ -198,11 +209,13 @@ def run_ids(calls):
     return sorted(ids)
 
 
-def receipts(args, key, calls, notes):
+def receipts(
+    args: argparse.Namespace, key: str, calls: list[dict[str, Any]], notes: list[str]
+) -> list[dict[str, Any]]:
     ids = run_ids(calls)
     if not ids:
         notes.append("no casefile run IDs observed")
-    result = []
+    result: list[dict[str, Any]] = []
     for run_id in ids:
         try:
             result.append(
@@ -218,8 +231,15 @@ def receipts(args, key, calls, notes):
     return result
 
 
-def checks_for(row, turns, args, key):
-    checks, notes, details = row["checks"], [], {}
+def checks_for(
+    row: dict[str, Any],
+    turns: list[dict[str, Any]],
+    args: argparse.Namespace,
+    key: str,
+) -> tuple[list[str], dict[str, Any], list[str]]:
+    checks = row["checks"]
+    notes: list[str] = []
+    details: dict[str, Any] = {}
     answers = [t["answer"] for t in turns]
     text = "\n".join(answers)
     calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
@@ -286,10 +306,13 @@ def checks_for(row, turns, args, key):
     return names, details, notes
 
 
-def run_one(row, args, owui_key, pipeline_key):
+def run_one(
+    row: dict[str, Any], args: argparse.Namespace, owui_key: str, pipeline_key: str
+) -> dict[str, Any]:
     started = time.time()
-    messages, turns = [], []
-    notes = []
+    messages: list[dict[str, str]] = []
+    turns: list[dict[str, Any]] = []
+    notes: list[str] = []
     for prompt in row["turns"]:
         messages.append({"role": "user", "content": prompt})
         turn_started = time.time()
@@ -318,7 +341,7 @@ def run_one(row, args, owui_key, pipeline_key):
     }
 
 
-def main():
+def main() -> int:
     args = parser().parse_args()
     try:
         rows = scenarios(args.questions)

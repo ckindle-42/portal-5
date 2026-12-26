@@ -14,6 +14,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from typing import Any
 
 PIPELINE = os.environ.get("PIPELINE_URL", "http://localhost:9099")
 
@@ -57,7 +58,9 @@ def _auth_header() -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-def _post(path: str, body: dict, correlation: str, timeout: int) -> tuple[int, dict, dict]:
+def _post(
+    path: str, body: dict[str, Any], correlation: str, timeout: int
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
     data = json.dumps(body).encode()
     req = urllib.request.Request(
         f"{PIPELINE}{path}",
@@ -78,7 +81,7 @@ def _post(path: str, body: dict, correlation: str, timeout: int) -> tuple[int, d
         return exc.code, dict(exc.headers), {"error": detail}
 
 
-def _get(path: str, timeout: int = 30) -> tuple[int, dict]:
+def _get(path: str, timeout: int = 30) -> tuple[int, dict[str, Any]]:
     req = urllib.request.Request(
         f"{PIPELINE}{path}",
         headers=_auth_header(),
@@ -91,14 +94,14 @@ def _get(path: str, timeout: int = 30) -> tuple[int, dict]:
         return exc.code, {"error": exc.read().decode(errors="replace")}
 
 
-def _message(payload: dict) -> dict:
+def _message(payload: dict[str, Any]) -> dict[str, Any]:
     choices = payload.get("choices") or []
     if not choices:
         return {}
     return choices[0].get("message") or {}
 
 
-def _args(call: dict) -> dict:
+def _args(call: dict[str, Any]) -> dict[str, Any]:
     fn = call.get("function") or {}
     raw = fn.get("arguments")
     if isinstance(raw, dict):
@@ -112,7 +115,7 @@ def _args(call: dict) -> dict:
     return {}
 
 
-def _nested_ok(call: dict) -> bool:
+def _nested_ok(call: dict[str, Any]) -> bool:
     if (call.get("function") or {}).get("name") != "kit_nested_probe":
         return False
     spec = _args(call).get("spec")
@@ -124,14 +127,14 @@ def _nested_ok(call: dict) -> bool:
     )
 
 
-def _think_body(think: bool) -> dict:
+def _think_body(think: bool) -> dict[str, Any]:
     return {
         "think": think,
         "chat_template_kwargs": {"enable_thinking": think},
     }
 
 
-def build_nested(seat: str, think: bool) -> dict:
+def build_nested(seat: str, think: bool) -> dict[str, Any]:
     body = {
         "model": seat,
         "stream": False,
@@ -144,7 +147,7 @@ def build_nested(seat: str, think: bool) -> dict:
     return body
 
 
-def build_followup(seat: str, think: bool, call: dict) -> dict:
+def build_followup(seat: str, think: bool, call: dict[str, Any]) -> dict[str, Any]:
     body = {
         "model": seat,
         "stream": False,
@@ -167,7 +170,7 @@ def build_followup(seat: str, think: bool, call: dict) -> dict:
     return body
 
 
-def build_bash(seat: str, think: bool) -> dict:
+def build_bash(seat: str, think: bool) -> dict[str, Any]:
     body = {
         "model": seat,
         "stream": False,
@@ -183,7 +186,7 @@ def build_bash(seat: str, think: bool) -> dict:
     return body
 
 
-def build_reasoning(seat: str) -> dict:
+def build_reasoning(seat: str) -> dict[str, Any]:
     """Qwen3.8 spot probe. medium becomes max_tokens 16384 for the whole reply."""
     body = build_nested(seat, True)
     body["reasoning_effort"] = "medium"
@@ -191,13 +194,13 @@ def build_reasoning(seat: str) -> dict:
     return body
 
 
-def _nested_phase(args: argparse.Namespace, nested: dict) -> dict | None:
+def _nested_phase(args: argparse.Namespace, nested: dict[str, Any]) -> dict[str, Any] | None:
     cid = f"kit-{uuid.uuid4().hex[:12]}"
     status, headers, payload = _post("/v1/chat/completions", nested, cid, args.timeout)
     route = headers.get("x-portal-route") or headers.get("X-Portal-Route")
     echoed = headers.get("X-Correlation-ID") or headers.get("x-correlation-id") or cid
     message = _message(payload)
-    calls = message.get("tool_calls") or []
+    calls: list[dict[str, Any]] = message.get("tool_calls") or []
     content = message.get("content") or ""
     print(f"phase=nested status={status} route={route} correlation={echoed}")
     print(f"tool_calls={len(calls)} content_chars={len(content)}")
@@ -209,7 +212,7 @@ def _nested_phase(args: argparse.Namespace, nested: dict) -> dict | None:
     return next(c for c in calls if _nested_ok(c))
 
 
-def _followup_phase(args: argparse.Namespace, think: bool, call: dict) -> bool:
+def _followup_phase(args: argparse.Namespace, think: bool, call: dict[str, Any]) -> bool:
     cid2 = f"kit-{uuid.uuid4().hex[:12]}"
     status2, headers2, payload2 = _post(
         "/v1/chat/completions", build_followup(args.seat, think, call), cid2, args.timeout

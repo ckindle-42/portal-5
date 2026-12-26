@@ -50,8 +50,8 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-import bully_analyst_loop_run as x6  # noqa: E402 -- reuse, never re-derive
-import bully_loop_milestone_run as r6  # noqa: E402 -- reuse, never re-derive
+import bully_analyst_loop_run as x6  # type: ignore[import-not-found]  # noqa: E402 -- reuse, never re-derive
+import bully_loop_milestone_run as r6  # type: ignore[import-not-found]  # noqa: E402 -- reuse, never re-derive
 
 from portal.modules.security.core.bully import (  # noqa: E402
     baseline as bl,
@@ -150,14 +150,14 @@ def main() -> int:
     started_at = time.time()
     available, reason = ip.lab_available()
     if not available:
-        report = {
+        blocked_report = {
             "plane": "BLOCKED",
             "reason": f"lab unavailable: {reason}",
             "algorithm_version": ALGORITHM_VERSION,
             "generated_at": time.time(),
         }
-        _publish(report, args.out_dir, args.doc_stem)
-        print(json.dumps(report, indent=2))
+        _publish(blocked_report, args.out_dir, args.doc_stem)
+        print(json.dumps(blocked_report, indent=2))
         return 1
 
     # ---- 1. cheap pre-flight on the corpus itself -- stop before an
@@ -464,7 +464,7 @@ def main() -> int:
         c for c in meta["cousin_clusters"] if c["enrichment"]["resembles_nothing"]
     ]
 
-    report: dict[str, Any] = {
+    report = {
         "plane": "live",
         "grader_entry_point": meta["grader_entry_point"],
         "algorithm_version": ALGORITHM_VERSION,

@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import yaml
@@ -45,8 +46,8 @@ MAX_TOKENS = 2000
 class Pair:
     """One candidate/incumbent receipt pair for the same fixed prompt."""
 
-    candidate: dict
-    incumbent: dict
+    candidate: dict[str, Any]
+    incumbent: dict[str, Any]
 
     @property
     def prompt_index(self) -> int:
@@ -57,12 +58,13 @@ class Pair:
         return f"{self.candidate['row']}-p{self.prompt_index}"
 
 
-def load_catalog(path: Path = CATALOG_PATH) -> dict:
+def load_catalog(path: Path = CATALOG_PATH) -> dict[str, Any]:
     """Load the screen catalog (prompts and canvas) the run was made from."""
-    return yaml.safe_load(path.read_text())
+    data: dict[str, Any] = yaml.safe_load(path.read_text())
+    return data
 
 
-def load_receipts(run_dir: Path) -> list[dict]:
+def load_receipts(run_dir: Path) -> list[dict[str, Any]]:
     """Screen receipts with at least one output file; the run-header line is skipped."""
     path = run_dir / "rows.jsonl"
     receipts = []
@@ -76,7 +78,7 @@ def load_receipts(run_dir: Path) -> list[dict]:
     return receipts
 
 
-def pair_runs(receipts: list[dict]) -> list[Pair]:
+def pair_runs(receipts: list[dict[str, Any]]) -> list[Pair]:
     """Candidate receipts paired with the incumbent receipt of the same prompt index."""
     incumbent = {int(r["prompt_index"]): r for r in receipts if r.get("role") == "incumbent"}
     pairs = []
@@ -95,7 +97,7 @@ def draw_order(seed: int, key: str) -> str:
     return "AB" if digest[0] % 2 == 0 else "BA"
 
 
-def _prompt_requirements(catalog: dict, index: int) -> str:
+def _prompt_requirements(catalog: dict[str, Any], index: int) -> str:
     entry = catalog["media"]["music"]["prompts"][index - 1]
     lines = [f"caption: {entry['caption']}"]
     if entry.get("lyrics"):
@@ -105,7 +107,7 @@ def _prompt_requirements(catalog: dict, index: int) -> str:
     return "\n".join(lines)
 
 
-def judge_question(catalog: dict, index: int) -> str:
+def judge_question(catalog: dict[str, Any], index: int) -> str:
     """The fixed judging question: the screen's criteria, five dimensions, JSON only."""
     return (
         "You are an independent listener judging two 30-second music clips, A and B, from a "
@@ -123,9 +125,9 @@ def judge_question(catalog: dict, index: int) -> str:
     )
 
 
-def build_request(model: str, question: str, clip_a: Path, clip_b: Path) -> dict:
+def build_request(model: str, question: str, clip_a: Path, clip_b: Path) -> dict[str, Any]:
     """An OpenAI-compatible chat request carrying both clips as input_audio parts."""
-    content: list[dict] = [{"type": "text", "text": question}]
+    content: list[dict[str, Any]] = [{"type": "text", "text": question}]
     for path in (clip_a, clip_b):
         content.append(
             {
@@ -147,7 +149,7 @@ def _b64(path: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode()
 
 
-def parse_answer(content: str) -> dict | None:
+def parse_answer(content: str) -> dict[str, Any] | None:
     """The JSON object in the reply, fences and prose stripped; None if it is not a usable score."""
     text = (content or "").strip()
     if not text or text.upper().startswith("CANNOT_PERCEIVE"):
@@ -156,7 +158,7 @@ def parse_answer(content: str) -> dict | None:
     if start < 0 or end <= start:
         return None
     try:
-        answer = json.loads(text[start : end + 1])
+        answer: dict[str, Any] = json.loads(text[start : end + 1])
     except json.JSONDecodeError:
         return None
     for slot in ("A", "B"):
@@ -186,7 +188,7 @@ class Listener:
         self.transport = transport
         self.timeout_s = timeout_s
 
-    def ask(self, payload: dict) -> dict:
+    def ask(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Return {"content", "audio_tokens", "error"}; an HTTP failure is a recorded error."""
         started = time.monotonic()
         try:
@@ -212,7 +214,9 @@ class Listener:
         }
 
 
-def score_pair(listener: Listener, model: str, catalog: dict, pair: Pair, seed: int) -> dict:
+def score_pair(
+    listener: Listener, model: str, catalog: dict[str, Any], pair: Pair, seed: int
+) -> dict[str, Any]:
     """Ask for one blind A/B judgement and unblind it into candidate/incumbent scores."""
     order = draw_order(seed, pair.key)
     cand_path = Path(pair.candidate["outputs"][0])
@@ -252,7 +256,7 @@ def score_pair(listener: Listener, model: str, catalog: dict, pair: Pair, seed: 
     return receipt
 
 
-def render_sheet(receipts: list[dict], listener: str, run_dir: Path, seed: int) -> str:
+def render_sheet(receipts: list[dict[str, Any]], listener: str, run_dir: Path, seed: int) -> str:
     """The unblinded second-lineage sheet, in the document's own score-column shape."""
     lines = [
         f"# Listen sheet — music — {datetime.now(UTC):%Y-%m-%d}",
@@ -290,7 +294,7 @@ def render_sheet(receipts: list[dict], listener: str, run_dir: Path, seed: int) 
     return "\n".join(lines) + "\n"
 
 
-def _scores(scores: dict | None) -> str:
+def _scores(scores: dict[str, Any] | None) -> str:
     if not scores:
         return ""
     return "/".join(str(scores.get(dimension)) for dimension in DIMENSIONS)

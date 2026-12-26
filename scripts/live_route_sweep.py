@@ -21,12 +21,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 
 PIPE = os.environ.get("PIPELINE_URL", "http://localhost:9099").rstrip("/")
 PROMPT = "Reply with the single word OK."
 
 
-def _req(path: str, body: dict | None = None) -> urllib.request.Request:
+def _req(path: str, body: dict[str, Any] | None = None) -> urllib.request.Request:
     key = os.environ.get("PIPELINE_API_KEY", "")
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     data = json.dumps(body).encode() if body is not None else None
@@ -39,10 +40,10 @@ def served_ids() -> list[str]:
     return sorted(i for i in ids if not i.startswith("bench-"))
 
 
-def turn(model: str, timeout: float) -> dict:
+def turn(model: str, timeout: float) -> dict[str, Any]:
     body = {"model": model, "stream": True, "messages": [{"role": "user", "content": PROMPT}]}
     started = time.monotonic()
-    out = {
+    out: dict[str, Any] = {
         "model": model,
         "status": None,
         "content_chars": 0,

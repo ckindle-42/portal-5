@@ -145,7 +145,8 @@ def highest_fix(
     rows: dict[str, tuple[str, tuple[str, ...]]],
 ) -> tuple[str, tuple[str, ...]]:
     """Highest fix for a package across flagged versions, with every advisory id."""
-    fix, ids = "", ()
+    fix = ""
+    ids: tuple[str, ...] = ()
     for _version, (candidate, row_ids) in rows.items():
         if not fix or version_key(candidate) > version_key(fix):
             fix = candidate

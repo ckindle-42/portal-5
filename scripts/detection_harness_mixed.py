@@ -16,13 +16,10 @@ from portal.modules.security.core.review.funnel import (
     CHANNEL_UNUSUAL,
     FunnelPolicy,
 )
+from portal.modules.security.core.review.pipeline import ReviewConfig
 from portal.modules.security.core.review.reference import load_reference
-from portal.modules.security.core.review.service import (
-    ReviewConfig,
-    ReviewRequest,
-    ReviewStore,
-    run_review,
-)
+from portal.modules.security.core.review.service import ReviewRequest, run_review
+from portal.modules.security.core.review.store import ReviewStore
 from portal.modules.security.core.review.window import (
     SourceSpec,
     SplunkWindowSource,
@@ -380,9 +377,9 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     catalog = _catalog(args)
     spec, result, label, skipped = _score_attack(base, args, config, reference, catalog)
     windows = [spec]
-    labels = [label]
+    labels: list[AttackLabel | None] = [label]
     results = [result]
-    benign = [0]
+    benign: list[int | None] = [0]
     if args.haystack_corpus and args.haystack_sourcetype:
         row = _haystack_row(base, args)
         haystack, span = _window_for(

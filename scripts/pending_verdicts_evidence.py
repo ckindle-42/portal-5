@@ -40,6 +40,7 @@ import os
 import re
 import statistics
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -62,11 +63,11 @@ STALE_DAYS = 60
 STACK_BOUNDARY_DAYS = 3
 
 
-def parse_ledger() -> list[dict]:
+def parse_ledger() -> list[dict[str, Any]]:
     if not LEDGER_PATH.exists():
         return []
-    entries: list[dict] = []
-    cur = None
+    entries: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
     for line in LEDGER_PATH.read_text(encoding="utf-8").splitlines():
         m = ENTRY_RE.match(line)
         if m:
@@ -105,12 +106,12 @@ def workspace_modules() -> dict[str, tuple[str, ...]]:
     return {slug: tuple(spec.get("tags") or []) for slug, spec in d.get("workspaces", {}).items()}
 
 
-def production_incumbents_by_module() -> dict[str, list[dict]]:
+def production_incumbents_by_module() -> dict[str, list[dict[str, Any]]]:
     from portal.platform.inference.config import load_bench_workspaces_raw
 
     d = yaml.safe_load(PORTAL_PATH.read_text())
     d.setdefault("workspaces", {}).update(load_bench_workspaces_raw(REPO_ROOT))
-    out: dict[str, list[dict]] = {}
+    out: dict[str, list[dict[str, Any]]] = {}
     for slug, spec in d.get("workspaces", {}).items():
         if slug.startswith("bench-"):
             continue
@@ -167,7 +168,7 @@ def harness_of(rel_path: str) -> str:
     return "unknown"
 
 
-def mine_tps_json(path: Path, needles: set[str]) -> list[dict]:
+def mine_tps_json(path: Path, needles: set[str]) -> list[dict[str, Any]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -255,9 +256,9 @@ def collect_evidence(
     evidence_paths: list[str],
     bench_slugs: list[str],
     stack_boundary_days: int = STACK_BOUNDARY_DAYS,
-) -> dict:
+) -> dict[str, Any]:
     needles = {tag.lower(), *(s.lower() for s in bench_slugs)}
-    tps_rows: list[dict] = []  # every row, tagged with its evidence date
+    tps_rows: list[dict[str, Any]] = []  # every row, tagged with its evidence date
     verdicts: list[tuple[str, str, _dt.date | None]] = []  # (verdict, path, date)
     dates: list[_dt.date] = []
     today = _dt.date.today()
@@ -283,7 +284,7 @@ def collect_evidence(
     valid_rows = [r for r in tps_rows if r["valid"]]
     invalid_rows = [r for r in tps_rows if not r["valid"]]
 
-    def _avg(xs: list) -> float | None:
+    def _avg(xs: list[Any]) -> float | None:
         xs = [x for x in xs if isinstance(x, (int, float))]
         return round(statistics.mean(xs), 2) if xs else None
 
@@ -321,7 +322,7 @@ def collect_evidence(
 
 
 def _compare_to_incumbent(
-    tps: float, q: float | None, incumbent_tps: dict, pre_note: str | None
+    tps: float, q: float | None, incumbent_tps: dict[str, Any], pre_note: str | None
 ) -> tuple[str, str]:
     inc_tps = incumbent_tps["avg_tps"]
     inc_q = incumbent_tps.get("avg_quality")
@@ -344,14 +345,14 @@ def _compare_to_incumbent(
     )
 
 
-def _pre_boundary_note(ev: dict) -> str | None:
+def _pre_boundary_note(ev: dict[str, Any]) -> str | None:
     if not ev["verdicts_invalid"]:
         return None
     v, src = ev["verdicts_invalid"][0]
     return f"pre-boundary closeout signal '{v}' in {src} — captured under prior stack, re-affirm before treating as authoritative"
 
 
-def _no_valid_evidence_verdict(ev: dict, pre_note: str | None) -> tuple[str, str]:
+def _no_valid_evidence_verdict(ev: dict[str, Any], pre_note: str | None) -> tuple[str, str]:
     if ev["n_invalid_rows"]:
         reason = f"only pre-boundary evidence ({ev['n_invalid_rows']} rows before {ev['stack_boundary_date']}); re-bench required"
     else:
@@ -361,7 +362,9 @@ def _no_valid_evidence_verdict(ev: dict, pre_note: str | None) -> tuple[str, str
     return "investigate-refresh", reason
 
 
-def suggest_verdict(tag: str, ev: dict, incumbent_tps: dict | None) -> tuple[str, str]:
+def suggest_verdict(
+    tag: str, ev: dict[str, Any], incumbent_tps: dict[str, Any] | None
+) -> tuple[str, str]:
     """Data-driven suggestion — never a decision.
 
     Freshness gate: evidence older than the stack boundary is INVALID —
@@ -426,7 +429,7 @@ def suggest_verdict(tag: str, ev: dict, incumbent_tps: dict | None) -> tuple[str
     )
 
 
-def latest_tps_for_tag(tag: str, needles: set[str]) -> dict | None:
+def latest_tps_for_tag(tag: str, needles: set[str]) -> dict[str, Any] | None:
     files = sorted(
         glob.glob(str(DATA_ROOT / "live/benchmarks/results/bench_tps_*.json")),
         reverse=True,
@@ -461,7 +464,7 @@ def latest_tps_for_tag(tag: str, needles: set[str]) -> dict | None:
     return None
 
 
-def render_sheet(rows: list[dict], stack_boundary_days: int) -> str:
+def render_sheet(rows: list[dict[str, Any]], stack_boundary_days: int) -> str:
     total_gb = sum(r["size_gb"] for r in rows)
     boundary_date = (_dt.date.today() - _dt.timedelta(days=stack_boundary_days)).isoformat()
     n_no_valid = sum(1 for r in rows if not r["evidence_summary"]["has_valid_evidence"])
@@ -590,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     ws_modules = workspace_modules()
     incumbents_by_module = production_incumbents_by_module()
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     for e in entries:
         tag = e["tag"]
         bench_slugs = bench_by_tag.get(tag.lower(), [])

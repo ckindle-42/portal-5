@@ -56,7 +56,9 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -112,17 +114,18 @@ def log(msg: str) -> None:
 
 
 def _run(
-    cmd: list[str], timeout: int = 900, env: dict | None = None
-) -> subprocess.CompletedProcess:
+    cmd: list[str], timeout: int = 900, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd, capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})}
     )
 
 
-def _http_ok(url: str) -> dict | None:
+def _http_ok(url: str) -> dict[str, Any] | None:
     try:
         with urllib.request.urlopen(url, timeout=5) as r:  # noqa: S310 - localhost engine
-            return json.loads(r.read().decode() or "{}")
+            data: dict[str, Any] = json.loads(r.read().decode() or "{}")
+            return data
     except Exception:
         return None
 
@@ -153,7 +156,7 @@ def contract(engine: str) -> int:
     return r.returncode
 
 
-def _wait(pred, timeout_s: int = 180) -> bool:
+def _wait(pred: Callable[[], bool], timeout_s: int = 180) -> bool:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if pred():
@@ -177,9 +180,11 @@ def _model_count() -> int:
 
 
 def ollama_latest() -> str:
-    return str(
-        _get("https://api.github.com/repos/ollama/ollama/releases/latest")["tag_name"]
-    ).lstrip("v")
+    release = cast(
+        "dict[str, Any]",
+        _get("https://api.github.com/repos/ollama/ollama/releases/latest"),
+    )
+    return str(release["tag_name"]).lstrip("v")
 
 
 def _ollama_restart(version: str) -> bool:
@@ -246,7 +251,9 @@ def _repin_router() -> None:
         log(f"ollama: router re-pin failed — pipeline re-warms on the next request: {e}")
 
 
-def _await_visible(engine: str, count, expected: int, version: str, restart) -> bool:
+def _await_visible(
+    engine: str, count: Callable[[], int], expected: int, version: str, restart: Callable[[], bool]
+) -> bool:
     """macOS asks the user before a NEW binary may read the external data01
     volume (the popup seen on every Ollama upgrade): until someone clicks Allow, the engine answers
     with no models. Detect that, ask for the click, and wait."""
@@ -323,7 +330,10 @@ def omlx_running() -> str:
 def omlx_latest() -> str:
     """Newest stable oMLX tag. GitHub's /releases/latest can be a dev build (0.7.4.dev1 on
     2026-11-04 is not flagged prerelease), which hid the stable 0.7.3 from the updater."""
-    releases = _get("https://api.github.com/repos/jundot/omlx/releases?per_page=30")
+    releases = cast(
+        "list[dict[str, Any]]",
+        _get("https://api.github.com/repos/jundot/omlx/releases?per_page=30"),
+    )
     for release in releases:
         tag = str(release["tag_name"]).removeprefix("v")
         if not release.get("prerelease") and not re.search(r"(dev|rc|a|b)\d*$", tag):
@@ -409,7 +419,9 @@ def omlx_apply_tool_choice_patch(version: str) -> tuple[str, str]:
     return "applied", f"applied {patch.name} to {site}"
 
 
-def _omlx_finish(version: str, expected_models: int, restart) -> tuple[str, str]:
+def _omlx_finish(
+    version: str, expected_models: int, restart: Callable[[], bool]
+) -> tuple[str, str]:
     """Restart into `version`, re-apply the tool_choice patch, and re-check visibility."""
     if not restart():
         return "failed", "service restart failed"
@@ -463,14 +475,15 @@ def omlx_point_at(version: str) -> bool:
 # ── orchestration ───────────────────────────────────────────────────────────
 
 
-def _state() -> dict:
+def _state() -> dict[str, Any]:
     try:
-        return json.loads(STATE.read_text())
+        state: dict[str, Any] = json.loads(STATE.read_text())
+        return state
     except Exception:
         return {}
 
 
-def _save(state: dict) -> None:
+def _save(state: dict[str, Any]) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=1))
 
@@ -483,7 +496,7 @@ def _alert(title: str, msg: str, high: bool = False) -> None:
 _PRERELEASE = re.compile(r"(rc|alpha|beta|dev|pre)\d*", re.IGNORECASE)
 
 
-def _update_target(engine: str, state: dict) -> tuple[str, str] | None:
+def _update_target(engine: str, state: dict[str, Any]) -> tuple[str, str] | None:
     running_fn, latest_fn = {
         "ollama": (ollama_running, ollama_latest),
         "omlx": (omlx_running, omlx_latest),
@@ -534,7 +547,7 @@ def _defer_failed_update(
     engine: str,
     switched: bool,
     tcc: bool,
-    state: dict,
+    state: dict[str, Any],
     old: str,
     new: str,
     tag: str,
@@ -554,7 +567,9 @@ def _defer_failed_update(
     return False
 
 
-def _record_success(engine: str, old: str, new: str, state: dict, entry: dict) -> None:
+def _record_success(
+    engine: str, old: str, new: str, state: dict[str, Any], entry: dict[str, Any]
+) -> None:
     if engine == "ollama":
         _repin_router()
     if engine == "ollama":
@@ -587,7 +602,14 @@ def _rollback_engine(engine: str, old: str, new: str, tag: str) -> int:
 
 
 def _record_rollback(
-    engine: str, old: str, new: str, state: dict, entry: dict, rc: int, rc_old: int, tcc: bool
+    engine: str,
+    old: str,
+    new: str,
+    state: dict[str, Any],
+    entry: dict[str, Any],
+    rc: int,
+    rc_old: int,
+    tcc: bool,
 ) -> bool:
     if tcc:
         state.setdefault("history", []).append(entry | {"result": "awaiting_approval"})
@@ -609,7 +631,7 @@ def _record_rollback(
     return False
 
 
-def update_engine(engine: str, state: dict, dry_run: bool) -> bool:
+def update_engine(engine: str, state: dict[str, Any], dry_run: bool) -> bool:
     """Update one engine; return true when a retry is due tomorrow."""
     target = _update_target(engine, state)
     if target is None:

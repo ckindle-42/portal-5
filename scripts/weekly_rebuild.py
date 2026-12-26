@@ -56,7 +56,9 @@ def _failure_tail(output: str, max_chars: int = 8000) -> str:
     return text[-max_chars:]
 
 
-def _run(cmd: list[str], timeout: int, input_: str | None = None) -> subprocess.CompletedProcess:
+def _run(
+    cmd: list[str], timeout: int, input_: str | None = None
+) -> subprocess.CompletedProcess[str]:
     log("$ " + " ".join(cmd))
     r = subprocess.run(
         cmd,
@@ -71,7 +73,7 @@ def _run(cmd: list[str], timeout: int, input_: str | None = None) -> subprocess.
     return r
 
 
-def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
+def _compose(*args: str, timeout: int = 900) -> subprocess.CompletedProcess[str]:
     return _run([DOCKER, "compose", "-f", str(COMPOSE), *args], timeout)
 
 
@@ -85,7 +87,7 @@ def _is_buildkit_wrapper(line: str) -> bool:
     )
 
 
-def _failure_details(result: subprocess.CompletedProcess, fallback: str) -> str:
+def _failure_details(result: subprocess.CompletedProcess[str], fallback: str) -> str:
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     errors = [

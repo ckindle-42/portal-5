@@ -148,7 +148,7 @@ def resolve_source_class(sourcetype: str | None) -> str | None:
     return None
 
 
-def dataset_census(root: Path, *, manifest_labeling: str = "authoritative") -> dict:
+def dataset_census(root: Path, *, manifest_labeling: str = "authoritative") -> dict[str, Any]:
     """Census every input dataset under ``root`` (SA4.2 A7).
 
     Each dataset is either admitted (source class resolved, label tier
@@ -163,10 +163,10 @@ def dataset_census(root: Path, *, manifest_labeling: str = "authoritative") -> d
         if p.is_file() and p.name.lower().endswith(DATA_SUFFIXES) and str(p) not in manifests
     )
     files = sorted(set(files) | {Path(p) for p in manifests if os.path.exists(p)})
-    admitted: list[dict] = []
-    unmapped: list[dict] = []
+    admitted: list[dict[str, Any]] = []
+    unmapped: list[dict[str, Any]] = []
     no_events: list[str] = []
-    read_errors: list[dict] = []
+    read_errors: list[dict[str, Any]] = []
     for path in files:
         relative = str(path.relative_to(root))
         if is_lfs_pointer(path):
@@ -257,7 +257,7 @@ _SOURCETYPE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 _WEB_KEYS = ("http_method", "cs_method", "cs_uri_stem", "uri", "request_uri", "http_user_agent")
 
 
-def _system(ev: Any) -> dict:
+def _system(ev: Any) -> dict[str, Any]:
     """The ``Event.System`` block of a decoded EVTX record, else {}."""
     if isinstance(ev, dict) and isinstance(ev.get("Event"), dict):
         system = ev["Event"].get("System")
@@ -622,7 +622,7 @@ def iter_evtx_records(path: Path) -> Iterator[str]:
     happens inline rather than as a manual pre-step. Requires ``pip install evtx``.
     """
     try:
-        from evtx import PyEvtxParser
+        from evtx import PyEvtxParser  # type: ignore[import-not-found]
     except ImportError:
         print(f"  [skip-evtx] {path.name}: `pip install evtx` to ingest .evtx", file=sys.stderr)
         return
@@ -642,16 +642,16 @@ def iter_raw_lines(path: Path) -> Iterator[str]:
             for member in zf.namelist():
                 if member.endswith("/") or not _is_text_member(member):
                     continue
-                with zf.open(member) as fh:
-                    yield from _lines(io.TextIOWrapper(fh, encoding="utf-8", errors="replace"))
+                with zf.open(member) as zfh:
+                    yield from _lines(io.TextIOWrapper(zfh, encoding="utf-8", errors="replace"))
     elif name.endswith((".tar.gz", ".tgz", ".tar")):
         with tarfile.open(path) as tf:
-            for member in tf.getmembers():
-                if not member.isfile() or not _is_text_member(member.name):
+            for tm in tf.getmembers():
+                if not tm.isfile() or not _is_text_member(tm.name):
                     continue
-                fh = tf.extractfile(member)
-                if fh is not None:
-                    yield from _lines(io.TextIOWrapper(fh, encoding="utf-8", errors="replace"))
+                efh = tf.extractfile(tm)
+                if efh is not None:
+                    yield from _lines(io.TextIOWrapper(efh, encoding="utf-8", errors="replace"))
     elif name.endswith(".gz"):
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as fh:
             yield from _lines(fh)
@@ -701,7 +701,7 @@ _ACCOUNT_ALIASES = ("TargetUserName", "SubjectUserName", "AccountName", "User")
 _KV_SKIP = {"Message", "Keywords", "Correlation", "Execution", "Provider", "#attributes"}
 
 
-def windows_kv(ev: dict) -> str | None:
+def windows_kv(ev: dict[str, Any]) -> str | None:
     """Render a Windows event as flat ``EventCode=... Field=value`` text.
 
     Shipping the JSON as-is is what breaks this lane: Splunk indexes it happily,
@@ -762,7 +762,7 @@ def windows_xml_kv(event: str) -> str | None:
     return " ".join(parts)
 
 
-def coerce(line: str) -> dict | str:
+def coerce(line: str) -> dict[str, Any] | str:
     """A JSON object becomes a dict (so fields index); anything else stays raw."""
     if line[:1] in "{[":
         try:
@@ -774,7 +774,7 @@ def coerce(line: str) -> dict | str:
     return line
 
 
-def iter_cloudtrail_records(line: str) -> list[dict | str]:
+def iter_cloudtrail_records(line: str) -> list[dict[str, Any] | str]:
     """Expand a CloudTrail ``{"Records": [...]}`` envelope into its records.
 
     CloudTrail exports bundle many records under one ``Records`` key; without
@@ -822,7 +822,7 @@ class Shipper:
         self.src = src
         self.index = index
         self.ship = ship
-        self.buckets: dict[str, list[tuple[dict | str, float]]] = defaultdict(list)
+        self.buckets: dict[str, list[tuple[dict[str, Any] | str, float]]] = defaultdict(list)
         self.manifest: Counter[tuple[str, str]] = Counter()
         self.classes: Counter[str] = Counter()
         self.tiers: Counter[str] = Counter()
@@ -831,7 +831,7 @@ class Shipper:
         self.failures = 0
         self.label = ""
 
-    def add(self, sourcetype: str, ev: dict | str, epoch: float) -> None:
+    def add(self, sourcetype: str, ev: dict[str, Any] | str, epoch: float) -> None:
         self.manifest[(self.label, sourcetype)] += 1
         self.total += 1
         self.classes[resolve_source_class(sourcetype) or "unmapped"] += 1
@@ -915,14 +915,14 @@ def run(src: str, root: Path, ship: bool, backdate_days: int, limit: int) -> int
         print(f"  ({skipped_pointers} git-lfs pointer files skipped — run `git lfs pull`)")
     if shipper.failures:
         print(f"  WARNING: {shipper.failures} batches failed to ship")
-    by_sourcetype = Counter()
+    by_sourcetype: Counter[str] = Counter()
     for (_, sourcetype), n in shipper.manifest.items():
         by_sourcetype[sourcetype] += n
     _report_census(shipper, by_sourcetype)
     return shipper.total
 
 
-def verify_index_confirmed(src: str, *, expect_min: int = 1, index: str = INDEX) -> dict:
+def verify_index_confirmed(src: str, *, expect_min: int = 1, index: str = INDEX) -> dict[str, Any]:
     """Confirm a shipped source is searchable in lab Splunk (P7.2 standard).
 
     Polls a per-source count search (``host=corpus-<src>`` -- the exact host
@@ -985,7 +985,7 @@ def _confirm_count_search(src: str, *, index: str) -> int:
     return 0
 
 
-def _report_census(shipper: Shipper, by_sourcetype: Counter) -> None:
+def _report_census(shipper: Shipper, by_sourcetype: Counter[str]) -> None:
     """Per-sourcetype, per-source-class, and unmapped census output (SA4.2)."""
     print("\n  events by sourcetype:")
     for sourcetype, n in by_sourcetype.most_common():

@@ -39,7 +39,7 @@ import time
 import urllib.request
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -111,7 +111,7 @@ def _number(value: object) -> float | None:
 def _count(value: object) -> int | None:
     """Return ``value`` as an int, or None when it is absent or unparseable."""
     try:
-        return int(value)  # type: ignore[arg-type]
+        return int(value)  # type: ignore[call-overload, no-any-return]
     except (TypeError, ValueError):
         return None
 
@@ -140,7 +140,7 @@ def _row(
     }
 
 
-def speed_metrics(data: dict) -> dict:
+def speed_metrics(data: dict[str, Any]) -> dict[str, Any]:
     """Compute prefill/decode tok/s and load seconds from an ``/api/chat`` response.
 
     Durations are nanoseconds; a missing or zero counter/duration yields 0.0
@@ -148,8 +148,8 @@ def speed_metrics(data: dict) -> dict:
     """
 
     def per_second(count: object, ns: object) -> float:
-        c = int(count or 0)  # type: ignore[arg-type]
-        d = int(ns or 0)  # type: ignore[arg-type]
+        c = int(count or 0)  # type: ignore[call-overload]
+        d = int(ns or 0)  # type: ignore[call-overload]
         return c / (d / _NS_PER_S) if c and d else 0.0
 
     return _row(
@@ -163,13 +163,13 @@ def speed_metrics(data: dict) -> dict:
     )
 
 
-def _cached_tokens(usage: dict) -> int | None:
+def _cached_tokens(usage: dict[str, Any]) -> int | None:
     """Prefix-cache hits oMLX reports in ``usage.prompt_tokens_details``."""
     details = usage.get("prompt_tokens_details")
     return _count(details.get("cached_tokens")) if isinstance(details, dict) else None
 
 
-def omlx_metrics(body: dict) -> dict:
+def omlx_metrics(body: dict[str, Any]) -> dict[str, Any]:
     """Read oMLX's OpenAI-shaped ``usage`` timing fields into a result row."""
     usage = body.get("usage") or {}
     prompt_tokens = _count(usage.get("prompt_tokens"))
@@ -194,13 +194,13 @@ def omlx_metrics(body: dict) -> dict:
 
 
 def pipeline_metrics(
-    timings: dict,
-    usage: dict,
+    timings: dict[str, Any],
+    usage: dict[str, Any],
     served_model: str | None = None,
     *,
     route: str = "",
     content: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """Map the Pipeline's ``portal_timings`` frame, usage, and route to one result row."""
     prompt_tokens = _count(usage.get("prompt_tokens"))
     prefill_s = _number(timings.get("prefill_s"))
@@ -523,7 +523,9 @@ def stream_wall(lines: Iterable[bytes | str], clock: Any = time.monotonic) -> di
     }
 
 
-def parse_sse_timings(lines: Iterable[bytes | str]) -> tuple[dict, dict, str | None, str]:
+def parse_sse_timings(
+    lines: Iterable[bytes | str],
+) -> tuple[dict[str, Any], dict[str, Any], str | None, str]:
     """Return the last ``portal_timings`` frame, the usage chunk, the served model, and reply text."""
     timings: dict[str, Any] = {}
     usage: dict[str, Any] = {}
@@ -554,7 +556,9 @@ def parse_sse_timings(lines: Iterable[bytes | str]) -> tuple[dict, dict, str | N
     return timings, usage, model, "".join(content)
 
 
-def _post(url: str, payload: dict, timeout: float, headers: dict[str, str] | None = None) -> Any:
+def _post(
+    url: str, payload: dict[str, Any], timeout: float, headers: dict[str, str] | None = None
+) -> Any:
     """POST ``payload`` as JSON and return the open response."""
     request = urllib.request.Request(
         url,
@@ -569,7 +573,7 @@ def _bearer(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
-def request_chat(host: str, model: str, prompt: str, timeout: float = 600.0) -> dict:
+def request_chat(host: str, model: str, prompt: str, timeout: float = 600.0) -> dict[str, Any]:
     """Send one non-streaming chat completion to Ollama and return the JSON body."""
     payload = {
         "model": model,
@@ -578,7 +582,8 @@ def request_chat(host: str, model: str, prompt: str, timeout: float = 600.0) -> 
         "options": {"num_predict": NUM_PREDICT},
     }
     with _post(host.rstrip("/") + "/api/chat", payload, timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        body: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        return body
 
 
 def request_omlx(
@@ -592,7 +597,7 @@ def request_omlx(
     seed: int | None = None,
     ignore_eos: bool = False,
     nonce: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Send one non-streaming completion to oMLX and return the JSON body."""
     payload = {
         "model": model,
@@ -604,7 +609,8 @@ def request_omlx(
     with _post(
         host.rstrip("/") + "/v1/chat/completions", payload, timeout, _bearer(api_key)
     ) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        body: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        return body
 
 
 def request_omlx_streamed(
@@ -618,7 +624,7 @@ def request_omlx_streamed(
     seed: int | None = None,
     ignore_eos: bool = False,
     nonce: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Stream one completion and time TTFT/decode client-side (no engine split)."""
     payload = {
         "model": model,
@@ -650,7 +656,7 @@ def request_pipeline(
     messages: list[dict[str, Any]] | None = None,
     max_tokens: int | None = NUM_PREDICT,
     request_fields: Mapping[str, Any] | None = None,
-) -> tuple[dict, dict, str | None, str, str]:
+) -> tuple[dict[str, Any], dict[str, Any], str | None, str, str]:
     """Stream one workspace reply through the Pipeline.
 
     Returns ``(timings, usage, served_model, route, content)``: the
@@ -737,7 +743,7 @@ def _measure(
     nonce: str | None = None,
 ) -> dict[str, Any]:
     """Measure one prompt on ``engine``; sampling controls apply to omlx/pipeline."""
-    controls = {
+    controls: dict[str, Any] = {
         "temperature": temperature,
         "seed": seed,
         "ignore_eos": ignore_eos,
@@ -769,10 +775,10 @@ def _measure(
 
 def _cell(value: object, spec: str) -> str:
     """Format a metric, or a dash when the engine did not report it."""
-    return "-" if value is None else format(value, spec)  # type: ignore[call-overload]
+    return "-" if value is None else format(value, spec)
 
 
-def format_table(rows: list[dict]) -> str:
+def format_table(rows: list[dict[str, Any]]) -> str:
     """Render one aligned table row per measured size."""
     cells = [
         [
@@ -863,7 +869,7 @@ def run_bench(
     cache_bust: str | None = None,
 ) -> int:
     """Benchmark every size; print the table; return 0 on success, 1 on any failure."""
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     failures: list[str] = []
     notes: list[str] = []
     intended: tuple[str, str, str] | None = None
@@ -1311,12 +1317,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _cli_target(args: argparse.Namespace, parser: argparse.ArgumentParser) -> str:
+    target: str
     if args.engine == "pipeline":
         target = args.workspace or args.model
         if not target:
             parser.error("--workspace (or --model) is required for --engine pipeline")
     else:
-        target = args.model
+        target = cast("str", args.model)
         if not target:
             parser.error(f"--model is required for --engine {args.engine}")
     return target

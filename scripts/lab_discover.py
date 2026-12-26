@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from scripts.lab_host import LAB_LXC_ID, PROXMOX_HOST, _host_exec, _proxmox_exec
 
@@ -80,7 +81,7 @@ def _used_ports() -> list[int]:
     return sorted(_get_used_ports())
 
 
-def discover() -> dict:
+def discover() -> dict[str, Any]:
     lxc_running = _lxc_running()
     docker_up = _docker_up() if lxc_running else False
     vulhub_root, compose_count = _find_vulhub_root() if docker_up else ("", 0)

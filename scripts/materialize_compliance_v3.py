@@ -23,6 +23,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pymupdf
 
@@ -52,9 +53,12 @@ from portal.modules.compliance.core.provenance import text_hash
 from portal.modules.compliance.core.repository import Repository
 from portal.modules.compliance.core.temporal import now_iso
 
+if TYPE_CHECKING:
+    from portal.modules.compliance.core.determination import AssessmentContext
+
 
 def _pdf_text(path: Path) -> str:
-    with pymupdf.open(path) as document:
+    with pymupdf.open(path) as document:  # type: ignore[no-untyped-call]
         return "\n".join(page.get_text("text") for page in document)
 
 
@@ -89,12 +93,12 @@ def _insert_relationship(repo: Repository, rel: RelationshipAssertion) -> None:
 
 def _assess_materialized(
     repo: Repository,
-    nodes: list,
+    nodes: list[Any],
     *,
     kb_id: str,
     scope_text: str,
     effective_on: str,
-    context: object | None,
+    context: AssessmentContext | None,
 ) -> int:
     """Explicit assessment mode: run the shared service over a pinned snapshot.
 
@@ -132,16 +136,16 @@ def materialize(
     *,
     assess: bool = False,
     repository: Repository | None = None,
-    context: object | None = None,
+    context: AssessmentContext | None = None,
     kb_id: str = "operator_corpus",
     scope_text: str = "",
-) -> dict:
+) -> dict[str, Any]:
     repo = repository or Repository()
     reg = Register.load()
     nodes = effective_parts(reg, valid_at)
     all_nodes = reg.nodes
     conn = repo._conn
-    counts = {
+    counts: dict[str, Any] = {
         "governing_nodes": 0,
         "atoms": 0,
         "internal_documents": 0,
@@ -203,7 +207,7 @@ def materialize(
         # the pinned PDF itself, so modality is never silently "proposed".
         from portal.modules.compliance.core.cip_extract import _leadins as _pdf_leadins
 
-        with pymupdf.open(stream=raw, filetype="pdf") as document:
+        with pymupdf.open(stream=raw, filetype="pdf") as document:  # type: ignore[no-untyped-call]
             doc_text = "\n".join(page.get_text() for page in document)
         for req, (lead, _vrf, _th) in _pdf_leadins(doc_text).items():
             lead_ins.setdefault((standard, req), lead)
@@ -326,7 +330,7 @@ def materialize(
         conn.execute("DELETE FROM definitions WHERE body LIKE 'Canonical NERC defined term:%'")
 
     sidecar = read_sidecar()
-    internal_by_standard: dict[str, list[dict]] = {}
+    internal_by_standard: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(corpus.rglob("*.pdf")):
         logical_id = str(path.relative_to(corpus))
         text = _pdf_text(path)

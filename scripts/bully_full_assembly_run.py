@@ -157,7 +157,8 @@ def _load_checkpoint() -> dict[str, Any] | None:
     if not CHECKPOINT_PATH.exists():
         return None
     try:
-        return json.loads(CHECKPOINT_PATH.read_text())
+        data: dict[str, Any] = json.loads(CHECKPOINT_PATH.read_text())
+        return data
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -443,8 +444,8 @@ def build_stages(  # noqa: C901, PLR0915
         not-yet-covered sourcetype instead of restarting."""
         indexes = list(ctx.get("indexes", ()))
         checkpoint = _load_checkpoint()
-        resuming = bool(checkpoint) and checkpoint.get("all_indexes") == indexes
-        if resuming:
+        resuming = checkpoint is not None and checkpoint.get("all_indexes") == indexes
+        if resuming and checkpoint is not None:
             baseline = _deserialize_baseline(checkpoint)
             covered: set[tuple[str, str]] = {
                 (pair[0], pair[1]) for pair in checkpoint.get("covered", [])
@@ -557,7 +558,7 @@ def build_stages(  # noqa: C901, PLR0915
         ctx.put("wide_baseline", baseline)
         sample_report = sample.report()
         verdict = ss.scorer_input_verdict(sample_report, len(covered))
-        result: dict[str, Any] = {
+        stream_result: dict[str, Any] = {
             "n_records_wide_fit": ctx.counters.get("records_processed", 0),
             "wide_fitted_units": baseline.fitted_units,
             "resumed_from_checkpoint": resuming,
@@ -572,11 +573,11 @@ def build_stages(  # noqa: C901, PLR0915
             ),
         }
         if interrupted_reason:
-            result["seam_defect"] = (
+            stream_result["seam_defect"] = (
                 f"corpus stream interrupted, continuing (checkpoint saved for "
                 f"resume): {interrupted_reason}"
             )
-        return result
+        return stream_result
 
     def infer_field_roles(ctx: fp.RunContext) -> dict[str, Any]:
         records = ctx.get("records", [])

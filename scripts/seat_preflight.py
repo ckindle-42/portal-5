@@ -9,7 +9,9 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
@@ -68,7 +70,7 @@ def _strip_jsonc_comments(source: str) -> str:
     return "".join(output)
 
 
-def _parse_jsonc(source: str) -> dict:
+def _parse_jsonc(source: str) -> dict[str, Any]:
     uncommented = _strip_jsonc_comments(source)
     clean = re.sub(r",(\s*[}\]])", r"\1", uncommented)
     value = json.loads(clean)
@@ -114,7 +116,9 @@ def _committed_opencode_model(repo: Path, model: str) -> list[str]:
     return reasons
 
 
-def _load_seat(repo: Path, workspace_id: str) -> tuple[dict, dict, dict]:
+def _load_seat(
+    repo: Path, workspace_id: str
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     portal = yaml.safe_load((repo / "config/portal.yaml").read_text()) or {}
     workspaces = dict(portal.get("workspaces") or {})
     bench_path = repo / "config/bench_workspaces.yaml"
@@ -151,7 +155,9 @@ def _infer_expected_engine(workspace_id: str, hint: str, repo: Path) -> str | No
     registry = BackendRegistry(str(repo / "config/backends.yaml"))
     matches: list[tuple[str, bool, int]] = []
     for backend in registry.get_backend_candidates(workspace_id):
-        raw = next((row for row in backends.get("backends", []) if row.get("id") == backend.id), {})
+        raw: dict[str, Any] = next(
+            (row for row in backends.get("backends", []) if row.get("id") == backend.id), {}
+        )
         engine = "omlx" if backend.type == "omlx" else "ollama"
         aliases = raw.get("aliases") or {}
         model_ids = {
@@ -175,7 +181,9 @@ def _infer_expected_engine(workspace_id: str, hint: str, repo: Path) -> str | No
     return None
 
 
-def _served_engine(repo: Path, workspace_id: str, ws: dict, expected: str | None) -> list[str]:
+def _served_engine(
+    repo: Path, workspace_id: str, ws: dict[str, Any], expected: str | None
+) -> list[str]:
     hint = str(ws.get("model_hint") or "")
     if not hint:
         return [f"{workspace_id} has no model_hint"]
@@ -185,7 +193,9 @@ def _served_engine(repo: Path, workspace_id: str, ws: dict, expected: str | None
     if resolved is None:
         return [f"{workspace_id} model_hint {hint} resolves to no backend"]
     engine, backend_id, served_id = resolved
-    actual = next((row for row in backends.get("backends", []) if row.get("id") == backend_id), {})
+    actual: dict[str, Any] = next(
+        (row for row in backends.get("backends", []) if row.get("id") == backend_id), {}
+    )
     group = actual.get("group", "unknown")
     wanted = expected or _infer_expected_engine(workspace_id, hint, repo)
     if wanted is None:
@@ -213,7 +223,7 @@ def _served_engine(repo: Path, workspace_id: str, ws: dict, expected: str | None
     return reasons
 
 
-def _container_environment_issues(environment: dict[str, str]) -> list[str]:
+def _container_environment_issues(environment: Mapping[str, str]) -> list[str]:
     issues: list[str] = []
     pipeline_url = environment.get("PIPELINE_URL", "")
     if pipeline_url:
@@ -260,14 +270,14 @@ def _default_screen_model(workspace: str) -> str:
     return f"opencode:portal/{variant or _base}"
 
 
-def preflight(args: argparse.Namespace, environment: dict[str, str] | None = None) -> list[str]:
+def preflight(args: argparse.Namespace, environment: Mapping[str, str] | None = None) -> list[str]:
     repo = Path(args.repo).resolve()
     config_repo = Path(getattr(args, "config_repo", None) or repo).resolve()
-    environment = os.environ if environment is None else environment
+    env: Mapping[str, str] = os.environ if environment is None else environment
     model = args.model or _default_screen_model(args.workspace)
     issues = _committed_opencode_model(repo, model)
-    issues.extend(_container_environment_issues(environment))
-    keep_alive = args.ollama_keep_alive or environment.get("OLLAMA_KEEP_ALIVE")
+    issues.extend(_container_environment_issues(env))
+    keep_alive = args.ollama_keep_alive or env.get("OLLAMA_KEEP_ALIVE")
     issues.extend(_sidecar_issues(args.ollama_sidecar_url, keep_alive))
     try:
         workspace_id = _resolve_workspace_id(config_repo, args.workspace)
@@ -286,7 +296,7 @@ def preflight(args: argparse.Namespace, environment: dict[str, str] | None = Non
     return issues
 
 
-def _emit_host_blockers(context: dict) -> None:
+def _emit_host_blockers(context: dict[str, Any]) -> None:
     for reason in context.get("blockers", []):
         if host_quiet.is_transient_blocker(str(reason)):
             print(f"BLOCK transient: {reason}")
