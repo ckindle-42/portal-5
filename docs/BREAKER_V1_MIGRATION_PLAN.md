@@ -3,8 +3,11 @@
 Status: **planning blueprint only — HELD on `main` awaiting operator go-ahead.** Portal 5 stays on `main` until the
 operator gives explicit go-ahead. Baseline audited at `729e219d5` (2026-11-24); refreshed against current `main` at
 `034e8fb31` (2026-12-25) to reconcile 1,300+ commits of drift (Casefile security, single-shot Compliance reader,
-unified `S0`–`S9` `live.qat`, compose/lab/dashboard/mypy/count changes). Where the original dispatch brief assumed
-something the repo contradicts, the correction is in §1.3, not silently folded in.
+unified `S0`–`S9` `live.qat`, compose/lab/dashboard/mypy/count changes); pre-release refresh at `98dd977e7`
+(2026-12-26): Open WebUI image tag `v0.14.3-hardened`, `uv run mypy portal/ scripts/ --explicit-package-bases` clean
+(0 errors / 937 source files), HK privacy gate cleared (`tests/unit/test_compliance_grader_v3.py` 0 findings;
+`docs/hunt/HUNTER_PRIOR_ART_PAPERS_20261203.md` verified false positive on "Heuer's ACH"). Where the original dispatch
+brief assumed something the repo contradicts, the correction is in §1.3, not silently folded in.
 
 > **Operator decision required (scope conflict with `coding_task/BREAKER_PART1_REFERENCE.md`):** this plan describes a
 > **full-product direct `1.0.0` cutover** into a brand-new `breaker` repo (carry the living product, rename, trim, then
@@ -36,7 +39,7 @@ accumulation:
 
 | Capability | Backing subsystem (post-rename paths) |
 |---|---|
-| Open WebUI front end | `deploy/breaker/docker-compose.yml` `open-webui` (image `breaker-open-webui:v0.13.0-hardened`, built from `deploy/breaker/Dockerfile.openwebui`) |
+| Open WebUI front end | `deploy/breaker/docker-compose.yml` `open-webui` (image `breaker-open-webui:v0.14.3-hardened`, built from `deploy/breaker/Dockerfile.openwebui`) |
 | Inference Pipeline (stateless router) | `breaker/platform/inference/router_pipe.py` (`:9099`, container `breaker-pipeline`) |
 | Dual-engine routing: oMLX (MLX, `:8085`) + Ollama (GGUF, `:11434`) | `breaker/platform/inference/` + `config/backends.yaml` (sacred operator file, unchanged role) + `config/breaker.yaml` (renamed from `config/portal.yaml`) |
 | Universal Zero-Signature Corporate/OT Threat Hunter (Casefile) | `breaker/modules/security/` (264 `.py` files, ~128.6k lines, incl. `core/hunt/` and `core/casefile/`), `scripts/hunt_bed/` (21 `.py` files), lab corpora in `scripts/lab/splunk_setup/`. Investigation is Casefile-driven (`casefile_hunt` / `casefile_investigate` / `casefile_scope`, server-side receipts under `~/.portal5/review_state/casefiles/`; rename the state-dir env in §4.3). |
@@ -210,6 +213,17 @@ issues.)
 | Retired workspace aliases (16) | `config/portal.yaml` lines 686–751 `aliases:` | `auto-image/video/music/math`, `general-fast/deep`, `auto-nemotron`, `auto-data`, `auto-extract-uncensored`, `auto-uncensored-throwaway[::gemma4-heretic|::ornith15]`, `auto-creative`, `auto-bigfix`, `auto-cad`, `compliance-reading` — all `remove_after: 2026-12-31`. Breaker is brand-new: aliases cannot have live API callers, so they enter as `workspaces:` keys only |
 | Retired model entries (9+) | `config/portal.yaml` lines ~3404–3443 `models:` with `retired: true` | lily-cybersecurity, dolphin3-r1-mistral, whiterabbitneo, minimax-m2.1 (skip-138gb), deepseek-r1:32b, supergemma4-26b, dolphin-llama3:70b, llama3.3:70b … — disposition register stays (`docs/MODEL_FLEET_CLOSEOUT_20260906.*`) |
 
+**Stray historical task doc inside the Python package (leave behind):**
+
+| Leave behind | Why |
+|---|---|
+| `portal_channels/TASK_FRONTIER_MODELS.md` | Stray historical task doc sitting inside the `portal_channels/` Python package; must not copy into `breaker_channels/`. |
+
+**HK privacy gate (pre-cutover):** `tests/unit/test_compliance_grader_v3.py` (in the KEEP set) was cleared of operator
+document title hits (`2b9628a9d`; `operator_text_audit.head_findings` → `[]`). `docs/hunt/HUNTER_PRIOR_ART_PAPERS_20261203.md`
+is a verified false positive ("Heuer's ACH" — Richards J. Heuer Jr., *Psychology of Intelligence Analysis*). The remaining
+18 `HK`-flagged files under `docs/{findings,research}/` are in the DROP set and must never copy into `breaker`.
+
 ### 3.4 What deliberately does NOT move
 
 `hb_*` Splunk indexes, `/Volumes/data01/hunt_keys/`, `/Volumes/data01/omlx-models` (+ hf-cache symlinks), `~/AI_Output/` and its `portal-data` subdir, the Ollama store (both `manifests/` trees + registry engine builds), `~/.omlx`, live Splunk data, Grafana/Prometheus *data* volumes, and the seated-model fleet (any removal is an A/B decision per `docs/MODEL_SEAT_PROCESS.md` — never a migration side effect).
@@ -243,7 +257,7 @@ issues.)
 | Service keys: `portal-pipeline`, `portal-telegram`, `portal-slack` | `breaker-pipeline`, `breaker-telegram`, `breaker-slack` |
 | Container names (24): `portal5-{ollama,ollama-init,pipeline,open-webui,openwebui-init,mcp-documents,mcp-tts,mcp-whisper,dind,mcp-sandbox,mcp-binresearch,mcp-proxmox,mcp-security,browser-mcp,telegram,slack,searxng,mcp-research,mcp-memory,mcp-rag,mcp-cad-render,prometheus,grafana,grafana-image-renderer}` | `breaker-<same suffix>` |
 | Network `portal-5_default` (implicit from compose dir name); lab network `portal5-lab` (lab yml lines 229–231, subnet 172.30.0.0/24) | `breaker_default`; lab network `breaker-lab` (keep the subnet) |
-| Images: `portal5-open-webui:v0.13.0-hardened`, `portal5-dind:latest`, `portal5-attack:latest`, `portal5-binresearch:latest`, `portal5-pwsh:latest` | `breaker-open-webui:v0.13.0-hardened`, `breaker-dind/attack/binresearch/pwsh:latest` (rebuild via `./launch.sh rebuild`, `build-lab-attack`, `build-binresearch`) |
+| Images: `portal5-open-webui:v0.14.3-hardened`, `portal5-dind:latest`, `portal5-attack:latest`, `portal5-binresearch:latest`, `portal5-pwsh:latest` | `breaker-open-webui:v0.14.3-hardened`, `breaker-dind/attack/binresearch/pwsh:latest` (rebuild via `./launch.sh rebuild`, `build-lab-attack`, `build-binresearch`) |
 | Named volumes: `portal5-hf-cache`, `portal5-lance`, `portal5-kb-sources` | `breaker-hf-cache`, `breaker-lance`, `breaker-kb-sources` — **data migration required** (`docker run --rm -v portal5-lance:/from -v breaker-lance:/to alpine cp -a /from/. /to/` per volume, or accept fresh + re-ingest; operator decision at Phase 7) |
 | In-compose hostnames/URLs: `http://portal5-pipeline:9099` (mcp-cad-render), prometheus target `portal-pipeline:9099` (`config/prometheus/prometheus.yml` job `portal-pipeline`), `scripts/native-mcp-service.sh` rewrite-hosts list `"host.docker.internal portal-pipeline"` | `breaker-pipeline` everywhere |
 | `launch.sh` `COMPOSE_DIR="$PORTAL_ROOT/deploy/portal-5"`, `PORTAL_ROOT` → `BREAKER_ROOT`, backup path `portal5_backup_*` (`scripts/lib/backup.sh`), lab filters `name=portal5-lab` (`scripts/lib/lab.sh`) | `deploy/breaker`, `BREAKER_ROOT`, `breaker_backup_*`, `name=breaker-lab` |
@@ -398,19 +412,16 @@ pre-commit hooks) in the same commit, and keep `scripts/lib/`, `scripts/validati
 Re-run `python3 scripts/complexity_report.py --gate` — unwired_scripts is a gated
 total, so the consolidation must leave it flat or lower.
 
-### 5.3 `mypy` 100% green from Day 1 (scripts/ baseline debt)
+### 5.3 `mypy` 100% green from Day 1
 
-Refreshed at `034e8fb31` (2026-12-25):
+Refreshed at `98dd977e7` (2026-12-26):
 
-- `uv run mypy portal/` → **`Success: no issues found in 645 source files`** (clean).
-- `uv run mypy scripts/ --explicit-package-bases` → **2,085 errors in 214 files (checked 292 source files)** (down from 2,850/232 in the 2026-11-24 audit). It completes under `--explicit-package-bases`; the old "aborts" note is stale for that invocation mode, but the debt remains real and blocks a green `scripts/` gate.
+- `uv run mypy portal/ scripts/ --explicit-package-bases` → **`Success: no issues found in 937 source files`** (clean). No burn-down needed.
 
 Plan for the cut:
 
-1. Keep `--explicit-package-bases` as the explicit scripts/ invocation mode (and codify in CI only once green).
-2. Burn down in this order: (a) `no-untyped-def`/`type-arg` mechanical annotations in `scripts/compliance/truth/*` (still dense), (b) `scripts/validation/` — gate code, fix completely, (c) one-off campaign scripts that survive §3.3 — fix or move to `scripts/_archive/` equivalents. Re-derive the hotspot list before execution (do not rely on the 2026-11-24 file list).
-3. Schedule as its own lane with a running error-count budget (target: `uv run mypy breaker/ scripts/ --explicit-package-bases` → `Success: no issues`).
-4. Gate it: `scripts/ci_local.sh` gains `uv run mypy scripts/ --explicit-package-bases` once green, so Breaker never re-accumulates the debt.
+1. Keep `--explicit-package-bases` as the explicit scripts/ invocation mode.
+2. Gate it: `scripts/ci_local.sh` gains `uv run mypy breaker/ scripts/ --explicit-package-bases` from Day 1, so Breaker never re-accumulates the debt.
 
 ### 5.4 Compliance `IN_SERVICE = True` readiness checklist
 
@@ -482,7 +493,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
       digests, and `ls ~/Library/LaunchAgents/com.portal5.* | wc -l` (audited today: 38).
 - [ ] P0.2 Run the full Portal-5 ladder once and archive the output:
       `uv run pytest tests/unit/ -q && uv run ruff check . && uv run ruff format --check . && uv run mypy portal/ && python3 scripts/complexity_report.py --gate && bash scripts/ci_local.sh`
-      (refreshed baseline at `034e8fb31`: `portal/` mypy clean — 0 issues/645 source files; `scripts/` mypy 2,085 errors in 214 files, checked 292 with `--explicit-package-bases`, per §5.3).
+      (refreshed baseline at `98dd977e7`: `uv run mypy portal/ scripts/ --explicit-package-bases` clean — 0 issues/937 source files, per §5.3).
 - [ ] P0.3 `cp` any multi-hour checkpoint/WFE state files (non-negotiable backup rule)
       and snapshot `data/private/`, `results/checkpoints/`.
 
@@ -551,9 +562,8 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
       updated same-commit; `python3 scripts/complexity_report.py --gate` flat-or-lower
       (unwrapped_scripts is a gated ceiling; `config/complexity_budget.yaml` is not
       edited).
-- [ ] P4.3 §5.3 mypy scripts burn-down begins (may be its own lane; target `Success:
-      no issues` before Phase 6, or the gap is explicitly reported in the Breaker
-      v1.0 release notes).
+- [ ] P4.3 §5.3 mypy gate (`uv run mypy breaker/ scripts/ --explicit-package-bases`) lands in
+      `scripts/ci_local.sh` from Day 1 (no burn-down needed — already clean at `98dd977e7`).
 
 ### Phase 5 — Build & first boot
 
@@ -573,7 +583,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 |---|---|---|
 | V1 | `uv run pytest tests/unit/ -q` | 0 failures |
 | V2 | `uv run ruff check . && uv run ruff format --check .` | clean |
-| V3 | `uv run mypy breaker/` (and `scripts/ --explicit-package-bases` per §5.3) | `Success: no issues` (baseline at refresh: `portal/` clean, `scripts/` 2,085 errors) |
+| V3 | `uv run mypy breaker/ scripts/ --explicit-package-bases` | `Success: no issues` (baseline at refresh: clean — 0 errors in 937 source files at `98dd977e7`) |
 | V4 | `python3 scripts/complexity_report.py --gate` | no gated total over ceiling |
 | V5 | `bash scripts/ci_local.sh` | green |
 | V6 | `uv run python -m live.wfe.settings_audit --behavioral` | every incumbent seat passes (baked context, persona pins, template honors `tools`/`think`) |
@@ -590,7 +600,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
       `com.breaker.*` twin of each is confirmed healthy; remove stale plists last.
 - [ ] P7.2 Migrate or re-create data volumes (`breaker-hf-cache`, `breaker-lance`,
       `breaker-kb-sources`) — operator decision per §4.2; LanceDB re-ingest path is
-      `scripts/rebuild_compliance_projections.py` + OWUI re-embed
+      `scripts/project_compliance_sections.py` + `scripts/rebuild_compliance_projections.py` + OWUI re-embed
       (`scripts/owui_reembed.py`).
 - [ ] P7.3 Old `portal5-*` images: leave (Portal-5 checkout can still run standalone
       for rollback) — do not `docker rmi` until one full Breaker week is green.
@@ -616,9 +626,10 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 4. **LaunchAgent cutover half-state**: a `com.portal5.*` agent left loaded with
    rewritten script paths that no longer exist will crash-loop; bootout is per-label and
    reversible (bootout ≠ plist deletion, per `module_services.py` line 153).
-5. **mypy scripts debt (2,085 errors / 214 files at `034e8fb31`, down from 2,850/232)** is a large work item; if it does
-   not land before v1.0 ships, the honest fallback is `scripts/_archive/`-style
-   exclusion with an operator-approved `reason:` — never a complexity/mypy budget edit.
+5. **mypy is already clean** (`uv run mypy portal/ scripts/ --explicit-package-bases` → 0 errors in 937 source files at
+   `98dd977e7`); the only remaining work is wiring `uv run mypy breaker/ scripts/ --explicit-package-bases` into
+   `scripts/ci_local.sh` at cutover so Breaker never re-accumulates the debt. Never edit the mypy/complexity budget to
+   paper over a regression.
 6. **Two live stacks in parallel** (rollback safety) is possible only because the
    compose project names differ; never run `docker compose down -v` on either.
 
