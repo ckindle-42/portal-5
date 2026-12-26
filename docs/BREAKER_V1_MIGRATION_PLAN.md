@@ -9,11 +9,10 @@ unified `S0`–`S9` `live.qat`, compose/lab/dashboard/mypy/count changes); pre-r
 `docs/hunt/HUNTER_PRIOR_ART_PAPERS_20261203.md` verified false positive on "Heuer's ACH"). Where the original dispatch
 brief assumed something the repo contradicts, the correction is in §1.3, not silently folded in.
 
-> **Operator decision required (scope conflict with `coding_task/BREAKER_PART1_REFERENCE.md`):** this plan describes a
-> **full-product direct `1.0.0` cutover** into a brand-new `breaker` repo (carry the living product, rename, trim, then
-> cut over). `coding_task/BREAKER_PART1_REFERENCE.md` describes a conflicting **trimmed staged cut** (`0.1.0` foundation
-> -> `1.0.0` at host cutover, part-sequenced carry). These scopes are not interchangeable. The operator must sign off on
-> one scope before Phase 1 begins; until then this document remains planning-only and HELD.
+> **Scope decided (2026-12-26):** Operator approved the **full-product direct `1.0.0` cutover** into the brand-new
+> `breaker` repo — carry the living product whole, rename, trim dead weight, then cut over. `coding_task/BREAKER_PART1_REFERENCE.md`
+> (trimmed staged `0.1.0` -> `1.0.0` cut) is **superseded** and will not be used. This document remains planning-only and
+> HELD on `main` awaiting operator Phase 1 go-ahead.
 
 > **Pre-Cutover Verified Readiness Receipts (`main` @ `029311013`, 2026-11-24 — ZERO FAILs)**
 > - **Universal Corporate IT + OT/ICS Threat Hunter**: **61 blind-proven corpora** (`PORTAL_HUNT_KNOWLEDGE_STORE` unset, `PORTAL_HUNT_STAGE4_VERDICTS=0`, zero labels in Splunk, out-of-band keys strictly in `/Volumes/data01/hunt_keys/`), spanning Corp IT, Cloud/EKS (`hb_cado_eks`), M365/ADFS (`hb_o365_bec`, `hb_goldensaml`), OT/ICS SCADA/Modbus/S7/IEC-61850 GOOSE (`hb_adsc_iec61850` — 20k events, 9/9 attack MACs surfaced blind), and **31 live Proxmox Vulhub Docker families** captured via `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` (`f796eb791`) + `config/lab_purple_sweep.yaml` (`46e50ee8f`). All **67 `hb_*` indexes** registered in `CIM_EXTRA_INDEXES` (`887c624d0`) and accelerated live across all 6 Splunk CIM Data Models (`Splunk_SA_CIM` reloaded `HTTP 200`; `botsv2` kept strictly outside CIM as untuned control).
