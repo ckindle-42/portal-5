@@ -7,6 +7,7 @@ import os
 import platform
 import shlex
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -224,8 +225,8 @@ def skip_reason(ref: ServiceRef, repo: Path | None = None) -> str | None:
     return None
 
 
-def _run(argv: list[str], *, cwd: Path | None = None) -> None:
-    subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
+def _run(argv: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
 
 
 def _ensure_plist(ref: ServiceRef) -> str:
@@ -250,21 +251,55 @@ def _ensure_plist(ref: ServiceRef) -> str:
     return f"{ref.ident}: started (launchd supervision enabled)"
 
 
+def _launchd_state(ref: ServiceRef) -> str | None:
+    """launchd's state for the job (``running``, ``SIGTERMed``, …); None when not loaded."""
+    proc = _run(["launchctl", "print", f"gui/{os.getuid()}/{ref.ident}"])
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        key, _, value = line.strip().partition(" = ")
+        if key == "state":
+            return value
+    return ""
+
+
+def _wait_for_exit(ref: ServiceRef) -> bool:
+    """Let a booted-out job finish; True when one was still shutting down.
+
+    ``launchctl bootout`` returns at once while the process drains connections. Until
+    it exits, /health still answers, ``bootstrap`` fails with EIO and ``kickstart``
+    with 37, and the job then vanishes (compliance-mcp, weekly rebuild 2026-12-27).
+    launchd SIGKILLs after ExitTimeOut (5 s by default), so the wait is bounded.
+    """
+    waited = False
+    for _ in range(120):
+        if not (_launchd_state(ref) or "").startswith("SIG"):
+            break
+        waited = True
+        time.sleep(0.25)
+    return waited
+
+
 def _kickstart(ref: ServiceRef) -> str:
+    if _wait_for_exit(ref):
+        return _restart(ref, "was shutting down")
     if _healthy(ref.port):
         reason = _stale_reason(ref)
         if reason is None:
             return f"{ref.ident}: kept (unchanged)"
-        _restart(ref)
-        return f"{ref.ident}: restarted ({reason})"
-    _restart(ref)
-    return f"{ref.ident}: restarted (unhealthy)"
+        return _restart(ref, reason)
+    return _restart(ref, "unhealthy")
 
 
-def _restart(ref: ServiceRef) -> None:
+def _restart(ref: ServiceRef, reason: str) -> str:
     plist = _plist(ref)
-    for argv in start_argv(ref, plist=plist if plist.is_file() else None):
-        _run(argv)
+    load = plist if plist.is_file() and _launchd_state(ref) is None else None
+    for argv in start_argv(ref, plist=load):
+        proc = _run(argv)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip().splitlines() or ["no output"]
+            return f"{ref.ident}: FAILED to start — launchctl {argv[1]}: {detail[0]}"
+    return f"{ref.ident}: restarted ({reason})"
 
 
 @cache
