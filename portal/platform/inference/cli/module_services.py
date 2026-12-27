@@ -413,7 +413,12 @@ def apply_one(ref: ServiceRef, *, start: bool) -> str:
     if reason:
         return f"{ref.ident}: {reason}"
     if ref.kind == "compose":
-        _run(start_argv(ref)[0], cwd=compose_dir())
+        proc = _run(start_argv(ref)[0], cwd=compose_dir())
+        if proc.returncode != 0:
+            detail = ((proc.stderr or proc.stdout or "no output").strip().splitlines()) or [
+                "no output"
+            ]
+            return f"{ref.ident}: FAILED to start — docker compose: {detail[0]}"
         return f"{ref.ident}: started"
     if ref.native_service and not _plist(ref).is_file():
         return _ensure_plist(ref)
