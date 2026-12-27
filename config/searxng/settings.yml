@@ -1,14 +1,19 @@
 # Portal 5 v8.0.0 — SearXNG configuration
 # Enables JSON output for Open WebUI web search integration.
 #
-# use_default_settings: true — our keys are MERGED onto the image's shipped
+# use_default_settings — our keys are MERGED onto the image's shipped
 # defaults (searxng/searxng:latest tracks a rolling monthly tag). Engines listed
 # below by `name` override or add to the default set; everything else stays as
 # the image ships it. When bumping the image, re-run the A6 live check in
 # TASK_A_OBSCURA/web_search notes: `curl :8088/search?q=...&format=json` and
 # confirm `unresponsive_engines` does not contain every general engine.
 
-use_default_settings: true
+use_default_settings:
+  engines:
+    # Onion engines need a Tor proxy this stack does not run; they fail to load.
+    remove:
+      - ahmia
+      - torch
 
 general:
   instance_name: "Portal5 Search"

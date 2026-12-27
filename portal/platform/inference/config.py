@@ -784,16 +784,22 @@ def is_job_workspace(workspace_id: str) -> bool:
 
 
 def get_pipeline_mcp_servers(config: PortalConfig) -> dict[str, str]:
-    """Return ``{id: base_url}`` for all pipeline-exposed HTTP MCP servers.
+    """Return ``{id: base_url}`` for pipeline-exposed HTTP MCP servers whose module is on.
+
+    A disabled module's server never starts; listing it would fail every discovery and
+    hold the tool registry on its short retry interval.
 
     Env vars ``MCP_<ID_UPPER>_URL`` override the default
     ``http://localhost:{port}`` constructed from the fleet table. Hyphens in the
     fleet id become underscores in the key (``foo-bar`` → ``MCP_FOO_BAR_URL``)
     since shell/compose env names can't carry hyphens.
     """
+    from portal.platform.modules import enabled_modules
+
+    enabled = {"platform", *enabled_modules()}
     servers: dict[str, str] = {}
     for server in config.mcp_fleet:
-        if not server.expose_to_pipeline or server.port is None:
+        if not server.expose_to_pipeline or server.port is None or server.module not in enabled:
             continue
         env_key = f"MCP_{server.id.upper().replace('-', '_')}_URL"
         default_url = f"http://localhost:{server.port}"
