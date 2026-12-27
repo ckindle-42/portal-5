@@ -963,6 +963,8 @@ backends:
     keep_reason: "DFlash2 speculative-decoding seat (qwen38coder-dflash) — oMLX-only by measurement, no GGUF fallback exists for this combo"
   # Optional auto-coding::cascade3 variant (2026-12-22 eval); laguna stays the default.
   - id: Nemotron-Labs-Cascade-3-30B-A3B-oQ4e
+    mtp: none
+    mtp_reason: "MrKingLollipop/Nemotron-Labs-Cascade-3-30B-A3B-oQ4e-MTP measured live 2026-12-26: 1.02x code, 0.97x prose, 1.03x long input at 50.5% accept, under the 1.3x bar"
     supports_tools: true  # oMLX parsed its qwen3_coder calls 2026-12-22; canary confirms stop behavior
     keep_reason: "Optional auto-coding::cascade3 long-context seat — oMLX-only; no GGUF fallback registered for this checkpoint"
   priority: 10
@@ -1016,6 +1018,8 @@ backends:
   models:
   - id: gemma-4-26b-a4b-it-QAT-4bit
     supports_tools: true
+    mtp: none
+    mtp_reason: "bambocher/gemma-4-26B-A4B-it-qat-oQ4e-mtp measured live 2026-12-26: 0.97x code, 0.90x prose, 1.11x long input at 83.7% accept, under the 1.3x bar"
     keep_reason: "QAT selected as auto-documents build, and for the bench and 64k overflow seats 2026-11-06; auto-daily::gemma-fast retains Gate C evidence. Plain remains for the 128k seats and vision fallbacks (A/Bs pending)."
   # P5-FANOUT-001: council Challenger conversion (lane contract = response_format
   # json, NO tools — its template does not render tools on oMLX, probed live).
@@ -1026,12 +1030,17 @@ backends:
   # P5-FANOUT-001: council Synthesizer conversion (json verified; tool probe
   # clean typed compliance_read call). Watch item: one intermittent temp-0
   # decode loop observed in 6 A/B probes — production sampling covers it.
-  - id: unsloth--Qwen3.6-27B-UD-MLX-4bit
+  # 2026-12-26: Cianidos/Qwen3.6-27B-oQ4e-mtp replaced unsloth--Qwen3.6-27B-UD-MLX-4bit
+  # (live A/B, temp 0, 3 runs each: code 9.5 -> 35.4 tok/s, prose 9.4 -> 27.3, long input
+  # 9.5 -> 34.1; 82.0% accept over 2,365 drafts; tool call clean).
+  - id: Qwen3.6-27B-oQ4e-mtp
     supports_tools: true
   # P5-FANOUT-001: compliance-reading seat conversion (same google/gemma-4-26b
   # A4B-it checkpoint as the GGUF tag; json ✓, tools ✓, 90,041-token needle ✓).
   - id: mlx-community--gemma-4-26b-a4b-it-4bit
     supports_tools: true
+    mtp: none
+    mtp_reason: "twins exist (Jundot, mlx-works) but were not run: no seat hints this build, and the QAT build of the same architecture measured 0.90-1.11x (2026-12-26)"
     keep_reason: "plain 4bit retained for the 128k compliance seats and vision fallbacks while their QAT A/Bs (jobs 109-111) complete; bench and the 64k overflow seat moved to QAT 2026-11-06, plain 64k tag kept pending that review"
   # Nemotron 3.5 Lightning oQ4e-mtp (2026-08-14) removed 2026-12-04, operator-approved:
   # no alias or workspace hint reached it after the 2026-11-06 seat switch — auto-daily
@@ -1186,7 +1195,7 @@ backends:
     # Evidence: docs/WFE_DECISION_AUTO_DOCUMENTS (S0 garbling). The 8b-ctx8k alias is unchanged.
     granite4.1:30b-ctx16k: granite-4.1-30b-4bit
     mistral-small3.2:24b: mlx-community--Mistral-Small-3.2-24B-Instruct-2506-4bit
-    qwen3.6:27b-q4_K_M-ctx16k: unsloth--Qwen3.6-27B-UD-MLX-4bit
+    qwen3.6:27b-q4_K_M-ctx16k: Qwen3.6-27B-oQ4e-mtp
     # PIPELINE_ALIGNMENT_V1 §P2: the overflow tag shares the 32k tag's MLX
     # conversion (max_model_len 262,144 — the conversion holds the 65k window
     # with room; the 90,041-token needle passed under the balanced guard).
