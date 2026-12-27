@@ -4675,10 +4675,18 @@ def credential_access_host_spl(index: str, host: str) -> str:
     return f"index={_quote(index)} host={_quote(host)} ({_CREDENTIAL_ACCESS_TERMS})"
 
 
+def _findings_query_failed(result: QueryResult) -> bool:
+    """A findings query that failed, as opposed to one whose control count proved no findings exist."""
+    return _incomplete(result) and getattr(result, "state", None) != "NO_SOURCETYPE"
+
+
 def _detection_findings_leads(
     collector: EvidenceCollector,
     index: str,
     current: Window,
+    prior: Window,
+    incomplete: list[str],
+    causes: dict[str, str],
     leads: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
     """Complementary leads from real security findings ingested into the estate (sourcetype
@@ -4688,19 +4696,36 @@ def _detection_findings_leads(
     with its detection context so the investigator can assess significance against evidence and
     investigate beyond the initial observation. Independent proactive hunting is preserved — the
     baseline/pattern/native leads still run and still surface activity that generated NO detection.
-    An absent findings store is normal (most estates have none), not a coverage failure.
+    An absent findings store is normal (most estates have none), not a coverage failure; a findings
+    query that errored or was truncated is one.
     """
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
+    base = f"index={_quote(index)} sourcetype={_quote(FINDING_SOURCETYPE)} "
     now = collector.query(
-        f"index={_quote(index)} sourcetype={_quote(FINDING_SOURCETYPE)} "
-        "| stats count as events values(detection) as detections values(severity) as severities "
+        base
+        + "| stats count as events values(detection) as detections values(severity) as severities "
         f"values(user) as users by dest | sort 0 -events | head {DETECTION_FINDINGS_ROW_CAP}",
         current,
         row_limit=row_limit,
     )
+    then = collector.query(base + "| stats count as events by dest", prior, row_limit=row_limit)
+    failed = [
+        cause
+        for result, label in ((now, "current window query"), (then, "prior-7d query"))
+        if _findings_query_failed(result) and (cause := _result_cause(result, label))
+    ]
+    if failed:
+        incomplete.append("detection_findings")
+        causes["detection_findings"] = "; ".join(failed)
     if _incomplete(now):
         return
     now_rows = rows_from(now)
+    # A failed prior query must not drop the current findings, nor read as zero prior findings.
+    previous = (
+        None
+        if _findings_query_failed(then)
+        else {row.get("dest", ""): _count(row) for row in rows_from(then)}
+    )
     for row in now_rows:
         dest = row.get("dest", "")
         if not dest:
@@ -4720,10 +4745,16 @@ def _detection_findings_leads(
                 "observed": _hunt_result(
                     HUNT_QUERY_IDS["detection_findings"] + ":current", current, _count(row)
                 ),
-                "baseline": _hunt_result(
-                    HUNT_QUERY_IDS["detection_findings"] + ":prior", current, 0
+                "baseline": None
+                if previous is None
+                else _hunt_result(
+                    HUNT_QUERY_IDS["detection_findings"] + ":prior", prior, previous.get(dest, 0)
                 ),
-                "denominator": {"unit": "hosts", "window": len(now_rows), "baseline": 0},
+                "denominator": {
+                    "unit": "hosts",
+                    "window": len(now_rows),
+                    "baseline": None if previous is None else len(set(previous) - {""}),
+                },
                 "status": "unconfirmed_trigger",
                 "detection_context": {
                     "detections": detections[:5],
@@ -5180,7 +5211,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     _web_exploit_leads(collector, index, current, prior, incomplete, causes, leads)
     _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
     _credential_access_leads(collector, index, current, prior, incomplete, causes, leads)
-    _detection_findings_leads(collector, index, current, leads)
+    _detection_findings_leads(collector, index, current, prior, incomplete, causes, leads)
     _collapse_host_leads(leads)
     evidence_quality = _partition_placeholder_leads(leads)
     _annotate_uid_leads(leads, rows)
