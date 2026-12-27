@@ -14,7 +14,9 @@ parameterized decorator ``@register(slug, label, order=N)``.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 _CHECKS: list[tuple[str, str, Callable[..., Any]]] = []
@@ -42,3 +44,32 @@ def all_checks() -> list[tuple[str, str, Callable[..., Any]]]:
     if _ORDER:
         return sorted(_CHECKS, key=lambda c: _ORDER.get(c[0], len(_CHECKS)))
     return list(_CHECKS)
+
+
+def run_registered(slugs: tuple[str, ...]) -> int:
+    """Run the named registered checks directly; exit 1 on FAIL, 2 on unknown slug."""
+    # The package import already registered the module; re-running its decorators aborts.
+    module_dir = Path(__file__).resolve().parent
+    repo_root = str(module_dir.parent.parent)
+    # the module dir on sys.path shadows stdlib `platform` for numpy — pin the repo root
+    sys.path[:] = [repo_root] + [
+        entry
+        for entry in sys.path
+        if Path(entry or ".").resolve() not in (module_dir, Path(repo_root))
+    ]
+    known = {slug: (label, fn) for slug, label, fn in all_checks()}
+    missing = [slug for slug in slugs if slug not in known]
+    if missing:
+        print(f"unknown check slug(s): {', '.join(missing)}", file=sys.stderr)
+        return 2
+    failed = 0
+    for slug in slugs:
+        label, fn = known[slug]
+        status, detail, _ = fn()
+        line = f"{status} {slug} — {label}"
+        if detail:
+            line += f": {detail}"
+        print(line)
+        if status == "FAIL":
+            failed += 1
+    return 1 if failed else 0

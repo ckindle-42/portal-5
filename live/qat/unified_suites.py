@@ -157,7 +157,18 @@ def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
     outcome = uat_live.run_one(row, args, owui_key, pipeline_key)
     elapsed = time.monotonic() - started
     notes = outcome.get("notes") or []
+    harness_notes = outcome.get("harness_notes") or []
+    unknown_notes = outcome.get("unknown_notes") or []
     passed = outcome.get("check_status") == "PASS"
+    # Harness errors are infra, unattributable stays UNCLASSIFIED, content misses are model quality.
+    if passed:
+        defect_class = None
+    elif harness_notes:
+        defect_class = classify_defect(infra_hop_failed=True)
+    elif unknown_notes:
+        defect_class = None
+    else:
+        defect_class = classify_defect(model_output_miss=True)
     turns = outcome.get("turns") or []
     served_model = ""
     backend = ""
@@ -175,7 +186,7 @@ def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
         scenario.scenario_id,
         Status.PASS if passed else Status.FAIL,
         detail,
-        defect_class=None if passed else classify_defect(model_output_miss=True),
+        defect_class=defect_class,
         duration_s=elapsed,
         served_model=served_model,
         backend=backend,
@@ -185,6 +196,8 @@ def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
             "tools": outcome.get("tools") or [],
             "details": outcome.get("details") or {},
             "notes": notes,
+            "harness_notes": harness_notes,
+            "unknown_notes": unknown_notes,
         },
     )
 

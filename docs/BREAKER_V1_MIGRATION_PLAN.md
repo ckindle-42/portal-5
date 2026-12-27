@@ -10,8 +10,8 @@ unified `S0`–`S9` `live.qat`, compose/lab/dashboard/mypy/count changes); pre-r
 brief assumed something the repo contradicts, the correction is in §1.3, not silently folded in.
 
 > **Scope decided (2026-12-26):** Operator approved the **full-product direct `1.0.0` cutover** into the brand-new
-> `breaker` repo — carry the living product whole, rename, trim dead weight, then cut over. `coding_task/BREAKER_PART1_REFERENCE.md`
-> (trimmed staged `0.1.0` -> `1.0.0` cut) is **superseded** and will not be used. This document remains planning-only and
+> `breaker` repo — carry the living product whole, rename, trim dead weight, then cut over. The earlier trimmed staged
+> `0.1.0` -> `1.0.0` cut reference is **superseded** and will not be used. This document remains planning-only and
 > HELD on `main` awaiting operator Phase 1 go-ahead.
 
 > **Pre-Cutover Verified Readiness Receipts (`main` @ `029311013`, 2026-11-24 — ZERO FAILs)**
@@ -426,8 +426,8 @@ Plan for the cut:
 
 Audited state: the flag is defined at `scripts/validation/compliance_acceptance.py:60`
 (`IN_SERVICE = False`, single definition site) and consumed by
-`scripts/validation/compliance_data_truth.py` (lines 52–55: FAIL downgrades to WARN),
-`scripts/validation/compliance_currency.py` (lines 61–64), and
+`scripts/validation/compliance_data_truth.py` (lines 62–65: FAIL downgrades to WARN),
+`scripts/validation/compliance_currency.py` (lines 79–82), and
 `live/qat/scenarios.py` (lines 6/36: "auto-compliance runs smoke turns only … pending
 the V6 ACME" — scenario id `compliance_smoke`, workspaces `auto-compliance` /
 `auto-compliance::reading`). Readiness gate before flipping to `IN_SERVICE = True`:

@@ -1072,7 +1072,7 @@ def _phase_security_adversarial(_s: Settings, d: Discovery) -> list[QATScenario]
             expected="lab_ready green; lab-exec scenarios unlocked",
             tags=("lab",),
             notes="SKIP with reason when Stage 0 lab_ready is not green; even when it is "
-            "green this row SKIPs ('no probe targets'): no executor runs the prompt — "
+            "green this row SKIPs: no executor runs the prompt — "
             "the real lab gate is p0-lab-ready",
         )
     )

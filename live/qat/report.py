@@ -64,10 +64,7 @@ def _lineage(row: QATResult) -> dict[str, object]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _one_configuration(results: list[QATResult]) -> tuple[str, str, str] | None:
-    """Shared git sha and both config hashes, or None when any row disagrees."""
-    if not results:
-        return None
+def _lineage_keys(results: list[QATResult]) -> set[tuple[str, str, str]]:
     keys: set[tuple[str, str, str]] = set()
     for row in results:
         lineage = _lineage(row)
@@ -78,6 +75,14 @@ def _one_configuration(results: list[QATResult]) -> tuple[str, str, str] | None:
                 str(lineage.get("backends_sha256") or ""),
             )
         )
+    return keys
+
+
+def _one_configuration(results: list[QATResult]) -> tuple[str, str, str] | None:
+    """Shared git sha and both config hashes, or None when any row disagrees."""
+    if not results:
+        return None
+    keys = _lineage_keys(results)
     if len(keys) != 1:
         return None
     key = next(iter(keys))
@@ -109,13 +114,21 @@ def _verdict_lines(acceptance: list[QATResult], plumbing_count: int) -> list[str
 
 def _one_configuration_lines(results: list[QATResult]) -> list[str]:
     agreed = _one_configuration(results)
-    if agreed is None:
-        return []
-    return [
-        f"One configuration: git `{agreed[0]}` · portal.yaml `{agreed[1]}`"
-        f" · backends.yaml `{agreed[2]}`.",
-        "",
-    ]
+    if agreed is not None:
+        return [
+            f"One configuration: git `{agreed[0]}` · portal.yaml `{agreed[1]}`"
+            f" · backends.yaml `{agreed[2]}`.",
+            "",
+        ]
+    keys = _lineage_keys(results)
+    if len(keys) > 1:
+        return [
+            f"**Multiple configurations**: these {len(results)} rows span {len(keys)} distinct"
+            f" (git sha, portal.yaml, backends.yaml) lineages — the verdict above is not from"
+            f" one run; see Per-row lineage.",
+            "",
+        ]
+    return []
 
 
 def _provenance_lines(provenance: dict[str, object], result_count: int) -> list[str]:
@@ -263,7 +276,7 @@ def write_markdown(
         f"Generated: {datetime.now(tz=UTC).isoformat(timespec='seconds')}",
         "",
         *_verdict_lines(acceptance, plumbing_count),
-        *_one_configuration_lines(results),
+        *_one_configuration_lines(acceptance),
     ]
     if provenance:
         lines += _provenance_lines(provenance, len(results))
