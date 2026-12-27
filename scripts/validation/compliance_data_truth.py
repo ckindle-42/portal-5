@@ -25,6 +25,13 @@ from scripts.validation.registry import register
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+if __name__ == "__main__":
+    # The package import has registered this check; re-running the decorator aborts.
+    from scripts.validation.registry import run_registered
+
+    raise SystemExit(run_registered(("compliance_data_integrity",)))
+
+
 @register(
     "compliance_data_integrity",
     "HL. the compliance data path's derived views (index, revision scope, "

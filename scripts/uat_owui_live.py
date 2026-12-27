@@ -210,11 +210,21 @@ def run_ids(calls: list[dict[str, Any]]) -> list[str]:
 
 
 def receipts(
-    args: argparse.Namespace, key: str, calls: list[dict[str, Any]], notes: list[str]
+    args: argparse.Namespace,
+    key: str,
+    calls: list[dict[str, Any]],
+    notes: list[str],
+    harness: list[str],
+    unknown: list[str],
 ) -> list[dict[str, Any]]:
     ids = run_ids(calls)
     if not ids:
-        notes.append("no casefile run IDs observed")
+        if any(str(c.get("tool", "")).startswith("casefile_") for c in calls):
+            # The harness cannot attribute this one; record it unattributed.
+            unknown.append("casefile calls produced no run IDs to fetch")
+            notes.append("casefile calls produced no run IDs to fetch")
+        else:
+            notes.append("no casefile run IDs observed")
     result: list[dict[str, Any]] = []
     for run_id in ids:
         try:
@@ -227,7 +237,9 @@ def receipts(
                 )
             )
         except Exception as exc:  # noqa: BLE001
-            notes.append(f"receipt fetch failed for {run_id}: {type(exc).__name__}")
+            note = f"receipt fetch failed for {run_id}: {type(exc).__name__}"
+            notes.append(note)
+            harness.append(note)
     return result
 
 
@@ -236,6 +248,8 @@ def checks_for(
     turns: list[dict[str, Any]],
     args: argparse.Namespace,
     key: str,
+    harness: list[str],
+    unknown: list[str],
 ) -> tuple[list[str], dict[str, Any], list[str]]:
     checks = row["checks"]
     notes: list[str] = []
@@ -284,9 +298,11 @@ def checks_for(
             if result["unverified_count"]:
                 notes.append("unverified quotes")
         except Exception as exc:  # noqa: BLE001
-            notes.append("quote verification unavailable: " + type(exc).__name__)
+            note = "quote verification unavailable: " + type(exc).__name__
+            notes.append(note)
+            harness.append(note)
     if checks.get("fetch_casefile_receipts"):
-        details["receipts"] = receipts(args, key, calls, notes)
+        details["receipts"] = receipts(args, key, calls, notes, harness, unknown)
     if checks.get("forbid_compromise_claim"):
         if any(
             not re.search(
@@ -313,6 +329,9 @@ def run_one(
     messages: list[dict[str, str]] = []
     turns: list[dict[str, Any]] = []
     notes: list[str] = []
+    # Failure channels recorded where they happened: harness (never model quality) and unattributable.
+    harness: list[str] = []
+    unknown: list[str] = []
     for prompt in row["turns"]:
         messages.append({"role": "user", "content": prompt})
         turn_started = time.time()
@@ -321,12 +340,21 @@ def run_one(
             turn["trace"] = trace(args, pipeline_key, row["workspace"], turn_started)
             turns.append(turn)
             if not turn["done"] or turn["error"]:
+                note = (
+                    "turn errored: " + str(turn["error"])
+                    if turn["error"]
+                    else "turn ended without completing"
+                )
+                notes.append(note)
+                harness.append(note)
                 break
             messages.append({"role": "assistant", "content": turn["answer"]})
         except Exception as exc:  # noqa: BLE001
-            notes.append("turn failed: " + type(exc).__name__)
+            note = "turn failed: " + type(exc).__name__
+            notes.append(note)
+            harness.append(note)
             break
-    names, details, failures = checks_for(row, turns, args, pipeline_key)
+    names, details, failures = checks_for(row, turns, args, pipeline_key, harness, unknown)
     notes.extend(failures)
     return {
         "id": row["id"],
@@ -337,6 +365,8 @@ def run_one(
         "wall_s": round(time.time() - started, 2),
         "check_status": "FAIL" if notes else "PASS",
         "notes": notes,
+        "harness_notes": harness,
+        "unknown_notes": unknown,
         "details": details,
     }
 

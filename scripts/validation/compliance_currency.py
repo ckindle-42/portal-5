@@ -51,6 +51,21 @@ def _age_hours(stamp: str) -> float | None:
     return None
 
 
+if __name__ == "__main__":
+    # The package import has registered these checks; re-running the decorators aborts.
+    from scripts.validation.registry import run_registered
+
+    raise SystemExit(
+        run_registered(
+            (
+                "compliance_corpus_currency_and_projection_freshness",
+                "jurisdiction_domain",
+                "citation_derivation_singleton",
+            )
+        )
+    )
+
+
 @register(
     "compliance_corpus_currency_and_projection_freshness",
     "GS. the NERC corpus is synced within its interval and the index is a FRESH "

@@ -1502,7 +1502,14 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
                 )
             )
         if "lab" in scenario.tags:
-            checks.append(preflight.run_lab_ready(state.settings))
+            # Nothing runs this prompt and nothing is unlocked; the lab gate is p0-lab-ready.
+            lab = preflight.run_lab_ready(state.settings)
+            return QATResult(
+                scenario.scenario_id,
+                Status.SKIP,
+                f"no executor runs this prompt — the real lab gate is p0-lab-ready ({lab.detail})",
+                evidence={"lab_ready": lab.to_dict()},
+            )
     if not checks:
         return QATResult(scenario.scenario_id, Status.SKIP, "no probe targets for scenario")
     worst = Status.FAIL if any(c.status is Status.FAIL for c in checks) else Status.PASS
