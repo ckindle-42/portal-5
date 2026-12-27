@@ -39,7 +39,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "portal5_power_current_watts",
+          "expr": "max without (pid) (portal5_power_current_watts) > 0",
           "legendFormat": "Power now",
           "instant": true
         }
@@ -92,7 +92,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Energy, last 24 hours",
+      "title": "Energy, 24 h",
       "description": "Apple silicon CPU, GPU and Neural Engine power only. Screens, disks, power supply losses and the P40 server are not included.",
       "datasource": {
         "type": "prometheus",
@@ -112,7 +112,7 @@
             "uid": "prometheus"
           },
           "expr": "increase(portal5_energy_consumed_watt_seconds_total[24h]) / 3600",
-          "legendFormat": "Energy, last 24 hours",
+          "legendFormat": "Energy, 24 h",
           "instant": true
         }
       ],
@@ -152,7 +152,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Electricity cost, last 24 hours",
+      "title": "Electricity cost, 24 h",
       "description": "Energy times ELECTRICITY_RATE_USD_PER_KWH from .env. Apple silicon CPU, GPU and Neural Engine power only. Screens, disks, power supply losses and the P40 server are not included.",
       "datasource": {
         "type": "prometheus",
@@ -172,7 +172,7 @@
             "uid": "prometheus"
           },
           "expr": "increase(portal5_energy_consumed_watt_seconds_total[24h]) / 3600000 * portal5_electricity_rate_usd_per_kwh",
-          "legendFormat": "Electricity cost, last 24 hours",
+          "legendFormat": "Electricity cost, 24 h",
           "instant": true
         }
       ],
@@ -192,7 +192,7 @@
               }
             ]
           },
-          "decimals": 3
+          "decimals": 4
         },
         "overrides": []
       },
@@ -212,8 +212,8 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Share of energy used by requests, last 24 hours",
-      "description": "Energy drawn while a workspace request was running, as a share of all energy. The rest is idle draw and other work on this Mac.",
+      "title": "Energy used by requests, 24 h",
+      "description": "Energy drawn while a workspace request was running, as a share of all energy in the last 24 hours. The rest is idle draw and other work on this Mac.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -232,7 +232,7 @@
             "uid": "prometheus"
           },
           "expr": "100 * sum(increase(portal5_energy_by_workspace_watt_seconds_total[24h])) / sum(increase(portal5_energy_consumed_watt_seconds_total[24h]))",
-          "legendFormat": "Share of energy used by requests, last 24 hours",
+          "legendFormat": "Energy used by requests, 24 h",
           "instant": true
         }
       ],
@@ -291,7 +291,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "portal5_power_cpu_watts",
+          "expr": "max without (pid) (portal5_power_cpu_watts) and on () (max without (pid) (portal5_power_current_watts) > 0)",
           "legendFormat": "CPU"
         },
         {
@@ -300,7 +300,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "portal5_power_gpu_watts",
+          "expr": "max without (pid) (portal5_power_gpu_watts) and on () (max without (pid) (portal5_power_current_watts) > 0)",
           "legendFormat": "GPU"
         },
         {
@@ -309,7 +309,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "portal5_power_ane_watts",
+          "expr": "max without (pid) (portal5_power_ane_watts) and on () (max without (pid) (portal5_power_current_watts) > 0)",
           "legendFormat": "Neural Engine"
         }
       ],
@@ -433,6 +433,14 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": false,
+        "sizing": "manual",
+        "minVizHeight": 16,
+        "maxVizHeight": 40,
+        "namePlacement": "top",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 16
+        },
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -446,7 +454,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Tokens per Wh while serving",
-      "description": "Tokens generated for workspace requests over the last 15 minutes, divided by the energy drawn while they ran. Blank when nothing was served.",
+      "description": "Tokens generated for workspace requests over the last 15 minutes, divided by the energy drawn while they ran. Blank when nothing was served; reads low for the first 15 minutes after a pipeline restart.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -464,7 +472,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(portal_output_tokens_total{workspace!~\"internal-.*\"}[15m])) / (sum(increase(portal5_energy_by_workspace_watt_seconds_total[15m])) / 3600 > 0)",
+          "expr": "sum(increase(portal_output_tokens_total{workspace!~\"internal-.*\"}[15m] offset 30s)) / (sum(increase(portal5_energy_by_workspace_watt_seconds_total[15m])) / 3600 > 0)",
           "legendFormat": "Tokens/Wh"
         }
       ],
@@ -536,7 +544,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "portal5_power_current_watts",
+          "expr": "max without (pid) (portal5_power_current_watts) > 0",
           "legendFormat": "Power"
         },
         {
