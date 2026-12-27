@@ -685,7 +685,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     ctx_limit,
                     hint,
                 )
-            else:
+            elif any(b.type == "ollama" and hint in b.models for b in registry.list_backends()):
                 logger.warning(
                     "workspace=%s declares context_limit=%d but Ollama /v1 ignores options.num_ctx — "
                     "use './launch.sh apply-model-params' to bake num_ctx=%d into the model tag, "
