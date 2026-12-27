@@ -454,7 +454,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Tokens per Wh while serving",
-      "description": "Tokens generated for workspace requests over the last 15 minutes, divided by the energy drawn while they ran. Blank when nothing was served; reads low for the first 15 minutes after a pipeline restart.",
+      "description": "Tokens generated for workspace requests over the last 15 minutes, divided by the energy drawn while they ran. Blank when nothing was served; after a pipeline restart, each model's first answer is not counted.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

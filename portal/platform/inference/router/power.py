@@ -41,7 +41,6 @@ from portal.platform.inference.router.metrics import (
     _ttft_seconds,
 )
 from portal.platform.inference.router.trace import MIN_ANSWER_TOKENS_FOR_RATE, usage_metric_kwargs
-from portal.platform.inference.router.workspaces import WORKSPACES
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +50,8 @@ _POWERMETRICS_ADDR = os.environ.get("POWERMETRICS_ADDR", "")
 ELECTRICITY_RATE_USD_PER_KWH = float(os.environ.get("ELECTRICITY_RATE_USD_PER_KWH") or "0.15")
 #: The daemon samples every 10 s; past this its newest sample is stale.
 _MAX_SAMPLE_AGE_S = 60.0
+#: Two Prometheus scrapes: increase() ignores the value a new series first appears with.
+_ZERO_VISIBLE_S = 35.0
 
 #: Operational engine calls share this prefix so the overview can exclude them.
 INTERNAL_WORKSPACE_PREFIX = "internal-"
@@ -81,6 +82,26 @@ async def _read_power_daemon() -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(data.decode()))
 
 
+class _WorkspaceEnergy:
+    """Feeds the per-workspace counter; a new series shows 0 for two scrapes before it rises."""
+
+    def __init__(self) -> None:
+        self._since: dict[str, float] = {}
+        self._pending: dict[str, float] = {}
+
+    def add(self, shares: dict[str, float]) -> None:
+        for workspace, joules in shares.items():
+            if workspace not in self._since:
+                self._since[workspace] = time.time()
+                _energy_by_workspace_ws.labels(workspace=workspace)
+            self._pending[workspace] = self._pending.get(workspace, 0.0) + joules
+
+    def publish(self) -> None:
+        ready = [ws for ws in self._pending if time.time() - self._since[ws] >= _ZERO_VISIBLE_S]
+        for workspace in ready:
+            _energy_by_workspace_ws.labels(workspace=workspace).inc(self._pending.pop(workspace))
+
+
 async def _power_polling_loop() -> None:
     """Background task: poll the host powermetrics daemon every 10s; update gauges.
 
@@ -107,8 +128,7 @@ async def _power_polling_loop() -> None:
         _power_avg_1min_watts,
     )
     _electricity_rate.set(ELECTRICITY_RATE_USD_PER_KWH)
-    for workspace in WORKSPACES:  # a series must exist at 0 for increase() to see its first rise
-        _energy_by_workspace_ws.labels(workspace=workspace)
+    by_workspace = _WorkspaceEnergy()
     counted_to = time.time()
     idle_w: float | None = None
     reachable = True
@@ -129,10 +149,10 @@ async def _power_polling_loop() -> None:
                 joules = watts * seconds
                 _energy_consumed_ws_total.inc(joules)
                 shares = _energy.split(requests, stop - seconds, stop, joules, idle_w)
-                for workspace, share in shares.items():
-                    _energy_by_workspace_ws.labels(workspace=workspace).inc(share)
+                by_workspace.add(shares)
                 if not shares:
                     idle_w = watts
+            by_workspace.publish()
             _power_current_watts.set(state.get("current_w", 0.0))
             _power_cpu_watts.set(state.get("cpu_w", 0.0))
             _power_gpu_watts.set(state.get("gpu_w", 0.0))
