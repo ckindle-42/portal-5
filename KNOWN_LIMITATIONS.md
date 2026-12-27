@@ -233,7 +233,7 @@ The platform's model-download path is plain `ollama pull` / `hf download` with n
 ### VL_TEXT_GATE — τ was fitted to an index the ingest doubled
 
 - **ID**: T2-RAG-TAU-001
-- **Status**: OPEN — needs a live re-measure. Absolute τ is still the shipped mode (`VL_TEXT_GATE_MODE` default `absolute` in `portal/platform/retrieval/fusion.py`). The default value is **0.88**, not 0.72: EG2 text cosines sit higher, and the comment above the constant records that every τ at or above 0.88 scored the same on the EG2 sweep. 0.72 was the Qwen3-VL knee on the doubled index and does not transfer. Re-measure τ after any embedder, chunker, or figure-policy change. `P5-VL-RETR-002` was the older copy of this entry and is removed as a duplicate.
+- **Status**: OPEN BY CHOICE. Re-measure τ only when the embedder, chunker or figure policy changes; the shipped value comes from a sweep on the current EG2 embedder. Absolute τ is still the shipped mode (`VL_TEXT_GATE_MODE` default `absolute` in `portal/platform/retrieval/fusion.py`). The default value is **0.88**, not 0.72: EG2 text cosines sit higher, and the comment above the constant records that every τ at or above 0.88 scored the same on the EG2 sweep. 0.72 was the Qwen3-VL knee on the doubled index and does not transfer. Re-measure τ after any embedder, chunker, or figure-policy change. `P5-VL-RETR-002` was the older copy of this entry and is removed as a duplicate.
 - **Description**: Before SUBSTRATE_MIGRATION_V1, `kb_ingest` VL-embedded **every**
   rendered PDF page into the visual arm (O7). On the compliance eval corpus that
   was **435 page images, of which 419 (96%) were prose pages already covered by
@@ -684,9 +684,12 @@ The VL retrieval path trades concurrency for MPS stability — one lock, one GPU
 ### Compliance council — the seat F2 numbers are prompt-sensitive
 
 - **ID**: P5-CMPL-PROMPT-001
-- **Status**: OPEN (council/V6 evaluation path — production conversational compliance mapping moved to the single-shot curated reader in `portal/modules/compliance/core/requirement_reader.py`, see `docs/COMPLIANCE_UAT_HANDOFF.md`). Needs a live re-measure if `compliance-council-*` seat comparisons are reopened; single-prompt F2 values remain unsuitable
-  for close seat comparisons, and the historical Y23 sweep does not cover the current
-  roster. Mistral was replaced by DeepSeek-R1 on 2026-09-26.
+- **Status**: OPEN BY CHOICE. Re-measure only if `compliance-council-*` seat comparisons are
+  reopened. Production compliance mapping uses the single-shot curated reader in
+  `portal/modules/compliance/core/requirement_reader.py` (see `docs/COMPLIANCE_UAT_HANDOFF.md`),
+  not the council. Single-prompt F2 values remain unsuitable for close seat comparisons, and the
+  historical Y23 sweep does not cover the current roster: DeepSeek-R1 replaced Mistral on
+  2026-09-26.
 - **Description**: Y23 re-ran the 30-case judgment probe across four
   semantically-equivalent wordings of the seat system prompt for the D0-M
   roster. Two of those historical seats move more than their seat gaps:
@@ -727,10 +730,17 @@ Single-prompt F2 scores on the 30-case judgment probe shifted by more than the g
 ### Compliance V6 — the machinery is built and unit-verified; the measurement gates are pending a live run
 
 - **ID**: V6-COMPLIANCE-MEASUREMENT-PENDING
-- **Status**: OPEN (for the V6 `gap_analysis`/council closeout gate and `IN_SERVICE=False` in `scripts/validation/compliance_acceptance.py`; production conversational compliance mapping entered UAT on the single-shot curated reader in `portal/modules/compliance/core/requirement_reader.py`, see `docs/COMPLIANCE_UAT_HANDOFF.md`). `TASK_COMPLIANCE_REASONING_V6` landed the full architecture
+- **Status**: OPEN BY CHOICE. Run the pending checks only if the council is to gate verdicts
+  again. Checked in code 2026-12-27: the reading is the judgment and the council is a cross-check
+  whose vote alone cannot gate it (`assess_part` in `portal/modules/compliance/core/assessment.py`);
+  the `compliance_analyze` tool is gone, and the one MCP tool that still reaches the council is
+  `compliance_draft_revisions` in `draft_as_proposal` mode, whose output is an unapproved proposal.
+  Production mapping uses the single-shot curated reader in
+  `portal/modules/compliance/core/requirement_reader.py` (see `docs/COMPLIANCE_UAT_HANDOFF.md`).
+  `IN_SERVICE=False` in `scripts/validation/compliance_acceptance.py` is unchanged. `TASK_COMPLIANCE_REASONING_V6` landed the full architecture
   — typed policy graph, organization graph, vocabulary bridge, the no-model
   gate, the sealed listwise council with exception override, the six
-  operations, the planner, live `compliance_analyze`, the docling+BM25
+  operations, the planner, the since-removed `compliance_analyze` tool, the docling+BM25
   substrate — with 60+ new unit/acceptance tests and the code-verifiable
   closeout checks green (`scripts/verify_compliance_v6_closeout.py`:
   17 PASS / 0 FAIL / 13 PENDING).
