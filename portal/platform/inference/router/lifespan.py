@@ -676,9 +676,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ctx_limit = ws_cfg.get("context_limit")
         hint = ws_cfg.get("model_hint", "")
         if ctx_limit:
-            # "-ctx" only appears in the derived-tag convention (e.g. -ctx32k),
+            # "ctx" after - or : only appears in the derived-tag convention (e.g. -ctx32k),
             # so a substring check is robust without a brittle suffix list.
-            if "-ctx" in hint:
+            if "-ctx" in hint or ":ctx" in hint:
                 logger.info(
                     "workspace=%s context_limit=%d enforced via derived tag %s",
                     ws_id,
