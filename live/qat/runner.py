@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -150,6 +151,10 @@ _MITRE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _SOURCETYPE = re.compile(r"sourcetype=(\S+)", re.IGNORECASE)
 _SPL_TEXT = re.compile(r"(?i)(\bindex\s*=|\bsourcetype\s*=|\|\s*\w+)")
 _SEVERITY = re.compile(r"\b(critical|high|medium|low|informational)\b", re.IGNORECASE)
+_YES_NO = re.compile(r"\b(yes|no)\b", re.IGNORECASE)
+#: "2k + 1", "2n+1", "2(k + n + 1)" — the algebraic step a parity proof cannot omit.
+_EVEN_ALGEBRA = re.compile(r"2\s*[*·x]?\s*[(a-z]")
+_BULLET_LINE = re.compile(r"^\s*(?:[-*•\u2022]|\d+[.)])\s+\S", re.MULTILINE)
 _TOOL_BODY_KEYS = ("output", "result", "body", "content", "response", "text", "preview", "message")
 _INFRA_OUTCOMES = frozenset({"backend.failed", "error"})
 _BACKEND_DOWN_OUTCOMES = frozenset({"fail", "failed", "error"})
@@ -1708,6 +1713,23 @@ def _record_tool_telemetry(result: QATResult, telemetry: dict[str, object]) -> Q
     return result
 
 
+def _tool_expectation_error(scenario: QATScenario, telemetry: dict[str, object]) -> str | None:
+    """A row that names tools, or is the seat's -tools row, must land the call.
+
+    `_tool_telemetry` already computes `missing_expected_tools` from the *successful* spans;
+    until this check existed nothing read it, so a turn that answered from the model's own
+    knowledge with `tool_calls=0` passed a scenario whose whole point was the tool.
+    """
+    missing = telemetry.get("missing_expected_tools")
+    if isinstance(missing, list) and missing:
+        return "expected tool call did not complete: " + ", ".join(str(m) for m in missing)
+    completed = telemetry.get("completed_call_count")
+    completed_n = completed if isinstance(completed, int) else 0
+    if "any-tool" in scenario.tags and not completed_n:
+        return "no tool call completed on a tools scenario"
+    return None
+
+
 def _cad_continuity_tool_error(scenario: QATScenario, telemetry: dict[str, object]) -> str | None:
     """CAD continuity must use chat context without building or persisting memory."""
     if scenario.scenario_id != "s4-auto-coding-cad-continuity":
@@ -1794,6 +1816,88 @@ def _reviewer_queue_claim_error(text: str, trace: dict[str, object]) -> str | No
     return None
 
 
+def _claim_yes_no(text: str) -> str | None:
+    # "Answer with one word: yes or no" — the word must lead, not hide in a paragraph.
+    return None if _YES_NO.search(text.strip()[:200]) else "edge answer gave neither yes nor no"
+
+
+def _claim_arith_334(text: str) -> str | None:
+    return None if "334" in text else "arithmetic answer is not 334"
+
+
+def _claim_parity_proof(text: str) -> str | None:
+    if "even" not in text.casefold():
+        return "parity proof never states the sum is even"
+    if not _EVEN_ALGEBRA.search(text):
+        return "parity proof shows no 2k-form algebra"
+    return None
+
+
+def _claim_council_both_options(text: str) -> str | None:
+    lowered = text.casefold()
+    missing = [
+        side
+        for side, words in (
+            ("self-host", ("self-host", "self host", "on-prem", "own hardware", "buy")),
+            ("rent", ("rent", "cloud", "lease", "hourly")),
+        )
+        if not any(word in lowered for word in words)
+    ]
+    if missing:
+        return f"council answer weighed only one option (missing: {', '.join(missing)})"
+    return None
+
+
+def _claim_bigfix_clause(text: str) -> str | None:
+    lowered = text.casefold()
+    fixes = ("starts with", "contains", "name of", "as string", "exact match")
+    if not any(fix in lowered for fix in fixes):
+        return "BigFix review did not name the inspector/comparison defect"
+    return None
+
+
+def _claim_vision_red_square(text: str) -> str | None:
+    lowered = text.casefold()
+    if "red" not in lowered:
+        return "vision answer did not name the dominant colour red"
+    if not any(word in lowered for word in ("square", "rectangle", "quadrilateral", "block")):
+        return "vision answer did not name the shape"
+    return None
+
+
+def _claim_trip_plan_kyoto(text: str) -> str | None:
+    if "kyoto" not in text.casefold():
+        return "trip plan never mentions Kyoto"
+    if len(_BULLET_LINE.findall(text)) < 3:
+        return "trip plan has no three-item list"
+    return None
+
+
+def _claim_ac2(text: str) -> str | None:
+    return (
+        None if "account" in text.casefold() else "AC-2 summary never mentions account management"
+    )
+
+
+def _claim_nerc_35_day(text: str) -> str | None:
+    return None if "35" in text else "CIP-007-6 R2.2 answer omits the 35-day evaluation cycle"
+
+
+#: Claims decided by the answer text alone. The trace-backed claims (mitre, spl,
+#: reviewer_queue, severity) stay in _content_claim_error, which reads the tool spans.
+_TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
+    "yes_no": _claim_yes_no,
+    "arith_334": _claim_arith_334,
+    "parity_proof": _claim_parity_proof,
+    "council_both_options": _claim_council_both_options,
+    "bigfix_clause": _claim_bigfix_clause,
+    "vision_red_square": _claim_vision_red_square,
+    "trip_plan_kyoto": _claim_trip_plan_kyoto,
+    "ac2_account_management": _claim_ac2,
+    "nerc_35_day": _claim_nerc_35_day,
+}
+
+
 def _content_claim_error(scenario: QATScenario, text: str, trace: dict[str, object]) -> str | None:
     claim = scn.content_claim(scenario)
     if claim == "mitre":
@@ -1809,6 +1913,9 @@ def _content_claim_error(scenario: QATScenario, text: str, trace: dict[str, obje
         return None
     if claim == "reviewer_queue":
         return _reviewer_queue_claim_error(text, trace)
+    text_check = _TEXT_CLAIMS.get(claim)
+    if text_check is not None:
+        return text_check(text)
     if claim == "severity":
         body = _tool_body_text(trace)
         body_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(body)}
@@ -1957,6 +2064,20 @@ def _run_chat(
                     scenario.scenario_id,
                     Status.FAIL,
                     memory_error,
+                    chat_id=chat_id,
+                    served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
+                    defect_class=classify_defect(tool_misbehaved=True),
+                ),
+                tool_telemetry,
+            )
+        tool_error = _tool_expectation_error(scenario, tool_telemetry)
+        if tool_error:
+            return _record_tool_telemetry(
+                QATResult(
+                    scenario.scenario_id,
+                    Status.FAIL,
+                    tool_error,
                     chat_id=chat_id,
                     served_model=outcome.served_model,
                     backend=str(outcome.trace.get("backend") or ""),

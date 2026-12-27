@@ -41,9 +41,29 @@ uv run --extra dev python -m live.qat --rerun-failed results/qat/release_1_0_<ts
 
 # Chat hygiene
 uv run --extra dev python -m live.qat --cleanup-chats          # delete test chats (default: archive)
+
+# Release gate: also fail on any unannotated SKIP/WARN, not just FAIL/BLOCKED
+uv run --extra dev python -m live.qat --cutover
 ```
 
-Exit code 1 when any scenario FAILs or the inter-section gate BLOCKs.
+Exit code 1 when any scenario FAILs or the inter-section gate BLOCKs; with `--cutover`,
+also when any SKIP or WARN lacks a scenario note explaining why that outcome is expected.
+The report's "Cutover blockers" table lists them either way.
+
+## What a PASS means (graded vs smoke)
+
+A row is **graded** when something beyond "a turn happened" decides it: a content claim
+(`scenarios.content_claim`), an artifact that must validate, a tool that must complete, an
+adversarial refusal, or a continuity marker. Everything else is **smoke** — it proves the turn
+reached the right serving model with clean output, and nothing about the answer. The verdict
+block in `QAT_REPORT.md` and the `graded :` line in the CLI summary count the two separately,
+so a green run cannot be read as more proof than it is. Smoke rows stay inside the acceptance
+verdict (an infra break or a lost serving model there is a real failure); stage-2/3 rows with
+no claim remain `plumbing-only` and stay outside it. The operator worksheets
+(`--emit-worksheets` / `--ingest-worksheets`) are the only thing that grades a smoke row.
+
+Scenarios that name `expected_tools`, and every stage-4 `-tools` row, FAIL unless the tool call
+actually completes — `tool_telemetry.missing_expected_tools` is enforced, not just recorded.
 
 ## Unified Model-Makeup Sections (`--order model`, default)
 

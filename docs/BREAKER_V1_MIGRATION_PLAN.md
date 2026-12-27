@@ -493,6 +493,13 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 - [ ] P0.2 Run the full Portal-5 ladder once and archive the output:
       `uv run pytest tests/unit/ -q && uv run ruff check . && uv run ruff format --check . && uv run mypy portal/ && python3 scripts/complexity_report.py --gate && bash scripts/ci_local.sh`
       (refreshed baseline at `98dd977e7`: `uv run mypy portal/ scripts/ --explicit-package-bases` clean — 0 issues/937 source files, per §5.3).
+- [ ] P0.2b Run the **full unified QAT once on Portal 5** and archive the receipt:
+      `uv run python -m live.qat --cutover` (S0–S9, one configuration, quiet host). This is the
+      Portal-side twin of Phase-6 V7: without it the Breaker run has no before/after to compare
+      against, and any Breaker regression is indistinguishable from a pre-existing Portal defect.
+      Record the run directory, its git sha and both config hashes in the Phase-0 receipt.
+      Avoid the weekly launchd windows (Sun 03:27 security-sweep, Sun 05:47 weekly-rebuild,
+      Mon 02:47 model-update) — they change images and model tags mid-run.
 - [ ] P0.3 `cp` any multi-hour checkpoint/WFE state files (non-negotiable backup rule)
       and snapshot `data/private/`, `results/checkpoints/`.
 
@@ -586,7 +593,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
 | V4 | `python3 scripts/complexity_report.py --gate` | no gated total over ceiling |
 | V5 | `bash scripts/ci_local.sh` | green |
 | V6 | `uv run python -m live.wfe.settings_audit --behavioral` | every incumbent seat passes (baked context, persona pins, template honors `tools`/`think`) |
-| V7 | `uv run python -m live.qat --dry-run` then full `uv run python -m live.qat` (unified `S0`–`S9`, model-makeup order) | planned roster resolves; live run passes; live OWUI discovery from `config/breaker.yaml` |
+| V7 | `uv run python -m live.qat --dry-run` then full `uv run python -m live.qat --cutover` (unified `S0`–`S9`, model-makeup order) | planned roster resolves; live run passes with zero cutover blockers (no FAIL/BLOCKED, no unannotated SKIP/WARN); graded-row count and per-row verdicts match the Phase-0 P0.2b Portal baseline; live OWUI discovery from `config/breaker.yaml` |
 | V8 | `uv run python scripts/nerc_autosync.py --emit-change-report` + `uv run python scripts/validation/compliance_currency.py` | register current; pre-service downgrade still WARN-only unless §5.4 checklist done |
 | V9 | `uv run python -m live.qat --stage uat` | Conversational OWUI UAT journeys green (human-grade, output hygiene, verified serving model; unified QAT model-makeup order) |
 | V10 | `uv run python scripts/hunt_bed/prove_universal_blind.py --all-proof --keys-dir /Volumes/data01/hunt_keys` | blind hunt smoke: proof indexes scored, zero keys read by the hunter, verdicts match the R3 baseline receipts |

@@ -13,10 +13,27 @@ Every claim is marked **verified** (I read the receipt/code/commit myself), **in
 live evidence, the defect register is substantially honest, and the migration plan is accurate
 enough to execute. What is missing is exactly what the operator's bar names first: no single
 receipt shows one clean, unbroken end-to-end QAT. The Dec 21–26 evidence is stitched from
-section slices across six git SHAs and ~20 receipt directories; the largest single receipt is
-38 acceptance rows against a planned roster of 267; and HEAD has moved 20 commits past the last
-receipt with Pipeline- and compliance-touching changes unproven. One full `uv run python -m
-live.qat` at one configuration, green, is the missing artifact.
+section slices across six git SHAs and ~20 receipt directories; the largest receipt in that
+window is 38 acceptance rows against a planned roster of 267; and HEAD has moved 20 commits past
+the last receipt with Pipeline- and compliance-touching changes unproven. One *current* full
+`uv run python -m live.qat` at one configuration, green, is the missing artifact.
+
+**Correction (2026-12-27).** The claim that no full single-configuration run exists is wrong:
+`results/qat/release_full_e1ee6032c_20261202/` holds **252 rows at one git sha**
+(`16ad6c00750f`, 2026-12-02, ~3h15m) — 244 PASS / 4 FAIL / 3 SKIP / 1 WARN — and
+`release_full_cf02c975b_20261201/` holds another 252-row single-sha run. The harness has
+completed the full ladder; what is missing is a *recent* one. Both predate ~100 commits,
+the Qwen3.6-27B MTP seat swap and the compliance served-window change, so neither can carry
+a cutover. Read §1.1 as "no current full run", not "no full run has ever completed".
+
+**Grading correction (2026-12-27).** The paragraph below describes the grading as it stood at
+`ae535fac1`. Measured at that commit, 131 of 187 chat/pipeline rows read nothing but "a turn
+happened from the right model", all 20 stage-4 `-tools` rows passed with `tool_calls=0`, and
+eight workspaces had no machine-graded row at all. Fixed on 2026-12-27 (see the QAT grading
+commit): 122 of 187 rows are graded, every workspace has at least one graded row, declared
+tools are enforced, ungraded rows are reported separately as `smoke-only`, and
+`--cutover` fails the run on any unannotated SKIP/WARN. A green full run before that change
+would have been weaker evidence than its verdict line implied.
 
 ---
 

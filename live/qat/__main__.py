@@ -60,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--emit-worksheets", action="store_true", help="write Stage 4 operator rubric worksheets"
     )
     parser.add_argument(
+        "--cutover",
+        action="store_true",
+        help="release gate: also exit 1 on any unannotated SKIP/WARN, not just FAIL/BLOCKED",
+    )
+    parser.add_argument(
         "--ingest-worksheets",
         action="store_true",
         help="validate + freeze filled Stage 4 worksheets before running",
@@ -133,7 +138,21 @@ def main(argv: list[str] | None = None) -> int:
         f"verdict   : {counts['PASS']}P / {counts['WARN']}W / {counts['FAIL']}F"
         f" / {counts['SKIP']}S / {counts['BLOCKED']}B"
     )
+    smoke = report.smoke_ids(state.scenarios)
+    graded = [row for row in acceptance if row.scenario_id not in smoke]
+    print(f"graded    : {len(graded)} of {len(acceptance)} acceptance rows read the answer")
     print(f"plumbing  : {plumbing} excluded from the acceptance verdict")
+    blockers = report.cutover_blockers(state.scenarios, state.results)
+    if blockers:
+        print(f"blockers  : {len(blockers)} (FAIL/BLOCKED or unannotated SKIP/WARN)")
+        for sid, status, why in blockers[:20]:
+            print(f"  - {sid} {status}: {why}")
+        if len(blockers) > 20:
+            print(f"  ... {len(blockers) - 20} more in {paths['markdown']}")
+    else:
+        print("blockers  : none")
+    if args.cutover:
+        return 1 if blockers else 0
     return 1 if counts["FAIL"] or counts["BLOCKED"] else 0
 
 

@@ -49,6 +49,40 @@ def plumbing_ids(scenarios: list[QATScenario]) -> set[str]:
     return {scenario.scenario_id for scenario in scenarios if "plumbing-only" in scenario.tags}
 
 
+def smoke_ids(scenarios: list[QATScenario]) -> set[str]:
+    """Rows that prove the turn and the serving model, never the answer."""
+    return {scenario.scenario_id for scenario in scenarios if "smoke-only" in scenario.tags}
+
+
+def cutover_blockers(
+    scenarios: list[QATScenario], results: list[QATResult]
+) -> list[tuple[str, str, str]]:
+    """(id, status, why) for every row a cutover may not ship with.
+
+    FAIL and BLOCKED always block. SKIP and WARN block unless the scenario carries a note
+    saying why that outcome is expected (a disabled module, an absent fixture, a health-probe
+    row) — an unannotated skip is a capability nobody proved, which is what a release run is
+    supposed to surface rather than count as green.
+    """
+    by_id = {scenario.scenario_id: scenario for scenario in scenarios}
+    out: list[tuple[str, str, str]] = []
+    for row in acceptance_results(scenarios, results):
+        scenario = by_id.get(row.scenario_id)
+        if row.status in (Status.FAIL, Status.BLOCKED):
+            out.append((row.scenario_id, row.status.value, row.detail[:160]))
+        elif row.status in (Status.SKIP, Status.WARN):
+            annotated = scenario is not None and (bool(scenario.notes) or not scenario.enabled)
+            if not annotated:
+                out.append(
+                    (
+                        row.scenario_id,
+                        row.status.value,
+                        f"unannotated {row.status.value}: {row.detail[:140]}",
+                    )
+                )
+    return out
+
+
 def gate_ids(results: list[QATResult]) -> set[str]:
     """Gate receipt rows (gate-<stage>-<phase>) report the gate, not acceptance."""
     return {row.scenario_id for row in results if row.scenario_id.startswith("gate-")}
@@ -99,17 +133,47 @@ def capability(scenario: QATScenario) -> str:
     return f"stage {scenario.stage} · {scenario.phase} · {family}"
 
 
-def _verdict_lines(acceptance: list[QATResult], plumbing_count: int) -> list[str]:
-    counts = Counter(row.status.value for row in acceptance)
-    agreed_count = len(acceptance)
-    return [
-        f"Verdict: **{counts['PASS']} PASS / {counts['WARN']} WARN / {counts['FAIL']} FAIL"
-        f" / {counts['SKIP']} SKIP / {counts['BLOCKED']} BLOCKED**"
-        f" over {agreed_count} acceptance scenarios.",
+def _counts_text(rows: list[QATResult]) -> str:
+    counts = Counter(row.status.value for row in rows)
+    return (
+        f"{counts['PASS']} PASS / {counts['WARN']} WARN / {counts['FAIL']} FAIL"
+        f" / {counts['SKIP']} SKIP / {counts['BLOCKED']} BLOCKED"
+    )
+
+
+def _verdict_lines(
+    acceptance: list[QATResult], plumbing_count: int, smoke: set[str] | None = None
+) -> list[str]:
+    smoke = smoke or set()
+    graded = [row for row in acceptance if row.scenario_id not in smoke]
+    smoke_rows = [row for row in acceptance if row.scenario_id in smoke]
+    lines = [
+        f"Verdict: **{_counts_text(acceptance)}** over {len(acceptance)} acceptance scenarios.",
         "",
-        f"Plumbing-only (excluded from the acceptance verdict): {plumbing_count}.",
+        f"Graded (an answer, artifact or tool call decides the row): {len(graded)} —"
+        f" {_counts_text(graded)}.",
         "",
     ]
+    if smoke_rows:
+        lines += [
+            f"Smoke (turn + serving model only; the answer is unread): {len(smoke_rows)} —"
+            f" {_counts_text(smoke_rows)}. An operator worksheet score is the only thing"
+            " that grades these.",
+            "",
+        ]
+    lines += [f"Plumbing-only (excluded from the acceptance verdict): {plumbing_count}.", ""]
+    return lines
+
+
+def _cutover_lines(scenarios: list[QATScenario], results: list[QATResult]) -> list[str]:
+    blockers = cutover_blockers(scenarios, results)
+    lines = ["", "## Cutover blockers", ""]
+    if not blockers:
+        lines.append("- none: no FAIL, no BLOCKED, and every SKIP/WARN is annotated")
+        return lines
+    lines += ["| Scenario | Status | Why |", "|---|---|---|"]
+    lines += [f"| {sid} | {status} | {why} |" for sid, status, why in blockers]
+    return lines
 
 
 def _one_configuration_lines(results: list[QATResult]) -> list[str]:
@@ -275,7 +339,7 @@ def write_markdown(
         "",
         f"Generated: {datetime.now(tz=UTC).isoformat(timespec='seconds')}",
         "",
-        *_verdict_lines(acceptance, plumbing_count),
+        *_verdict_lines(acceptance, plumbing_count, smoke_ids(scenarios)),
         *_one_configuration_lines(acceptance),
     ]
     if provenance:
@@ -287,6 +351,7 @@ def write_markdown(
         lines += [f"- {gap}" for gap in discovery.gaps]
     else:
         lines.append("- none: designed roster == OWUI presets")
+    lines += _cutover_lines(scenarios, results)
     lines += _defect_lines(scenarios, by_id, failed_rows)
     lines += _gate_lines(results)
     annotations = [
