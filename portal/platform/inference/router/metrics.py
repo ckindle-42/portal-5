@@ -453,13 +453,37 @@ _power_current_watts = Gauge(
     "portal5_power_current_watts",
     "Current total power draw across CPU+GPU+ANE+DRAM",
     registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
 )
-_power_cpu_watts = Gauge("portal5_power_cpu_watts", "CPU package power", registry=_REGISTRY)
-_power_gpu_watts = Gauge("portal5_power_gpu_watts", "GPU power", registry=_REGISTRY)
-_power_ane_watts = Gauge("portal5_power_ane_watts", "ANE power", registry=_REGISTRY)
-_power_dram_watts = Gauge("portal5_power_dram_watts", "DRAM power", registry=_REGISTRY)
+_power_cpu_watts = Gauge(
+    "portal5_power_cpu_watts",
+    "CPU package power",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+_power_gpu_watts = Gauge(
+    "portal5_power_gpu_watts",
+    "GPU power",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+_power_ane_watts = Gauge(
+    "portal5_power_ane_watts",
+    "ANE power",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
+_power_dram_watts = Gauge(
+    "portal5_power_dram_watts",
+    "DRAM power",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
+)
 _power_avg_1min_watts = Gauge(
-    "portal5_power_avg_1min_watts", "1-minute average power", registry=_REGISTRY
+    "portal5_power_avg_1min_watts",
+    "1-minute average power",
+    registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
 )
 _energy_consumed_ws_total = Counter(
     "portal5_energy_consumed_watt_seconds_total",

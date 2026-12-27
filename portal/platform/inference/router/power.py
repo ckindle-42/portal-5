@@ -42,6 +42,8 @@ from portal.platform.inference.router.trace import MIN_ANSWER_TOKENS_FOR_RATE, u
 logger = logging.getLogger(__name__)
 
 _POWERMETRICS_SOCKET = "/tmp/portal5-powermetrics.sock"
+#: host:port of the daemon's TCP listener; unset reads the Unix socket (host-native runs).
+_POWERMETRICS_ADDR = os.environ.get("POWERMETRICS_ADDR", "")
 ELECTRICITY_RATE_USD_PER_KWH = float(os.environ.get("ELECTRICITY_RATE_USD_PER_KWH", "0.15"))
 
 #: Operational engine calls share this prefix so the overview can exclude them.
@@ -61,24 +63,38 @@ async def _power_polling_loop() -> None:
 
     The pipeline doesn't shell out to ``powermetrics`` (no root in the
     container; macOS-only). A launchd daemon (``scripts/portal5-powermetrics.py``)
-    runs as root on the host and republishes JSON-per-line on the Unix socket at
-    ``/tmp/portal5-powermetrics.sock``. This task connects, reads one line,
+    runs as root on the host and republishes JSON-per-line on loopback TCP
+    (``POWERMETRICS_ADDR``) and a Unix socket. This task connects, reads one line,
     updates the ``_power_*_watts`` gauges and ``_energy_consumed_ws_total``, then
     closes the connection.
 
-    Degrades silently when the daemon isn't running (socket connect raises
-    ``FileNotFoundError``, caught, retried next tick). Energy elapsed time uses
+    When the daemon cannot be read, the gauges go to NaN instead of holding a stale
+    value, one warning is logged per outage, and the next tick retries. Energy elapsed time uses
     the daemon's reported timestamp (``state["ts"]``), not local ``time.time()``,
     so daemon cadence jitter doesn't bias energy attribution.
 
-    Started by ``lifespan``; runs for the process lifetime. All failures are
-    swallowed — acceptable for a telemetry-only loop.
+    Started by ``lifespan`` in one worker only: the energy counter sums across
+    workers, so a second poller would double the total.
     """
+    gauges = (
+        _power_current_watts,
+        _power_cpu_watts,
+        _power_gpu_watts,
+        _power_ane_watts,
+        _power_dram_watts,
+        _power_avg_1min_watts,
+    )
     last_poll = time.time()
+    reachable = True
     while True:
         try:
-            reader, writer = await asyncio.open_unix_connection(_POWERMETRICS_SOCKET)
-            data = await reader.readline()
+            if _POWERMETRICS_ADDR:
+                host, _, port = _POWERMETRICS_ADDR.rpartition(":")
+                opening = asyncio.open_connection(host, int(port))
+            else:
+                opening = asyncio.open_unix_connection(_POWERMETRICS_SOCKET)
+            reader, writer = await asyncio.wait_for(opening, timeout=5)
+            data = await asyncio.wait_for(reader.readline(), timeout=5)
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
@@ -93,11 +109,21 @@ async def _power_polling_loop() -> None:
             _power_ane_watts.set(state.get("ane_w", 0.0))
             _power_dram_watts.set(state.get("dram_w", 0.0))
             _power_avg_1min_watts.set(state.get("avg_1min_w", 0.0))
-            _energy_consumed_ws_total.inc(current_w * elapsed)
-        except FileNotFoundError:
-            pass  # powermetrics daemon not running — degrade gracefully
-        except Exception:
-            logger.debug("Power poller error — skipping this tick", exc_info=True)
+            _energy_consumed_ws_total.inc(max(0.0, current_w * elapsed))
+            if not reachable:
+                logger.info("Power telemetry is back")
+            reachable = True
+        except Exception as e:
+            last_poll = time.time()
+            for gauge in gauges:
+                gauge.set(float("nan"))
+            if reachable:
+                logger.warning(
+                    "Power telemetry unavailable at %s (%r); energy accounting is paused",
+                    _POWERMETRICS_ADDR or _POWERMETRICS_SOCKET,
+                    e,
+                )
+            reachable = False
         await asyncio.sleep(10)
 
 

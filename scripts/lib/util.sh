@@ -1092,8 +1092,10 @@ PY
         local _pm_problem=""
         if ! _launchd_plist_matches "$_pm_label" "$_pm_dst"; then
             _pm_problem="installed plist differs from the repo copy"
-        elif ! ps -eo command | grep -q "[p]ortal5-powermetrics"; then
-            _pm_problem="daemon is not running"
+        elif ! cmp -s "$PORTAL_ROOT/scripts/portal5-powermetrics.py" /usr/local/libexec/portal5-powermetrics; then
+            _pm_problem="installed daemon script differs from the repo copy"
+        elif ! _unix_socket_answering /tmp/portal5-powermetrics.sock 15; then
+            _pm_problem="daemon is not answering"
         fi
         if [ -z "$_pm_problem" ]; then
             echo "[portal-5]   ✅ powermetrics: running (energy accounting live)"

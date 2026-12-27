@@ -2,7 +2,9 @@
 """Portal 5 powermetrics reader daemon.
 
 Runs `powermetrics` continuously, parses the output, exposes current power
-consumption (in watts) plus 1-min/10-min averages on a Unix domain socket.
+consumption (in watts) plus 1-min/10-min averages on a Unix domain socket and on
+loopback TCP. Docker Desktop does not carry host Unix sockets into containers, so
+the pipeline reads the TCP listener.
 
 Install (root; the dispatcher is NOPASSWD in sudoers):
     sudo -n /usr/local/sbin/portal5-root install-powermetrics
@@ -24,6 +26,7 @@ from collections.abc import Iterator
 from typing import Any
 
 SOCKET_PATH = "/tmp/portal5-powermetrics.sock"
+TCP_ADDR = ("127.0.0.1", 8945)
 SAMPLE_INTERVAL_MS = 10000
 MAX_BUFFER_LINES = 20000
 
@@ -148,6 +151,23 @@ def serve_socket(sampler: PowerSampler) -> None:
     os.chmod(SOCKET_PATH, 0o666)
     sock.listen(8)
     print(f"[powermetrics] socket listening at {SOCKET_PATH}", file=sys.stderr)
+    accept_loop(sock, sampler)
+
+
+def serve_tcp(sampler: PowerSampler) -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(TCP_ADDR)
+    except OSError as e:
+        print(f"[powermetrics] TCP {TCP_ADDR} unavailable: {e}", file=sys.stderr)
+        return
+    sock.listen(8)
+    print(f"[powermetrics] listening on {TCP_ADDR[0]}:{TCP_ADDR[1]}", file=sys.stderr)
+    accept_loop(sock, sampler)
+
+
+def accept_loop(sock: socket.socket, sampler: PowerSampler) -> None:
     while True:
         try:
             conn, _ = sock.accept()
@@ -165,6 +185,7 @@ def main() -> None:
     t = threading.Thread(target=run_powermetrics, args=(sampler,), daemon=True)
     t.start()
     time.sleep(12)
+    threading.Thread(target=serve_tcp, args=(sampler,), daemon=True).start()
     serve_socket(sampler)
 
 

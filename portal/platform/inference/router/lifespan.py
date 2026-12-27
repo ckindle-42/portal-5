@@ -297,8 +297,8 @@ class _PreferredResidentState:
         self.load_duration_s = max(0.0, duration_s)
 
 
-def _try_acquire_preferred_resident_lock(path: Path | None = None) -> Any | None:
-    """Elect one pipeline worker to run the preferred-resident keeper."""
+def _try_acquire_worker_lease(path: Path | None = None) -> Any | None:
+    """Elect one pipeline worker for a job (default: the preferred-resident keeper)."""
     lock_path = path or (_load_guard_mod._PROCESS_LOCK_DIR / "preferred-resident.lock")
     handle = None
     try:
@@ -313,11 +313,11 @@ def _try_acquire_preferred_resident_lock(path: Path | None = None) -> Any | None
     except OSError as e:
         if handle is not None:
             handle.close()
-        logger.warning("preferred resident keeper election failed: %s", e)
+        logger.warning("worker election failed (%s): %s", lock_path.name, e)
         return None
 
 
-def _release_preferred_resident_lock(handle: Any) -> None:
+def _release_worker_lease(handle: Any) -> None:
     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     handle.close()
 
@@ -454,7 +454,7 @@ async def _keep_preferred_residents(registry: BackendRegistry) -> None:
     ollama_base = next((b.url for b in registry.list_backends() if b.type == "ollama"), "")
     if not ollama_base:  # nothing to measure against; the keeper waits for a backend
         return
-    lease = _try_acquire_preferred_resident_lock()
+    lease = _try_acquire_worker_lease()
     if lease is None:
         return
     # One line per transition, not one per tick: a persistent failure logs once.
@@ -495,7 +495,7 @@ async def _keep_preferred_residents(registry: BackendRegistry) -> None:
                     )
             await asyncio.sleep(_PREFERRED_RESIDENT_INTERVAL_S)
     finally:
-        _release_preferred_resident_lock(lease)
+        _release_worker_lease(lease)
 
 
 async def _run_startup_warmups(registry: BackendRegistry) -> None:
@@ -705,8 +705,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # moment) — a cold daily driver is a 40 s first token on the most-used path.
     if _guard is not None and registry.preferred_residents:
         _preferred_resident_task = asyncio.create_task(_keep_preferred_residents(registry))
-    # Power metrics polling — graceful if daemon not running
-    asyncio.create_task(_power_polling_loop())
+    # Power metrics polling — one worker, because the energy counter sums across workers
+    power_lease = _try_acquire_worker_lease(_load_guard_mod._PROCESS_LOCK_DIR / "power-poll.lock")
+    power_task = asyncio.create_task(_power_polling_loop()) if power_lease else None
     healthy = registry.list_healthy_backends()
     logger.info("Portal Pipeline started. Healthy backends: %d", len(healthy))
     if not healthy:
@@ -734,6 +735,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _state_save_task = asyncio.create_task(_state_save_loop(interval=60))
 
     yield
+
+    if power_task is not None:
+        power_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await power_task
+        _release_worker_lease(power_lease)
 
     if _tool_registry_task is not None:
         _tool_registry_task.cancel()
