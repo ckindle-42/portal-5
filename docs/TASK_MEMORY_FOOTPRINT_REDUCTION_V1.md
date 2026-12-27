@@ -185,7 +185,7 @@ transcription ~2 GB (estimated). Measure these in T0.
   equals powermetrics' own `combined_power` of 33434.8 mW. **Deploy needs sudo:**
   `sudo ./launch.sh install-powermetrics`.
 - Side effect: the energy/cost telemetry (`portal/platform/inference/router/power.py`,
-  Grafana `deploy/grafana/portal5_cost.json`) has been recording 0 W.
+  Grafana `config/grafana/dashboards/portal5_cost.json`) has been recording 0 W.
 
 ### 4.4 Dead or unused but auto-started
 - **ComfyUI** — removed from the project (MFLUX replaced it), but

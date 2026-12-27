@@ -202,6 +202,7 @@ services:
       - MCP_BROWSER_URL=http://browser-mcp:8923
       - MCP_PIPELINE_URL=http://host.docker.internal:8928
       - POWERMETRICS_ADDR=host.docker.internal:8945
+      - ELECTRICITY_RATE_USD_PER_KWH=${ELECTRICITY_RATE_USD_PER_KWH:-0.15}
       # Host-native security/knowledge MCPs — same host.docker.internal rule
       - MCP_MITRE_URL=http://host.docker.internal:8929
       - MCP_DETECTIONS_URL=http://host.docker.internal:8932

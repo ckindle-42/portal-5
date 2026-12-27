@@ -80,7 +80,6 @@ from portal.platform.inference.router.metrics import (  # noqa: F401
     _power_dram_watts,
     _power_gpu_watts,
     _record_response_time,
-    _request_energy_ws,
     _requests_by_model,
     _requests_total,
     _response_time_seconds,

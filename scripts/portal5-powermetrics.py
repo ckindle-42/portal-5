@@ -29,6 +29,7 @@ SOCKET_PATH = "/tmp/portal5-powermetrics.sock"
 TCP_ADDR = ("127.0.0.1", 8945)
 SAMPLE_INTERVAL_MS = 10000
 MAX_BUFFER_LINES = 20000
+SAMPLE_HISTORY = 12
 
 
 class PowerSampler:
@@ -41,6 +42,8 @@ class PowerSampler:
         self.lock = threading.Lock()
         self.history_1min: collections.deque[float] = collections.deque(maxlen=6)
         self.history_10min: collections.deque[float] = collections.deque(maxlen=60)
+        # [end epoch, seconds covered, average watts]: lets a reader add up energy exactly.
+        self.samples: collections.deque[list[float]] = collections.deque(maxlen=SAMPLE_HISTORY)
 
     def update(self, sample: dict[str, Any]) -> None:
         with self.lock:
@@ -52,6 +55,8 @@ class PowerSampler:
             self.current_w = total
             self.history_1min.append(total)
             self.history_10min.append(total)
+            seconds = sample.get("seconds", SAMPLE_INTERVAL_MS / 1000)
+            self.samples.append([round(time.time(), 3), round(seconds, 3), round(total, 3)])
 
     def get_state(self) -> dict[str, Any]:
         with self.lock:
@@ -65,6 +70,7 @@ class PowerSampler:
                 "avg_10min_w": round(sum(self.history_10min) / max(len(self.history_10min), 1), 2),
                 "samples_1min": len(self.history_1min),
                 "samples_10min": len(self.history_10min),
+                "samples": list(self.samples),
                 "ts": time.time(),
             }
 
@@ -138,6 +144,9 @@ def parse_plist_buffer(text: str) -> dict[str, float] | None:
                 sample[attr] = float(m.group(1)) / 1000.0
         if not sample:
             return None
+        elapsed = re.search(r"<key>elapsed_ns</key>\s*<integer>(\d+)</integer>", text)
+        if elapsed:
+            sample["seconds"] = int(elapsed.group(1)) / 1e9
         return sample
     except Exception:
         return None

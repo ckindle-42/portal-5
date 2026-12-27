@@ -492,16 +492,15 @@ _energy_consumed_ws_total = Counter(
 )
 _energy_by_workspace_ws = Counter(
     "portal5_energy_by_workspace_watt_seconds_total",
-    "Estimated energy attributed to a workspace",
+    "Host energy drawn while the workspace's requests ran, split when requests overlap",
     ["workspace"],
     registry=_REGISTRY,
 )
-_request_energy_ws = Histogram(
-    "portal5_request_energy_watt_seconds",
-    "Estimated energy per request (avg_power * duration)",
-    ["workspace", "persona"],
-    buckets=[1, 5, 10, 30, 60, 120, 300, 600, 1800, 3600],
+_electricity_rate = Gauge(
+    "portal5_electricity_rate_usd_per_kwh",
+    "Configured electricity price (ELECTRICITY_RATE_USD_PER_KWH)",
     registry=_REGISTRY,
+    multiprocess_mode="livemostrecent",
 )
 
 # ── Rate-limit metrics (M6-T05) ───────────────────────────────────────────

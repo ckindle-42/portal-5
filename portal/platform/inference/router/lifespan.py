@@ -24,6 +24,7 @@ from fastapi import FastAPI
 import portal.platform.inference.load_guard as _load_guard_mod
 import portal.platform.inference.router.concurrency as _concurrency_mod
 import portal.platform.inference.router.council as _council_mod
+import portal.platform.inference.router.energy as _energy_mod
 import portal.platform.inference.router.streaming as _streaming_mod
 from portal.platform.inference.cluster_backends import BackendRegistry
 from portal.platform.inference.load_guard import LoadGuard
@@ -705,7 +706,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # moment) — a cold daily driver is a 40 s first token on the most-used path.
     if _guard is not None and registry.preferred_residents:
         _preferred_resident_task = asyncio.create_task(_keep_preferred_residents(registry))
-    # Power metrics polling — one worker, because the energy counter sums across workers
+    # Every worker records its request intervals; one worker reads the power daemon,
+    # because the energy counters sum across workers.
+    if os.environ.get("POWERMETRICS_ADDR"):
+        _energy_mod.enable()
     power_lease = _try_acquire_worker_lease(_load_guard_mod._PROCESS_LOCK_DIR / "power-poll.lock")
     power_task = asyncio.create_task(_power_polling_loop()) if power_lease else None
     healthy = registry.list_healthy_backends()

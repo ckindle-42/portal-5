@@ -17,12 +17,15 @@ import time
 from typing import Any, cast
 
 import portal.platform.inference.router.state as _state_mod
+from portal.platform.inference.router import energy as _energy
 from portal.platform.inference.router import truncation as _truncation
 from portal.platform.inference.router.metrics import (
     _answer_seconds,
     _answer_tokens,
     _decode_seconds,
     _decode_tokens,
+    _electricity_rate,
+    _energy_by_workspace_ws,
     _energy_consumed_ws_total,
     _input_tokens,
     _output_tokens,
@@ -38,13 +41,16 @@ from portal.platform.inference.router.metrics import (
     _ttft_seconds,
 )
 from portal.platform.inference.router.trace import MIN_ANSWER_TOKENS_FOR_RATE, usage_metric_kwargs
+from portal.platform.inference.router.workspaces import WORKSPACES
 
 logger = logging.getLogger(__name__)
 
 _POWERMETRICS_SOCKET = "/tmp/portal5-powermetrics.sock"
 #: host:port of the daemon's TCP listener; unset reads the Unix socket (host-native runs).
 _POWERMETRICS_ADDR = os.environ.get("POWERMETRICS_ADDR", "")
-ELECTRICITY_RATE_USD_PER_KWH = float(os.environ.get("ELECTRICITY_RATE_USD_PER_KWH", "0.15"))
+ELECTRICITY_RATE_USD_PER_KWH = float(os.environ.get("ELECTRICITY_RATE_USD_PER_KWH") or "0.15")
+#: The daemon samples every 10 s; past this its newest sample is stale.
+_MAX_SAMPLE_AGE_S = 60.0
 
 #: Operational engine calls share this prefix so the overview can exclude them.
 INTERNAL_WORKSPACE_PREFIX = "internal-"
@@ -58,6 +64,23 @@ def _digest_excluded(workspace: str) -> bool:
     return workspace.startswith(("bench-", INTERNAL_WORKSPACE_PREFIX))
 
 
+async def _read_power_daemon() -> dict[str, Any]:
+    """One JSON reading from the host power daemon."""
+    if _POWERMETRICS_ADDR:
+        host, _, port = _POWERMETRICS_ADDR.rpartition(":")
+        opening = asyncio.open_connection(host, int(port))
+    else:
+        opening = asyncio.open_unix_connection(_POWERMETRICS_SOCKET)
+    reader, writer = await asyncio.wait_for(opening, timeout=5)
+    try:
+        data = await asyncio.wait_for(reader.readline(), timeout=5)
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+    return cast(dict[str, Any], json.loads(data.decode()))
+
+
 async def _power_polling_loop() -> None:
     """Background task: poll the host powermetrics daemon every 10s; update gauges.
 
@@ -65,13 +88,12 @@ async def _power_polling_loop() -> None:
     container; macOS-only). A launchd daemon (``scripts/portal5-powermetrics.py``)
     runs as root on the host and republishes JSON-per-line on loopback TCP
     (``POWERMETRICS_ADDR``) and a Unix socket. This task connects, reads one line,
-    updates the ``_power_*_watts`` gauges and ``_energy_consumed_ws_total``, then
-    closes the connection.
+    updates the ``_power_*_watts`` gauges and the energy counters, then closes the
+    connection. Each daemon sample is counted once, over its own time window.
 
     When the daemon cannot be read, the gauges go to NaN instead of holding a stale
-    value, one warning is logged per outage, and the next tick retries. Energy elapsed time uses
-    the daemon's reported timestamp (``state["ts"]``), not local ``time.time()``,
-    so daemon cadence jitter doesn't bias energy attribution.
+    value, one warning is logged per outage, and the next tick retries. Sample times
+    are shifted by the clock difference between the daemon's host and this container.
 
     Started by ``lifespan`` in one worker only: the energy counter sums across
     workers, so a second poller would double the total.
@@ -84,37 +106,43 @@ async def _power_polling_loop() -> None:
         _power_dram_watts,
         _power_avg_1min_watts,
     )
-    last_poll = time.time()
+    _electricity_rate.set(ELECTRICITY_RATE_USD_PER_KWH)
+    for workspace in WORKSPACES:  # a series must exist at 0 for increase() to see its first rise
+        _energy_by_workspace_ws.labels(workspace=workspace)
+    counted_to = time.time()
+    idle_w: float | None = None
     reachable = True
     while True:
         try:
-            if _POWERMETRICS_ADDR:
-                host, _, port = _POWERMETRICS_ADDR.rpartition(":")
-                opening = asyncio.open_connection(host, int(port))
-            else:
-                opening = asyncio.open_unix_connection(_POWERMETRICS_SOCKET)
-            reader, writer = await asyncio.wait_for(opening, timeout=5)
-            data = await asyncio.wait_for(reader.readline(), timeout=5)
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
-            state = json.loads(data.decode())
-            now = state.get("ts", time.time())
-            elapsed = now - last_poll
-            last_poll = now
-            current_w = state.get("current_w", 0.0)
-            _power_current_watts.set(current_w)
+            state = await _read_power_daemon()
+            clock_shift = time.time() - state["ts"]
+            samples = [
+                (stop + clock_shift, seconds, watts) for stop, seconds, watts in state["samples"]
+            ]
+            if not samples or time.time() - samples[-1][0] > _MAX_SAMPLE_AGE_S:
+                raise ValueError("the daemon has no recent power sample")
+            requests = _energy.intervals()
+            for stop, seconds, watts in samples:
+                if stop <= counted_to + 1:  # the shift moves by a few ms between reads
+                    continue
+                counted_to = stop
+                joules = watts * seconds
+                _energy_consumed_ws_total.inc(joules)
+                shares = _energy.split(requests, stop - seconds, stop, joules, idle_w)
+                for workspace, share in shares.items():
+                    _energy_by_workspace_ws.labels(workspace=workspace).inc(share)
+                if not shares:
+                    idle_w = watts
+            _power_current_watts.set(state.get("current_w", 0.0))
             _power_cpu_watts.set(state.get("cpu_w", 0.0))
             _power_gpu_watts.set(state.get("gpu_w", 0.0))
             _power_ane_watts.set(state.get("ane_w", 0.0))
             _power_dram_watts.set(state.get("dram_w", 0.0))
             _power_avg_1min_watts.set(state.get("avg_1min_w", 0.0))
-            _energy_consumed_ws_total.inc(max(0.0, current_w * elapsed))
             if not reachable:
                 logger.info("Power telemetry is back")
             reachable = True
         except Exception as e:
-            last_poll = time.time()
             for gauge in gauges:
                 gauge.set(float("nan"))
             if reachable:

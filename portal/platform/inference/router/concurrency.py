@@ -213,6 +213,7 @@ class RequestSlot:
     def __init__(self) -> None:
         self._held: list[asyncio.Semaphore] = []
         self._gauge_held = False
+        self._workspace = ""
         self._detached = False
         self._released = False
 
@@ -310,14 +311,17 @@ class RequestSlot:
                 headers={"Retry-After": "5"},
             ) from None
         self._held.append(sem)
+        self._workspace = workspace_id
 
     def mark_active(self) -> None:
-        """Increment the concurrent-requests gauge and update peak tracking."""
+        """Increment the concurrent-requests gauge, update peak tracking, start the energy interval."""
+        import portal.platform.inference.router.energy as _energy_mod
         import portal.platform.inference.router.metrics as _metrics_mod
         import portal.platform.inference.router.state as _state_mod
 
         _metrics_mod._concurrent_requests.inc()
         self._gauge_held = True
+        _energy_mod.begin(id(self), self._workspace)
         _state_mod._peak_concurrent = max(
             _state_mod._peak_concurrent,
             int(_metrics_mod._concurrent_requests._value.get()),
@@ -333,9 +337,11 @@ class RequestSlot:
         if self._released:
             return
         self._released = True
+        import portal.platform.inference.router.energy as _energy_mod
         import portal.platform.inference.router.metrics as _metrics_mod
 
         if self._gauge_held:
+            _energy_mod.end(id(self))
             _metrics_mod._concurrent_requests.dec()
             self._gauge_held = False
         for sem in reversed(self._held):
