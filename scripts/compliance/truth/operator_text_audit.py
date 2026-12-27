@@ -12,7 +12,9 @@ READING_TRUTH_V1 P1. Three detection kinds, per the task's D0 classification:
 * **identity terms** — the local list
   ``portal/modules/compliance/data/private/profile/identity_terms.txt``
   (``term<TAB>replacement`` per line): entity, document-title and person
-  names. Matched on word boundaries, longest first, case-insensitive.
+  names. Matched on word boundaries, longest first, case-insensitive. A term
+  also listed in the sibling ``public_words.txt`` is an ordinary public word
+  (a published author, a public entity) and never fires.
 * **operator ids** — ``isection-`` + 20 hex (the internal-corpus section id,
   ``internal_corpus.InternalSection.section_id``) and the operator-side
   short cite token ``O-`` + 6 hex (``addressing.cite_as``, side letter O).
@@ -69,6 +71,8 @@ if __package__ in (None, ""):  # direct-script execution: make the package impor
 REPO = Path(__file__).resolve().parents[3]
 PROFILE = PRIVATE / "profile"
 IDENTITY_TERMS_PATH = PROFILE / "identity_terms.txt"
+#: reviewed terms that are ordinary public words: a match is not an operator signal
+PUBLIC_WORDS_PATH = PROFILE / "public_words.txt"
 INVENTORY_PATH = PRIVATE / "purge" / "INVENTORY.json"
 PROTECTED_GLOBS_PATH = PRIVATE / "purge" / "protected_globs.txt"
 #: Local directory of the regulator's own source documents (public text).
@@ -295,12 +299,16 @@ class OperatorIndex:
     identity_terms: tuple[tuple[str, str], ...] = ()
     #: fnmatch globs of files that cannot hold operator content by provenance
     protected_globs: tuple[str, ...] = ()
+    #: identity terms that are ordinary public words; a match never fires
+    public_words: frozenset[str] = frozenset()
     _term_res: list[re.Pattern[str]] = field(default_factory=list, repr=False)
     _term_map: dict[str, str] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if not self._term_res:
             for term, _ in self.identity_terms:
+                if term.lower() in self.public_words:
+                    continue  # an ordinary public word: never a matcher, never fires
                 self._term_res.append(
                     re.compile(r"(?<![0-9A-Za-z])" + re.escape(term) + r"(?![0-9A-Za-z])", re.I)
                 )
@@ -390,6 +398,7 @@ def load_index(repo: Any = None) -> OperatorIndex:
         operator_shingles=frozenset(op),
         regulatory_shingles=frozenset(reg),
         identity_terms=load_identity_terms(),
+        public_words=load_public_words(),
         protected_globs=globs,
     )
 
@@ -403,6 +412,18 @@ def load_protected_globs(path: Path | None = None) -> tuple[str, ...]:
         g.strip()
         for g in path.read_text(encoding="utf-8").splitlines()
         if g.strip() and not g.startswith("#")
+    )
+
+
+def load_public_words(path: Path | None = None) -> frozenset[str]:
+    """The reviewed ordinary-public-word terms, lowercased; a match never fires."""
+    path = path or PUBLIC_WORDS_PATH
+    if not path.exists():
+        return frozenset()
+    return frozenset(
+        line.strip().lower()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
     )
 
 
