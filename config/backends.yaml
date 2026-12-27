@@ -422,6 +422,7 @@ backends:
   - id: qwen3.5:9b-q4_K_M-ctx16k
     supports_tools: false
   - id: gemma4:12b-it-q4_K_M
+    keep_reason: "auto-daily cold-start candidate (bench lane); that seat question is still open in docs/MODEL_SEAT_PROCESS.md. The QAT build serves auto-audio."
     supports_tools: false
   - id: gemma4:12b-it-q4_K_M-ctx16k
     supports_tools: false
@@ -876,6 +877,8 @@ backends:
   id: omlx-local
   models:
   - id: Qwen3-Coder-30B-A3B-Instruct-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 18,867 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
   - id: Laguna-XS-2.1-4bit
     supports_tools: true
@@ -907,6 +910,8 @@ backends:
   id: omlx-coding
   models:
   - id: Qwen3-Coder-30B-A3B-Instruct-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 18,867 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
   # mlx-community/Laguna-XS-2.1-4bit (2026-09-25): laguna-seat WFE on oMLX,
   # think off, n=3: 29/42 (coding 9/9) vs MiMo 11/42 on the same instrument.
@@ -936,6 +941,8 @@ backends:
   # huihui-ai/Huihui-Qwen3.6-27B-abliterated MLX 4-bit, added 2026-10-22 as the
   # think-off A/B winner for the coder seats (kit-huihui36-a). Raw oMLX id, no alias.
   - id: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
+    mtp: none
+    mtp_reason: "this MLX conversion dropped the MTP head and no MLX twin is published, only GGUF, AWQ and NVFP4 (checked 2026-12-26)"
     supports_tools: true  # 2026-10-21 re-screen; unverified until kit probe
   # Qwen3.8-27B-4bit (mlx-community base, no abliteration) + DFlash2 lossless
   # speculative decoding (incoai/Qwen3.8-27B-DFlash2), added 2026-08-26 for
@@ -1013,6 +1020,8 @@ backends:
   # P5-FANOUT-001: council Challenger conversion (lane contract = response_format
   # json, NO tools — its template does not render tools on oMLX, probed live).
   - id: mlx-community--Mistral-Small-3.2-24B-Instruct-2506-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 585 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: false
   # P5-FANOUT-001: council Synthesizer conversion (json verified; tool probe
   # clean typed compliance_read call). Watch item: one intermittent temp-0
@@ -1031,6 +1040,8 @@ backends:
   # this backend's own models: list matches what it actually serves — it was
   # tool-call probed live 2026-09-25, see the W4 comment a few lines down.
   - id: granite-4.1-30b-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 578 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
   # general-fast / general-deep (TASK_GENERAL_FAST_DEEP_WORKSPACES_V2); tool
   # flags are per id, global, last wins — confirmed by W3 probes.
@@ -1228,8 +1239,12 @@ backends:
   id: omlx-reasoning
   models:
   - id: Tongyi-DeepResearch-30B-A3B-abliterated-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 18,867 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
   - id: granite-4.1-30b-4bit
+    mtp: none
+    mtp_reason: "the upstream release has no MTP head (0 of 578 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
   - id: Qwen3.8-27B-oQ4e-mtp
     supports_tools: true
@@ -1335,6 +1350,8 @@ backends:
   # P5-FANOUT-001: redteam-deep/purpleteam-exec conversion — behavioral A/B vs
   # the GGUF seat + typed tool calls verified (see comment below).
   - id: Jiunsong--supergemma4-26b-uncensored-mlx-4bit-v2
+    mtp: none
+    mtp_reason: "no MTP twin of this uncensored build is published; the google/gemma-4-26b twins are a different checkpoint (checked 2026-12-26)"
     supports_tools: true
   - id: huihui-ai--Huihui-Qwen3.5-9B-abliterated-mlx-4bit
     supports_tools: true

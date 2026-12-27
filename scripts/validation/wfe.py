@@ -102,8 +102,11 @@ def _stale(where: str, workspace: str, model: str, served: dict[str, Any]) -> li
     return []
 
 
-def _ledger_findings(cells: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
-    """(hard failures, stale or unobservable warnings)."""
+def _ledger_findings(
+    cells: list[dict[str, Any]], seats: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """(hard failures, stale or unobservable warnings). Only a cell whose model holds the
+    seat today can go stale; the rest record closed decisions about builds no longer seated."""
     fails: list[str] = []
     stale: list[str] = []
     for c in cells:
@@ -115,7 +118,7 @@ def _ledger_findings(cells: list[dict[str, Any]]) -> tuple[list[str], list[str]]
             fails.append(f"{where}: campaign {c.get('campaign')!r} is {engine}, not pipeline")
         elif not served.get("content"):
             fails.append(f"{where}: no served identity recorded, so it cannot be checked")
-        else:
+        elif seats.get(str(c.get("workspace"))) == str(c.get("model")):
             stale += _stale(where, str(c.get("workspace")), str(c.get("model")), served)
     return fails, stale
 
@@ -128,12 +131,12 @@ def _ledger_findings(cells: list[dict[str, Any]]) -> tuple[list[str], list[str]]
 def check_wfe_fitness_ledger() -> tuple[str, str, list[dict[str, Any]]]:
     """HP. A seat decision must cite a pipeline campaign measured by one instrument."""
     cells = _cells()
-    fails, stale = _ledger_findings(cells)
+    seats = _seats()
+    fails, stale = _ledger_findings(cells, seats)
     # A seat is covered by a cell it won (model) or a cell it defended (incumbent).
     covered = {
         (str(c.get("workspace")), str(c.get(k))) for c in cells for k in ("model", "incumbent")
     }
-    seats = _seats()
     uncovered = sorted(ws for ws, model in seats.items() if (ws, model) not in covered)
 
     subs: list[dict[str, Any]] = [
@@ -150,8 +153,10 @@ def check_wfe_fitness_ledger() -> tuple[str, str, list[dict[str, Any]]]:
             "detail": "no seat's served build moved" if not stale else "; ".join(stale[:6]),
         },
         {
-            "name": "every seat has a confirm cell",
-            "status": "WARN" if uncovered else "PASS",
+            # Reported, not warned: a run exists only for a named seat decision
+            # (docs/MODEL_SEAT_PROCESS.md rule 1), so a missing cell is not a defect.
+            "name": "seats with a confirm cell",
+            "status": "PASS",
             "detail": (
                 f"{len(seats) - len(uncovered)}/{len(seats)} seat(s) have confirm evidence"
                 if not uncovered
@@ -164,14 +169,12 @@ def check_wfe_fitness_ledger() -> tuple[str, str, list[dict[str, Any]]]:
         return ("FAIL", f"{len(fails)} ledger cell(s) are not decision evidence", subs)
     if stale:
         return ("WARN", f"{len(stale)} cell(s) are STALE or unobservable against production", subs)
-    if uncovered:
-        return (
-            "WARN",
-            f"{len(uncovered)} of {len(seats)} seat(s) have no confirm cell yet "
-            "(Part 5's sweep records them)",
-            subs,
-        )
-    return ("PASS", f"{len(cells)} ledger cell(s) match production and cover every seat", subs)
+    return (
+        "PASS",
+        f"{len(cells)} ledger cell(s) are decision-grade and none backing a current seat is "
+        f"stale; {len(seats) - len(uncovered)} of {len(seats)} seat(s) have a cell",
+        subs,
+    )
 
 
 @register(

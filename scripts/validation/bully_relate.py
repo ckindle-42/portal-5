@@ -1464,7 +1464,7 @@ def check_scoreboard_conformance_trust_axis_not_nulled() -> tuple[str, str, list
         if "trust_axis_fed_nulls" in warn_codes:
             return (
                 "WARN",
-                f"{name}: every record has candidate_state=None and known_benign=False "
+                f"{name}: no record carries a candidate state and known_benign is False throughout "
                 f"(BIN not yet driven for this hunt, or a regression to hardcoded nulls -- "
                 f"see the run's own correctness_axis_provenance if published)",
                 [],

@@ -306,7 +306,9 @@ def check_trace_never_routes() -> tuple[str, str, list[dict[str, Any]]]:
 # One oMLX checkpoint + one Ollama GGUF fallback per model family; extra quant
 # variants are bloat unless the entry carries keep_reason:. WARN-only while the
 # consolidation is in progress.
-_CTX_TAG_SUFFIX = re.compile(r"-ctx\d+k$")
+# Derived tags bake a window, a temperature (-t0p0) or a role (-agentic, -hunt) over one
+# weights file; none of those is a second GGUF.
+_CTX_TAG_SUFFIX = re.compile(r"(?:-t\d+p\d+)?-ctx\d+k(?:-[a-z]+)?$")
 _CTX_TOKEN = re.compile(r"(?<![a-z0-9])ctx\d+k(?![a-z0-9])")
 _DRAFT_RE = re.compile(r"dflash|draft", re.IGNORECASE)
 # Quantisation phrases (q4_k_m, q8_0, UD-Q4_K_XL, oQ4e) — stripped whole, since

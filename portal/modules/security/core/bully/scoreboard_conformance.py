@@ -50,6 +50,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .scoreboard import CONFIRMED_CORRECT, CONFIRMED_WRONG
+
 ALGORITHM_VERSION = "scoreboard-conformance-v1"
 
 # The contract `scoreboard.update()` returns. A run publishing a block named
@@ -186,21 +188,31 @@ def _check_per_row_fields(rows: list[Any]) -> list[ConformanceFinding]:
     return findings
 
 
-def _check_trust_axis_not_nulled(rows: list[Any]) -> list[ConformanceFinding]:
-    """4. The trust axis must be fed real inputs, not hardcoded nulls. If every
-    record has candidate_state None AND known_benign False, the axis was
-    wired to report nothing (store.scoreboard_records_for_hunt exists to
-    supply both from BIN candidates and known_state)."""
+def _check_trust_axis_not_nulled(rows: list[Any], provenance: Any) -> list[ConformanceFinding]:
+    """4. The trust axis must be fed real inputs, not hardcoded nulls. If no
+    record shows a candidate state AND known_benign is False throughout, the axis
+    was wired to report nothing (store.scoreboard_records_for_hunt exists to
+    supply both from BIN candidates and known_state). score_record() does not
+    publish candidate_state; its confirmed_* trust classes exist only when one was fed. A run that
+    publishes the store's known_benign row count read both from the store, so an empty
+    axis there is the store's state, not a hardcoded null."""
+    if isinstance(provenance, dict) and isinstance(provenance.get("known_benign_rows_total"), int):
+        return []
     findings: list[ConformanceFinding] = []
     if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-        states = [r.get("candidate_state") for r in rows if isinstance(r, dict)]
+        fed = [
+            r.get("candidate_state") is not None
+            or r.get("trust_class") in (CONFIRMED_CORRECT, CONFIRMED_WRONG)
+            for r in rows
+            if isinstance(r, dict)
+        ]
         benign = [r.get("known_benign") for r in rows if isinstance(r, dict)]
-        if states and all(s is None for s in states) and benign and not any(benign):
+        if not any(fed) and not any(benign):
             findings.append(
                 ConformanceFinding(
                     "WARN",
                     "trust_axis_fed_nulls",
-                    "every record has candidate_state=None and known_benign=False: "
+                    "no record carries a candidate state and known_benign is False throughout: "
                     "the correctness axis was fed nulls by construction",
                 )
             )
@@ -337,7 +349,7 @@ def check_run(
     findings += _check_scoreboard_block(run_json, update_contract)
     findings += _check_correctness_axis_published(flat)
     findings += _check_per_row_fields(rows)
-    findings += _check_trust_axis_not_nulled(rows)
+    findings += _check_trust_axis_not_nulled(rows, run_json.get("correctness_axis_provenance"))
     findings += _check_invented_headline(flat, update_contract)
     findings += _check_ceiling_exceeded(flat)
     findings += _check_perfect_precision(flat)

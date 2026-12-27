@@ -32,7 +32,11 @@ def check_config_loads() -> tuple[str, str, list[dict[str, Any]]]:
 
 @register("co_resident_fit", "K. declared working sets fit the guard budget", order=10)
 def check_co_resident_fit() -> tuple[str, str, list[dict[str, Any]]]:
-    """K. FAIL a co_resident set over the live guard budget; WARN on yield-over or offline."""
+    """K. FAIL a co_resident set over the live guard budget; WARN when the fit is unknown.
+
+    A yield set never co-resides: its members serialize, so its sum over the budget is
+    the declared behaviour and is reported, not warned.
+    """
     from portal.platform.inference.config import load_portal_config
 
     sets = load_portal_config().working_sets
@@ -68,7 +72,8 @@ def check_co_resident_fit() -> tuple[str, str, list[dict[str, Any]]]:
         fits = None if row is None else row.get("fits")
         projected = None if row is None else row.get("projected_gib")
         budget = None if row is None else row.get("budget_gib")
-        status = "PASS" if fits is True else "FAIL" if fits is False else "WARN"
+        serializes = fits is False and mode == "yield"
+        status = "PASS" if fits is True or serializes else "FAIL" if fits is False else "WARN"
         details.append(
             {
                 "name": str(set_id),
@@ -82,14 +87,10 @@ def check_co_resident_fit() -> tuple[str, str, list[dict[str, Any]]]:
             (over_yield if mode == "yield" else over_co).append(str(set_id))
     if over_co:
         return "FAIL", f"co-resident sets over budget: {', '.join(over_co)}", details
-    if over_yield or unknown:
-        parts = []
-        if over_yield:
-            parts.append(f"yield sets over budget (serialize by design): {', '.join(over_yield)}")
-        if unknown:
-            parts.append(f"projection unknown: {', '.join(unknown)}")
-        return "WARN", "; ".join(parts), details
-    return "PASS", f"{len(details)} declared working set(s) fit the guard budget", details
+    if unknown:
+        return "WARN", f"projection unknown: {', '.join(unknown)}", details
+    note = f"; serialized by declaration: {', '.join(over_yield)}" if over_yield else ""
+    return "PASS", f"{len(details)} declared working set(s) hold their mode{note}", details
 
 
 def _uncensored_router_violations(workspaces: dict[str, WorkspaceSpec]) -> list[str]:
