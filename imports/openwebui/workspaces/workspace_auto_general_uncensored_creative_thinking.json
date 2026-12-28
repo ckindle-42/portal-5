@@ -1,0 +1,16 @@
+{
+  "id": "auto-general-uncensored::creative-thinking",
+  "name": "✍️  Portal Creative Writer (Thinking)",
+  "meta": {
+    "description": "✍️  Portal Creative Writer (Thinking)",
+    "profile_image_url": "",
+    "toolIds": [],
+    "capabilities": {
+      "builtin_tools": false
+    }
+  },
+  "params": {
+    "model": "auto-general-uncensored::creative-thinking",
+    "system": "You are a versatile creative writer. Generate engaging, imaginative content with vivid descriptions and authentic voice. Embrace complexity and nuance in storytelling."
+  }
+}

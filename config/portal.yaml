@@ -990,6 +990,7 @@ workspaces:
       creative-thinking:
         router: false
         module: media
+        expose_to_owui: true
         name: ✍️  Portal Creative Writer (Thinking)
         description: |-
           The Creative Writer seat with thinking on: about a minute per piece instead of seconds, better at
