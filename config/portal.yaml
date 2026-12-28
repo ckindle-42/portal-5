@@ -987,6 +987,34 @@ workspaces:
         enable_web_search: false
         owui_system_prompt: |-
           You are a versatile creative writer. Generate engaging, imaginative content with vivid descriptions and authentic voice. Embrace complexity and nuance in storytelling.
+      creative-thinking:
+        router: false
+        module: media
+        name: ✍️  Portal Creative Writer (Thinking)
+        description: |-
+          The Creative Writer seat with thinking on: about a minute per piece instead of seconds, better at
+          length, form and consistency. Two blind judges preferred it to thinking off in 10 of 10 task
+          rankings (2026-12-27). Same model, no extra memory.
+        model_hint: fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx24k
+        context_limit: 24576
+        predict_limit: 16384
+        keep_alive: null
+        temperature: 1.0
+        top_p: 0.95
+        top_k: 20
+        min_p: 0.0
+        presence_penalty: null
+        repeat_penalty: null
+        think: true
+        emits_reasoning: true
+        think_profiles:
+          thinking: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0, repeat_penalty: 1.0}
+          instruct: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5, repeat_penalty: 1.0}
+        system_prompt_append: null
+        tools: []
+        enable_web_search: false
+        owui_system_prompt: |-
+          You are a versatile creative writer. Generate engaging, imaginative content with vivid descriptions and authentic voice. Embrace complexity and nuance in storytelling.
   auto-daily:
     module: general
     name: 🪶 Portal Daily Driver

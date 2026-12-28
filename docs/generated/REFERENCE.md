@@ -88,6 +88,7 @@ Package version: **8.0.0**
 | `codinguncensoredagentic` | coding | `auto-coding` |
 | `complianceanalyst` | compliance | `auto-compliance` |
 | `creativecoder` | coding | `auto-coding` |
+| `creativewriter-thinking` | media | `auto-general-uncensored` |
 | `creativewriter` | media | `auto-general-uncensored` |
 | `cybersecurityspecialist` | security | `auto-security` |
 | `dailydriver` | general | `auto-daily` |

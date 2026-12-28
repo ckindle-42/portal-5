@@ -1115,8 +1115,12 @@ backends:
     # 26.6 GB / 721 s, all three long-range answers identical and correct
     # (experiments/inkling_kv_ab.py). affine8 converts the 7 full-attention cache
     # layers; the vendor's -28% figure is for four concurrent ~245K sessions.
+    # DFlash2 replaces the bundled DSpark draft (2026-12-27, oMLX 0.8.9, one request):
+    # code 72 vs 53 tok/s, prose 58 vs 44, edit 56 vs 50. affine8 stays on.
     omlx_settings:
-      mtp_enabled: true
+      mtp_enabled: false
+      dflash_enabled: true
+      dflash_draft_model: /Volumes/data01/omlx-models/Inkling-2-Mini-DFlash2
       max_context_window: 262144
       max_tokens: 32768
       temperature: 1.0

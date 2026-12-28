@@ -294,7 +294,6 @@ def test_abliterated_inkling_security_variants_follow_default_reasoning_contract
 
 def test_general_uncensored_seats_inkling_abliterated_with_general_failover() -> None:
     """The base uncensored general seat is the oMLX abliterated checkpoint.
-
     Variants keep their own hints. Failover is the existing general-group alias.
     """
     from portal.platform.inference.cluster_backends import BackendRegistry
@@ -336,9 +335,10 @@ def test_general_uncensored_seats_inkling_abliterated_with_general_failover() ->
         "throwaway-ornith15": "portal5/ornith15ab-35b:q4_K_M-ctx256k",
         "creative": "fredrezones55/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive:Q4-ctx24k",
     }
+    variants["creative-thinking"] = variants["creative"]
     assert {name: cfg["model_hint"] for name, cfg in seat["variants"].items()} == variants
-    assert all(cfg.get("emits_reasoning") is False for cfg in seat["variants"].values())
-    assert all(cfg.get("think") is False for cfg in seat["variants"].values())
+    assert all(v["emits_reasoning"] is (v.get("think") is True) for v in seat["variants"].values())
+    assert [n for n, v in seat["variants"].items() if v.get("think")] == ["creative-thinking"]
     backends = yaml.safe_load((REPO / "config" / "backends.yaml").read_text())
     by_id = {backend["id"]: backend for backend in backends["backends"]}
     assert huihui in {model["id"] for model in by_id["ollama-general"]["models"]}
