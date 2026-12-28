@@ -1674,12 +1674,14 @@ workspaces:
         module: cad
         name: 📐 Portal CAD / 3D-Print Designer
         description: |-
-          Parametric 3D-model generation as exact build123d BREP solids (arm64-native CAD image, STEP + STL + PNG out): generate_part turns a feature-level JSON description (base + holes/pockets/standoffs/ribs/shell/patterns/fillets/chamfers) into a validated solid in one call; cad_build/cad_execute/cad_measure/cad_find_holes/cad_render/cad_finalize drive a free-form build123d script with a measure-and-verify loop for everything else (brackets, revolves, gears, lofts). OpenSCAD (render_openscad, Manifold backend) remains as a fallback only on explicit request; Python+trimesh for procedural meshes. Every result is BREP- or mesh-validated (watertight, volume, bbox, FDM printability). Qwen3-Coder 30B-A3B MoE (Ollama, tool-capable, >20 t/s).
-        # 2026-09-25: card sampling (0.7/0.8/20) REVERTED same day — on oMLX it breaks tool calls (2-4 of 6 returned as text: the qwen3_coder parser misses a call preceded by text); prior values restored, 6/6. KNOWN_LIMITATIONS P5-OMLX-QWEN3CODER-TOOLTEXT-001 (resolved same day: the pipeline recovers text-written calls; the loss was prompt-shaped, so low temperature never covered it. Card A/B is unblocked.)
-        model_hint: qwen3-coder:30b-a3b-q4_K_M-ctx32k
-        context_limit: 32768  # 2026-10-06: fixed overhead (system+20 tool schemas) measured 5193 tok = 31.7% of 16384
+          Parametric 3D-model generation as exact build123d BREP solids (arm64-native CAD image, STEP + STL + PNG out): generate_part turns a feature-level JSON description (base + holes/pockets/standoffs/ribs/shell/patterns/fillets/chamfers) into a validated solid in one call; cad_build/cad_execute/cad_measure/cad_find_holes/cad_render/cad_finalize drive a free-form build123d script with a measure-and-verify loop for everything else (brackets, revolves, gears, lofts). OpenSCAD (render_openscad, Manifold backend) remains as a fallback only on explicit request; Python+trimesh for procedural meshes. Every result is BREP- or mesh-validated (watertight, volume, bbox, FDM printability). Qwen4-35B-A3B MoE (oMLX, tool-capable).
+        # 2026-12-27: Qwen4 replaced Qwen3-Coder on three real parts (cable bracket, cable clip, Pi 5 tray),
+        # measured from the STEP files: Qwen4 3/3 on the first build in 30-78 s, Qwen3.8-27B 5/6 with one
+        # 566 s failure, Qwen3-Coder 0/3. Sampling below is what that run used.
+        model_hint: Qwen4-35B-A3B-oQ4e-mtp
+        context_limit: 65536  # tool results and rebuilds took a chat past 25K tokens
         # Bound an unterminated tool generation and leave time for empty-hop recovery.
-        predict_limit: 6144
+        predict_limit: 16384
         temperature: 0.7
         top_p: 0.8
         top_k: 20
