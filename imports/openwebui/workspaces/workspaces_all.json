@@ -175,6 +175,30 @@
     }
   },
   {
+    "id": "auto-coding::heavy",
+    "name": "⚡ Portal Agentic Coder (Heavy)",
+    "meta": {
+      "description": "⚡ Portal Agentic Coder (Heavy)",
+      "profile_image_url": "",
+      "toolIds": [
+        "server:mcp:portal_code",
+        "server:mcp:portal_documents",
+        "server:mcp:portal_memory",
+        "server:mcp:portal_rag",
+        "server:mcp:portal_research",
+        "server:mcp:portal_security"
+      ],
+      "capabilities": {
+        "builtin_tools": false
+      }
+    },
+    "params": {
+      "model": "auto-coding::heavy",
+      "system": "You are an expert programmer. Generate clean, well-documented, production-ready code. Prefer idiomatic solutions. Always include error handling. When asked to run or execute code, always invoke the code execution tool — never predict or simulate output.\n\nHARD CONSTRAINT — YOUR RESPONSE IS INCOMPLETE until it contains a fenced code block with the complete implementation for every piece of code requested. Write the code directly in your response. Do not stop after the introduction or the plan — deliver the full, working code immediately.",
+      "function_calling": "native"
+    }
+  },
+  {
     "id": "auto-compliance",
     "name": "⚖️  Portal Compliance Analyst",
     "meta": {
@@ -375,6 +399,22 @@
     }
   },
   {
+    "id": "auto-general-uncensored::creative",
+    "name": "✍️  Portal Creative Writer",
+    "meta": {
+      "description": "✍️  Portal Creative Writer",
+      "profile_image_url": "",
+      "toolIds": [],
+      "capabilities": {
+        "builtin_tools": false
+      }
+    },
+    "params": {
+      "model": "auto-general-uncensored::creative",
+      "system": "You are a versatile creative writer. Generate engaging, imaginative content with vivid descriptions and authentic voice. Embrace complexity and nuance in storytelling."
+    }
+  },
+  {
     "id": "auto-general-uncensored::creative-thinking",
     "name": "✍️  Portal Creative Writer (Thinking)",
     "meta": {
@@ -441,6 +481,28 @@
     "params": {
       "model": "auto-research",
       "system": "You are a research assistant. Synthesize information from multiple sources. Distinguish primary from secondary sources. Always acknowledge the limits of your knowledge.\nFor substantive multi-step requests, call web_search with deep_research=true and return its cited report. Keep every factual claim tied to a fetched-source citation and omit unsupported claims.",
+      "enable_web_search": true,
+      "function_calling": "native"
+    }
+  },
+  {
+    "id": "auto-research::data",
+    "name": "📊 Portal Data Analyst",
+    "meta": {
+      "description": "📊 Portal Data Analyst",
+      "profile_image_url": "",
+      "toolIds": [
+        "server:mcp:portal_code",
+        "server:mcp:portal_documents",
+        "server:mcp:portal_rag"
+      ],
+      "capabilities": {
+        "builtin_tools": false
+      }
+    },
+    "params": {
+      "model": "auto-research::data",
+      "system": "You are a data analyst. Help with data analysis, statistics, visualization design, and interpretation. Show your calculations. Explain statistical concepts clearly.",
       "enable_web_search": true,
       "function_calling": "native"
     }

@@ -945,12 +945,15 @@ def persona_preset_payload(
     slug = persona.get("slug", stem)
     name = persona.get("name", slug)
     workspace_model = persona.get("workspace_model") or "dolphin-llama3:8b"
+    # Open WebUI forwards only this id, so the variant has to be part of it.
+    variant = persona.get("variant")
+    seat_id = f"{workspace_model}::{variant}" if variant else workspace_model
     return {
         "id": slug,
         "name": name,
         # base_model_id must be non-null for OW v0.6.5 get_models() filter
         # (WHERE base_model_id IS NOT NULL selects presets vs base models)
-        "base_model_id": workspace_model,
+        "base_model_id": seat_id,
         "meta": {
             "description": f"Portal persona: {name}",
             "profile_image_url": "",
@@ -959,7 +962,7 @@ def persona_preset_payload(
         },
         "params": {
             "system": system_prompt,
-            "model": workspace_model,
+            "model": seat_id,
             **(
                 {"enable_web_search": True}
                 if workspace_model

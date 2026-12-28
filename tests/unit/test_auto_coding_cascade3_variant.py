@@ -15,7 +15,7 @@ from portal.platform.inference.config import effective_workspace
 REPO = Path(__file__).resolve().parents[2]
 PORTAL_YAML = REPO / "config" / "portal.yaml"
 # sha256 of main's auto-coding block bytes (git show main:config/portal.yaml @ c6a1bc3fe).
-MAIN_BLOCK_SHA256 = "975cb6f34af1969819d206ef930973abb435455e76a261df1f9a5c99beedbb1c"
+MAIN_BLOCK_SHA256 = "7ad00e0ca99a2051b8979dd6e3bdd3f9737f183c21eefacaa7aa53f6cc942c3b"
 CASCADE = "Nemotron-Labs-Cascade-3-30B-A3B-oQ4e"
 SEAT = "auto-coding::cascade3"
 ONE_SHOT = "HARD CONSTRAINT — YOUR RESPONSE IS INCOMPLETE"
