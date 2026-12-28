@@ -76,7 +76,6 @@ MOE_SEATS = (
     "hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k",
     "qwen3-coder:30b-a3b-q4_K_M-ctx256k",
     "gemma4:26b-a4b-it-q4_K_M",
-    "huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k",
 )
 
 REF = "CIP-007-6 R2 Part 2.2"

@@ -1,19 +1,6 @@
 # Installed tags only. The s8 intake candidates (installed 2026-10-29) and their screen
 # kits live in scripts/seat_screen/intake_s8/queue.yaml.
 models:
-  hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL-ctx96k:
-    available: true
-    intended:
-    - auto-daily::fast
-    - tools-specialist
-    lineage: lfm2.5
-    note: 's8 intake screen challenger (scripts/seat_screen/intake_s8/queue.yaml), installed 2026-10-29'
-  hf.co/unsloth/flint-GGUF:UD-Q4_K_XL-ctx256k:
-    available: true
-    intended:
-    - auto-coding
-    lineage: flint
-    note: 's8 intake screen challenger (scripts/seat_screen/intake_s8/queue.yaml), installed 2026-10-29'
   hf.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF:Q4_K_M-ctx32k:
     available: true
     intended:

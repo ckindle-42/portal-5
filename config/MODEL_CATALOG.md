@@ -274,11 +274,15 @@ Both the `general` and `vision` group registrations in `config/backends.yaml` as
 
 ---
 
-### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M`
+### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M` is the mradermacher Q4_K_M (~20GB, MoE 3B active) of the huihui-ai abliteration of Qwen3.6-35B-A3B — a speed play leveraging 3B active parameters for fast decode. `config/backends.yaml` registers it in the `general` group only, with `supports_tools: false`. `config/portal.yaml` selects it as the `model_hint` for `bench-huihui-qwen36-35b-a3b`, whose description retains the vanch007 origin (the deleted HF repo this moved from; mradermacher hosts the same base as a confirmed Q4_K_M) and frames the lane as a speed comparison against `bench-huihui-qwen36-27b`. The model is bench-only; no production workspace pins it.
 
-### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k`
+### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k` is the 8K-context derived tag (baked `PARAMETER num_ctx 8192` via apply-params). PROMOTED 2026-09-07 (fleet closeout) as the `auto-general-uncensored` workspace `model_hint` on lane-instrument data — refusal-preservation 1.0 / 0% over-refusal vs the prior incumbent `huihui_ai/Qwen3.6-abliterated:27b-ctx8k` at 0.75 / 33%, at 4.3x throughput (55.6 vs 12.9 t/s), with the cross-domain judgment tradeoff (exact 0.87 vs 0.90) recorded (`refusal_preservation_probe_20260907T025849Z.json`, `judgment_probe_v6_20260907T034934Z.json`). That seat left this tag on 2026-11-24 (ctx32k twin) and left the family on 2026-11-25 (`Inkling-2-Mini-abliterated-oQ4e-mtp`). `config/backends.yaml` keeps the tag registered in `general`.
 
@@ -288,7 +292,9 @@ The doc body asserted the vanch007→mradermacher rehost; `config/portal.yaml`'s
 
 ---
 
-### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k`
+### `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k` is the 32K-context derived tag (baked `PARAMETER num_ctx 32768`, same weights as the ctx8k tag — 0 extra bytes), minted 2026-11-24 when `auto-general-uncensored` moved off the ctx8k seat: the lane's six tools overflowed the 8k window. `config/backends.yaml` keeps it registered in the `general` group with `supports_tools: true`. As of 2026-11-25 it is no longer that seat's `model_hint`; the seat is `Inkling-2-Mini-abliterated-oQ4e-mtp` and this tag stays so the Huihui weights remain addressable. Refusal-preservation provenance stays with the ctx8k twin's promotion (2026-09-07 fleet closeout).
 
@@ -945,7 +951,9 @@ This unit exists because the tag spelling is load-bearing: the untagged hint fai
 
 ---
 
-### `deepseek-r1:32b-q4_k_m`
+### `deepseek-r1:32b-q4_k_m` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `deepseek-r1:32b-q4_k_m` is registered in `config/backends.yaml` under the `reasoning` backend group with `supports_tools: false`. In `config/portal.yaml` the `auto-reasoning` workspace description names it as the reasoning-group fallback for heavy tasks, and the GLM-Z1-Rumination bench workspace lists it as a candidate for the auto-reasoning pool alongside `glm-4.7-flash:Q4_K_M`. The model pull registry records its source (DeepSeek-R1-Distill-Qwen-32B) with a retired flag. The model is reasoning-trained and chain-of-thought oriented, not tool-trained; `supports_tools: false` is intentional to prevent reasoning-budget exhaustion from mixing with tool-call rendering.
 
@@ -1228,7 +1236,9 @@ Both registrations of `dolphin-llama3:8b` in `config/backends.yaml` carry `suppo
 
 ---
 
-### `hermes3:8b`
+### `hermes3:8b` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `hermes3:8b` is the NousResearch Hermes 3 8B, declared in `config/backends.yaml` under the `creative` group with `supports_tools: true` — the flag matches Hermes' function-calling format, which is why it is tool-tagged. Unlike most catalog entries it is absent from `config/portal.yaml`: no workspace `model_hint` selects it, so it is a registered creative-pool candidate rather than a pinned lane. Its profile is long-form narrative coherence within the `creative` group's candidate set. The `supports_tools: true` value is the config's only assertion about tooling; everything else in the catalog entry is model-card knowledge from the doc.
 
@@ -1767,7 +1777,9 @@ The current portal hint keeps the 8K tag on the `auto` workspace; auto-security 
 
 ---
 
-### `huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k`
+### `huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k` is the 64K-context derived tag of the deepresearch abliterated model, and it is the id `config/portal.yaml` serves through the `auto-research` workspace `model_hint` with a 65536 context limit. `config/backends.yaml` registers it under the `reasoning` group with `supports_tools: true`. The `PARAMETER num_ctx 65536` is baked into the tag because Ollama's `/v1/chat/completions` ignores request-time `options.num_ctx`, so the research lane's long context window is a distinct model id. Full model detail lives in the base `huihui_ai/tongyi-deepresearch-abliterated` entry; this tag exists to give web research the context it needs.
 
@@ -1817,7 +1829,9 @@ An 8K context was far too small for real opencode/agentic use (tool-call round-t
 
 ---
 
-### `phi4-mini-reasoning:latest-ctx24k`
+### `phi4-mini-reasoning:latest-ctx24k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `phi4-mini-reasoning:latest-ctx24k` is the derived tag of `phi4-mini-reasoning:latest` with `PARAMETER num_ctx 24576` baked in via the `apply-params` command, required because Ollama's `/v1/chat/completions` drops request-time `options.num_ctx`. `config/backends.yaml` registers it in `group: reasoning` with `supports_tools: false`, matching its parent. It was the `auto-math` workspace `model_hint` (with `context_limit: 24576`) until 2026-10-18; auto-math now serves `glm-4.7-flash:Q4_K_M-ctx24k`. See the parent unit for the RL math-specialist background and the `:math` bench warning.
 
@@ -2079,7 +2093,9 @@ Grounding anchors the model to its role as the auto-nemotron workspace's fallbac
 
 ---
 
-### `Tongyi-DeepResearch-30B-A3B-abliterated-4bit`
+### `Tongyi-DeepResearch-30B-A3B-abliterated-4bit` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `Tongyi-DeepResearch-30B-A3B-abliterated-4bit` is the 4-bit MLX conversion (jurejaklic, via huihui-ai's abliteration) of Tongyi-DeepResearch-30B-A3B served by the oMLX evaluation backend. `config/backends.yaml` registers it in the `omlx-reasoning` entry (group `reasoning`, `priority: 10`), added alongside `DeepSeek-R1-0528-Qwen3-8B-4bit` once Phase 4 verification of TASK_OMLX_FULL_PIPELINE_COVERAGE_V1 showed `auto-research` pins its own `huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k` model_hint — distinct from `auto-reasoning`'s DeepSeek-R1 hint — so a single-model `omlx-reasoning` entry left `auto-research` falling through to Ollama by hint mismatch, not by admission reject. Live-audited via a direct `/v1/chat/completions` tool-call probe (clean structured `tool_calls`, `finish_reason: tool_calls`, no template/tokenizer defects). Already on disk per `TASK_DAILY_WORK_FLEET_SOAK_V1`'s own per-category model table.
 
@@ -2514,7 +2530,9 @@ The redteam-deep and purpleteam-exec roles were the security arm's last Ollama-s
 
 ---
 
-### `unsloth--Qwen3.6-27B-UD-MLX-4bit`
+### `unsloth--Qwen3.6-27B-UD-MLX-4bit` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 `unsloth--Qwen3.6-27B-UD-MLX-4bit` is unsloth's MLX UD 4-bit conversion of Qwen3.6-27B — the same checkpoint the Ollama `qwen3.6:27b-q4_K_M-ctx16k` GGUF serves. Pulled and audited 2026-09-26 (P5-FANOUT-001): the council Synthesizer's contract (`response_format json_object`) verified with a coherent synthesis, and a clean typed `compliance_read` tool call. Aliased in `config/backends.yaml` `omlx-general` from the synthesizer hint. Watch item recorded: one intermittent temp-0 decode loop observed across six A/B probes — production sampling covers it; the bench campaigns are the detector if it matters.
 
@@ -2613,11 +2631,15 @@ REPORT_FLINT recommends registering under `ollama-coding`, but this bench lane's
 
 Installed for the S8 screens in `scripts/seat_screen/intake_s8/queue.yaml` (research: `docs/MODEL_INTAKE_FRESHNESS_20261029.md`). Each tag bakes the target seat's `context_limit` onto the pulled base and was tool-call probed clean via `/api/chat` on Ollama 0.40.13 before registration. Replace in place: a loser's tags are deleted after its screen; a winner replaces the incumbent named in the queue.
 
-### `hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL-ctx96k`
+### `hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL-ctx96k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 LFM2.5-24B-A2B (Unsloth UD-Q4_K_XL), `num_ctx 98304`. Challenger for `auto-daily::fast` and `tools-specialist` against `hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k`. Registered in `general`, `supports_tools: true`.
 
-### `hf.co/unsloth/flint-GGUF:UD-Q4_K_XL-ctx256k`
+### `hf.co/unsloth/flint-GGUF:UD-Q4_K_XL-ctx256k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no seat, alias or fallback reached it; deregistered and deleted from disk.
 
 Flint (RecursiveSI, Unsloth UD-Q4_K_XL), `num_ctx 262144`. Challenger for `auto-coding` against `qwen3-coder:30b-a3b-q4_K_M-ctx256k`. Registered in `coding`, `supports_tools: true`. The older `flint:40b-a2b-qat-int4` is retired (2026-11-04); this tag is its replacement.
 

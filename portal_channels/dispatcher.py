@@ -85,7 +85,6 @@ VALID_WORKSPACES = frozenset(
         # V8 quant-trueup (TASK_QUANT_TRUEUP_V1)
         "bench-gemma4-26b-optiq",
         "bench-huihui-qwen36-27b",
-        "bench-huihui-qwen36-35b-a3b",
         # TASK_MODEL_FLEET_REFRESH_V2 Phase 4 adds
         # V8 model refresh (TASK_MODEL_REFRESH_V8)
         "bench-gemma4-e4b-qat",

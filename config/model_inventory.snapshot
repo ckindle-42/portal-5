@@ -1,6 +1,5 @@
 baronllm:Q6_K
 cybersecqwen-4b-toolfix:latest
-deepseek-r1:32b-q4_k_m
 devstral-small-2:latest
 devstral-small-2:latest-ctx8k
 devstral:24b
@@ -29,7 +28,6 @@ granite4.1:30b-ctx64k
 granite4.1:8b
 granite4.1:8b-ctx16k
 granite4.1:8b-ctx8k
-hermes3:8b
 hf.co/Abiray/Agents-A1-Q4_K_M-GGUF:Q4_K_M
 hf.co/Andycurrent/Mistral-7B-Uncensored-GGUF:Q4_K_M
 hf.co/BugTraceAI/BugTraceAI-CORE-Ultra-27B-Q6:Q6_K
@@ -55,8 +53,6 @@ hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0
 hf.co/gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF:Q4_K_M
 hf.co/gaston-parravicini/LFM2.5-8B-A1B-Uncensored-Gaston-GGUF:q4_K_M-ctx8k
 hf.co/mitkox/FastContext-1.0-4B-SFT-Q4_K_M-GGUF:Q4_K_M
-hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M
-hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k
 hf.co/mradermacher/Qwen3.5-9B-Claude-4.6-HighIQ-THINKING-HERETIC-UNCENSORED-GGUF:Q4_K_M
 hf.co/mradermacher/VulnLLM-R-7B-GGUF:Q4_K_M
 hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k
@@ -84,8 +80,6 @@ huihui_ai/qwen3-abliterated:14b-v2
 huihui_ai/qwen3.5-abliterated:9b
 huihui_ai/qwen3.5-abliterated:9b-ctx64k
 huihui_ai/qwen3.5-abliterated:9b-ctx8k
-huihui_ai/tongyi-deepresearch-abliterated:latest
-huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k
 Inkling-2-Mini-oQ4e-mtp
 laguna-xs.2:Q4_K_M
 laguna-xs.2:Q4_K_M-ctx64k
@@ -96,8 +90,6 @@ meta-secalign-8b-q4_k_m:latest
 mistral-small3.2:24b
 omnicoder2:9b-q4_k_m
 omnicoder2:9b-q4_k_m-ctx8k
-phi4-mini-reasoning:latest
-phi4-mini-reasoning:latest-ctx24k
 phi4-mini:latest
 phi4-reasoning:plus
 phi4-reasoning:plus-ctx32k

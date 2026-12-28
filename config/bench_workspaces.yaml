@@ -436,29 +436,6 @@ workspaces:
     - generate_scad
     expose_to_owui: false
     enable_web_search: false
-  bench-huihui-qwen36-35b-a3b:
-    module: eval
-    name: 🔬 Bench · Huihui-Qwen3.6-35B-A3B (Abliterated)
-    description: |-
-      Benchmark: vanch007/Huihui-Qwen3.6-35B-A3B-abliterated (MoE 3B active, ~20GB, abliterated). Speed play vs bench-huihui-qwen36-27b — 3B active MoE for fast decode. Pull from HF GGUF before benching.
-    model_hint: hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:Q4_K_M
-    max_concurrent: 1
-    keep_alive: 5m
-    temperature: 1
-    top_p: 0.95
-    top_k: 20
-    repeat_penalty: 1.0
-    # TASK_SAMPLING_PROFILE_AUDIT_V1: inherited_unverified from Qwen3.6 base.
-    # SEAT_CARD_CONFORMANCE_FIX: instruct profile gains the card's presence_penalty 1.5
-    think: false
-    think_profiles:
-      thinking: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, repeat_penalty: 1.0}
-      instruct: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5, repeat_penalty: 1.0}
-    tools: []
-    expose_to_owui: true
-    enable_web_search: false
-    owui_system_prompt: |-
-      You are a creative coder. Ship complete, working, single-file HTML. No TODOs. No framework questions. Build the most interesting version.
   bench-exec-reasoning:
     module: eval
     name: 🔬 Bench Exec · Reasoning (Gemma4-E2B abliterated)
@@ -493,23 +470,6 @@ workspaces:
     - execute_bash
     - execute_python
     - web_search
-    expose_to_owui: false
-    enable_web_search: false
-  bench-hermes3:
-    module: eval
-    name: "🧪 Bench · Hermes3 8B"
-    description: |-
-      hermes3:8b (~4.7GB, NousResearch Hermes-3-Llama-3.1-8B, reasoning + tool-use tuned). Pending-verdict backlog entry (TASK_MODEL_DISK_RECLAIM_V1) — was bench-orphaned prior to this workspace; added so the reasoning-explicit re-bench prescription can produce valid evidence instead of investigate-refresh. PROMOTE_POLICY=confirm.
-    model_hint: hermes3:8b
-    predict_limit: 8192
-    max_concurrent: 1
-    keep_alive: 5m
-    temperature: 0.6
-    # SEAT_CARD_CONFORMANCE_FIX: hermes card top_p (settings_audit served_vs_card)
-    top_p: 0.9
-    repeat_penalty: 1.1
-    emits_reasoning: true
-    tools: []
     expose_to_owui: false
     enable_web_search: false
   bench-mistral-small-3-2:

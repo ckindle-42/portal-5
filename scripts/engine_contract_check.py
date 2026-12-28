@@ -506,12 +506,6 @@ _RECIPE_DIR = REPO / "config" / "modelfiles"
 _RESEAT = "-reseat-20261217"
 # Known-good drift per docs/MODEL_TUNING_LEDGER_20261217.md: exempt rows, never DRIFT findings.
 _DRIFT_EXEMPT = {
-    "huihui_ai/tongyi-deepresearch-abliterated:latest": (
-        "recipe adds RENDERER/PARSER qwen3-coder the live tag cannot keep (conformance probe)"
-    ),
-    "huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k": (
-        "recipe adds RENDERER/PARSER qwen3-coder the live tag cannot keep (conformance probe)"
-    ),
     "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF:Q8_0-ctx8k": (
         "recipe pins pre-loss weight eaa07ba4; live pull history documented open"
     ),

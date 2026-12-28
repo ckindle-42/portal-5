@@ -301,7 +301,6 @@ def test_general_uncensored_seats_inkling_abliterated_with_general_failover() ->
 
     hint = "Inkling-2-Mini-abliterated-oQ4e-mtp"
     gguf = "portal5/orcarouter-inkling-2-mini-abliterated:mix16g-ctx32k"
-    huihui = "hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k"
     portal = yaml.safe_load((REPO / "config" / "portal.yaml").read_text())
     seat = portal["workspaces"]["auto-general-uncensored"]
     assert seat["model_hint"] == hint
@@ -341,7 +340,6 @@ def test_general_uncensored_seats_inkling_abliterated_with_general_failover() ->
     assert [n for n, v in seat["variants"].items() if v.get("think")] == ["creative-thinking"]
     backends = yaml.safe_load((REPO / "config" / "backends.yaml").read_text())
     by_id = {backend["id"]: backend for backend in backends["backends"]}
-    assert huihui in {model["id"] for model in by_id["ollama-general"]["models"]}
     assert by_id["ollama-general"]["aliases"][hint] == gguf
     assert backends["workspace_routing"]["auto-general-uncensored"] == ["general"]
     registry = BackendRegistry(str(REPO / "config" / "backends.yaml"))

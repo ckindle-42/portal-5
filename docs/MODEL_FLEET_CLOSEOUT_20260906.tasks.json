@@ -231,9 +231,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "persona pins: devopsengineer, itarchitect, soc2auditor, datascientist",
-      "purpose_or_replacement": "persona pins: devopsengineer, itarchitect, soc2auditor, datascientist",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -241,7 +241,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#deepseek-r1-32b-q4_k_m"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:devstral-small-2:latest",
@@ -1479,9 +1479,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "persona pins: proofreader, hermes3writer, creativewriter, interviewcoach",
-      "purpose_or_replacement": "persona pins: proofreader, hermes3writer, creativewriter, interviewcoach",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -1489,7 +1489,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hermes3-8b"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/DevQuasar/fdtn-ai.antares-1b-GGUF:Q4_K_M",
@@ -2177,9 +2177,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "lane-relevant refusal instrument WIN (quality 1.0 vs 0.75, over-refusal 0.0 vs 0.33) at 4.3x throughput (55.6 vs 12.9 tps); cross-domain judgment modestly below incumbent (exact 0.87 vs 0.90) \u2014 recorded tradeoff",
-      "purpose_or_replacement": "routed: auto-general-uncensored model_hint (REPLACE 27b-ctx8k; intent-consistent uncensored replacement)",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "refusal_preservation_probe_20260907T025849Z.json",
         "judgment_probe_v6_20260907T034934Z.json"
@@ -2188,7 +2188,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_mradermacher_Huihui-Qwen3.6-35B-A3B-abliterated-GGUF-Q4_K_M"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07 (executed-test evidence)"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/mradermacher/Nanonets-OCR2-3B-GGUF:Q4_K_M",
@@ -3338,9 +3338,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "persona pins: webresearcher, researchanalyst, supergemma4researcher, gemmaresearchanalyst",
-      "purpose_or_replacement": "persona pins: webresearcher, researchanalyst, supergemma4researcher, gemmaresearchanalyst",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -3348,7 +3348,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#huihui_ai_tongyi-deepresearch-abliterated-latest-ctx64k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:kat-coder-v2.5-dev:Q4_K_M",
@@ -3804,9 +3804,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "routed: model_hint; persona pins: mathreasoner",
-      "purpose_or_replacement": "routed: model_hint; persona pins: mathreasoner",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -3814,7 +3814,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#phi4-mini-reasoning-latest-ctx24k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:phi4-reasoning:plus",
@@ -4904,8 +4904,8 @@
       "logical_bytes": 21809589510,
       "required_action": "Verify checkpoint/draft purpose, serving/alias dependencies and recorded acceptance; close integrated or retained-for-purpose, or retire unneeded copy with shared-cache review.",
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "registered-only since the 2026-11-06 seat switch — no alias and no workspace hint reached it (auto-daily and auto-daily::nemotron hint the Ollama GGUF ctx32k tag directly); 2026-12-04 operator-approved config removal (omlx-general entry, catalog unit)",
-      "purpose_or_replacement": "no replacement needed — the Ollama GGUF ctx32k tag auto-daily uses stays registered",
+      "decision_reason": "registered-only since the 2026-11-06 seat switch \u2014 no alias and no workspace hint reached it (auto-daily and auto-daily::nemotron hint the Ollama GGUF ctx32k tag directly); 2026-12-04 operator-approved config removal (omlx-general entry, catalog unit)",
+      "purpose_or_replacement": "no replacement needed \u2014 the Ollama GGUF ctx32k tag auto-daily uses stays registered",
       "evidence_refs": [
         "config/backends.yaml",
         "config/MODEL_CATALOG.md",
@@ -5103,9 +5103,9 @@
       "symlink_target": "/Volumes/data01/hf-cache/models--jurejaklic--Huihui-Tongyi-DeepResearch-30B-A3B-abliterated-mlx-4Bit/snapshots/ad9e15e3f6f1d743ed0815cbc178b3af6eb2a87f",
       "logical_bytes": 17197087784,
       "required_action": "Verify checkpoint/draft purpose, serving/alias dependencies and recorded acceptance; close integrated or retained-for-purpose, or retire unneeded copy with shared-cache review.",
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "oMLX pool member registered in config/backends.yaml (MLX backend alias); manual/pool serving",
-      "purpose_or_replacement": "oMLX pool member registered in config/backends.yaml (MLX backend alias); manual/pool serving",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "none: no live seat",
       "evidence_refs": [
         "config/backends.yaml",
         "config/MODEL_CATALOG.md",
@@ -5114,7 +5114,7 @@
       "closure_record_refs": [
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#Tongyi-DeepResearch-30B-A3B-abliterated-4bit"
       ],
-      "closed_at": "2026-09-07",
+      "closed_at": "removed 2026-12-28",
       "verified_storage_effect_bytes": null,
       "decision_question": null,
       "test_if_needed": null,
@@ -6923,6 +6923,36 @@
       "final_disposition": "REMOVED_CLOSED",
       "reason": "Removed by the orchestrator before pass 2 (task report, 2026-11-15); empty HF-cache stub.",
       "proposed_reclaim_gib": 4e-06
+    },
+    {
+      "identity": "hf.co/unsloth/flint-GGUF:UD-Q4_K_XL-ctx256k",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
+    },
+    {
+      "identity": "hf.co/unsloth/LFM2.5-24B-A2B-GGUF:UD-Q4_K_XL-ctx96k",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
+    },
+    {
+      "identity": "hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx8k",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
+    },
+    {
+      "identity": "hf.co/mradermacher/Huihui-Qwen3.6-35B-A3B-abliterated-GGUF:q4_K_M-ctx32k",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
+    },
+    {
+      "identity": "hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
+    },
+    {
+      "identity": "unsloth--Qwen3.6-27B-UD-MLX-4bit",
+      "final_disposition": "REMOVED_CLOSED",
+      "reason": "no seat, alias or fallback reached it; operator-approved removal 2026-12-28"
     }
   ],
   "contender_test_plan": [
