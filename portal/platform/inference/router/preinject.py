@@ -323,7 +323,10 @@ async def _suggest_specialist_workspace(
     chat_id: Any,
     requested_model: str | None,
 ) -> None:
-    workspace_base = workspace_id.split("::", 1)[0]
+    # A named variant is a deliberate pick, by the user or by their persona.
+    if "::" in workspace_id:
+        return
+    workspace_base = workspace_id
     if WORKSPACES.get(workspace_base, {}).get("module") != "general":
         return
     observed_text = own_user_text(messages)

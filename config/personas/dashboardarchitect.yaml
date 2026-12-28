@@ -2,8 +2,8 @@ name: "📈 Dashboard Architect"
 slug: dashboardarchitect
 delivery: persona
 category: data
-workspace_model: auto-research
-variant: data
+workspace_model: auto-daily
+variant: nemotron
 preferred_models:
   - granite4.1:30b-ctx64k
   - deepseek-r1:32b-q4_k_m
