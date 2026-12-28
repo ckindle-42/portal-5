@@ -23,19 +23,13 @@ production extraction path, exactly as deployed:
   `portal.modules.compliance.core.capture` (`capture_document` /
   `fidelity_report`). Its fidelity block in the receipt is the production
   instrument's own receipt, not a harness invention.
-- **Arm B (candidate)** — MinerU 2.5 (the `MinerU2.5-2509-1.2B` VLM) in an
-  isolated uv venv (`--mineru-spec`, default `mineru[mlx]>=2.6.3,<3`),
-  invoked through its own CLI. Default backend `vlm-auto-engine`, which
-  selects the MLX engine on Apple Silicon.
+- **Arm B (candidate)** — MinerU 4 (`--mineru-spec`, default `mineru>=4.5,<5`) in an
+  isolated uv venv, called through its Python API. Default tier `standard` (small
+  models plus VLM); `--mineru-tier` selects `flash`, `basic` or `advanced`.
 
-**Record which backend actually ran before reading any table number.** The
-receipt's `engines.mineru.backend` and `installed_version` are the ground
-truth. MinerU's classical `pipeline` backend is a different extractor (YOLO
-layout + OCR + RapidTable) with much weaker table handling than the MinerU2.5
-VLM; a `pipeline`-backend result answers a different question than the brief
-asks. If the VLM backend cannot run (no MLX, model download fails), that is a
-finding to report, not a reason to quietly score the pipeline backend as
-"MinerU".
+**Record which tier actually ran before reading any table number.** The receipt's
+per-document `mineru.ran` and `engines.mineru.installed_version` are the ground truth.
+Result of the first full run: `docs/research/EXTRACTOR_AB_RESULT_20261227.md`.
 
 ## 2. Corpus selection
 
@@ -91,7 +85,7 @@ the corpus's difficulty, not a tie.
   order, the answer is a composition question (per-document or per-section
   routing), not a swap — say so and stop; adoption is a separate decision.
 - **Adoption is out of scope for the harness verdict.** Two gates stand
-  outside it: MinerU ships AGPL-3.0 (license terms are an operator decision,
+  outside it: MinerU 4 ships under its own Apache-based license (terms are an operator decision,
   recorded in the receipt as `engines.mineru.license`), and any extraction
   change invalidates `VL_TEXT_GATE` — τ re-derivation is mandatory before any
   adoption touches an index (`KNOWN_LIMITATIONS.md` `P5-VL-RETR-002`).
@@ -105,8 +99,8 @@ uv run python -m portal.modules.extractor_ab             # full standards corpus
 portal module disable extractor_ab --yes
 ```
 
-First MinerU use downloads its models (~2.5 GB VLM weights; disk and network
-required). `--skip-mineru` runs the control arm alone (useful to re-derive the
+First MinerU use downloads its models (~1.5 GB; disk and network required; set
+`MINERU_HOME` to choose where). `--skip-mineru` runs the control arm alone (useful to re-derive the
 docling baseline); `--no-render` skips score-page rendering. The run
 directory (`coding_task/scratch/extractor_ab/run-<stamp>/`) holds `receipt.json`,
 `docling/`, `mineru/`, and `score_pages/`.
