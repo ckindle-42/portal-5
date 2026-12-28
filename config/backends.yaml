@@ -173,11 +173,6 @@ backends:
     supports_tools: true
   - id: gemma4:26b-a4b-it-qat-ctx128k
     supports_tools: true
-  - id: hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k
-    supports_tools: false
-    repo: unsloth/Magistral-Small-2509-GGUF
-    filename: Magistral-Small-2509-Q8_0.gguf
-    sha256: 8638a8ce8e62a52e605037e86337089452ba0f54137896d1275cc73f38baf054
   - id: lfm2.5:8b-ctx8k
     supports_tools: true
   # 2026-11-24: ctx16k twin of the tag above (same weights, 0 extra bytes) —
@@ -277,16 +272,6 @@ backends:
   # The math seat needs only 24K and keeps over 6 GiB below the stated budget.
   - id: glm-4.7-flash:Q4_K_M-ctx24k
     supports_tools: false
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   # 2026-09-07 fleet closeout: contender bench seats (WFE use-probe tier).
   # 2026-12-17 RE-SEAT (blob-loss recovery): the original kat-coder-v2.5-dev:Q4_K_M
   # was a local import (42cec5eb…, Modelfile unknown) whose blob was lost; the
@@ -497,10 +482,6 @@ backends:
     supports_tools: true
   - id: qwen3.6:27b-q4_K_M
     supports_tools: true
-  # Full-native-context tag (262144) added 2026-08-26 for the agenticlite
-  # persona -- ctx64k was undersized for real opencode requests.
-  - id: portal5/agentworld-35b:ud-q4_K_XL-ctx256k
-    supports_tools: true
   - id: hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M
     supports_tools: true
     repo: sjakek/Nex-N2-mini-GGUF
@@ -533,21 +514,6 @@ backends:
   # headroom; 24K projects 33.85 GiB, +3.75 GiB margin (same window as math).
   - id: glm-4.7-flash:Q4_K_M-ctx24k-agentic
     supports_tools: true
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
-  - id: hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k
-    supports_tools: true
-    repo: deepreinforce-ai/Ornith-1.0-35B-GGUF
-    filename: ornith-1.0-35b-Q4_K_M.gguf
-    sha256: ff25291b2599fb927a835e624d2b3540106af61761c3fa57ac4264046dbec002
     # supports_tools=true per model card (cohere_command4 parser). cohere2moe
   - id: hf.co/coder543/North-Mini-Code-1.0-QAD-GGUF:NVFP4-ctx8k
     # supports_tools=true per model card (cohere_command4 parser). cohere2moe
@@ -645,16 +611,6 @@ backends:
 - group: reasoning
   id: ollama-reasoning
   models:
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
-  - id: hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k
-    supports_tools: false
-    repo: bartowski/THUDM_GLM-Z1-32B-0414-GGUF
-    filename: THUDM_GLM-Z1-32B-0414-Q4_K_M.gguf
-    sha256: fae235858850268b6122aab0430e7fb727be14a85e125df27e630ccf410a9796
   - id: granite4.1:8b-ctx16k
     supports_tools: true
   - id: granite4.1:8b-ctx8k
@@ -754,12 +710,6 @@ backends:
   - id: gemma4:26b-a4b-it-qat-ctx32k
     supports_tools: true
     keep_reason: "QAT selected as auto-documents build, and for the bench and 64k overflow seats 2026-11-06; auto-daily::gemma-fast retains Gate C evidence. Plain remains for the 128k seats and vision fallbacks (A/Bs pending)."
-  - id: gemma4:31b-it-qat-ctx8k
-    supports_tools: true
-  # 2026-11-24: ctx16k twin (same weights, 0 extra bytes) — auto-vision::gemma_vision's
-  # upgraded hint.
-  - id: gemma4:31b-it-qat-ctx16k
-    supports_tools: true
   - id: hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf
     supports_tools: true
     # 2026-12-17: <turn|> declared — Gemma 4's real end-of-turn token
@@ -1495,8 +1445,6 @@ workspace_routing:
   bench-exec-reasoning:
   - general
   bench-mistral-small-3-2:
-  - general
-  bench-magistral-small:
   - general
   bench-spark-x26:
   - general

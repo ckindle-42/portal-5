@@ -655,8 +655,8 @@
       "test_if_needed": null,
       "stop_rule": null,
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "no home: bench-only / registered-only / dashboards-only (ruling 2026-09-07: bench-only does not confer a purpose); old ledger keep-open (open-ended, not a purpose)",
-      "purpose_or_replacement": "fold bench seat + backends registration; remove alias/weights; shared survivor weights stay intact",
+      "decision_reason": "the Gemma Vision persona moved to Gemma 4 26B; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Gemma Vision persona moved to Gemma 4 26B",
       "evidence_refs": [
         "dep scan: no production ref",
         "attempt artifacts in tasks.json"
@@ -665,7 +665,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#gemma4-31b-it-qat"
       ],
       "verified_storage_effect_bytes": 0,
-      "closed_at": "removed 2026-09-12 (round 2: verified bench-only via full YAML parse, no real production ref; ollama rm executed)"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:gemma4:31b-it-qat-ctx8k",
@@ -688,9 +688,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "persona pins: gemma_vision",
-      "purpose_or_replacement": "persona pins: gemma_vision",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "the Gemma Vision persona moved to Gemma 4 26B; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Gemma Vision persona moved to Gemma 4 26B",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -698,7 +698,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#gemma4-31b-it-qat-ctx8k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:gemma4:e2b-it-qat",
@@ -1898,8 +1898,8 @@
       "test_if_needed": null,
       "stop_rule": null,
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "no home: bench-only / registered-only / dashboards-only (ruling 2026-09-07: bench-only does not confer a purpose)",
-      "purpose_or_replacement": "fold bench seat + backends registration; remove alias/weights; shared survivor weights stay intact",
+      "decision_reason": "no persona used it, and Ornith 1.5 already holds a coding seat; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "no persona used it, and Ornith 1.5 already holds a coding seat",
       "evidence_refs": [
         "dep scan: no production ref",
         "attempt artifacts in tasks.json"
@@ -1908,7 +1908,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_deepreinforce-ai_Ornith-1.0-35B-GGUF-Q4_K_M"
       ],
       "verified_storage_effect_bytes": 0,
-      "closed_at": "removed 2026-09-12 (round 2: verified bench-only via full YAML parse, no real production ref; ollama rm executed)"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k",
@@ -1928,9 +1928,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "routed: variants.ornith.model_hint",
-      "purpose_or_replacement": "routed: variants.ornith.model_hint",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "no persona used it, and Ornith 1.5 already holds a coding seat; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "no persona used it, and Ornith 1.5 already holds a coding seat",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -1938,7 +1938,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_deepreinforce-ai_Ornith-1.0-35B-GGUF-Q4_K_M-ctx64k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/douyamv/Gemma-4-31B-JANG_4M-CRACK-GGUF:gemma-4-31b-jang-crack-Q4_K_M.gguf",
@@ -2726,8 +2726,8 @@
       "test_if_needed": null,
       "stop_rule": null,
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "no home: bench-only / registered-only / dashboards-only (ruling 2026-09-07: bench-only does not confer a purpose)",
-      "purpose_or_replacement": "fold bench seat + backends registration; remove alias/weights; shared survivor weights stay intact",
+      "decision_reason": "the Strategist persona moved to K2-Horizon, the auto-reasoning default; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Strategist persona moved to K2-Horizon, the auto-reasoning default",
       "evidence_refs": [
         "dep scan: no production ref",
         "attempt artifacts in tasks.json"
@@ -2736,7 +2736,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_unsloth_Magistral-Small-2509-GGUF-Q8_0"
       ],
       "verified_storage_effect_bytes": 0,
-      "closed_at": "2026-09-07 (determination; removed 2026-09-12 (WFE cleanup pass, ollama rm executed, verified against live config/portal.yaml first))"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k",
@@ -2759,9 +2759,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "persona pins: magistralstrategist",
-      "purpose_or_replacement": "persona pins: magistralstrategist",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "the Strategist persona moved to K2-Horizon, the auto-reasoning default; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Strategist persona moved to K2-Horizon, the auto-reasoning default",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -2769,7 +2769,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_unsloth_Magistral-Small-2509-GGUF-Q8_0-ctx64k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/unsloth/Qwen-AgentWorld-35B-A3B-GGUF:UD-Q4_K_XL",
@@ -2790,8 +2790,8 @@
       "test_if_needed": null,
       "stop_rule": null,
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "no home: bench-only / registered-only / dashboards-only (ruling 2026-09-07: bench-only does not confer a purpose)",
-      "purpose_or_replacement": "fold bench seat + backends registration; remove alias/weights; shared survivor weights stay intact",
+      "decision_reason": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1",
       "evidence_refs": [
         "dep scan: no production ref",
         "attempt artifacts in tasks.json"
@@ -2800,7 +2800,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_unsloth_Qwen-AgentWorld-35B-A3B-GGUF-UD-Q4_K_XL"
       ],
       "verified_storage_effect_bytes": 0,
-      "closed_at": "removed 2026-09-12 (round 2: verified bench-only via full YAML parse, no real production ref; ollama rm executed)"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/unsloth/Qwen-AgentWorld-35B-A3B-GGUF:UD-Q4_K_XL-ctx64k",
@@ -2819,8 +2819,8 @@
       "test_if_needed": null,
       "stop_rule": null,
       "final_disposition": "REMOVED_CLOSED",
-      "decision_reason": "no home: bench-only / registered-only / dashboards-only (ruling 2026-09-07: bench-only does not confer a purpose)",
-      "purpose_or_replacement": "fold bench seat + backends registration; remove alias/weights; shared survivor weights stay intact",
+      "decision_reason": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1",
       "evidence_refs": [
         "dep scan: no production ref",
         "attempt artifacts in tasks.json"
@@ -2829,7 +2829,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#hf.co_unsloth_Qwen-AgentWorld-35B-A3B-GGUF-UD-Q4_K_XL-ctx64k"
       ],
       "verified_storage_effect_bytes": 0,
-      "closed_at": "2026-09-07 (determination; removed 2026-09-12 (WFE cleanup pass, ollama rm executed, verified against live config/portal.yaml first))"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL",
@@ -3934,9 +3934,9 @@
       "decision_question": null,
       "test_if_needed": null,
       "stop_rule": null,
-      "final_disposition": "INTEGRATED",
-      "decision_reason": "routed: variants.lite.model_hint",
-      "purpose_or_replacement": "routed: variants.lite.model_hint",
+      "final_disposition": "REMOVED_CLOSED",
+      "decision_reason": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1; operator-approved removal 2026-12-28",
+      "purpose_or_replacement": "the Agentic Coder (Lite) persona moved to Laguna-XS-2.1",
       "evidence_refs": [
         "config refs (dep scan)"
       ],
@@ -3944,7 +3944,7 @@
         "docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md#portal5_agentworld-35b-ud-q4_K_XL-ctx256k"
       ],
       "verified_storage_effect_bytes": null,
-      "closed_at": "2026-09-07"
+      "closed_at": "removed 2026-12-28"
     },
     {
       "item_id": "ollama:portal5/cadmium:Q4_K_M",

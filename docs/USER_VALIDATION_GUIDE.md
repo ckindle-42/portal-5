@@ -51,7 +51,7 @@ Workspace IDs and model hints come from `config/portal.yaml`; the listed variant
 | `auto-spl` | general | `Qwen3.8-27B-oQ4e-mtp` | `nano` |
 | `auto-security` | security | `Inkling-2-Mini-oQ4e-mtp` | `uncensored`, `pentest`, `blueteam`, `redteam`, `redteam-deep`, `purpleteam`, `purpleteam-deep`, `purpleteam-exec`, `blueteam-orchestrated`, `blueteam-council`, `security-council-qwen36-27b`, `bully-handoff-drafter`, `security-tool-granite41-8b`, `security-council-granite41-30b`, `security-council-mistral-small32-24b`, `security-expert-foundation-sec-8b` |
 | `tools-specialist` | general | `hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k` | `fast` |
-| `auto-reasoning` | general | `hf.co/bartowski/K2-Horizon-MoVA-36B-A4B-GGUF:Q4_K_M-ctx64k` | `deep`, `math`, `glm-thinker`, `magistralstrategist` |
+| `auto-reasoning` | general | `hf.co/bartowski/K2-Horizon-MoVA-36B-A4B-GGUF:Q4_K_M-ctx64k` | `deep`, `math`, `glm-thinker` |
 | `auto-council` | general | `gemma-4-26b-a4b-it-QAT-4bit` | — |
 | `ai-council` | council | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k` | — |
 | `auto-documents` | documents | `gemma4:26b-a4b-it-qat-ctx32k` | `extract-uncensored` |

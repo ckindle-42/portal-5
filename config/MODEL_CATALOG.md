@@ -1384,7 +1384,9 @@ The audit treats a hot baked tag as a gap even when the workspace pins a complia
 
 ---
 
-### `gemma4:31b-it-qat-ctx8k`
+### `gemma4:31b-it-qat-ctx8k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the Gemma Vision persona moved to Gemma 4 26B.
 
 `gemma4:31b-it-qat-ctx8k` is a derived variant of `gemma4:31b-it-qat` that pins the 8192-token window into the Modelfile. `config/backends.yaml` registers it under the `vision` group with `supports_tools: true`, the same placement as its 31B Dense QAT parent. The cap is applied with `portal models apply-params` because the chat-completions endpoint refuses per-request `options.num_ctx` overrides; a separate tag is the only way to bound context per workspace. Unlike the base model, this derived id has no workspace `model_hint` of its own in `config/portal.yaml`.
 
@@ -1394,7 +1396,9 @@ The sole config grounding is the `vision` group entry in `config/backends.yaml`;
 
 ---
 
-### `gemma4:31b-it-qat-ctx16k`
+### `gemma4:31b-it-qat-ctx16k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the Gemma Vision persona moved to Gemma 4 26B.
 
 `gemma4:31b-it-qat-ctx16k` is the 16384-token derived tag of `gemma4:31b-it-qat` (same weights as the ctx8k tag — 0 extra bytes), minted 2026-11-24 when the `auto-vision::gemma_vision` variant moved off the 8k seat. `config/backends.yaml` registers it under the `vision` group with `supports_tools: true`, the same placement as its parent and ctx8k sibling; `config/portal.yaml` makes it the `gemma_vision` variant `model_hint` with `context_limit: 16384`.
 
@@ -1538,7 +1542,9 @@ The old body was the generic derived-tag template copied across the ctx-family u
 
 ---
 
-### `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M`
+### `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the GLM Deep Thinker persona moved to GLM-4.7-Flash.
 
 `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M` is the bartowski Q4_K_M of GLM-Z1-32B-0414, the non-rumination deep-thinking sibling of GLM-Z1-Rumination-32B. `config/backends.yaml` registers it in the `general`, `coding`, and `reasoning` groups with `supports_tools: false` in each; OpenAI tool calls were not probed. `config/portal.yaml` does not select this base id. `auto-reasoning::glm-thinker` selects the derived `-ctx32k` tag. The vendor card (zai-org/GLM-Z1-32B-0414) samples at temperature 0.6, top_p 0.95, top_k 40, with max_new_tokens 30000. The bartowski README publishes a system-role prompt that ends in `<think>` and no sampling numbers. The served native window is 32768; YaRN past 8192 is not enabled.
 
@@ -1548,7 +1554,9 @@ The id is registered beside the Rumination tags so the glm-thinker seat can leav
 
 ---
 
-### `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k`
+### `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the GLM Deep Thinker persona moved to GLM-4.7-Flash.
 
 `hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k` is the 32K-context derived tag of GLM-Z1-32B-0414 Q4_K_M (`_derive_ctx_tag` at context 32768). `config/backends.yaml` registers it in the `general`, `coding`, and `reasoning` groups with `supports_tools: false` in each. `config/portal.yaml` selects it as the `model_hint` for `auto-reasoning::glm-thinker`, with `context_limit` 32768, `predict_limit` 16384, temperature 0.6, top_p 0.95, top_k 40, and `think: true`. This change does not create the Ollama tag. `portal models apply-params` bakes `PARAMETER num_ctx 32768`, because Ollama ignores request-time `options.num_ctx`.
 
@@ -1588,7 +1596,9 @@ The old body was the generic ctx-cap template. Re-grounding pins the derived tag
 
 ---
 
-### `hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k`
+### `hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** no persona used it, and Ornith 1.5 already holds a coding seat.
 
 `hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k` is the 64K-context derived tag of Ornith-1.0-35B. `config/backends.yaml` registers the `-ctx64k` tag in the `coding` group with `supports_tools: true`; the base `Q4_K_M` id appears in both `general` (false) and `coding` (true), so the capped tag keeps the coding-group tool capability while extending the window. `config/portal.yaml` selects this exact tag as the `model_hint` for the `ornith` variant of `auto-coding`, whose description records the 2026-06-30 promotion from `bench-ornith-35b` on strong tool-chain and SWE-handoff probe markers. `PARAMETER num_ctx 65536` is baked in via `portal models apply-params` because Ollama ignores request-time `options.num_ctx`. The base id remains `bench-ornith-35b`'s `model_hint`.
 
@@ -1648,7 +1658,9 @@ This derived tag's grounding is its `config/backends.yaml` entry, not a workspac
 
 ---
 
-### `hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k`
+### `hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the Strategist persona moved to K2-Horizon, the auto-reasoning default.
 
 `hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k` is the 64K-context derived tag of the Magistral-Small-2509 general-pool entry, registered in `config/backends.yaml` under the `general` group with `supports_tools: false`, inheriting the base tag's verdict. The `PARAMETER num_ctx 65536` is baked into the tag because Ollama's chat completions ignore request-time `options.num_ctx`, so the context cap must be a distinct model id. It has no `config/portal.yaml` workspace binding, so this entry exists solely to satisfy backend registry parity and to give a long-context variant of a reasoning-capable model a pullable id. Full model detail lives in the base tag's entry.
 
@@ -1668,7 +1680,9 @@ The distinguishing fact is routing: `config/portal.yaml` resolves the `auto-agen
 
 ---
 
-### `portal5/agentworld-35b:ud-q4_K_XL-ctx256k`
+### `portal5/agentworld-35b:ud-q4_K_XL-ctx256k` — DROPPED (2026-12-28, operator)
+
+**Removed 2026-12-28:** the Agentic Coder (Lite) persona moved to Laguna-XS-2.1.
 
 `portal5/agentworld-35b:ud-q4_K_XL-ctx256k` is the full-native-context derived tag of the AgentWorld world model, added 2026-08-26 as the `model_hint` of the `auto-coding` `lite` variant, replacing the undersized `-ctx64k` tag. `config/backends.yaml` registers it in the `coding` group with `supports_tools: true`, verified live via a direct `/api/chat` tool-call probe (clean `tool_calls`, correctly typed arguments). `PARAMETER num_ctx 262144` is baked in via `portal models apply-params`. The separate `general`-group `-ctx64k` entry (used by `auto-agentic`'s lite variant, a different workspace) was left out of scope.
 

@@ -53,7 +53,7 @@ SECTIONS: tuple[ModelSection, ...] = (
     ModelSection(
         "S4",
         4,
-        "Gemma 4 Family (26B-A4B / 31B / 12B / E4B / oMLX)",
+        "Gemma 4 Family (26B-A4B / 12B / E4B / oMLX)",
         "auto-documents, auto-daily::gemma-fast, hunt-reasoning, auto-council, "
         "auto-vision::gemma_vision, auto-audio (STT/TTS), tools-specialist::fast.",
     ),
@@ -61,8 +61,7 @@ SECTIONS: tuple[ModelSection, ...] = (
         "S5",
         5,
         "Daily, Research & Reasoning Specialists",
-        "Nemotron-3.5-Lightning, Nex-N2-mini, K2-Horizon-MoVA, glm-4.7-flash, "
-        "GLM-Z1-32B, Magistral-Small, DeepSeek-R1.",
+        "Nemotron-3.5-Lightning, Nex-N2-mini, K2-Horizon-MoVA, glm-4.7-flash, DeepSeek-R1.",
     ),
     ModelSection(
         "S6",

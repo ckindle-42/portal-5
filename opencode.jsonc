@@ -108,7 +108,7 @@
           }
         },
         "agenticlite": {
-          "name": "Portal · Agentic Lite (AgentWorld 35B, 45 t/s, MCP/SWE/Terminal)",
+          "name": "Portal · Agentic Lite (Laguna-XS-2.1 33B, Portal tools)",
           "capabilities": {
             "input": ["text", "image"],
             "reasoning": {"supported": true}

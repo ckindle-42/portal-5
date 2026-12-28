@@ -490,31 +490,6 @@ workspaces:
     tools: []
     expose_to_owui: false
     enable_web_search: false
-  bench-magistral-small:
-    module: eval
-    name: "🔬 Bench · Magistral-Small-2509 Q8_0 ctx64k (Mistral)"
-    description: "Slot-fix (TASK-DECISION-GATE-001): bench-orphaned tag added so the pending-verdict evidence miner can produce valid data. Model: hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k. Runtime capabilities verified via `ollama show`: ['completion', 'vision', 'tools']. PROMOTE_POLICY=confirm."
-    model_hint: "hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k"
-    ctx_validated: true
-    # 32768 = budget target: min(card 131072, 32K, half of the 65536 window)
-    # (reasoning_budget_fit; adjusted, not tested)
-    predict_limit: 32768
-    max_concurrent: 1
-    keep_alive: "5m"
-    # TASK_SAMPLING_PROFILE_AUDIT_V1: replaces the generic bench default with
-    # Mistral's verified Magistral profile — vendor generation_config.json/
-    # README exact match on temp/top_p; unsloth's docs.models page adds
-    # min_p/repeat_penalty the vendor left undocumented. Single profile, no
-    # thinking/instruct split documented (Magistral is reasoning-only).
-    temperature: 0.7
-    top_p: 0.95
-    min_p: 0.01
-    repeat_penalty: 1.0
-    # Magistral is reasoning-only (no instruct mode) — keep thinking on.
-    think: true
-    tools: []
-    expose_to_owui: false
-    enable_web_search: false
   bench-spark-x26:
     module: eval
     name: 🔬 Bench · Spark-X2.6-4B (Q4_K_M ctx64k)

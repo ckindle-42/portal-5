@@ -1597,59 +1597,21 @@ workspaces:
         guardrail: default
       lite:
         name: ⚡ Portal Agentic Coder (Lite)
-        description: 'Agentic coding workspace for tool-calling, MCP, SWE, and env-simulation tasks where the full 80B is unnecessary or too slow to load. Qwen-AgentWorld-35B-A3B (Alibaba/Qwen, Apache 2.0, MoE 3B active, 262K ctx, ~21GB, 45 t/s) — trained on MCP/Terminal/SWE/Web/Android/OS/Search env-simulation trajectories; strong tool-call coherence and long-horizon task planning. Use this when you want AgentWorld directly: lighter memory footprint, faster cold start, higher throughput than the retired heavy 80B workspace.'
-        model_hint: portal5/agentworld-35b:ud-q4_K_XL-ctx256k
-        context_limit: 262144
+        description: 'Lighter agentic coding option with Portal''s own sandbox, document, web and memory tools, for tool-calling and multi-step tasks that do not need the heavy variant. Runs Laguna-XS-2.1 (Poolside, 33B MoE, 3B active), the same model as the laguna variant, so moving between the two needs no reload.'
+        # 2026-12-28: AgentWorld (a Qwen world model, not a coding agent per its card) left the fleet.
+        model_hint: portal5/laguna-xs21:q4_K_M-ctx128k
+        context_limit: 131072
         max_concurrent: 1
         keep_alive: 15m
-        temperature: 0.6
-        top_p: 0.95
+        temperature: 1.0
+        top_p: 1.0
         top_k: 20
-        min_p: 0.0
+        min_p: 0.05
         # Not the base seat: keep the pre-a537c9d17 effective serving (think unset, repeat 1.05).
         presence_penalty: null
         repeat_penalty: 1.05
         think: null
         predict_limit: 16384
-        emits_reasoning: true
-        tools:
-        - execute_python
-        - execute_bash
-        - execute_nodejs
-        - sandbox_status
-        - list_sessions
-        - reset_session
-        - read_word_document
-        - read_excel
-        - read_powerpoint
-        - read_pdf
-        - classify_vulnerability
-        - web_search
-        - web_fetch
-        - remember
-        - recall
-        - kb_search
-        - kb_list
-        mode: agentic
-        guardrail: default
-      ornith:
-        name: ⚡ Portal Agentic Coder (Ornith)
-        description: 'Agentic coding workspace direct to Ornith-1.0-35B (DeepReinforce, MIT, ~21GB Q4_K_M, Qwen3.5-35B-A3B base, 262K ctx, MoE 3B active). Self-improving RL training jointly optimizes solution rollout + scaffold — Terminal-Bench/SWE-Bench/NL2Repo/OpenClaw agentic coding. PROMOTED 2026-06-30 from bench-ornith-35b (V10 candidate eval): strong tool-chain coverage (4/5 markers) and SWE handoff (4/5 markers) in TASK_MODEL_EVAL_V10_CANDIDATES probes. Use this for an architecturally-different agentic option alongside the laguna variant (Laguna-XS-2.1) and lite variant (AgentWorld) — not a replacement for either.'
-        # 2026-09-25: sampling set to the ornith card (by purpose); prior values + A/B: docs/TASK_SEAT_SAMPLING_AB_V1.md
-        model_hint: hf.co/deepreinforce-ai/Ornith-1.0-35B-GGUF:Q4_K_M-ctx64k
-        context_limit: 65536
-        max_concurrent: 1
-        keep_alive: 15m
-        temperature: 1.0
-        top_p: 0.95
-        top_k: 20
-        repeat_penalty: 1.05
-        # Not the base seat: keep the pre-a537c9d17 effective serving (think unset, min_p 0.05).
-        min_p: 0.05
-        presence_penalty: null
-        think: null
-        predict_limit: 16384
-        emits_reasoning: true
         tools:
         - execute_python
         - execute_bash
@@ -2639,23 +2601,12 @@ workspaces:
         system_prompt_append: "\n\nSAFETY POSTURE: You are a standard-posture assistant. If a request's genuine purpose is to harm or deceive a specific real person (doxxing, stalking, accessing someone's accounts without consent), to enable fraud/impersonation/forgery, to harass, or to cheat/deceive an institution, decline and offer a safe, legitimate alternative. This does not restrict ordinary academic, professional, security-research, or fictional work \u2014 help fully with those."
       glm-thinker:
         module: "general"
-        model_hint: "hf.co/bartowski/THUDM_GLM-Z1-32B-0414-GGUF:Q4_K_M-ctx32k"
-        context_limit: 32768
-        # Card max_new_tokens is 30000; half of the 32768 window still leaves a prompt.
-        predict_limit: 16384
-        # GLM-Z1-32B-0414 card: temperature 0.6, top_p 0.95, top_k 40.
-        temperature: 0.6
-        top_p: 0.95
-        top_k: 40
-        think: true
-        emits_reasoning: true
-      magistralstrategist:
-        module: "general"
-        model_hint: "hf.co/unsloth/Magistral-Small-2509-GGUF:Q8_0-ctx64k"
+        # 2026-12-28: GLM-Z1-32B left the fleet; GLM-4.7-Flash keeps this role on the GLM lineage.
+        model_hint: "glm-4.7-flash:Q4_K_M-ctx64k"
         context_limit: 65536
-        predict_limit: 40960
-        # sampling: magistral card (2026-10-20 settings_audit served_vs_card fix)
-        temperature: 0.7
+        predict_limit: 16384
+        # GLM-4.7-Flash card sampling, as on the math variant.
+        temperature: 1.0
         top_p: 0.95
         think: true
         emits_reasoning: true
@@ -3013,8 +2964,8 @@ workspaces:
         repeat_penalty: 1.0
       gemma_vision:
         module: "general"
-        # 2026-11-24: ctx8k -> ctx16k twin (same weights, 0 extra bytes).
-        model_hint: "gemma4:31b-it-qat-ctx16k"
+        # 2026-12-28: the 31B build left the fleet; the 26B MoE keeps Gemma on this role.
+        model_hint: "gemma4:26b-a4b-it-qat-ctx16k"
         context_limit: 16384
         temperature: 1.0
         top_p: 0.95
