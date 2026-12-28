@@ -25,8 +25,8 @@ omlx-coding-models:
     supports_tools: true  # on disk as of 2026-10-21; supports_tools still unverified
   - id: Huihui-Qwen3.6-27B-abliterated-MLX-4bit
     supports_tools: true  # 2026-10-21 re-screen; unverified until kit probe
-  - id: unsloth--Qwen3.6-27B-UD-MLX-4bit
-    supports_tools: true  # 2026-10-21 dense reference; unverified until kit probe
+  - id: Qwen3.6-27B-oQ4e-mtp
+    supports_tools: true  # dense reference; 2026-12-28 repointed from the UD-MLX build
 
 # --- under backends: id omlx-coding, aliases: ---
 # 2026-11-13: empty — the two belt-and-braces GGUF-tag aliases this block used to

@@ -76,7 +76,8 @@ DIRECT_MODELS = {
         # and compliance resolve through their model_hint aliases now.
         "auto-documents": "gemma-4-26b-a4b-it-QAT-4bit",
         "auto-security": "VulnLLM-R-7B-4bit",
-        "auto-research": "Tongyi-DeepResearch-30B-A3B-abliterated-4bit",
+        # The research seat (Nex-N2-mini) has no oMLX build; Qwen4-35B-A3B is the closest size and type.
+        "auto-research": "Qwen4-35B-A3B-oQ4e-mtp",
         "auto-reasoning": "DeepSeek-R1-0528-Qwen3-8B-4bit",
         "auto-spl": "Qwen3-Coder-30B-A3B-Instruct-4bit",
         "auto-compliance": "Qwen3.8-27B-oQ4e-mtp",
@@ -88,7 +89,7 @@ DIRECT_MODELS = {
         "auto-daily": "gemma4:26b-a4b-it-qat-ctx8k",
         "auto-documents": "gemma4:26b-a4b-it-qat-ctx32k",
         "auto-security": "hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k",
-        "auto-research": "huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k",
+        "auto-research": "hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k",
         "auto-reasoning": "hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k",
         "auto-spl": "qwen3-coder:30b-a3b-q4_K_M-ctx16k",
         "auto-compliance": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k",

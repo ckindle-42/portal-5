@@ -60,7 +60,8 @@ MODEL_WEIGHTS: dict[str, tuple[str, int]] = {
     "vulnllm": ("VulnLLM-R-7B-4bit", 10),
     "deepseek-r1": ("DeepSeek-R1-0528-Qwen3-8B-4bit", 9),
     "qwen-vl": ("Qwen3-VL-32B-Instruct-4bit", 8),
-    "tongyi-research": ("Tongyi-DeepResearch-30B-A3B-abliterated-4bit", 8),
+    # The research seat (Nex-N2-mini) has no oMLX build; Qwen4-35B-A3B is the closest size and type.
+    "research": ("Qwen4-35B-A3B-oQ4e-mtp", 8),
     "granite-30b": ("granite-4.1-30b-4bit", 7),
     "gemma-daily": ("gemma-4-26b-a4b-it-QAT-4bit", 4),
     "hauhaucs-creative": ("Qwen3.6-35B-A3B-HauhauCS-Aggressive-4bit", 4),
@@ -76,7 +77,7 @@ OLLAMA_MODEL_WEIGHTS: dict[str, tuple[str, int]] = {
     "vulnllm": ("hf.co/mradermacher/VulnLLM-R-7B-GGUF:q4_K_M-ctx8k", 10),
     "deepseek-r1": ("hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k", 9),
     "qwen-vl": ("qwen3-vl:32b-ctx16k", 8),
-    "tongyi-research": ("huihui_ai/tongyi-deepresearch-abliterated:latest-ctx64k", 8),
+    "research": ("hf.co/sjakek/Nex-N2-mini-GGUF:UD-Q4_K_M-ctx32k", 8),
     "granite-30b": ("granite4.1:30b-ctx64k", 7),
     "gemma-daily": ("gemma4:26b-a4b-it-qat-ctx8k", 4),
     "hauhaucs-creative": (

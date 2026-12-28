@@ -88,8 +88,10 @@ state.
 | 2 | B | `auto-coding::kit-qwen38-27b-b` | `kitqwen3827bb` | `Qwen3.8-27B-oQ4e-mtp` |
 | 3 | A | `auto-coding::kit-huihui36-a` | `kithuihui36a` | `Huihui-Qwen3.6-27B-abliterated-MLX-4bit` |
 | 4 | B | `auto-coding::kit-huihui36-b` | `kithuihui36b` | `Huihui-Qwen3.6-27B-abliterated-MLX-4bit` |
-| 5 | A | `auto-coding::kit-qwen36-27b-a` | `kitqwen3627ba` | `unsloth--Qwen3.6-27B-UD-MLX-4bit` |
-| 6 | B | `auto-coding::kit-qwen36-27b-b` | `kitqwen3627bb` | `unsloth--Qwen3.6-27B-UD-MLX-4bit` |
+| 5 | A | `auto-coding::kit-qwen36-27b-a` | `kitqwen3627ba` | `Qwen3.6-27B-oQ4e-mtp` |
+| 6 | B | `auto-coding::kit-qwen36-27b-b` | `kitqwen3627bb` | `Qwen3.6-27B-oQ4e-mtp` |
+
+Seats 5 and 6 ran on `unsloth--Qwen3.6-27B-UD-MLX-4bit` before 2026-12-28; do not compare their rows across that date.
 
 Every seat in the list carries a persona, so `seat_rescreen.sh` and `seat_screen2.sh`
 screen either arm by slug. `scripts/seat_screen/kit/run_list.txt` holds these six

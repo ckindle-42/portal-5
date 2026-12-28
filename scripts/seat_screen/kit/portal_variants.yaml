@@ -20,10 +20,10 @@
 # ---------- auto-coding.variants ----------
 
 kit-qwen36-27b:
-  name: "Kit dense reference — Qwen3.6-27B UD"
+  name: "Kit dense reference — Qwen3.6-27B oQ4e"
   client_tools_only: true
-  description: "Test seat. Re-screen 2026-10-21. Dense Qwen3.6-27B reference on oMLX: raw id unsloth--Qwen3.6-27B-UD-MLX-4bit (on disk and in live /v1/models). Also on omlx-general; the omlx-coding row is what makes auto-coding hit it first."
-  model_hint: unsloth--Qwen3.6-27B-UD-MLX-4bit
+  description: "Test seat. Re-screen 2026-10-21. Dense Qwen3.6-27B reference on oMLX: raw id Qwen3.6-27B-oQ4e-mtp (on disk and in live /v1/models). Also on omlx-general; the omlx-coding row is what makes auto-coding hit it first."
+  model_hint: Qwen3.6-27B-oQ4e-mtp
   context_limit: 131072
   predict_limit: 32768
   # qwen3.6 thinking_precise_coding, same card row as kit-qwen36-35b
@@ -252,10 +252,10 @@ kit-huihui36-a:
     - recall
 
 kit-qwen36-27b-a:
-  name: "Kit think-A — Qwen3.6-27B UD"
+  name: "Kit think-A — Qwen3.6-27B oQ4e"
   client_tools_only: true
-  description: "Test seat, think A/B arm A. oMLX unsloth--Qwen3.6-27B-UD-MLX-4bit by raw id; card instruct sampling with think off. Pair with kit-qwen36-27b-b."
-  model_hint: unsloth--Qwen3.6-27B-UD-MLX-4bit
+  description: "Test seat, think A/B arm A. oMLX Qwen3.6-27B-oQ4e-mtp by raw id; card instruct sampling with think off. Pair with kit-qwen36-27b-b."
+  model_hint: Qwen3.6-27B-oQ4e-mtp
   context_limit: 131072
   predict_limit: 32768
   # arm A sampling: qwen3.6 instruct mode, same card row as kit-huihui36-a
@@ -378,10 +378,10 @@ kit-huihui36-b:
     - recall
 
 kit-qwen36-27b-b:
-  name: "Kit think-B — Qwen3.6-27B UD"
+  name: "Kit think-B — Qwen3.6-27B oQ4e"
   client_tools_only: true
-  description: "Test seat, think A/B arm B. oMLX unsloth--Qwen3.6-27B-UD-MLX-4bit by raw id; card precise-coding thinking sampling plus thinking_budget 8192. Pair with kit-qwen36-27b-a."
-  model_hint: unsloth--Qwen3.6-27B-UD-MLX-4bit
+  description: "Test seat, think A/B arm B. oMLX Qwen3.6-27B-oQ4e-mtp by raw id; card precise-coding thinking sampling plus thinking_budget 8192. Pair with kit-qwen36-27b-a."
+  model_hint: Qwen3.6-27B-oQ4e-mtp
   context_limit: 131072
   predict_limit: 32768
   # arm B sampling: qwen3.6 thinking_precise_coding, same card row as
