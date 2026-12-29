@@ -18,33 +18,27 @@ if [ -d /app/data/portal5_kb_sources ]; then
     chown -R portal:portal /app/data/portal5_kb_sources 2>/dev/null || true
 fi
 
-# Proxmox secrets not mounted: container still starts, no empty .ssh dir, lab tools off.
-have_ssh_key=0
-have_known_hosts=0
+# Stage the proxmox SSH key/known_hosts (bind-mounted read-only, host permission
+# bits that the non-root `portal` user usually can't read) into portal's own
+# $HOME with correct ownership + mode before dropping privileges. No-op when
+# the proxmox MCP's secrets aren't mounted (every other MCP service).
 if [ -f /run/secrets/proxmox_ssh_key ]; then
-    have_ssh_key=1
-fi
-if [ -f /run/secrets/proxmox_known_hosts ]; then
-    have_known_hosts=1
-fi
-if [ "$have_ssh_key" -eq 0 ] && [ "$have_known_hosts" -eq 0 ]; then
-    echo "[portal-5] Proxmox lab tools are off: /run/secrets/proxmox_ssh_key and /run/secrets/proxmox_known_hosts are not mounted, so proxmox_node_exec and proxmox_container_exec cannot reach the lab."
-fi
-if [ "$have_ssh_key" -eq 1 ]; then
-    mkdir -p /home/portal/.ssh
     cp /run/secrets/proxmox_ssh_key /home/portal/.ssh/id_ed25519
-    chown -R portal:portal /home/portal/.ssh
-    chmod 700 /home/portal/.ssh
+    chown portal:portal /home/portal/.ssh/id_ed25519
     chmod 600 /home/portal/.ssh/id_ed25519
     export PROXMOX_SSH_KEY=/home/portal/.ssh/id_ed25519
 fi
-if [ "$have_known_hosts" -eq 1 ]; then
-    mkdir -p /home/portal/.ssh
+if [ -f /run/secrets/proxmox_known_hosts ]; then
     cp /run/secrets/proxmox_known_hosts /home/portal/.ssh/known_hosts
-    chown -R portal:portal /home/portal/.ssh
-    chmod 700 /home/portal/.ssh
+    chown portal:portal /home/portal/.ssh/known_hosts
     chmod 644 /home/portal/.ssh/known_hosts
     export PROXMOX_SSH_KNOWN_HOSTS=/home/portal/.ssh/known_hosts
+fi
+
+if [ -n "${PROXMOX_MCP_PORT:-}" ]; then
+    for _f in proxmox_ssh_key proxmox_known_hosts; do
+        [ -f "/run/secrets/$_f" ] || echo "[portal-5] Proxmox lab shell tools are off: no $_f on this host (see PROXMOX_SSH_KEY in .env.example)"
+    done
 fi
 
 # Drop to portal user and exec the service command. Non-login `su -s ... -c`

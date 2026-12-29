@@ -10,6 +10,7 @@ ENV_FILE="$PORTAL_ROOT/.env"
 source "$PORTAL_ROOT/scripts/lib/venv_preflight.sh"
 # shellcheck source=scripts/lib/util.sh
 source "$PORTAL_ROOT/scripts/lib/util.sh"
+export_proxmox_secret_mounts
 # shellcheck source=scripts/lib/services.sh
 source "$PORTAL_ROOT/scripts/lib/services.sh"
 # shellcheck source=scripts/lib/lab.sh
