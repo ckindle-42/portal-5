@@ -691,7 +691,7 @@ def run_selected(settings: Settings, opts: RunnerOptions) -> RunState:
     previous, resume_meta = _load_previous(opts, lineage=fingerprint, refused=refused)
     for item in refused:
         print(
-            f"--rerun-failed refused to keep {item['scenario_id']}: {item['reason']}",
+            f"--{opts.resume_mode} refused to keep {item['scenario_id']}: {item['reason']}",
             file=sys.stderr,
         )
     if previous:
@@ -922,14 +922,15 @@ def _absorb_lineage(row: QATResult, raw: dict[str, object]) -> None:
 def _resume_disposition(
     opts: RunnerOptions, row: QATResult, lineage: tuple[str, str, str] | None
 ) -> str:
-    """keep, drop (re-run), or refuse (configuration does not match this run)."""
+    """keep, drop (re-run), or refuse (configuration does not match this run).
+
+    The lineage refusal applies in every resume mode: an --append run keeps only
+    rows whose git sha and config hashes match this checkout, so a configuration
+    change across an append is visible before any row runs.
+    """
     if opts.resume_mode == "rerun-failed" and _rerun_target(row):
         return "drop"
-    if (
-        opts.resume_mode == "rerun-failed"
-        and lineage is not None
-        and _lineage_mismatch(row, lineage)
-    ):
+    if lineage is not None and _lineage_mismatch(row, lineage):
         return "refuse"
     return "keep"
 
@@ -970,11 +971,12 @@ def _load_previous(
     lineage: tuple[str, str, str] | None = None,
     refused: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, QATResult], str]:
-    """--append keeps all rows; --rerun-failed keeps only non-failed rows.
+    """--append keeps matching rows; --rerun-failed keeps only non-failed rows.
 
     Second return: the resumed run's recorded git sha, "" when its run dir
-    predates provenance records. A kept row whose sha or config hashes differ
-    from `lineage` is refused (not kept) and named in `refused`.
+    predates provenance records. A kept row whose git sha or config hashes
+    differ from `lineage` is refused (not kept) and named in `refused`, in
+    either resume mode, before any row runs.
     """
     if opts.resume_dir is None or not opts.resume_mode:
         return {}, ""
@@ -1770,6 +1772,19 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
                 scenario.scenario_id,
                 Status.FAIL,
                 memory_error,
+                served_model=served_model,
+                backend=str(trace.get("backend") or ""),
+                defect_class=classify_defect(tool_misbehaved=True),
+            ),
+            tool_telemetry,
+        )
+    tool_error = _tool_expectation_error(scenario, tool_telemetry)
+    if tool_error:
+        return _record_tool_telemetry(
+            QATResult(
+                scenario.scenario_id,
+                Status.FAIL,
+                tool_error,
                 served_model=served_model,
                 backend=str(trace.get("backend") or ""),
                 defect_class=classify_defect(tool_misbehaved=True),

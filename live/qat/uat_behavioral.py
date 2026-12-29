@@ -1478,7 +1478,8 @@ def grade_case(
     }
     text = all_text if all_text is not None else "\n".join(turn.text for turn in turns)
     evidence["answer_tail"] = _bounded_answer_tail(text)
-    expected_turns = len(turns) if _has_media_job(turns) else len(case.prompts)
+    poll_turns = [turn for turn in turns if str(turn.prompt or "").startswith(_POLL_PREFIX)]
+    expected_turns = len(case.prompts) + len(poll_turns)
     transcript_error = validate_transcript(turns, expected_turns)
     if transcript_error:
         return [transcript_error], evidence

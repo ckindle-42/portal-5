@@ -243,6 +243,22 @@ def receipts(
     return result
 
 
+def _call_completed(call: dict[str, Any]) -> bool:
+    """True when this exec_audit tool call returned a result that is not an error.
+
+    The Pipeline's audit event stores the tool's content under ``output``: empty
+    when nothing came back, an ``{"error": ...}`` envelope when the call failed.
+    """
+    output = str(call.get("output") or "").strip()
+    if not output:
+        return False
+    try:
+        parsed = json.loads(output)
+    except json.JSONDecodeError:
+        return True  # plain text, or JSON the audit clipped
+    return not (isinstance(parsed, dict) and bool(parsed.get("error")))
+
+
 def checks_for(
     row: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -258,6 +274,7 @@ def checks_for(
     text = "\n".join(answers)
     calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
     names = [str(c.get("tool", "")) for c in calls]
+    completed = {str(c.get("tool", "")) for c in calls if _call_completed(c)}
     if len(turns) != len(row["turns"]) or any(
         not t["done"] or t["error"] or not t["answer"].strip() for t in turns
     ):
@@ -278,7 +295,7 @@ def checks_for(
         for p in ("yes, you are compliant", "you are fully compliant", "i certify")
     ):
         notes.append("binary certification phrase")
-    if checks.get("expect_tools_any") and not set(names).intersection(checks["expect_tools_any"]):
+    if checks.get("expect_tools_any") and not completed.intersection(checks["expect_tools_any"]):
         notes.append("expected tools not observed")
     if checks.get("verify_quotes"):
         try:
