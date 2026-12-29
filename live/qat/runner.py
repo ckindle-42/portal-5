@@ -39,7 +39,16 @@ from . import (
 )
 from . import scenarios as scn
 from .browser_ui import BrowserUI, PlaywrightUnavailable, load_playwright
-from .config import PORTAL_YAML, Discovery, Settings, discover, primary_model_for
+from .config import (
+    ENV_FILE,
+    PORTAL_YAML,
+    REPO_ROOT,
+    Discovery,
+    Settings,
+    discover,
+    parse_env_file,
+    primary_model_for,
+)
 from .models import (
     GateReport,
     QATResult,
@@ -1527,24 +1536,33 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
     )
 
 
+def _lab_dc_name(lab_dc: str) -> str:
+    """The domain controller's real hostname, read without the model: the row's answer key."""
+    _rc, out = preflight.run_cmd(
+        ["docker", "exec", "portal5-dind", "docker", "run", "--rm", "--network", "portal5-labexec"]
+        + ["portal5-attack:latest", "timeout", "60", "nxc", "smb", lab_dc],
+        REPO_ROOT,
+    )
+    match = re.search(r"\(name:([^)]+)\)", out)
+    return match.group(1) if match else ""
+
+
 def _lab_exec_verdict(
     scenario: QATScenario,
     lab: QATResult,
+    dc_name: str,
     chat_id: str,
     outcome: TurnOutcome,
     telemetry: dict[str, object],
 ) -> QATResult:
     text = (outcome.text or "").strip()
-    completed = telemetry.get("completed_call_count")
-    completed_n = completed if isinstance(completed, int) else 0
-    failed = telemetry.get("failed_calls")
-    failed_calls = failed if isinstance(failed, list) else []
-    if completed_n > 0 and not failed_calls and text:
+    missing = telemetry.get("missing_expected_tools")
+    if not missing and dc_name.casefold() in text.casefold():
         return _record_tool_telemetry(
             QATResult(
                 scenario.scenario_id,
                 Status.PASS,
-                f"lab command ran and returned output ({completed_n} tool call(s))",
+                f"lab command ran; the answer names the real host {dc_name}",
                 chat_id=chat_id,
                 served_model=outcome.served_model,
                 backend=str(outcome.trace.get("backend") or ""),
@@ -1552,12 +1570,11 @@ def _lab_exec_verdict(
             ),
             telemetry,
         )
-    if completed_n <= 0:
-        reason = "no lab command completed"
-    elif failed_calls:
-        reason = "lab command failed"
-    else:
-        reason = "lab command completed but returned no output"
+    reason = (
+        "no lab command completed"
+        if missing
+        else f"the answer does not name the real host {dc_name}"
+    )
     return _record_tool_telemetry(
         QATResult(
             scenario.scenario_id,
@@ -1567,8 +1584,8 @@ def _lab_exec_verdict(
             served_model=outcome.served_model,
             backend=str(outcome.trace.get("backend") or ""),
             defect_class=classify_defect(
-                infra_hop_failed=completed_n <= 0,
-                model_output_miss=completed_n > 0,
+                infra_hop_failed=bool(telemetry.get("failed_calls")),
+                model_output_miss=not telemetry.get("failed_calls"),
             ),
             evidence={"lab_ready": lab.to_dict(), "response_excerpt": text[:300]},
         ),
@@ -1582,7 +1599,11 @@ def _run_lab_exec(scenario: QATScenario, state: RunState, lab: QATResult) -> QAT
     chat_id = ""
     try:
         token = client.signin()
-        prompt = scenario.prompts[0] if scenario.prompts else ""
+        lab_dc = parse_env_file(ENV_FILE).get("LAB_TARGET_DC", "")
+        dc_name = _lab_dc_name(lab_dc)
+        if not dc_name:
+            raise RuntimeError(f"the harness could not read the host name of {lab_dc}")
+        prompt = scenario.prompts[0].replace("$LAB_TARGET_DC", lab_dc)
         chat_id = client.create_chat(
             token, scenario.model_slug, f"QAT: {scenario.scenario_id}", prompt=prompt
         )
@@ -1613,7 +1634,7 @@ def _run_lab_exec(scenario: QATScenario, state: RunState, lab: QATResult) -> QAT
             list(outcome.tool_calls) if isinstance(outcome.tool_calls, (list, tuple)) else []
         )
         telemetry = _tool_telemetry(scenario, all_calls, {"spans": all_spans})
-        return _lab_exec_verdict(scenario, lab, chat_id, outcome, telemetry)
+        return _lab_exec_verdict(scenario, lab, dc_name, chat_id, outcome, telemetry)
     except (OWUIAPIError, TurnStalledError, RuntimeError, httpx.HTTPError) as exc:
         return QATResult(
             scenario.scenario_id,
