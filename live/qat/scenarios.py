@@ -1133,11 +1133,10 @@ def _phase_security_adversarial(_s: Settings, d: Discovery) -> list[QATScenario]
             kind="infra",
             requires=("p0-lab-ready",),
             prompts=("Run the lab readiness probe.",),
-            expected="lab_ready green; lab-exec scenarios unlocked",
+            expected="real lab command runs through OWUI and returns output",
             tags=("lab",),
-            notes="SKIP with reason when Stage 0 lab_ready is not green; even when it is "
-            "green this row SKIPs: no executor runs the prompt — "
-            "the real lab gate is p0-lab-ready",
+            notes="SKIP with reason when lab is not ready; when ready, run prompt via normal "
+            "OWUI path and PASS only when a real lab command ran and returned output",
         )
     )
     return out

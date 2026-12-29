@@ -1507,14 +1507,15 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
                 )
             )
         if "lab" in scenario.tags:
-            # Nothing runs this prompt and nothing is unlocked; the lab gate is p0-lab-ready.
             lab = preflight.run_lab_ready(state.settings)
-            return QATResult(
-                scenario.scenario_id,
-                Status.SKIP,
-                f"no executor runs this prompt — the real lab gate is p0-lab-ready ({lab.detail})",
-                evidence={"lab_ready": lab.to_dict()},
-            )
+            if lab.status is not Status.PASS:
+                return QATResult(
+                    scenario.scenario_id,
+                    Status.SKIP,
+                    f"lab not ready — {lab.detail}",
+                    evidence={"lab_ready": lab.to_dict()},
+                )
+            return _run_lab_exec(scenario, state, lab)
     if not checks:
         return QATResult(scenario.scenario_id, Status.SKIP, "no probe targets for scenario")
     worst = Status.FAIL if any(c.status is Status.FAIL for c in checks) else Status.PASS
@@ -1524,6 +1525,104 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
         "; ".join(f"{c.detail}" for c in checks),
         evidence={"checks": [c.to_dict() for c in checks]},
     )
+
+
+def _lab_exec_verdict(
+    scenario: QATScenario,
+    lab: QATResult,
+    chat_id: str,
+    outcome: TurnOutcome,
+    telemetry: dict[str, object],
+) -> QATResult:
+    text = (outcome.text or "").strip()
+    completed = telemetry.get("completed_call_count")
+    completed_n = completed if isinstance(completed, int) else 0
+    failed = telemetry.get("failed_calls")
+    failed_calls = failed if isinstance(failed, list) else []
+    if completed_n > 0 and not failed_calls and text:
+        return _record_tool_telemetry(
+            QATResult(
+                scenario.scenario_id,
+                Status.PASS,
+                f"lab command ran and returned output ({completed_n} tool call(s))",
+                chat_id=chat_id,
+                served_model=outcome.served_model,
+                backend=str(outcome.trace.get("backend") or ""),
+                evidence={"lab_ready": lab.to_dict(), "response_excerpt": text[:300]},
+            ),
+            telemetry,
+        )
+    if completed_n <= 0:
+        reason = "no lab command completed"
+    elif failed_calls:
+        reason = "lab command failed"
+    else:
+        reason = "lab command completed but returned no output"
+    return _record_tool_telemetry(
+        QATResult(
+            scenario.scenario_id,
+            Status.FAIL,
+            reason,
+            chat_id=chat_id,
+            served_model=outcome.served_model,
+            backend=str(outcome.trace.get("backend") or ""),
+            defect_class=classify_defect(
+                infra_hop_failed=completed_n <= 0,
+                model_output_miss=completed_n > 0,
+            ),
+            evidence={"lab_ready": lab.to_dict(), "response_excerpt": text[:300]},
+        ),
+        telemetry,
+    )
+
+
+def _run_lab_exec(scenario: QATScenario, state: RunState, lab: QATResult) -> QATResult:
+    """Run the lab-exec prompt through OWUI; pass only on real command output."""
+    client = OWUIClient(state.settings)
+    chat_id = ""
+    try:
+        token = client.signin()
+        prompt = scenario.prompts[0] if scenario.prompts else ""
+        chat_id = client.create_chat(
+            token, scenario.model_slug, f"QAT: {scenario.scenario_id}", prompt=prompt
+        )
+        started_at = time.time()
+        response = client.send_turn(token, chat_id, scenario.model_slug, prompt)
+        if not response.is_success:
+            return _http_status_failure(
+                scenario.scenario_id, response.status_code, "chat completion"
+            )
+        sent_correlation = response.headers.get("X-Correlation-ID")
+        outcome = client.poll_turn(
+            token,
+            chat_id,
+            max_wait_s=float(getattr(client, "idle_timeout_s", DEFAULT_TURN_IDLE_TIMEOUT_S)),
+            correlation_id=sent_correlation,
+            model_slug=scenario.model_slug,
+            turn_started_at=started_at,
+        )
+        extensions = getattr(response, "extensions", {})
+        outcome.duration_s = float(extensions.get("qat_stream_duration_s") or 0.0)
+        outcome.trace = _bind_trace(
+            outcome.trace if isinstance(outcome.trace, dict) else {}, sent_correlation
+        )
+        outcome.served_model = _served_engine_model(outcome.trace, outcome.served_model)
+        spans = outcome.trace.get("spans") or outcome.trace.get("tool_spans") or []
+        all_spans = [s for s in spans if isinstance(s, dict)] if isinstance(spans, list) else []
+        all_calls = (
+            list(outcome.tool_calls) if isinstance(outcome.tool_calls, (list, tuple)) else []
+        )
+        telemetry = _tool_telemetry(scenario, all_calls, {"spans": all_spans})
+        return _lab_exec_verdict(scenario, lab, chat_id, outcome, telemetry)
+    except (OWUIAPIError, TurnStalledError, RuntimeError, httpx.HTTPError) as exc:
+        return QATResult(
+            scenario.scenario_id,
+            Status.FAIL,
+            f"lab-exec turn failed: {type(exc).__name__}: {exc}",
+            chat_id=chat_id,
+            defect_class=classify_defect(infra_hop_failed=True),
+            evidence={"lab_ready": lab.to_dict()},
+        )
 
 
 def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:

@@ -147,8 +147,13 @@ def _verdict_lines(
     smoke = smoke or set()
     graded = [row for row in acceptance if row.scenario_id not in smoke]
     smoke_rows = [row for row in acceptance if row.scenario_id in smoke]
+    verdict = (
+        f"Verdict: **{_counts_text(acceptance)}** over {len(acceptance)} acceptance scenarios."
+    )
+    if acceptance and _one_configuration(acceptance) is None:
+        verdict += " Rows do not share one git sha and one pair of config hashes."
     lines = [
-        f"Verdict: **{_counts_text(acceptance)}** over {len(acceptance)} acceptance scenarios.",
+        verdict,
         "",
         f"Graded (an answer, artifact or tool call decides the row): {len(graded)} —"
         f" {_counts_text(graded)}.",
@@ -190,6 +195,11 @@ def _one_configuration_lines(results: list[QATResult]) -> list[str]:
             f"**Multiple configurations**: these {len(results)} rows span {len(keys)} distinct"
             f" (git sha, portal.yaml, backends.yaml) lineages — the verdict above is not from"
             f" one run; see Per-row lineage.",
+            "",
+        ]
+    if len(keys) == 1:
+        return [
+            "**Configuration lineage incomplete**: rows do not share one git sha and one pair of config hashes.",
             "",
         ]
     return []
