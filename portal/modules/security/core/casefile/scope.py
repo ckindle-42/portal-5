@@ -1239,6 +1239,7 @@ def scope_case(
     sweeps: list[dict[str, Any]] = []
     affected: dict[tuple[str, str], dict[str, Any]] = {}
     errors: list[str] = []
+    unswept: list[dict[str, Any]] = []
     relationships: dict[str, list[dict[str, Any]]] = {"authentication": [], "process_execution": []}
     claims: list[dict[str, Any]] = []
     grounding: dict[str, Any] = {"mode": "not_run", "passed": False, "grounded_claims": 0}

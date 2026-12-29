@@ -5258,6 +5258,8 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         if not ranked:
             index_time_bounds = _index_time_bounds(collector, index)
     except Exception as exc:
+        if not leads and not any(rows.values()):
+            raise  # nothing collected: an error, not a partial hunt
         fatal_error = f"{type(exc).__name__}: {exc}"
         if leads and not evidence_quality:
             evidence_quality = _partition_placeholder_leads(leads)
