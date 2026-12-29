@@ -36,6 +36,11 @@ from portal.platform.inference.router.anthropic_compat import (
 )
 from portal.platform.inference.router.auth import _verify_admin_key, _verify_key
 from portal.platform.inference.router.capacity_fallback import try_capacity_fallback
+from portal.platform.inference.router.compliance_dates import (
+    dated_answer,
+    not_in_force,
+    question_date,
+)
 from portal.platform.inference.router.concurrency import (
     RequestSlot,
 )
@@ -2004,15 +2009,35 @@ async def _dispatch_code_owned_compliance_judgment(
     tool_call_id = "code-owned-compliance-judgment"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
+    valid_at = question_date(question)
+    params: dict[str, Any] = {
+        "question": question,
+        "ref": ref,
+        "store": False,
+        "structured_judgment": True,
+    }
+    if valid_at:
+        params["valid_at"] = valid_at
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False, "structured_judgment": True},
+        params,
         request_id=request_id,
         workspace_id=workspace_id,
         trusted_internal=True,
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
+        if reason := not_in_force(result, valid_at, ref):
+            trace_span(
+                "tool.completed",
+                tool="compliance_ask",
+                tool_call_id=tool_call_id,
+                outcome="ok",
+                duration_ms=elapsed_ms,
+                verdict="NOT_IN_FORCE",
+            )
+            trace_note(compliance_judgment="NOT_IN_FORCE", compliance_judgment_ref=ref)
+            return reason
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
         trace_span(
             "tool.completed",
@@ -2053,7 +2078,7 @@ async def _dispatch_code_owned_compliance_judgment(
         verdict=verdict,
     )
     trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
-    return answer
+    return dated_answer(answer, valid_at)
 
 
 async def _dispatch_code_owned_compliance_conversation(
@@ -2066,9 +2091,19 @@ async def _dispatch_code_owned_compliance_conversation(
     tool_call_id = "code-owned-compliance-reading"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
+    dated = False
+    valid_at = question_date(question)
+    params: dict[str, Any] = {
+        "question": question,
+        "ref": ref,
+        "store": False,
+        "evidence_blend": True,
+    }
+    if valid_at:
+        params["valid_at"] = valid_at
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False, "evidence_blend": True},
+        params,
         request_id=request_id,
         workspace_id=workspace_id,
         trusted_internal=True,
@@ -2076,12 +2111,13 @@ async def _dispatch_code_owned_compliance_conversation(
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
+        answer = not_in_force(result, valid_at, ref)
         trace_note(
-            compliance_reading="unavailable",
+            compliance_reading="not_in_force" if answer else "unavailable",
             compliance_reading_ref=ref,
             compliance_reading_error=failure[:120],
         )
-        answer = "ABSTAIN — the compliance evidence packet could not be assembled."
+        answer = answer or "ABSTAIN — the compliance evidence packet could not be assembled."
         packet: dict[str, Any] = {}
     else:
         answer = str(result.get("answer") or "").strip()
@@ -2092,11 +2128,22 @@ async def _dispatch_code_owned_compliance_conversation(
             trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
         else:
             trace_note(compliance_reading="delivered", compliance_reading_ref=ref)
+            answer = dated_answer(answer, valid_at)
+            dated = bool(valid_at)
 
     from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 
     quotes = ComplianceQuotes()
     quotes.add_evidence_packet(packet)
+    if dated:
+        # A dated read returns no packet; ground its quotes on the text in force that day.
+        source = await tool_registry.dispatch(
+            "compliance_read",
+            {"ref": ref, "valid_at": valid_at},
+            request_id=request_id,
+            workspace_id=workspace_id,
+        )
+        quotes.add_results([{"name": "compliance_read", "content": json.dumps(source)}])
     answer = quotes.clean(answer) + quotes.finish()
     retrieval = packet.get("retrieval", {})
     trace_span(
@@ -2110,7 +2157,7 @@ async def _dispatch_code_owned_compliance_conversation(
         "tool.completed",
         tool="compliance_ask",
         tool_call_id=tool_call_id,
-        outcome="ok" if packet else "unavailable",
+        outcome="ok" if packet or dated else "unavailable",
         duration_ms=elapsed_ms,
     )
     return answer

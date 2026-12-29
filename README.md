@@ -69,7 +69,7 @@ list, and which modules are on right now live there, not here (`portal config sh
 | research | Retrieval, RAG, web research | `rag` :8921, `research` :8922, `browser` :8923 |
 | media | Speech, transcription, TTS | `whisper` :8915, `tts` :8916 |
 | security | Blue/red lanes, MITRE, detections | `security` :8919, `proxmox` :8927, `mitre` :8929, `detections` :8932, `review` :8943 |
-| compliance | NERC CIP reasoning, control registers | `compliance` :8937 |
+| compliance (pre-service) | NERC CIP reasoning, control registers; check its answers before you rely on them | `compliance` :8937 |
 | data | Analytics, dataframes, charting | `data` :8939 |
 | cad | Parametric CAD, printability checks | `cad_render` :8926 |
 | icsot | ICS/OT protocol analysis | `icsot` :8936 |

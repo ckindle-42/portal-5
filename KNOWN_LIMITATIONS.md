@@ -727,6 +727,20 @@ Single-prompt F2 scores on the 30-case judgment probe shifted by more than the g
 
 ---
 
+### Compliance ships pre-service
+
+- **ID**: COMPLIANCE-PRE-SERVICE
+- **Status**: OPEN BY CHOICE. Operator decision, 2026-12-29: the release ships compliance as pre-service.
+  `IN_SERVICE = False` in `scripts/validation/compliance_acceptance.py` records it, so a failed compliance
+  check is reported as a warning.
+- **Impact**: Treat an answer as a draft to check against the cited text, not as a compliance finding.
+- **Dated questions**: "as of June 1, 2020" reads the text in force on that date. The store holds only the
+  revisions it captured. An operator document with one current revision has no text for an earlier date, so
+  coverage for a past date can be empty even when evidence existed then. The NERC glossary captures carry no
+  effective dates; a dated read of the glossary says so.
+
+---
+
 ### Compliance V6 — the machinery is built and unit-verified; the measurement gates are pending a live run
 
 - **ID**: V6-COMPLIANCE-MEASUREMENT-PENDING
