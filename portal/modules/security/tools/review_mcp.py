@@ -193,7 +193,7 @@ def _tracked(
     summarize: Callable[[dict[str, Any]], dict[str, Any]],
     persist_result: bool = False,
 ) -> dict[str, Any]:
-    """Run a casefile tool under _guard, recording running/complete/error progress."""
+    """Run a casefile tool under _guard, recording running/complete/error/partial/blocked progress."""
     run_id = _progress_start(tool, index, {"start": start, "end": end}, extra)
     started = time.monotonic()
     result = _guard(tool, fn)
@@ -207,11 +207,13 @@ def _tracked(
         if isinstance(result, dict):
             result["run_id"] = run_id
         return result
+    result_status = str(result.get("status", "")) if isinstance(result, dict) else ""
+    status = result_status if result_status in {"partial", "blocked"} else "complete"
     try:
-        update = {"status": "complete", **summarize(result)}
+        update = {"status": status, **summarize(result)}
     except Exception:  # noqa: BLE001 -- summary is best effort
         logger.warning("casefile progress summary failed for %s", tool, exc_info=True)
-        update = {"status": "complete"}
+        update = {"status": status}
     to_persist = persisted if persisted is not None else (result if persist_result else None)
     _progress_finish(run_id, started, update, to_persist)
     if isinstance(result, dict):

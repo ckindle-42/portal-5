@@ -611,7 +611,14 @@ class EvidencePack:
     ) -> EvidenceSection:
         for row in rows:
             extract_xml_event_fields(row)
-        status = "error" if error and not rows else "ok" if rows else "empty"
+        if error and not rows:
+            status = "error"
+        elif error:
+            status = "partial"
+        elif rows:
+            status = "ok"
+        else:
+            status = "empty"
         section = EvidenceSection(name, status, error=error)
         section.query_limits = query_limits
         section.result_rows = len(rows)
@@ -5175,54 +5182,93 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
     """Rank entity leads from fixed current-versus-prior baseline aggregates."""
     budget = QueryBudget()
     collector, start, end, window_selection = _hunt_entry(index, start, end, budget)
-    (
-        rows,
-        incomplete,
-        baseline_unavailable,
-        no_coverage,
-        causes,
-        current,
-        prior,
-        component_basis,
-        within,
-    ) = _run_hunt_queries(collector, index, start, end)
+    rows: dict[str, list[dict[str, Any]]] = {
+        key: []
+        for key in (
+            "processes",
+            "authentication",
+            "network_traffic",
+            "processes_prior",
+            "authentication_prior",
+            "network_traffic_prior",
+        )
+    }
+    incomplete: list[str] = []
+    baseline_unavailable: list[str] = []
+    no_coverage: list[str] = []
+    causes: list[dict[str, Any]] = []
+    current = prior = Window(start, end)
+    component_basis: dict[str, str] = {}
+    within: set[str] = set()
     leads: dict[tuple[str, str], dict[str, Any]] = {}
-    if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
-        _host_fallback(collector, index, start, end, current, prior, incomplete, causes, leads)
-    _baseline_leads(rows, current, prior, incomplete, within, leads)
-    if (
-        "network_traffic" not in within
-        and "network_traffic" not in incomplete
-        and "network_traffic:prior_7d" not in no_coverage
-    ):
-        _rare_destination_leads(
-            _rare_destination_rows(collector, index, current, incomplete, causes),
+    evidence_quality: dict[str, Any] = {}
+    ranked: list[dict[str, Any]] = []
+    index_time_bounds: dict[str, Any] | None = None
+    fatal_error: str | None = None
+    try:
+        (
             rows,
+            incomplete,
+            baseline_unavailable,
+            no_coverage,
+            causes,
+            current,
+            prior,
+            component_basis,
+            within,
+        ) = _run_hunt_queries(collector, index, start, end)
+        if not any(rows[key] for key in ("processes", "authentication", "network_traffic")):
+            _host_fallback(collector, index, start, end, current, prior, incomplete, causes, leads)
+        _baseline_leads(rows, current, prior, incomplete, within, leads)
+        if (
+            "network_traffic" not in within
+            and "network_traffic" not in incomplete
+            and "network_traffic:prior_7d" not in no_coverage
+        ):
+            _rare_destination_leads(
+                _rare_destination_rows(collector, index, current, incomplete, causes),
+                rows,
+                current,
+                prior,
+                incomplete,
+                leads,
+            )
+        _within_window_leads(
+            collector,
+            index,
+            rows,
+            within,
+            component_basis,
             current,
             prior,
             incomplete,
+            causes,
             leads,
         )
-    _within_window_leads(
-        collector, index, rows, within, component_basis, current, prior, incomplete, causes, leads
-    )
-    if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
-        _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
-    _web_exploit_leads(collector, index, current, prior, incomplete, causes, leads)
-    _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
-    _credential_access_leads(collector, index, current, prior, incomplete, causes, leads)
-    _detection_findings_leads(collector, index, current, prior, incomplete, causes, leads)
-    _collapse_host_leads(leads)
-    evidence_quality = _partition_placeholder_leads(leads)
-    _annotate_uid_leads(leads, rows)
-    ranked = _rank(leads)
-    index_time_bounds: dict[str, Any] | None = None
-    if not ranked:
-        index_time_bounds = _index_time_bounds(collector, index)
+        if _cim_hypothesis_count(leads) < NONCIM_SPARSE_HYPOTHESES:
+            _noncim_security_leads(collector, index, current, prior, incomplete, causes, leads)
+        _web_exploit_leads(collector, index, current, prior, incomplete, causes, leads)
+        _cloud_audit_leads(collector, index, current, prior, incomplete, causes, leads)
+        _credential_access_leads(collector, index, current, prior, incomplete, causes, leads)
+        _detection_findings_leads(collector, index, current, prior, incomplete, causes, leads)
+        _collapse_host_leads(leads)
+        evidence_quality = _partition_placeholder_leads(leads)
+        _annotate_uid_leads(leads, rows)
+        ranked = _rank(leads)
+        if not ranked:
+            index_time_bounds = _index_time_bounds(collector, index)
+    except Exception as exc:
+        if not leads and not any(rows.values()):
+            raise  # nothing collected: an error, not a partial hunt
+        fatal_error = f"{type(exc).__name__}: {exc}"
+        if leads and not evidence_quality:
+            evidence_quality = _partition_placeholder_leads(leads)
+        if leads and not ranked:
+            ranked = _rank(leads)
     components = ("processes", "authentication", "network_traffic")
     hypotheses = [_hunt_lead_entry(lead) for lead in ranked[:50]]
-    return {
-        "status": "complete",
+    result = {
+        "status": "partial" if fatal_error else "complete",
         "index": index,
         "window": {"start": start, "end": end},
         "window_selection": window_selection,
@@ -5253,8 +5299,8 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         },
         "baseline_rows": {
             key: {
-                "window": len(rows[key]),
-                "prior_7d": len(rows[f"{key}_prior"]),
+                "window": len(rows.get(key, [])),
+                "prior_7d": len(rows.get(f"{key}_prior", [])),
                 "row_cap": int(casefile_config()["hunt"]["max_aggregate_rows"]),
             }
             for key in components
@@ -5263,3 +5309,6 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "within_soft_targets": budget.queries <= 20 and budget.elapsed <= 600,
         "unproven": "ranked output needs live analyst review; it is not a verdict",
     }
+    if fatal_error:
+        result["error"] = fatal_error
+    return result

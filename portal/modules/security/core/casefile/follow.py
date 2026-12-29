@@ -421,7 +421,9 @@ def collect(
                 except BudgetReachedError:
                     raise
                 except Exception as exc:  # a bad query must not block the investigation
-                    content = json.dumps({"error": str(exc)[:300], "rows": [], "count": 0})
+                    error = str(exc)[:300]
+                    pack.add_rows(f"follow_q{queries}", [], next_ref, error=error)
+                    content = json.dumps({"error": error, "rows": [], "count": 0})
             else:
                 content = "unknown tool"
             messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": content})
