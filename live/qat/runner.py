@@ -1540,7 +1540,7 @@ def _lab_dc_name(lab_dc: str) -> str:
     """The domain controller's real hostname, read without the model: the row's answer key."""
     _rc, out = preflight.run_cmd(
         ["docker", "exec", "portal5-dind", "docker", "run", "--rm", "--network", "portal5-labexec"]
-        + ["portal5-attack:latest", "timeout", "60", "nxc", "smb", lab_dc],
+        + ["portal5-attack:latest", "sh", "-c", f"timeout 60 nxc smb {lab_dc} 2>&1"],
         REPO_ROOT,
     )
     match = re.search(r"\(name:([^)]+)\)", out)
