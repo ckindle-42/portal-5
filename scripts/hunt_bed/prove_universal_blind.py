@@ -60,7 +60,10 @@ CAUSE_RULE = (
     "surfaced_below_cut = first credited rank sits above the cut (first_rank kept); "
     "read_not_surfaced = the store holds a matching event but no delivered row credits it; "
     "read_cut_short = no store match and a ledger read of its source was capped or declined; "
-    "never_read = no store match and no such read. Credit uses the same digest primitive as the score."
+    "never_read = no store match and no such read. Surfacing credit: a row is credited when its "
+    "own evidence resolves to a stored event that carries a labelled unit, under the row's anchor "
+    "source and inside the row's window ±60s — notables and cases alike, every key shape — so a "
+    "row's credit here can differ from the score's digest-based credit."
 )
 TRACE_RULE = (
     "a delivered row is traced when at least one evidence reference (raw_sha256, or a raw/line "
@@ -277,7 +280,7 @@ def _load_json_key(path: Path) -> KeyData:
     return result
 
 
-def _load_flaws_key(path: Path) -> KeyData:
+def _load_flaws_key(path: Path, *, labels_fallback: bool = False) -> KeyData:
     result = KeyData(
         unit_kind="keyed_events",
         scoring_method="retained-line digest via score_cases._digest; excerpts can miss long rows",
@@ -285,7 +288,7 @@ def _load_flaws_key(path: Path) -> KeyData:
     for row in _read_jsonl(path):
         digest = str(row.get("digest") or "")
         scenario = str(row.get("scenario") or "")
-        if not scenario:
+        if not scenario and labels_fallback:
             labels = [str(label) for label in row.get("labels") or () if label]
             scenario = _stage(labels)
         if not digest or not scenario:
@@ -354,7 +357,7 @@ def load_score_key(index: str, path: Path) -> KeyData:
             head = stream.readline()
         row = json.loads(head) if head.strip() else {}
         if isinstance(row, Mapping) and row.get("digest"):
-            return _load_flaws_key(path)
+            return _load_flaws_key(path, labels_fallback=True)
         return _load_json_key(path)
 
 
@@ -561,6 +564,7 @@ class StoreIndex:
     by_sha: dict[str, list[tuple[str, float, str]]] = field(default_factory=dict)
     by_head: dict[str, list[tuple[str, float, str]]] = field(default_factory=dict)
     read_units: set[str] = field(default_factory=set)
+    event_units: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _store_read_units(
@@ -601,17 +605,17 @@ def _store_index(run_dir: Path, key: KeyData) -> tuple[StoreIndex, dict[str, set
         found = _SOURCE_IN_QUERY.search(str(query or ""))
         source_path = found.group(1) if found else ""
         units = _store_read_units(text, str(host or ""), source_path, ts, key)
+        sha = hashlib.sha256(text.encode()).hexdigest()
         if units:
             index.read_units.update(units)
+            index.event_units.setdefault(sha, set()).update(units)
             if line_units is not None:
-                line_units.setdefault(hashlib.sha256(text.encode()).hexdigest(), set()).update(
-                    units
-                )
+                line_units.setdefault(sha, set()).update(units)
                 line_units.setdefault(text[:EVIDENCE_EXCERPT_CHARS], set()).update(units)
         if not text:
             continue
         entry = (str(source_id or ""), float(ts) if ts is not None else 0.0, text)
-        index.by_sha.setdefault(hashlib.sha256(text.encode()).hexdigest(), []).append(entry)
+        index.by_sha.setdefault(sha, []).append(entry)
         index.by_head.setdefault(text[:STORE_HEAD_CHARS], []).append(entry)
     return index, line_units
 
@@ -651,14 +655,13 @@ def _step_cause(record: Mapping[str, Any]) -> str:
 def _loss_causes(
     rows: Sequence[Mapping[str, Any]],
     key: KeyData,
-    line_units: Mapping[str, set[str]] | None,
     store: StoreIndex,
     cut_paths: frozenset[str],
 ) -> dict[str, Any]:
     """Why each labelled step or attack missed the cut: surfaced, read and cut causes."""
     first_rank: dict[str, int] = {}
     for rank, row in enumerate(rows, 1):
-        for unit in _row_hits(row, key, line_units):
+        for unit in _row_surface_units(row, store):
             first_rank.setdefault(unit, rank)
     steps: dict[str, dict[str, Any]] = {}
     capped_cache: dict[str, bool] = {}
@@ -724,26 +727,29 @@ def _row_anchor(row: Mapping[str, Any]) -> tuple[str, Any, Any]:
     return source, start, end
 
 
+def _ref_candidates(ref: Mapping[str, Any], store: StoreIndex) -> list[tuple[str, float, str]]:
+    """Store events a reference may denote: by raw_sha256, else excerpt prefix match."""
+    sha = str(ref.get("raw_sha256") or "")
+    text = ref.get("raw") or ref.get("_raw") or ref.get("line")
+    if sha:
+        return list(store.by_sha.get(sha, ()))
+    if text is None:
+        return []
+    excerpt = str(text)
+    if len(excerpt) <= STORE_HEAD_CHARS:
+        return list(store.by_sha.get(hashlib.sha256(excerpt.encode()).hexdigest(), ()))
+    return [
+        entry
+        for entry in store.by_head.get(excerpt[:STORE_HEAD_CHARS], ())
+        if entry[2].startswith(excerpt)
+    ]
+
+
 def _ref_outcome(
     ref: Mapping[str, Any], store: StoreIndex, source: str, start: Any, end: Any
 ) -> tuple[bool, str]:
     """(traced, failure): traced when the reference resolves to an anchor-source event in window."""
-    sha = str(ref.get("raw_sha256") or "")
-    text = ref.get("raw") or ref.get("_raw") or ref.get("line")
-    if sha:
-        candidates = store.by_sha.get(sha, ())
-    elif text is not None:
-        excerpt = str(text)
-        if len(excerpt) <= STORE_HEAD_CHARS:
-            candidates = store.by_sha.get(hashlib.sha256(excerpt.encode()).hexdigest(), ())
-        else:
-            candidates = [
-                entry
-                for entry in store.by_head.get(excerpt[:STORE_HEAD_CHARS], ())
-                if entry[2].startswith(excerpt)
-            ]
-    else:
-        return False, "reference_not_in_store"
+    candidates = _ref_candidates(ref, store)
     if not candidates:
         return False, "reference_not_in_store"
     anchor = source.casefold()
@@ -757,6 +763,27 @@ def _ref_outcome(
         if start - WINDOW_SLACK_SECONDS <= ts <= end + WINDOW_SLACK_SECONDS:
             return True, ""
     return False, ("outside_window" if source_hit else "foreign_source")
+
+
+def _row_surface_units(row: Mapping[str, Any], store: StoreIndex) -> set[str]:
+    """Labelled units the row's evidence surfaces: store events of its own source, in window."""
+    source, start, end = _row_anchor(row)
+    if not source:
+        return set()
+    anchor = source.casefold()
+    hits: set[str] = set()
+    for ref in _line_records(row):
+        for event_source, ts, text in _ref_candidates(ref, store):
+            if event_source.casefold() != anchor:
+                continue
+            if (
+                start is not None
+                and end is not None
+                and not start - WINDOW_SLACK_SECONDS <= ts <= end + WINDOW_SLACK_SECONDS
+            ):
+                continue
+            hits.update(store.event_units.get(hashlib.sha256(text.encode()).hexdigest(), set()))
+    return hits
 
 
 def _row_failure_reason(outcomes: Sequence[tuple[bool, str]]) -> str:
@@ -831,7 +858,7 @@ def _score_side(
 ) -> dict[str, Any]:
     """One side's score with the loss-cause and trace breakdowns added beside it."""
     score = score_rows(rows, key, line_units)
-    score["loss_causes"] = _loss_causes(rows, key, line_units, store, cut_paths)
+    score["loss_causes"] = _loss_causes(rows, key, store, cut_paths)
     score["trace"] = _trace_rows(rows, store)
     return score
 
@@ -923,6 +950,7 @@ def render_markdown(receipt: Mapping[str, Any]) -> str:
         f"- Zero labels in Splunk: `{receipt.get('zero_labels_in_splunk')}`",
         f"- Label basis: {receipt.get('zero_labels_in_splunk_basis')}",
         "- Scoring: FLAWS hashes retained excerpts; JSON keys use start_epoch..end_epoch ±60s, host when known, and log_path suffix when present; hb_uwf_zeek24 uses exact ingest-manifest line digests when the manifest is present.",
+        "- Loss-cause surfacing credit: a row is credited when its own evidence resolves to a stored event carrying a labelled unit within the row's anchor source and window — so a row's credit in the breakdown can differ from the digest-based score.",
         "",
         "| Corpus | Events read | Notables | Cases | Notable top-10 step | Notable top-25 step | Notable all-step | Case top-10 step | Case top-25 step | Case all-step | Notable precision | Case precision | Seconds |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
