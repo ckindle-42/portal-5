@@ -35,13 +35,14 @@ def _bounded(value: Any, max_chars: int) -> Any:
     return value
 
 
-def _revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") -> str:
-    if not revision_id or valid_at:
+def revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") -> str:
+    """What the reader must know about this revision's standing, or an empty string."""
+    if not revision_id:
         return ""
     from portal.modules.compliance.core.temporal import now_iso
 
     row = repo._conn.execute(
-        """SELECT r.effective_date, r.inactive_date, r.logical_id
+        """SELECT r.effective_date, r.inactive_date, r.logical_id, r.retrieved_at
            FROM document_revisions r WHERE r.revision_id = ?""",
         (revision_id,),
     ).fetchone()
@@ -50,6 +51,14 @@ def _revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") ->
     effective = str(row["effective_date"] or "")
     inactive = str(row["inactive_date"] or "")
     logical_id = str(row["logical_id"] or "")
+    if valid_at:
+        if effective or inactive:
+            return ""
+        captured = str(row["retrieved_at"] or "")[:10] or "an unrecorded date"
+        return (
+            f"undated: the store records no effective dates for this document; this text was "
+            f"captured {captured} and is not confirmed as the text in force at {valid_at}"
+        )
     today = now_iso()[:10]
     if effective and effective > today:
         return f"not yet in force (effective {effective})"
@@ -64,7 +73,7 @@ def _revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") ->
     return ""
 
 
-def _no_governing_revision_payload(
+def no_governing_revision_payload(
     repo: Any, ref: str, *, valid_at: str = ""
 ) -> dict[str, Any] | None:
     from portal.modules.compliance.core.section_index import (
@@ -90,6 +99,29 @@ def _no_governing_revision_payload(
             for r in revs
         ],
     }
+
+
+def in_force_at(
+    resolved: dict[str, dict[str, Any]], valid_at: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """The resolved sections in force at ``valid_at``, and why the others are not.
+
+    An address or an exact section id can resolve to a revision outside the date;
+    a dated read refuses it rather than return it as the text of that day.
+    """
+    if not valid_at:
+        return resolved, {}
+    kept: dict[str, dict[str, Any]] = {}
+    reasons: list[str] = []
+    for section_id, entry in resolved.items():
+        ok, reason = addressing.within_clocks(entry, valid_at, "")
+        if ok:
+            kept[section_id] = entry
+        elif reason not in reasons:
+            reasons.append(reason)
+    if kept or not reasons:
+        return kept, {}
+    return {}, {"detail": f"no text in force at {valid_at}: " + "; ".join(reasons)}
 
 
 def _resolve(repo: Any, ref: str, *, valid_at: str = "") -> dict[str, dict[str, Any]]:
@@ -132,7 +164,7 @@ def compliance_search(
 def compliance_read(
     repo: Any, ref: str, neighbors: bool = False, valid_at: str = ""
 ) -> dict[str, Any]:
-    resolved = _resolve(repo, ref, valid_at=valid_at)
+    resolved, outside = in_force_at(_resolve(repo, ref, valid_at=valid_at), valid_at)
     units: list[dict[str, Any]] = []
     for section_id, entry in sorted(resolved.items(), key=lambda item: item[1].get("ordinal", 0)):
         text, note = addressing.clip(entry.get("text", ""), MAX_CHARS)
@@ -143,13 +175,14 @@ def compliance_read(
     revision_id = next((str(u.get("revision_id") or "") for u in units), "")
     if revision_id:
         payload["revision_id"] = revision_id
-        status = _revision_status_note(repo, revision_id, valid_at=valid_at)
+        status = revision_status_note(repo, revision_id, valid_at=valid_at)
         if status:
             payload["revision_status"] = status
     if not units and valid_at:
-        no_gov = _no_governing_revision_payload(repo, ref, valid_at=valid_at)
+        no_gov = no_governing_revision_payload(repo, ref, valid_at=valid_at)
         if no_gov:
             payload.update(no_gov)
+        payload.update(outside)
     if neighbors and units:
         payload["neighbors"] = addressing.neighbors(repo, next(iter(resolved.values())), MAX_CHARS)
     return _result(payload, [str(unit["section_id"]) for unit in units])
