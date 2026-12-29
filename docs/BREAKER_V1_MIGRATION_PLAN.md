@@ -37,12 +37,12 @@ metrics, and (c) leaving the dead weight behind.
 
 | Item | Owner | State |
 |---|---|---|
-| Release-review fixes (search rebuild data loss, Casefile status, compliance dates, media links, first run, docs) | orchestrator | In progress; each needs live proof |
-| Acceptance-harness fixes | orchestrator | In progress; the full run waits for them |
-| One full `uv run python -m live.qat --cutover` at one configuration on a quiet host | orchestrator, when the operator gives the window | Last full run is 2026-12-02 and predates the current grading |
-| Compliance `IN_SERVICE` (§5.4): flip it, or ship as pre-service and say so | operator | Undecided |
+| Release-review fixes (search rebuild data loss, Casefile status, compliance dates, media links, first run, docs) | orchestrator | Merged 2026-12-29 and checked live |
+| Acceptance-harness fixes | orchestrator | Merged 2026-12-29 |
+| One full `uv run python -m live.qat --cutover` at one configuration on a quiet host | orchestrator, when the operator gives the window | On hold (operator, 2026-12-29). Last full run is 2026-12-02 and predates the current grading |
+| Compliance `IN_SERVICE` (§5.4) | operator | Decided 2026-12-29: ship as pre-service. Stated in `README.md` and `KNOWN_LIMITATIONS.md` |
 | Blind hunt proof (V10) | operator | Not run for this cut |
-| Rotate the lab Splunk password and token committed in `.env.example` | operator approval, then orchestrator | Not done |
+| Lab Splunk password and token once committed in `.env.example` | operator | Closed 2026-12-29: leave as is |
 | Go-ahead for Phase 1 | operator | HELD |
 
 Host steps (LaunchAgents, volumes, `.env`, Splunk index continuity) are part of the phases in §6 and start only after that go-ahead.
