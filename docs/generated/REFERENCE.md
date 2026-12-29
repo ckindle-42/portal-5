@@ -232,16 +232,16 @@ Package version: **8.0.0**
 
 | ID | Type | Group | Models |
 |---|---|---|---|
-| `ollama-general` | ollama | general | 70 |
-| `ollama-coding` | ollama | coding | 29 |
+| `ollama-general` | ollama | general | 61 |
+| `ollama-coding` | ollama | coding | 24 |
 | `ollama-security` | ollama | security | 20 |
-| `ollama-reasoning` | ollama | reasoning | 17 |
-| `ollama-vision` | ollama | vision | 14 |
-| `ollama-creative` | ollama | creative | 7 |
+| `ollama-reasoning` | ollama | reasoning | 12 |
+| `ollama-vision` | ollama | vision | 12 |
+| `ollama-creative` | ollama | creative | 6 |
 | `omlx-local` | omlx | omlx | 2 |
 | `omlx-coding` | omlx | coding | 6 |
 | `omlx-general` | omlx | general | 15 |
-| `omlx-reasoning` | omlx | reasoning | 6 |
+| `omlx-reasoning` | omlx | reasoning | 5 |
 | `omlx-security` | omlx | security | 6 |
 | `omlx-creative` | omlx | creative | 1 |
 
