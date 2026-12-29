@@ -209,8 +209,12 @@ _check_hardware() {
     if [ "$WARN" -eq 1 ]; then
         echo ""
         echo "[portal-5] ⚠️  System requirements warning — see above"
-        echo "           Press Enter to continue anyway, or Ctrl+C to abort"
-        read -r _
+        if [ -t 0 ]; then
+            echo "           Press Enter to continue anyway, or Ctrl+C to abort"
+            read -r _
+        else
+            echo "           No terminal attached — continuing automatically."
+        fi
     fi
 }
 
@@ -397,6 +401,18 @@ PY
     if [ -z "${OMLX_MEMORY_GUARD_TIER:-}" ] && [ -n "${tier:-}" ] && [ "$tier" != "-" ]; then
         export OMLX_MEMORY_GUARD_TIER="$tier"
     fi
+}
+
+# Mount the lab SSH files only when they exist: Docker creates a directory at a
+# missing bind source. Unset, compose mounts /dev/null and the container log says
+# the Proxmox lab shell tools are off.
+export_proxmox_secret_mounts() {
+    local key="${PROXMOX_SSH_KEY:-}"
+    [ -n "$key" ] || key="$(grep -E '^PROXMOX_SSH_KEY=' "${ENV_FILE:-.env}" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"'" || true)"
+    [ -n "$key" ] || key="$HOME/.ssh/portal-lab_id_ed25519"
+    key="${key/#\~/$HOME}"
+    if [ -f "$key" ]; then export PROXMOX_SSH_KEY_MOUNT="$key"; fi
+    if [ -f "$HOME/.ssh/known_hosts" ]; then export PROXMOX_KNOWN_HOSTS_MOUNT="$HOME/.ssh/known_hosts"; fi
 }
 
 # ── `up` health gate: wait for every enabled service to answer /health ──────

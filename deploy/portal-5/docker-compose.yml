@@ -673,8 +673,8 @@ services:
       - PROXMOX_SSH_KNOWN_HOSTS=/run/secrets/proxmox_known_hosts
       - PROXMOX_SSH_USER=${PROXMOX_SSH_USER:-root}
     volumes:
-      - ${PROXMOX_SSH_KEY:-~/.ssh/portal-lab_id_ed25519}:/run/secrets/proxmox_ssh_key:ro
-      - ${HOME}/.ssh/known_hosts:/run/secrets/proxmox_known_hosts:ro
+      - ${PROXMOX_SSH_KEY_MOUNT:-/dev/null}:/run/secrets/proxmox_ssh_key:ro
+      - ${PROXMOX_KNOWN_HOSTS_MOUNT:-/dev/null}:/run/secrets/proxmox_known_hosts:ro
     command: ["python", "-m", "portal.modules.security.tools.proxmox_mcp"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8927/health"]

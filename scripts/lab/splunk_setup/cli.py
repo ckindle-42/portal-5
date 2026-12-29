@@ -131,6 +131,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
             )
         )
     token = os.environ.get("LAB_SPLUNK_HEC_TOKEN", "")
+    if not token:
+        print(
+            "[splunk-setup] LAB_SPLUNK_HEC_TOKEN is not set — skipping HEC index "
+            "routes (set it in .env, never commit .env, to ship to the lab HEC)",
+            file=sys.stderr,
+        )
     for spec in plan.TUNED:
         actions.append(
             asdict(svc.ensure_index(spec.target_index, plan.INDEX_SETTINGS, dry_run=args.dry_run))

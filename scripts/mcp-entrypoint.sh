@@ -35,6 +35,12 @@ if [ -f /run/secrets/proxmox_known_hosts ]; then
     export PROXMOX_SSH_KNOWN_HOSTS=/home/portal/.ssh/known_hosts
 fi
 
+if [ -n "${PROXMOX_MCP_PORT:-}" ]; then
+    for _f in proxmox_ssh_key proxmox_known_hosts; do
+        [ -f "/run/secrets/$_f" ] || echo "[portal-5] Proxmox lab shell tools are off: no $_f on this host (see PROXMOX_SSH_KEY in .env.example)"
+    done
+fi
+
 # Drop to portal user and exec the service command. Non-login `su -s ... -c`
 # preserves the current environment (incl. the PROXMOX_SSH_KEY/KNOWN_HOSTS
 # overrides exported above) — only HOME/SHELL/USER get reset for the target user.

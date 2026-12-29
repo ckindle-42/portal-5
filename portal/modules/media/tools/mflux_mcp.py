@@ -259,7 +259,13 @@ async def _generate(
             "error": (err or b"").decode("utf-8", "replace")[-800:] or "mflux produced no output",
         }
     pub = await publish_file(out)
-    url = pub.get("url") or pub.get("error", "publish failed")
+    url = pub.get("url")
+    if not url:
+        return {
+            "success": False,
+            "error": f"Image saved at {out} but could not be published to Open WebUI: {pub.get('error', 'publish failed')}",
+            "artifact_path": str(out),
+        }
     return {
         "success": True,
         "artifact_path": str(out),
