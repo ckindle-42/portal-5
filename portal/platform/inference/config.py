@@ -253,6 +253,7 @@ class WorkspaceSpec(BaseModel):
     # temporal context. Absent = disabled (missing is treated as False).
     inject_memory: bool | None = None
     auto_rag: bool | None = None
+    auto_rag_kb_id: str | None = None
     memory_writeback: bool | None = None
     memory_writeback_all: bool | None = None
     inject_temporal_context: bool | None = None

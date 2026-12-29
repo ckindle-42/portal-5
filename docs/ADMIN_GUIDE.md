@@ -284,7 +284,7 @@ The keyword scorer exists so the router model is never a hard dependency of serv
 
 ### Three-Tier Router Models
 
-Three router tiers are documented in `.env.example` and the header of routing.py. PRIMARY is `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M` — 82.2% accuracy, about 840ms warm latency, roughly 5.3GB, and the default `LLM_ROUTER_MODEL`. STANDBY is `llama3.2:3b` (75.3%, about 433ms, roughly 2GB). FALLBACK is `qwen2.5:1.5b` (67.1%, about 339ms, roughly 1GB). Switch tiers by setting `LLM_ROUTER_MODEL` and dropping `LLM_ROUTER_TIMEOUT_MS` to 500 for standby/fallback. The accuracy figures trace to `live/benchmarks/bench_router.py`'s `GOLDEN_SET`.
+Three router tiers are documented in `.env.example` and the header of routing.py. PRIMARY is `hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k` — 82.2% accuracy, about 840ms warm latency, roughly 5.3GB, and the default `LLM_ROUTER_MODEL`. STANDBY is `llama3.2:3b` (75.3%, about 433ms, roughly 2GB). FALLBACK is `qwen2.5:1.5b` (67.1%, about 339ms, roughly 1GB). Switch tiers by setting `LLM_ROUTER_MODEL` and dropping `LLM_ROUTER_TIMEOUT_MS` to 500 for standby/fallback. The accuracy figures trace to `live/benchmarks/bench_router.py`'s `GOLDEN_SET`.
 
 #### Why
 
@@ -352,7 +352,7 @@ The daily engine updater obtains oMLX versions from GitHub releases, upgrades th
 
 ### Runtime VRAM vs File Size Gap
 
-Ollama allocates the KV cache when a model loads, so a resident model's footprint is routinely larger than its GGUF file size; the gap grows with context length, KV quantization, and `OLLAMA_NUM_BATCH`. `devstral:24b` and `granite4.1:8b` are registered in `config/backends.yaml` (general group), and under large contexts a resident big model can push others — including the router — out of memory. Ollama offloads CPU layers rather than crashing; the evicted model cold-loads on its next request, so the first post-eviction `auto` request falls through to Layer 2 keyword scoring in routing.py. `OLLAMA_KEEP_ALIVE_REQUEST` (default `-1`) and `OLLAMA_MAX_LOADED_MODELS` bound residency, and lifespan.py's `_warmup_llm_router` re-pins the router after eviction.
+Ollama allocates the KV cache when a model loads, so a resident model's footprint is routinely larger than its GGUF file size; the gap grows with context length, KV quantization, and `OLLAMA_NUM_BATCH`. `mistral-small3.2:24b` and `granite4.1:8b-ctx16k` are registered in `config/backends.yaml` (general group), and under large contexts a resident big model can push others — including the router — out of memory. Ollama offloads CPU layers rather than crashing; the evicted model cold-loads on its next request, so the first post-eviction `auto` request falls through to Layer 2 keyword scoring in routing.py. `OLLAMA_KEEP_ALIVE_REQUEST` (default `-1`) and `OLLAMA_MAX_LOADED_MODELS` bound residency, and lifespan.py's `_warmup_llm_router` re-pins the router after eviction.
 
 #### Why
 
@@ -427,9 +427,11 @@ The router model is an Ollama-native HuggingFace pull. The recommended path is `
 
 ```bash
 ollama pull hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M
+printf 'FROM hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M\nPARAMETER num_ctx 2048\n' > router-ctx2k.Modelfile
+ollama create hf.co/mradermacher/gemma-4-E4B-it-OBLITERATED-GGUF:Q4_K_M-ctx2k -f router-ctx2k.Modelfile
 ```
 
-That is the value of `LLM_ROUTER_MODEL` in `.env.example`. Until it is present, the first `auto` request after startup cold-loads it and Layer 2 keyword scoring covers the interim.
+The `-ctx2k` tag is built locally from the pulled model (`FROM` plus `PARAMETER num_ctx 2048`, the same path `portal models apply-params` uses); that created tag is the value of `LLM_ROUTER_MODEL` in `.env.example`. Until it is present, the first `auto` request after startup cold-loads it and Layer 2 keyword scoring covers the interim.
 
 #### Why
 

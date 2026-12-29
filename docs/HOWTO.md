@@ -182,7 +182,7 @@ coverage, or a session turn.
 
 **What:** Generate Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat.
 
-**Activate:** Select `Portal Document Builder` (`auto-documents`) from the model dropdown. Its `tools` list in `config/portal.yaml` grants `create_word_document`, `create_excel`, `create_powerpoint`, the matching `read_*` tools, and `transcribe_with_speakers`, so the Documents tool is available automatically in that workspace.
+**Activate:** Select `Portal Document Builder` (`auto-documents`) from the model dropdown. Its `tools` list in `config/portal.yaml` grants `create_word_document`, `create_excel`, `create_powerpoint`, and the matching `read_*` tools, so the Documents tool is available automatically in that workspace.
 
 **How:** Documents are produced by the `portal-documents` MCP server (Docker container at port 8913, code under `portal/modules/documents/tools/`), which builds the bytes with `python-docx`, `openpyxl`, and `python-pptx`. Files are written to the shared workspace's `generated/documents/` directory and returned with a `download_url`. The `auto-documents` system prompt requires the model to include that link in its reply so the user can download the file from the chat.
 
@@ -318,7 +318,7 @@ Self-hosting the aggregator keeps the search control plane (which engine, what f
 
 **What:** Upload documents in Open WebUI and have conversations grounded in their content.
 
-**How:** Two layers provide this. Open WebUI owns the knowledge base itself — chat uploads become a searchable collection through its native RAG, which is out of Portal 5's scope by design. On the pipeline side, workspaces with `auto_rag: true` in `config/portal.yaml` (e.g. `auto-daily`) get automatic knowledge-base context: before answering, the router dispatches a `kb_search` against the `portal-rag` MCP (port 8921) and injects the top snippets into the prompt (`inject_retrieved_context` in `portal/platform/inference/router/context_inject.py`). Workspaces can also grant the explicit `kb_search` / `kb_list` tools for the model to call on demand.
+**How:** Two layers provide this. Open WebUI owns the knowledge base itself — chat uploads become a searchable collection through its native RAG, which is out of Portal 5's scope by design. On the pipeline side automatic document lookup is off by default: `AUTO_RAG_ENABLED` defaults to `false` and no current workspace sets `auto_rag: true` in `config/portal.yaml`. To turn it on, set `AUTO_RAG_ENABLED=true` in `.env`, add both `auto_rag: true` and `auto_rag_kb_id` (the knowledge base to search; the lookup needs one) to a workspace entry in `config/portal.yaml`, then run `./launch.sh rebuild` and `./launch.sh up`. Before answering, the router then dispatches a `kb_search` against the `portal-rag` MCP (port 8921) and injects the top snippets into the prompt (`inject_retrieved_context` in `portal/platform/inference/router/context_inject.py`). Workspaces can also grant the explicit `kb_search` / `kb_list` tools for the model to call on demand.
 
 ### Why
 
