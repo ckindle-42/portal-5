@@ -19,6 +19,16 @@ HEC_TOKEN = os.environ.get("LAB_SPLUNK_HEC_TOKEN", "")
 INDEX = os.environ.get("LAB_SPLUNK_INDEX", "portal5_lab")
 
 
+def _hec_token_missing() -> str | None:
+    """Say so clearly when the lab Splunk HEC token was never configured."""
+    if not HEC_TOKEN:
+        return (
+            "LAB_SPLUNK_HEC_TOKEN is not set — set it in .env (never commit .env) "
+            "before shipping to the lab Splunk HEC"
+        )
+    return None
+
+
 def _dns_hint(exc: Exception) -> str | None:
     """Name the fix when the HEC host itself fails DNS resolution."""
     cur: BaseException | None = exc
@@ -75,6 +85,9 @@ def ship(
         envelope["fields"] = fields
     if dry_run:
         return {"ok": True, "dry_run": True, "envelope": envelope}
+    missing = _hec_token_missing()
+    if missing:
+        return {"ok": False, "code": None, "error": missing}
     try:
         r = httpx.post(
             f"{HEC_URL.rstrip('/')}/services/collector/event",
@@ -116,6 +129,9 @@ def ship_batch(
     """
     if dry_run:
         return {"ok": True, "dry_run": True, "count": len(events)}
+    missing = _hec_token_missing()
+    if missing:
+        return {"ok": False, "code": None, "error": missing}
     if event_times is not None:
         if len(event_times) != len(events):
             raise ValueError("event_times must be parallel to events")

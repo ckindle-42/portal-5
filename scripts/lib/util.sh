@@ -209,8 +209,12 @@ _check_hardware() {
     if [ "$WARN" -eq 1 ]; then
         echo ""
         echo "[portal-5] ⚠️  System requirements warning — see above"
-        echo "           Press Enter to continue anyway, or Ctrl+C to abort"
-        read -r _
+        if [ -t 0 ]; then
+            echo "           Press Enter to continue anyway, or Ctrl+C to abort"
+            read -r _
+        else
+            echo "           No terminal attached — continuing automatically."
+        fi
     fi
 }
 

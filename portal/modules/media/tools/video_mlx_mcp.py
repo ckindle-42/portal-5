@@ -360,6 +360,13 @@ async def _generate(
             or "the video renderer produced no output",
         }
     pub = await publish_file(out)
+    if pub.get("error") and not pub.get("url"):
+        # Publish failed: never return the error text as a download link; report the save path instead.
+        return {
+            "success": False,
+            "error": f"Video saved at {out} but could not be published to Open WebUI: {pub['error']}",
+            "artifact_path": str(out),
+        }
     url = pub.get("url") or pub.get("error", "publish failed")
     return {
         "success": True,

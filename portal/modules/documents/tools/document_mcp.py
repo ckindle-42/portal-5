@@ -836,14 +836,7 @@ def convert_document(
     source_path: str,
     target_format: str,
 ) -> dict[str, Any]:
-    """Convert a document to another format ('pdf', 'docx', 'pptx', 'xlsx').
-
-    source_path accepts a full path, a bare filename, or an Open WebUI download
-    URL (/api/v1/files/<id>/content/<name>); bare names resolve against the
-    output directory. LibreOffice is preferred when installed; docx→pdf falls
-    back to a pure-Python render (python-docx + PyMuPDF) without it. Other
-    cross-format conversions require LibreOffice.
-    """
+    """Convert a document to another format; source_path accepts a full path, a bare filename, or an Open WebUI download URL; target_format accepts one of: pdf, docx, pptx, xlsx."""
     import shutil
     import subprocess
 

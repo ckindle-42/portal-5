@@ -957,6 +957,11 @@ def _confirm_count_search(src: str, *, index: str) -> int:
     url = os.environ.get("LAB_SPLUNK_URL", "https://10.0.1.30:8089")
     user = os.environ.get("LAB_SPLUNK_USER", "admin")
     pw = os.environ.get("LAB_SPLUNK_PASSWORD", "")
+    if not pw:
+        raise RuntimeError(
+            "LAB_SPLUNK_PASSWORD is not set — set it in .env (never commit .env) "
+            "before confirming corpus ingest against the lab Splunk"
+        )
     try:
         import httpx
 
