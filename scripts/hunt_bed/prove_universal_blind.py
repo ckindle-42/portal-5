@@ -61,8 +61,8 @@ CAUSE_RULE = (
     "read_not_surfaced = the store holds a matching event but no delivered row credits it; "
     "read_cut_short = no store match and a ledger read of its source was capped or declined; "
     "never_read = no store match and no such read. Surfacing credit: a row is credited when its "
-    "own evidence resolves to a stored event that carries a labelled unit, under the row's anchor "
-    "source and inside the row's window ±60s — notables and cases alike, every key shape — so a "
+    "own evidence resolves to a stored event that carries a labelled unit, from one of the row's "
+    "own sources (any member's, for a case) and inside the row's window ±60s — notables and cases alike, every key shape — so a "
     "row's credit here can differ from the score's digest-based credit."
 )
 TRACE_RULE = (
@@ -766,15 +766,22 @@ def _ref_outcome(
 
 
 def _row_surface_units(row: Mapping[str, Any], store: StoreIndex) -> set[str]:
-    """Labelled units the row's evidence surfaces: store events of its own source, in window."""
+    """Labelled units the row's evidence surfaces: store events of its own sources, in window.
+
+    A case joins several sources, so any member's source counts here; the trace check stays
+    on the anchor.
+    """
     source, start, end = _row_anchor(row)
-    if not source:
-        return set()
-    anchor = source.casefold()
+    members = [m for m in row.get("members") or () if isinstance(m, Mapping)]
+    own = {
+        name.casefold()
+        for name in (source, *(str(m.get("source_id") or "") for m in members))
+        if name
+    }
     hits: set[str] = set()
     for ref in _line_records(row):
         for event_source, ts, text in _ref_candidates(ref, store):
-            if event_source.casefold() != anchor:
+            if event_source.casefold() not in own:
                 continue
             if (
                 start is not None
@@ -950,7 +957,7 @@ def render_markdown(receipt: Mapping[str, Any]) -> str:
         f"- Zero labels in Splunk: `{receipt.get('zero_labels_in_splunk')}`",
         f"- Label basis: {receipt.get('zero_labels_in_splunk_basis')}",
         "- Scoring: FLAWS hashes retained excerpts; JSON keys use start_epoch..end_epoch ±60s, host when known, and log_path suffix when present; hb_uwf_zeek24 uses exact ingest-manifest line digests when the manifest is present.",
-        "- Loss-cause surfacing credit: a row is credited when its own evidence resolves to a stored event carrying a labelled unit within the row's anchor source and window — so a row's credit in the breakdown can differ from the digest-based score.",
+        "- Loss-cause surfacing credit: a row is credited when its own evidence resolves to a stored event carrying a labelled unit from one of the row's own sources and inside its window — so a row's credit in the breakdown can differ from the digest-based score.",
         "",
         "| Corpus | Events read | Notables | Cases | Notable top-10 step | Notable top-25 step | Notable all-step | Case top-10 step | Case top-25 step | Case all-step | Notable precision | Case precision | Seconds |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
