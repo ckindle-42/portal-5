@@ -458,6 +458,10 @@
      },
      "max_chars": {
       "type": "string"
+     },
+     "valid_at": {
+      "type": "string",
+      "description": "Date to read the text as of, YYYY-MM-DD. Omit for the text in force today."
      }
     },
     "required": [
