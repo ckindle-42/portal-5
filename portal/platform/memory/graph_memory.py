@@ -520,13 +520,23 @@ async def _remember_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
             }
         ]
     )
-    superseded = await _ingest_graph(text, mid)  # populate the graph on write
+    graph_updated = True
+    graph_error: str | None = None
+    try:
+        superseded = await _ingest_graph(text, mid)  # populate the graph on write
+    except Exception as e:  # noqa: BLE001 — memory is stored; report the graph failure
+        logger.warning("memory %s stored but graph update failed: %s", mid, e)
+        superseded = {}
+        graph_updated = False
+        graph_error = str(e)
     payload: dict[str, Any] = {
         "id": mid,
         "stored": True,
         "category": category,
-        "graph_updated": True,
+        "graph_updated": graph_updated,
     }
+    if graph_error is not None:
+        payload["graph_error"] = graph_error
     if superseded:
         payload["superseded_memories"] = sorted(superseded)
     return payload, 200

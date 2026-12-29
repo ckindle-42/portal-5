@@ -1,19 +1,33 @@
-"""PDF-page rendering + figure-page selection — moved verbatim from
+"""PDF-page rendering + figure-page selection — moved from
 ``rag_multimodal`` (SEAM V1 P2).
 
 ``render_pages`` is the only impure part (it shells to pymupdf and writes PNGs);
 ``figure_pages`` is pure over the ``_PAGE_TEXT_LEN`` map ``render_pages``
-populates. Byte-identical to the pre-move bodies (SEAM V1 P4 live-KB parity,
-`reports/retrieval/composition_parity.md`).
+populates. Rendered files are tagged with a hash of the source PDF's resolved
+path so two same-stem PDFs in one KB cannot overwrite each other, and the
+returned list reports the source document's full page count (``truncated``)
+when the page limit cuts rendering short.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 from typing import Any
 
 MAX_PAGES = int(os.environ.get("RAG_MAX_PAGES", "500"))
+
+
+class RenderedPages(list[tuple[int, str]]):
+    """Rendered pages plus the source document's full page count."""
+
+    total_pages: int = 0
+
+    @property
+    def truncated(self) -> bool:
+        return self.total_pages > len(self)
+
 
 # S0: how much extractable text a rendered page had. A page whose text layer is
 # already rich is, by definition, covered by the prose chunks — transcribing it
@@ -35,15 +49,18 @@ def render_pages(pdf_path: str, out_dir: Path, dpi: int = 150) -> list[tuple[int
     import pymupdf
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    pages: list[tuple[int, str]] = []
+    pages = RenderedPages()
     # pymupdf.open is the Document class itself (open = Document), whose __init__
     # is untyped and lacks a recognised __iter__ — treat the handle as untyped
     # and duck-type the Page objects it yields.
     doc: Any = pymupdf.open(pdf_path)  # type: ignore[no-untyped-call]
+    pages.total_pages = len(doc)
+    # Two PDFs with the same stem in one KB must not overwrite each other's pages.
+    tag = hashlib.sha1(str(Path(pdf_path).resolve()).encode()).hexdigest()
     for i, page in enumerate(doc):
         if i >= MAX_PAGES:
             break
-        p = out_dir / f"{Path(pdf_path).stem}_p{i:04d}.png"
+        p = out_dir / f"{Path(pdf_path).stem}_{tag}_p{i:04d}.png"
         page.get_pixmap(dpi=dpi).save(str(p))
         pages.append((i, str(p)))
         _PAGE_TEXT_LEN[str(p)] = len(page.get_text().strip())

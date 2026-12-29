@@ -169,7 +169,7 @@ def _visual_payload(r: dict[str, Any]) -> dict[str, Any]:
 def text_arm_is_unconfident(top_text_sim: float, text_margin: float) -> bool:
     """Should the visual arm be promoted? i.e. does the text arm lack an answer.
 
-    `absolute` is the cosine threshold (VL_TEXT_GATE, default 0.72).
+    `absolute` is the cosine threshold (VL_TEXT_GATE, default 0.88).
     `relative` compares the top text hit to the SPREAD of its own candidate pool.
     The premise was that a text arm holding the answer has one chunk standing
     clear of the pack, making the feature scale-free and immune to the silent
