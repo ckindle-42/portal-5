@@ -21,23 +21,31 @@ brief assumed something the repo contradicts, the correction is in §1.3, not si
 > - **CI & Repo Hygiene**: GitHub Actions `unit-tests` on `main` 100% green across consecutive merges; `lab_vulhub_fleet_sweep.py` and `config/lab_purple_sweep.yaml` are now on `main` and carry forward into Breaker v1.0.
 
 > **HEAD refresh at `aa5aa8ed4` (2026-12-29):** All paths, counts, commands, line references and model names
-> re-checked against HEAD. See §1.4 below for drifted items corrected. The `portal_wiki/` subdirectory structure
+> re-checked against HEAD. The `portal_wiki/` subdirectory structure
 > (canonical/archive/proposed) was retired; wiki units moved to `docs/_archive/units/` and `docs/_archive/proposed/`.
 > Several dated `docs/` and `tests/` files were already trimmed between `98dd977e7` and HEAD.
 
+Breaker v1.0 is a **clean, trimmed, refactored cut into a brand-new blank `breaker`
+repository** — not a copy of the Portal 5 tree. The migration is therefore three
+operations in one: (a) selective copy of the living product, (b) a mechanical
+`portal*` → `breaker*` rename across code, Docker, launchd, env, OWUI presets and
+metrics, and (c) leaving the dead weight behind.
+
 ---
 
-## OPEN BEFORE CUT — unresolvable items (owner)
+## Open before the cut (2026-12-29)
 
-| Item | Owner | Notes |
+| Item | Owner | State |
 |---|---|---|
-| Live proof of every phase gate | operator | §6 verification ladder V1–V12; orchestrator runs after merge |
-| Live stack rebuild + smoke (`./launch.sh rebuild && ./launch.sh up` + `./scripts/smoke_stream.sh`) | operator | §5.2, §5.4 — Pipeline rename touches streaming |
-| Host LaunchAgent cutover (bootout 38 `com.portal5.*` / bootin 38 `com.breaker.*`) | operator | §7.1, §4.4 |
-| Data volume migration (`breaker-lance`, `breaker-kb-sources`) | operator | §4.2, §7.2 |
-| `.env` copy + shell profile updates | operator | §4.3 |
-| Splunk `hb_*` index continuity verification | operator | §4.7 |
-| `docs/BREAKER_V1_MIGRATION_PLAN.md` | orchestrator | This document — refreshed to HEAD |
+| Release-review fixes (search rebuild data loss, Casefile status, compliance dates, media links, first run, docs) | orchestrator | In progress; each needs live proof |
+| Acceptance-harness fixes | orchestrator | In progress; the full run waits for them |
+| One full `uv run python -m live.qat --cutover` at one configuration on a quiet host | orchestrator, when the operator gives the window | Last full run is 2026-12-02 and predates the current grading |
+| Compliance `IN_SERVICE` (§5.4): flip it, or ship as pre-service and say so | operator | Undecided |
+| Blind hunt proof (V10) | operator | Not run for this cut |
+| Rotate the lab Splunk password and token committed in `.env.example` | operator approval, then orchestrator | Not done |
+| Go-ahead for Phase 1 | operator | HELD |
+
+Host steps (LaunchAgents, volumes, `.env`, Splunk index continuity) are part of the phases in §6 and start only after that go-ahead.
 
 ---
 
@@ -138,9 +146,9 @@ portal_mcp/     filesystem + scrapling adapters
 portal_channels/ telegram + slack adapters
 scripts/        164 top-level .py + 292 .py total (incl. lib/ lab/ hunt_bed/ compliance/ validation/ ...)
 tests/          63 .py files total (test floor policy: <=5% tracked lines)
-tests/unit/     36 .py files (37 files total)   live/qat/  17 files (S0-S9 model-makeup; 267 scenarios via --dry-run)
+tests/unit/     36 .py files (37 files total)   live/qat/  18 files (S0-S9 model-makeup; 267 scenarios via --dry-run)
 tests/security/ 0 files        tests/fixtures/ 5     tests/data/ 6
-live/benchmarks/ 65 files (partially load-bearing, §1.3)   live/wfe/ 94 files (94 .py)
+live/benchmarks/ 65 files (partially load-bearing, §1.3)   live/wfe/ 206 files (94 .py)
 config/         portal.yaml (3,760 lines) · backends.yaml (1,464 lines) · bench_workspaces.yaml (720 lines)
                 personas/ 110 production YAMLs + bench/ 2 · grafana/ prometheus/ compliance/ security/
 deploy/         portal-5/ (compose yml + lab yml + Dockerfile.openwebui)
@@ -173,8 +181,8 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 | `deploy/launchd/` (13 plists), `deploy/root/` | Host job templates, root helper + sudoers | rename §4.4 |
 | `scripts/lab/splunk_setup/` (17 files) | Splunk lab provisioner (app/, cli.py, conf.py, plan.py, host.py, reindex.py, rest.py, inventory.json) | — |
 | `scripts/hunt_bed/` (21 `.py` files) | Zero-signature proof harness: keys_*.py, ingest_{canonical,native}.py, prove_universal_blind.py, lab_purple_capture.py, lab_vulhub_fleet_sweep.py, score_*.py, graph_hunt.py, judged_hunt.py, observe.py, owui_proof.py | — |
-| `tests/unit/` (36 `.py` files), `live/qat/` (17 files) | Merge gate + unified conversational QAT/UAT suite (`S0`–`S9`) | — |
-| `live/wfe/` (94 files, 94 `.py`) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
+| `tests/unit/` (36 `.py` files), `live/qat/` (18 files) | Merge gate + unified conversational QAT/UAT suite (`S0`–`S9`) | — |
+| `live/wfe/` (206 files, 94 `.py`) | WFE harness incl. `settings_audit.py` (verification ladder depends on it) | — |
 | `tests/fixtures/` (5), `tests/data/` (6), `tests/lib/`, `tests/common.py`, `tests/conftest.py`, `tests/memory_guard.py`, `tests/expected_models.py` | Unit/QAT/WFE dependencies (re-derive before cutover; test surface was reduced by the 5% test-floor policy) | — |
 | `launch.sh`, `scripts/lib/`, `scripts/validation/`, `scripts/ci_local.sh`, `scripts/validate_system.py`, `scripts/smoke_stream.sh`, `scripts/complexity_report.py` | Operator entrypoint + gate chain | — |
 | `Dockerfile.{pipeline,mcp,mcp.ocr,mcp.x86,dind,attack,binresearch,cad,pwsh}` | Image builds (renames inside, §4.2) | — |
@@ -201,7 +209,7 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 
 | Leave behind | Size | Why |
 |---|---|---|
-| `portal_wiki/archive/` | **RETIRED at HEAD** — subdirectory structure removed; wiki units moved to `docs/_archive/units/` (598 files) and `docs/_archive/proposed/` (40 files). The wiki engine reads `portal_wiki/` root files only (`__init__.py`, `mcp.py`, `wiki_mcp.py`). |
+| `portal_wiki/archive/` | **RETIRED at HEAD** — subdirectory structure removed; wiki units moved to `docs/_archive/units/` (1,653 files) and `docs/_archive/proposed/` (40 files). The wiki engine reads `portal_wiki/` root files only (`__init__.py`, `mcp.py`, `wiki_mcp.py`). |
 | `portal_wiki/proposed/` | **RETIRED at HEAD** — subdirectory structure removed; wiki units moved to `docs/_archive/proposed/` (40 files). The wiki engine reads `portal_wiki/` root files only (`__init__.py`, `mcp.py`, `wiki_mcp.py`). |
 | `coding_task/` except `WORKER_CONTRACT.md`, `CONTRACTS/` | 98 files total | Lane FINDING_*/REPORT_*/RUN_*.sh history belongs to Portal 5's process record; the standing worker contract + contracts are orchestrator infra and carry if the operator wants the same harness (note: `coding_task/BRIEF_TEMPLATE.md` does not exist in the repo — recreate or drop the reference if carried; `coding_task/CONTRACTS/` exists but is empty) |
 | `docs/test_trim/` (13), `docs/reselection/` (2), `docs/reconciliation/` (1), `docs/history/` (1), `docs/archive/` (1), `docs/design/` (2), `docs/generated/` (1), `docs/wiki/` (0) | 22 files | Dated reconciliation/trim snapshots; regenerated on demand |
