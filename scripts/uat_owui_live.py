@@ -243,6 +243,26 @@ def receipts(
     return result
 
 
+def _call_completed(call: dict[str, Any]) -> bool:
+    """True when this exec_audit tool call finished without an error.
+
+    The exec_audit payload carries the tool's content in ``_output``. A call
+    with no output recorded did not complete, and an errored call's content is
+    an ``{"error": ...}`` envelope -- naming the tool is not enough, the call
+    must have completed.
+    """
+    output = call.get("_output")
+    if output is None:
+        return False
+    if isinstance(output, str):
+        try:
+            parsed = json.loads(output)
+        except (json.JSONDecodeError, TypeError):
+            return True  # plain-text output: the call completed
+        return not (isinstance(parsed, dict) and bool(parsed.get("error")))
+    return True
+
+
 def checks_for(
     row: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -257,7 +277,7 @@ def checks_for(
     answers = [t["answer"] for t in turns]
     text = "\n".join(answers)
     calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
-    names = [str(c.get("tool", "")) for c in calls]
+    names = [str(c.get("tool", "")) for c in calls if _call_completed(c)]
     if len(turns) != len(row["turns"]) or any(
         not t["done"] or t["error"] or not t["answer"].strip() for t in turns
     ):

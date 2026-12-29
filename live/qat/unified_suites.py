@@ -12,6 +12,8 @@ from typing import Any
 
 import yaml
 
+from portal.platform.inference.cluster_backends import BackendRegistry
+
 from .config import REPO_ROOT, Discovery, Settings, resolve_compliance_store_db
 from .models import QATResult, QATScenario, RubricCriterion, Status, classify_defect
 
@@ -278,7 +280,7 @@ def run_arm_live(settings: Settings, scenario: QATScenario) -> QATResult:
 
         cfg_path = settings.repo_root / "config" / "orchestration_arm.yaml"
         cfg = load_arm_config(cfg_path)
-        seats = sorted(seated_model_tags(cfg))
+        seat_tags = sorted(seated_model_tags(cfg).values())
         with httpx.Client(timeout=30.0) as client:
             resp = client.get(
                 f"{settings.pipeline_url}/v1/models",
@@ -291,6 +293,24 @@ def run_arm_live(settings: Settings, scenario: QATScenario) -> QATResult:
         }
         if not served:
             raise ValueError("Pipeline /v1/models returned no models")
+        # Engines list the same model under different ids, so a seat counts as
+        # served when the Pipeline lists its tag or any backend's alias
+        # resolution of that tag — the same resolution the router applies.
+        missing = [seat for seat in seat_tags if not _seat_served(seat, served)]
+        if missing:
+            return QATResult(
+                scenario.scenario_id,
+                Status.FAIL,
+                f"Pipeline live ({len(served)} models); ARM seats not served: {', '.join(missing)}",
+                defect_class=classify_defect(infra_hop_failed=True),
+                duration_s=time.monotonic() - started,
+                evidence={
+                    "served_count": len(served),
+                    "seats": seat_tags,
+                    "served": sorted(served),
+                    "missing": missing,
+                },
+            )
     except Exception as exc:  # noqa: BLE001
         return QATResult(
             scenario.scenario_id,
@@ -303,7 +323,17 @@ def run_arm_live(settings: Settings, scenario: QATScenario) -> QATResult:
     return QATResult(
         scenario.scenario_id,
         Status.PASS,
-        f"Pipeline live ({len(served)} models); ARM configured with {len(seats)} seat tag(s)",
+        f"Pipeline live ({len(served)} models); ARM configured with {len(seat_tags)} seat tag(s)",
         duration_s=elapsed,
-        evidence={"served_count": len(served), "seats": seats},
+        evidence={"served_count": len(served), "seats": seat_tags},
+    )
+
+
+def _seat_served(seat_tag: str, served: set[str]) -> bool:
+    """True when the Pipeline serves this ARM seat under its tag or any backend's
+    alias resolution of it (oMLX maps auto-daily::<seat> to its native model id)."""
+    if seat_tag in served:
+        return True
+    return any(
+        backend.resolve_model(seat_tag) in served for backend in BackendRegistry().list_backends()
     )
