@@ -35,11 +35,68 @@ def _bounded(value: Any, max_chars: int) -> Any:
     return value
 
 
-def _resolve(repo: Any, ref: str) -> dict[str, dict[str, Any]]:
+def _revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") -> str:
+    if not revision_id or valid_at:
+        return ""
+    from portal.modules.compliance.core.temporal import now_iso
+
+    row = repo._conn.execute(
+        """SELECT r.effective_date, r.inactive_date, r.logical_id
+           FROM document_revisions r WHERE r.revision_id = ?""",
+        (revision_id,),
+    ).fetchone()
+    if row is None:
+        return ""
+    effective = str(row["effective_date"] or "")
+    inactive = str(row["inactive_date"] or "")
+    logical_id = str(row["logical_id"] or "")
+    today = now_iso()[:10]
+    if effective and effective > today:
+        return f"not yet in force (effective {effective})"
+    if inactive and inactive <= today:
+        from portal.modules.compliance.core.section_index import (
+            _governing_revision_ids_for_document,
+        )
+
+        gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=today)
+        if revision_id not in gov:
+            return f"retired (inactive from {inactive})"
+    return ""
+
+
+def _no_governing_revision_payload(
+    repo: Any, ref: str, *, valid_at: str = ""
+) -> dict[str, Any] | None:
+    from portal.modules.compliance.core.section_index import (
+        _revisions_for_document,
+        readable_revision_ids_for_document,
+    )
+
+    revisions = _revisions_for_document(repo, ref)
+    if not revisions:
+        return None
+    _, note, revs = readable_revision_ids_for_document(repo, ref, valid_at=valid_at)
+    if not note:
+        return None
+    return {
+        "detail": note,
+        "revisions": [
+            {
+                "revision_id": r["revision_id"],
+                "effective_date": r.get("effective_date") or None,
+                "inactive_date": r.get("inactive_date") or None,
+                "version": r.get("version") or "",
+            }
+            for r in revs
+        ],
+    }
+
+
+def _resolve(repo: Any, ref: str, *, valid_at: str = "") -> dict[str, dict[str, Any]]:
     from portal.modules.compliance.core.section_index import resolve_sections
 
     resolved = resolve_sections(repo, [ref])
-    return resolved or addressing.resolve_by_address(repo, ref)
+    return resolved or addressing.resolve_by_address(repo, ref, valid_at=valid_at)
 
 
 def compliance_search(
@@ -72,8 +129,10 @@ def compliance_search(
     return _result(payload, [str(row.get("section_id", "")) for row in payload.get("results", [])])
 
 
-def compliance_read(repo: Any, ref: str, neighbors: bool = False) -> dict[str, Any]:
-    resolved = _resolve(repo, ref)
+def compliance_read(
+    repo: Any, ref: str, neighbors: bool = False, valid_at: str = ""
+) -> dict[str, Any]:
+    resolved = _resolve(repo, ref, valid_at=valid_at)
     units: list[dict[str, Any]] = []
     for section_id, entry in sorted(resolved.items(), key=lambda item: item[1].get("ordinal", 0)):
         text, note = addressing.clip(entry.get("text", ""), MAX_CHARS)
@@ -81,6 +140,16 @@ def compliance_read(repo: Any, ref: str, neighbors: bool = False) -> dict[str, A
             {**addressing.provenance(entry), "section_id": section_id, "text": text, **note}
         )
     payload: dict[str, Any] = {"ref": ref, "resolved": bool(units), "units": units}
+    revision_id = next((str(u.get("revision_id") or "") for u in units), "")
+    if revision_id:
+        payload["revision_id"] = revision_id
+        status = _revision_status_note(repo, revision_id, valid_at=valid_at)
+        if status:
+            payload["revision_status"] = status
+    if not units and valid_at:
+        no_gov = _no_governing_revision_payload(repo, ref, valid_at=valid_at)
+        if no_gov:
+            payload.update(no_gov)
     if neighbors and units:
         payload["neighbors"] = addressing.neighbors(repo, next(iter(resolved.values())), MAX_CHARS)
     return _result(payload, [str(unit["section_id"]) for unit in units])
@@ -173,7 +242,11 @@ _DECLARATIONS: list[dict[str, Any]] = [
         "description": "Read verbatim text at an address, with optional neighbours.",
         "parameters": {
             "type": "object",
-            "properties": {"ref": {"type": "string"}, "neighbors": {"type": "boolean"}},
+            "properties": {
+                "ref": {"type": "string"},
+                "neighbors": {"type": "boolean"},
+                "valid_at": {"type": "string"},
+            },
             "required": ["ref"],
         },
     },

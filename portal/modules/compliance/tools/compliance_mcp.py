@@ -1963,7 +1963,141 @@ def compliance_search(
         repo.close()
 
 
-def _match_document_alias(repo: Any, ref: str) -> dict[str, Any]:
+def _revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") -> str:
+    """Label a no-date read when the returned revision is not yet in force or retired."""
+    if not revision_id or valid_at:
+        return ""
+    from portal.modules.compliance.core.temporal import now_iso
+
+    row = repo._conn.execute(
+        """SELECT r.effective_date, r.inactive_date, r.logical_id
+           FROM document_revisions r WHERE r.revision_id = ?""",
+        (revision_id,),
+    ).fetchone()
+    if row is None:
+        return ""
+    effective = str(row["effective_date"] or "")
+    inactive = str(row["inactive_date"] or "")
+    logical_id = str(row["logical_id"] or "")
+    today = now_iso()[:10]
+    if effective and effective > today:
+        return f"not yet in force (effective {effective})"
+    if inactive and inactive <= today:
+        from portal.modules.compliance.core.section_index import (
+            _governing_revision_ids_for_document,
+        )
+
+        gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=today)
+        if revision_id not in gov:
+            return f"retired (inactive from {inactive})"
+    return ""
+
+
+def _no_governing_revision_response(
+    repo: Any, ref: str, *, valid_at: str = ""
+) -> dict[str, Any] | None:
+    """Outcome 3: explicit date with no governing revision -> name existing revisions."""
+    if not valid_at:
+        return None
+    from portal.modules.compliance.core.section_index import (
+        _revisions_for_document,
+        readable_revision_ids_for_document,
+    )
+
+    revisions = _revisions_for_document(repo, ref)
+    if not revisions:
+        return None
+    _, note, revs = readable_revision_ids_for_document(repo, ref, valid_at=valid_at)
+    if not note:
+        return None
+    return {
+        "ref": ref,
+        "resolved": False,
+        "detail": note,
+        "revisions": [
+            {
+                "revision_id": r["revision_id"],
+                "effective_date": r.get("effective_date") or None,
+                "inactive_date": r.get("inactive_date") or None,
+                "version": r.get("version") or "",
+            }
+            for r in revs
+        ],
+    }
+
+
+def _alias_match_field(row: Any, wanted: str, ref_stem: str) -> str:
+    candidates = (
+        ("document_number", str(row["document_number"] or "")),
+        ("title", str(row["title"] or "")),
+        ("filename", Path(str(row["logical_id"])).stem),
+    )
+    for field, value in candidates:
+        if not value:
+            continue
+        if value.casefold() == wanted or (field == "filename" and value.casefold() == ref_stem):
+            return field
+    return ""
+
+
+def _alias_collect(
+    rows: list[Any], wanted: str, ref_stem: str, *, active: set[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    matches: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if active is not None and str(row["revision_id"]) not in active:
+            continue
+        logical_id = str(row["logical_id"])
+        matched_by = _alias_match_field(row, wanted, ref_stem)
+        if not matched_by or logical_id in matches:
+            continue
+        matches[logical_id] = {
+            "logical_id": logical_id,
+            "document_number": row["document_number"],
+            "title": row["title"],
+            "matched_by": matched_by,
+        }
+    return matches
+
+
+def _alias_payload(repo: Any, descriptor: dict[str, Any], *, valid_at: str) -> dict[str, Any]:
+    from portal.modules.compliance.core.section_index import (
+        readable_revision_ids_for_document,
+        resolve_sections,
+    )
+
+    logical_id = str(descriptor["logical_id"])
+    ids, note, revisions = readable_revision_ids_for_document(repo, logical_id, valid_at=valid_at)
+    match = {
+        "logical_id": logical_id,
+        "matched_by": descriptor["matched_by"],
+        "note": "matched case-insensitively; pass this logical_id next time",
+    }
+    if not ids and note:
+        return {
+            "document_match": match,
+            "resolved": False,
+            "detail": note,
+            "revisions": [
+                {
+                    "revision_id": r["revision_id"],
+                    "effective_date": r.get("effective_date") or None,
+                    "inactive_date": r.get("inactive_date") or None,
+                    "version": r.get("version") or "",
+                }
+                for r in revisions
+            ],
+        }
+    resolved = resolve_sections(repo, ids[:200]) if ids else {}
+    payload: dict[str, Any] = {"document_match": match, "sections": resolved}
+    if note:
+        payload["revision_status"] = note
+    if ids:
+        payload["revision_id"] = ids[0]
+    return payload
+
+
+def _match_document_alias(repo: Any, ref: str, *, valid_at: str = "") -> dict[str, Any]:
     """Case-insensitive doc_no / title / filename-stem fallback for a document ref.
 
     Live Stage 5 runs showed the seat trying a document's ``doc_no``
@@ -1973,11 +2107,7 @@ def _match_document_alias(repo: Any, ref: str) -> dict[str, Any]:
     the next call can use it); an ambiguous match lists the candidates.
     Only active (governing) revisions are considered.
     """
-    from portal.modules.compliance.core.section_index import (
-        _governing_revisions,
-        resolve_sections,
-        sections_in_scope,
-    )
+    from portal.modules.compliance.core.section_index import _governing_revisions_at
 
     wanted = str(ref).strip().casefold()
     if not wanted:
@@ -1985,7 +2115,10 @@ def _match_document_alias(repo: Any, ref: str) -> dict[str, Any]:
     ref_stem = Path(wanted).stem
     jurisdictions = ("internal", "operator_note", "US")
     active = set().union(
-        *(_governing_revisions(repo, jurisdiction) for jurisdiction in jurisdictions)
+        *(
+            _governing_revisions_at(repo, jurisdiction, valid_at=valid_at)
+            for jurisdiction in jurisdictions
+        )
     )
     rows = repo._conn.execute(
         """SELECT d.logical_id, d.title, r.revision_id, r.document_number
@@ -1995,44 +2128,15 @@ def _match_document_alias(repo: Any, ref: str) -> dict[str, Any]:
            ORDER BY d.logical_id, r.revision_id""",
         jurisdictions,
     ).fetchall()
-    matches: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        if str(row["revision_id"]) not in active:
-            continue
-        logical_id = str(row["logical_id"])
-        candidates = (
-            ("document_number", str(row["document_number"] or "")),
-            ("title", str(row["title"] or "")),
-            ("filename", Path(logical_id).stem),
-        )
-        matched_by = ""
-        for field, value in candidates:
-            if not value:
-                continue
-            if value.casefold() == wanted or (field == "filename" and value.casefold() == ref_stem):
-                matched_by = field
-                break
-        if not matched_by or logical_id in matches:
-            continue
-        matches[logical_id] = {
-            "logical_id": logical_id,
-            "document_number": row["document_number"],
-            "title": row["title"],
-            "matched_by": matched_by,
-        }
+    matches = _alias_collect(rows, wanted, ref_stem, active=active)
     if not matches:
+        # No governing match: still resolve so outcome-3 responses can be returned.
+        matches = _alias_collect(rows, wanted, ref_stem)
+        if len(matches) == 1:
+            return _alias_payload(repo, next(iter(matches.values())), valid_at=valid_at)
         return {}
     if len(matches) == 1:
-        descriptor = next(iter(matches.values()))
-        ids = sections_in_scope(repo, logical_id=str(descriptor["logical_id"]))
-        return {
-            "document_match": {
-                "logical_id": descriptor["logical_id"],
-                "matched_by": descriptor["matched_by"],
-                "note": "matched case-insensitively; pass this logical_id next time",
-            },
-            "sections": resolve_sections(repo, ids[:200]),
-        }
+        return _alias_payload(repo, next(iter(matches.values())), valid_at=valid_at)
     return {"available_matches": sorted(matches.values(), key=lambda m: str(m["logical_id"]))}
 
 
@@ -2059,11 +2163,65 @@ def _lenient_max_chars(value: Any) -> int:
         return 6000
 
 
+def _resolve_read_sections(
+    repo: Any, ref: str, *, valid_at: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
+    from portal.modules.compliance.core import reading_assembly, section_index
+
+    resolved = section_index.resolve_sections(repo, [ref])
+    if not resolved:
+        resolved = _resolve_by_address(repo, ref, valid_at=valid_at)
+    document_match: dict[str, Any] | None = None
+    if not resolved:
+        alias = _match_document_alias(repo, ref, valid_at=valid_at)
+        if alias.get("available_matches"):
+            return (
+                {},
+                None,
+                {
+                    "ref": ref,
+                    "resolved": False,
+                    "detail": "no section, address, glossary term or document with that id; "
+                    "the ref matched several documents case-insensitively",
+                    "available_matches": alias["available_matches"],
+                },
+            )
+        document_match = alias.get("document_match")
+        resolved = alias.get("sections") or {}
+        if not resolved and document_match:
+            return (
+                {},
+                document_match,
+                {
+                    "ref": ref,
+                    "resolved": False,
+                    "detail": "the matched document has no captured sections in the store",
+                    **document_match,
+                },
+            )
+    if not resolved:
+        no_gov = _no_governing_revision_response(repo, ref, valid_at=valid_at)
+        if no_gov is not None:
+            return {}, None, no_gov
+        return (
+            {},
+            None,
+            {
+                "ref": ref,
+                "resolved": False,
+                "detail": "no section, address, glossary term or document with that id; "
+                + reading_assembly.ACCEPTED_ADDRESS_FORMS,
+            },
+        )
+    return resolved, document_match, None
+
+
 @mcp.tool()
 def compliance_read(
     ref: str,
     neighbors: Annotated[bool, BeforeValidator(_lenient_flag)] = False,
     max_chars: Annotated[int, BeforeValidator(_lenient_max_chars)] = 6000,
+    valid_at: str = "",
 ) -> dict[str, Any]:
     """Verbatim text of any addressable unit, from either side.
 
@@ -2080,40 +2238,13 @@ def compliance_read(
     nested reader's dispatch applies — and every clip is STATED in the unit's
     note, never silent. A section needing more can be asked for again.
     """
-    from portal.modules.compliance.core import reading_assembly, section_index
+    from portal.modules.compliance.core import reading_assembly
 
     repo = _repo()
     try:
-        resolved = section_index.resolve_sections(repo, [ref])
-        if not resolved:
-            resolved = _resolve_by_address(repo, ref)
-        document_match: dict[str, Any] | None = None
-        if not resolved:
-            alias = _match_document_alias(repo, ref)
-            if alias.get("available_matches"):
-                return {
-                    "ref": ref,
-                    "resolved": False,
-                    "detail": "no section, address, glossary term or document with that id; "
-                    "the ref matched several documents case-insensitively",
-                    "available_matches": alias["available_matches"],
-                }
-            document_match = alias.get("document_match")
-            resolved = alias.get("sections") or {}
-            if not resolved and document_match:
-                return {
-                    "ref": ref,
-                    "resolved": False,
-                    "detail": "the matched document has no captured sections in the store",
-                    **document_match,
-                }
-        if not resolved:
-            return {
-                "ref": ref,
-                "resolved": False,
-                "detail": "no section, address, glossary term or document with that id; "
-                + reading_assembly.ACCEPTED_ADDRESS_FORMS,
-            }
+        resolved, document_match, early = _resolve_read_sections(repo, ref, valid_at=valid_at)
+        if early is not None:
+            return early
         units: list[dict[str, Any]] = []
         remaining_sections: list[dict[str, Any]] = []
         remaining_chars = max(500, int(max_chars))
@@ -2140,6 +2271,12 @@ def compliance_read(
         payload: dict[str, Any] = {"ref": ref, "resolved": True, "units": units}
         if document_match:
             payload["document_match"] = document_match
+        revision_id = next((str(u.get("revision_id") or "") for u in units), "")
+        if revision_id:
+            payload["revision_id"] = revision_id
+        rev_note = _revision_status_note(repo, revision_id, valid_at=valid_at)
+        if rev_note:
+            payload["revision_status"] = rev_note
         if remaining_sections:
             payload["remaining_sections"] = remaining_sections
             payload["truncation"] = {
@@ -2151,7 +2288,7 @@ def compliance_read(
             payload["neighbors"] = _neighbors(repo, list(resolved.values())[0], max_chars)
         parsed = reading_assembly.parse_ref(ref)
         if parsed is not None:
-            payload["address"] = str(reading_assembly.canonical_ref(repo, parsed))
+            payload["address"] = str(reading_assembly.canonical_ref(repo, parsed, valid_at))
         return payload
     finally:
         repo.close()
@@ -2239,6 +2376,84 @@ def compliance_timeline(ref: str) -> dict[str, Any]:
         repo.close()
 
 
+def _coverage_row(
+    repo: Any, ref: str, *, include_dual_document: bool, valid_at: str, known_at: str
+) -> dict[str, Any]:
+    from portal.modules.compliance.core import section_index
+
+    edges = repo._conn.execute(
+        """SELECT dst_ref, status, derivation FROM relationship_assertions
+           WHERE src_ref = ? AND (
+             status IN ('approved','machine_determined')
+             OR (status = 'proposed' AND derivation <> 'operator_traceability')
+           )""",
+        (ref,),
+    ).fetchall()
+    approved: list[tuple[str, str]] = []
+    declared: list[str] = []
+    proposals: list[str] = []
+    for dst, status, derivation in edges:
+        dst, derivation = str(dst), str(derivation or "")
+        if derivation == "operator_traceability":
+            declared.append(dst)
+        elif status == "proposed":
+            proposals.append(dst)
+        else:
+            approved.append((dst, status))
+    destinations = dict(approved)
+    resolved = section_index.resolve_sections(repo, [*destinations, *declared, *proposals])
+    readable = {sid: entry for sid, entry in resolved.items() if entry.get("resolvable")}
+    excluded: list[dict[str, Any]] = []
+    if valid_at or known_at:
+        from portal.modules.compliance.core.addressing import within_clocks
+
+        kept: dict[str, dict[str, Any]] = {}
+        for sid, entry in readable.items():
+            ok, reason = within_clocks(entry, valid_at, known_at)
+            if ok:
+                kept[sid] = entry
+            else:
+                excluded.append(
+                    {
+                        "section_id": sid,
+                        "reason": reason,
+                        "effective_date": entry.get("effective_date"),
+                        "inactive_date": entry.get("inactive_date"),
+                    }
+                )
+        readable = kept
+    linked = {
+        sid: {**_coverage_pointer(entry, include_dual_document), "status": destinations[sid]}
+        for sid, entry in readable.items()
+        if sid in destinations
+    }
+    declared_linked = {
+        sid: {
+            **_coverage_pointer(entry, include_dual_document),
+            "standing": "the operator's own traceability declaration",
+        }
+        for sid, entry in readable.items()
+        if sid in declared
+    }
+    row: dict[str, Any] = {
+        "requirement": ref,
+        "linked_sections": list(linked.values()),
+        "operator_declared_sections": list(declared_linked.values()),
+        "unverified_proposals": [
+            {"dst_ref": dst, "standing": "unverified similarity proposal"}
+            for dst in proposals
+            if dst in readable and dst not in linked
+        ],
+        "unresolvable_links": [
+            dst for dst in dict.fromkeys([*destinations, *declared]) if dst not in readable
+        ],
+        "has_link": bool(linked or declared_linked),
+    }
+    if valid_at or known_at:
+        row["excluded_sections"] = excluded
+    return row
+
+
 @mcp.tool()
 def compliance_coverage(
     standard: str = "",
@@ -2252,6 +2467,14 @@ def compliance_coverage(
 
     repo = _repo()
     try:
+        if include_dual_document and (valid_at or known_at):
+            return {
+                "error": (
+                    "include_dual_document is not supported with valid_at or known_at "
+                    "because the dual-document builder takes no date; rerun without a date "
+                    "or without include_dual_document"
+                )
+            }
         if requirement and reading_assembly.parse_ref(requirement) is not None:
             target = requirement  # already a full address: prefixing the standard doubled it
         else:
@@ -2260,7 +2483,31 @@ def compliance_coverage(
         if parsed is None:
             return {"error": reading_assembly.not_an_address(target)}
         parsed = reading_assembly.canonical_ref(repo, parsed, valid_at)
-        assembly_ids = section_index.sections_in_scope(repo, logical_id=parsed.logical_id)
+        if valid_at or known_at:
+            _, rev_note, _ = section_index.readable_revision_ids_for_document(
+                repo, parsed.logical_id, valid_at=valid_at
+            )
+            if valid_at and rev_note and "no revision governs" in rev_note:
+                revisions = section_index._revisions_for_document(repo, parsed.logical_id)
+                return {
+                    "error": rev_note,
+                    "standard": parsed.standard,
+                    "requirement": parsed.requirement,
+                    "valid_at": valid_at or "latest effective",
+                    "known_at": known_at or "latest recorded knowledge",
+                    "revisions": [
+                        {
+                            "revision_id": r["revision_id"],
+                            "effective_date": r.get("effective_date") or None,
+                            "inactive_date": r.get("inactive_date") or None,
+                            "version": r.get("version") or "",
+                        }
+                        for r in revisions
+                    ],
+                }
+        assembly_ids = section_index.sections_in_scope(
+            repo, logical_id=parsed.logical_id, revision_id="", valid_at=valid_at
+        )
         refs = sorted(
             {
                 str(r[0])
@@ -2274,64 +2521,16 @@ def compliance_coverage(
         if parsed.requirement or parsed.attachment or parsed.section:
             address = str(parsed)
             refs = [r for r in refs if r == address or r.startswith(f"{address} ")]
-        rows: list[dict[str, Any]] = []
-        for ref in refs:
-            edges = repo._conn.execute(
-                """SELECT dst_ref, status, derivation FROM relationship_assertions
-                   WHERE src_ref = ? AND (
-                     status IN ('approved','machine_determined')
-                     OR (status = 'proposed' AND derivation <> 'operator_traceability')
-                   )""",
-                (ref,),
-            ).fetchall()
-            approved: list[tuple[str, str]] = []
-            declared: list[str] = []
-            proposals: list[str] = []
-            for dst, status, derivation in edges:
-                dst, derivation = str(dst), str(derivation or "")
-                if derivation == "operator_traceability":
-                    declared.append(dst)
-                elif status == "proposed":
-                    proposals.append(dst)
-                else:
-                    approved.append((dst, status))
-            destinations = dict(approved)
-            resolved = section_index.resolve_sections(repo, [*destinations, *declared, *proposals])
-            readable = {sid: entry for sid, entry in resolved.items() if entry.get("resolvable")}
-            linked = {
-                sid: {
-                    **_coverage_pointer(entry, include_dual_document),
-                    "status": destinations[sid],
-                }
-                for sid, entry in readable.items()
-                if sid in destinations
-            }
-            declared_linked = {
-                sid: {
-                    **_coverage_pointer(entry, include_dual_document),
-                    "standing": "the operator's own traceability declaration",
-                }
-                for sid, entry in readable.items()
-                if sid in declared
-            }
-            rows.append(
-                {
-                    "requirement": ref,
-                    "linked_sections": list(linked.values()),
-                    "operator_declared_sections": list(declared_linked.values()),
-                    "unverified_proposals": [
-                        {"dst_ref": dst, "standing": "unverified similarity proposal"}
-                        for dst in proposals
-                        if dst in readable and dst not in linked
-                    ],
-                    "unresolvable_links": [
-                        dst
-                        for dst in dict.fromkeys([*destinations, *declared])
-                        if dst not in readable
-                    ],
-                    "has_link": bool(linked or declared_linked),
-                }
+        rows = [
+            _coverage_row(
+                repo,
+                ref,
+                include_dual_document=include_dual_document,
+                valid_at=valid_at,
+                known_at=known_at,
             )
+            for ref in refs
+        ]
         result = {
             "standard": parsed.standard,
             "requirement": parsed.requirement,
@@ -3101,14 +3300,15 @@ def compliance_ask(
         def report_progress(progress: float, total: float, message: str) -> None:
             anyio.from_thread.run(ctx.report_progress, progress, total, message)
 
-        measured = requirement_reader.read_curated_requirement(
-            repo,
-            question,
-            ref,
-            report_progress=report_progress,
-        )
-        if measured is not None:
-            return measured
+        if not valid_at:
+            measured = requirement_reader.read_curated_requirement(
+                repo,
+                question,
+                ref,
+                report_progress=report_progress,
+            )
+            if measured is not None:
+                return measured
         if structured_judgment:
             named_part_result = _ask_named_part(
                 repo,
@@ -3122,7 +3322,7 @@ def compliance_ask(
             )
             if named_part_result is not None:
                 return named_part_result
-        if evidence_blend:
+        if evidence_blend and not valid_at:
             packet = _build_evidence_packet(repo, question, ref)
             return _answer_evidence_packet(question, packet, model or reading_seat())
         return read(

@@ -251,6 +251,14 @@ def _governing_revisions(repo: Any, jurisdiction: str) -> set[str]:
     search answered future text as current. History and future states stay
     answerable through the explicit clocks.
     """
+    return _governing_revisions_at(repo, jurisdiction, valid_at="")
+
+
+def _governing_revisions_at(repo: Any, jurisdiction: str, *, valid_at: str = "") -> set[str]:
+    """Revision ids governing at valid_at (default today); D6: a future effective_date does not govern yet, history/future stay answerable via explicit clocks."""
+    from portal.modules.compliance.core.temporal import now_iso
+
+    today = valid_at or now_iso()[:10]
     rows = repo._conn.execute(
         """SELECT r.revision_id, r.logical_id, r.effective_date, r.inactive_date, r.retrieved_at
            FROM document_revisions r
@@ -259,7 +267,6 @@ def _governing_revisions(repo: Any, jurisdiction: str) -> set[str]:
            ORDER BY r.logical_id, COALESCE(r.effective_date, ''), r.retrieved_at""",
         (jurisdiction,),
     ).fetchall()
-    today = _today()
     governing: dict[str, str] = {}
     latest: dict[str, str] = {}
     latest_blank: dict[str, str] = {}
@@ -305,10 +312,78 @@ def _governing_revisions(repo: Any, jurisdiction: str) -> set[str]:
         if base is not None and base not in live:
             continue
         governing.setdefault(logical_id, revision_id)
-    # documents whose every revision is future-dated: nothing governs now.
-    # History and the future state stay answerable through the explicit
-    # clocks (DATA_TRUTH D6).
+    # D6: all future-dated => nothing governs at requested date; use explicit clocks.
     return set(governing.values())
+
+
+def _governing_revision_ids_for_document(
+    repo: Any, logical_id: str, *, valid_at: str = ""
+) -> list[str]:
+    """Revision ids of logical_id that govern at valid_at (default today)."""
+    row = repo._conn.execute(
+        "SELECT jurisdiction FROM source_documents WHERE logical_id = ?",
+        (logical_id,),
+    ).fetchone()
+    if row is None:
+        return []
+    jurisdiction = str(row[0] or "")
+    governing = _governing_revisions_at(repo, jurisdiction, valid_at=valid_at)
+    rows = repo._conn.execute(
+        "SELECT revision_id FROM document_revisions WHERE logical_id = ?",
+        (logical_id,),
+    ).fetchall()
+    return [str(r[0]) for r in rows if str(r[0]) in governing]
+
+
+def _revisions_for_document(repo: Any, logical_id: str) -> list[dict[str, Any]]:
+    """Revisions of a document with dates, for no-governing responses."""
+    rows = repo._conn.execute(
+        """SELECT revision_id, version, effective_date, inactive_date, lifecycle_status, retrieved_at
+           FROM document_revisions WHERE logical_id = ?
+           ORDER BY COALESCE(effective_date, ''), retrieved_at""",
+        (logical_id,),
+    ).fetchall()
+    return [
+        {
+            "revision_id": str(r["revision_id"]),
+            "version": str(r["version"] or ""),
+            "effective_date": str(r["effective_date"] or ""),
+            "inactive_date": str(r["inactive_date"] or ""),
+            "lifecycle_status": str(r["lifecycle_status"] or ""),
+        }
+        for r in rows
+    ]
+
+
+def readable_revision_ids_for_document(
+    repo: Any, logical_id: str, *, valid_at: str = ""
+) -> tuple[list[str], str, list[dict[str, Any]]]:
+    """Revision ids to read for logical_id: governing at valid_at/today, or latest labelled not-yet-in-force/retired when no date given."""
+    from portal.modules.compliance.core.temporal import now_iso
+
+    revisions = _revisions_for_document(repo, logical_id)
+    if not revisions:
+        return [], "", []
+    if valid_at:
+        gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=valid_at)
+        if gov:
+            return gov, "", revisions
+        return [], f"no revision governs at {valid_at}", revisions
+    today = now_iso()[:10]
+    gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=today)
+    if gov:
+        return gov, "", revisions
+    # No date given and nothing governs today: keep readable but labelled.
+    latest = revisions[-1]
+    effective = str(latest.get("effective_date") or "")
+    inactive = str(latest.get("inactive_date") or "")
+    if effective and effective > today:
+        note = f"not yet in force (effective {effective})"
+    elif inactive and inactive <= today:
+        note = f"retired (inactive from {inactive})"
+    else:
+        note = "no governing revision as of today"
+    return [str(latest["revision_id"])], note, revisions
 
 
 def _today() -> str:
@@ -1149,12 +1224,18 @@ def sections_in_scope(
     logical_id: str = "",
     revision_id: str = "",
     path_prefix: str = "",
+    valid_at: str = "",
 ) -> list[str]:
     """Every section id matching a declared scope, in reading order.
 
     This is what makes a boundary receipt a claim about something: the scope is
     stated as a query over the store, the population is whatever that query
     returns, and the receipt says so.
+
+    When ``valid_at`` is provided the function returns only sections of the
+    revision that governed at that date (the same rule :func:`_governing_revisions_at`
+    uses).  Without it the function returns every revision — the caller can
+    then pick or the caller can pass ``valid_at`` to get a single revision.
     """
     clauses, params = ["s.char_start >= 0"], []
     if jurisdiction:
@@ -1169,6 +1250,13 @@ def sections_in_scope(
     if path_prefix:
         clauses.append("(s.path LIKE ? OR s.heading_path LIKE ? OR s.title LIKE ?)")
         params.extend([f"%{path_prefix}%"] * 3)
+    if valid_at and logical_id:
+        gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=valid_at)
+        if gov:
+            clauses.append("s.revision_id IN (" + ",".join("?" for _ in gov) + ")")
+            params.extend(gov)
+        else:
+            return []
     rows = repo._conn.execute(
         f"""SELECT s.section_id FROM source_sections s
             JOIN document_revisions r ON r.revision_id = s.revision_id
