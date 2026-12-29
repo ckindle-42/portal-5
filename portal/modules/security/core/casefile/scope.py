@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .evidence import (
+    BudgetReachedError,
     EvidenceCollector,
     EvidencePack,
     QueryBudget,
@@ -1040,13 +1041,26 @@ def _sweep_one(
             host_cap,
             next_reference,
         )
-    except Exception as exc:
+    except BudgetReachedError as exc:
         error = f"{indicator['id']} aggregate: {type(exc).__name__}: {exc}"
         return (
             {
                 **indicator,
                 "association_status": ASSOCIATION_STATUS,
                 "status": "budget_stopped",
+                "history_complete": False,
+            },
+            next_reference,
+            [error],
+            True,
+        )
+    except Exception as exc:
+        error = f"{indicator['id']} aggregate: {type(exc).__name__}: {exc}"
+        return (
+            {
+                **indicator,
+                "association_status": ASSOCIATION_STATUS,
+                "status": "error",
                 "history_complete": False,
             },
             next_reference,
@@ -1073,6 +1087,10 @@ def _sweep_one(
             raw_cap,
             next_reference,
         )
+    except BudgetReachedError as exc:
+        errors.append(f"{indicator['id']} event samples: {type(exc).__name__}: {exc}")
+        sweep["status"] = "budget_stopped"
+        return sweep, next_reference, errors, True
     except Exception as exc:
         errors.append(f"{indicator['id']} event samples: {type(exc).__name__}: {exc}")
         return sweep, next_reference, errors, False
@@ -1098,12 +1116,19 @@ def _sweep_all(
     prior_end: float,
     host_cap: int,
     raw_cap: int,
-) -> tuple[list[dict[str, Any]], dict[tuple[str, str], dict[str, Any]], list[str], int]:
+) -> tuple[
+    list[dict[str, Any]],
+    dict[tuple[str, str], dict[str, Any]],
+    list[str],
+    int,
+    list[dict[str, Any]],
+]:
     affected: dict[tuple[str, str], dict[str, Any]] = {}
     sweeps = []
     errors = []
     next_reference = 1
-    for indicator in indicators:
+    unswept: list[dict[str, Any]] = []
+    for position, indicator in enumerate(indicators):
         sweep, next_reference, found_errors, stop = _sweep_one(
             indicator,
             collector,
@@ -1121,8 +1146,18 @@ def _sweep_all(
         sweeps.append(sweep)
         errors.extend(found_errors)
         if stop:
+            reason = (
+                "budget_stopped"
+                if sweep.get("status") == "budget_stopped"
+                else "prior_indicator_error"
+            )
+            for remaining in indicators[position + 1 :]:
+                item = dict(remaining)
+                item["status"] = "unread"
+                item["gap"] = reason
+                unswept.append(item)
             break
-    return sweeps, affected, errors, next_reference
+    return sweeps, affected, errors, next_reference, unswept
 
 
 def _match_account_relationships(
@@ -1201,33 +1236,47 @@ def scope_case(
     host_cap = int(settings.get("scope_max_host_rows", 20))
     raw_cap = int(settings.get("scope_raw_rows_per_indicator", 6))
     relation_cap = int(settings.get("scope_relation_rows", 20))
-    sweeps, affected, errors, next_reference = _sweep_all(
-        indicators,
-        collector,
-        pack,
-        index,
-        start,
-        end,
-        prior_start,
-        prior_window.end,
-        host_cap,
-        raw_cap,
-    )
-    hosts = {item["entity"] for key, item in affected.items() if key[0] == "host"}
-    relationships, _, relation_errors = _relationships(
-        collector, pack, index, start, end, indicators, hosts, relation_cap, next_reference
-    )
-    errors.extend(relation_errors)
-    _match_account_relationships(relationships, indicators, affected)
-    claims, grounding, narrative_error = _read_scope_claims(indicators, phase1_claims, pack, budget)
-    if narrative_error:
-        errors.append(narrative_error)
+    sweeps: list[dict[str, Any]] = []
+    affected: dict[tuple[str, str], dict[str, Any]] = {}
+    errors: list[str] = []
+    relationships: dict[str, list[dict[str, Any]]] = {"authentication": [], "process_execution": []}
+    claims: list[dict[str, Any]] = []
+    grounding: dict[str, Any] = {"mode": "not_run", "passed": False, "grounded_claims": 0}
+    fatal_error: str | None = None
+    try:
+        sweeps, affected, errors, next_reference, unswept = _sweep_all(
+            indicators,
+            collector,
+            pack,
+            index,
+            start,
+            end,
+            prior_start,
+            prior_window.end,
+            host_cap,
+            raw_cap,
+        )
+        hosts = {item["entity"] for key, item in affected.items() if key[0] == "host"}
+        relationships, _, relation_errors = _relationships(
+            collector, pack, index, start, end, indicators, hosts, relation_cap, next_reference
+        )
+        errors.extend(relation_errors)
+        _match_account_relationships(relationships, indicators, affected)
+        claims, grounding, narrative_error = _read_scope_claims(
+            indicators, phase1_claims, pack, budget
+        )
+        if narrative_error:
+            errors.append(narrative_error)
+    except Exception as exc:
+        fatal_error = f"{type(exc).__name__}: {exc}"
+        errors.append(fatal_error)
+    omitted.extend(unswept)
     errors.extend(
         f"{indicator['id']} was not swept because {indicator.get('gap', 'scope_max_indicators')}"
         for indicator in omitted
     )
     result = {
-        "status": "partial" if errors or omitted else "complete",
+        "status": "partial" if errors or omitted or fatal_error else "complete",
         "index": index,
         "window": {"start": start, "end": end},
         "window_selection": window_selection,
@@ -1250,4 +1299,6 @@ def scope_case(
     }
     if prior_window_note:
         result["prior_window_note"] = prior_window_note
+    if fatal_error:
+        result["error"] = fatal_error
     return result
