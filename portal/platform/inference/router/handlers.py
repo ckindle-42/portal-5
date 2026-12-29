@@ -36,6 +36,11 @@ from portal.platform.inference.router.anthropic_compat import (
 )
 from portal.platform.inference.router.auth import _verify_admin_key, _verify_key
 from portal.platform.inference.router.capacity_fallback import try_capacity_fallback
+from portal.platform.inference.router.compliance_dates import (
+    dated_answer,
+    not_in_force,
+    question_date,
+)
 from portal.platform.inference.router.concurrency import (
     RequestSlot,
 )
@@ -163,96 +168,6 @@ logger = logging.getLogger(__name__)
 # Set by lifespan — pushed in at startup, not captured at import time.
 registry: BackendRegistry | None = None
 _notification_dispatcher: Any = None
-
-
-# ── Compliance date extraction ────────────────────────────────────────────────
-
-_MONTH_MAP: dict[str, int] = {
-    "january": 1,
-    "february": 2,
-    "march": 3,
-    "april": 4,
-    "may": 5,
-    "june": 6,
-    "july": 7,
-    "august": 8,
-    "september": 9,
-    "october": 10,
-    "november": 11,
-    "december": 12,
-}
-
-# Temporal markers that introduce the date the question is about.
-_TEMPORAL_MARKERS = (
-    "as of",
-    "in force on",
-    "in effect on",
-    "in effect in",
-    "back in",
-)
-
-# Pattern: marker + date (YYYY-MM-DD | MM/DD/YYYY | Month D, YYYY | Month YYYY | YYYY).
-_VALID_DATE_RE = re.compile(
-    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
-    r"\s+"
-    r"(?P<iso>\d{4}-\d{2}-\d{2})"
-    r"|"
-    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
-    r"\s+"
-    r"(?P<mmyyyy>\d{1,2}/\d{1,2}/\d{4})"
-    r"|"
-    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
-    r"\s+"
-    r"(?P<month>" + "|".join(_MONTH_MAP.keys()) + r")"
-    r"\s+"
-    r"(?P<year>\d{4})"
-    r"|"
-    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
-    r"\s+"
-    r"(?P<month2>" + "|".join(_MONTH_MAP.keys()) + r")"
-    r"\s+"
-    r"(?P<day>\d{1,2})(?:,\s*(?P<year2>\d{4}))?"
-    r"|"
-    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
-    r"\s+"
-    r"(?P<yearonly>\d{4})"
-    r"(?![\-\d])",
-    re.IGNORECASE,
-)
-
-
-def _extract_valid_date(question: str) -> str | None:
-    """Return YYYY-MM-DD when the question states a date it is about (covers 'as of June 1, 2020', 'in force on 6/1/2020', 'in effect in June 2020', 'back in 2020'; month without day defaults to 15th; bare year to Dec 31)."""
-    m = _VALID_DATE_RE.search(question)
-    if m is None:
-        return None
-    iso = m.group("iso")
-    if iso:
-        return iso
-    mmyyyy = m.group("mmyyyy")
-    if mmyyyy:
-        parts = mmyyyy.split("/")
-        return f"{parts[2]}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
-    # Month + year (no day): "in effect in June 2020" → 2020-06-30
-    year = m.group("year")
-    month_s = m.group("month")
-    if month_s and year:
-        month = _MONTH_MAP.get(month_s.lower())
-        return f"{year}-{month:02d}-30"
-    # Month + day (+ optional year): "as of June 1, 2020" or "as of June 1"
-    month_s = m.group("month2")
-    if month_s:
-        month = _MONTH_MAP.get(month_s.lower())
-        day = m.group("day") or "15"
-        year = m.group("year2") or ""
-        if year:
-            return f"{year}-{month:02d}-{int(day):02d}"
-        return f"2024-{month:02d}-{int(day):02d}"
-    # Year only: "back in 2020" → 2020-12-31
-    year_only = m.group("yearonly")
-    if year_only:
-        return f"{year_only}-12-31"
-    return None
 
 
 # ── Module constants ──────────────────────────────────────────────────────────
@@ -2094,7 +2009,7 @@ async def _dispatch_code_owned_compliance_judgment(
     tool_call_id = "code-owned-compliance-judgment"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
-    valid_at = _extract_valid_date(question)
+    valid_at = question_date(question)
     params: dict[str, Any] = {
         "question": question,
         "ref": ref,
@@ -2112,10 +2027,17 @@ async def _dispatch_code_owned_compliance_judgment(
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
-        if valid_at and isinstance(result, dict):
-            detail = str(result.get("error") or "")
-            if "no text in force" in detail.lower():
-                return f"As of {valid_at}: {detail} (reference: {ref})"
+        if reason := not_in_force(result, valid_at, ref):
+            trace_span(
+                "tool.completed",
+                tool="compliance_ask",
+                tool_call_id=tool_call_id,
+                outcome="ok",
+                duration_ms=elapsed_ms,
+                verdict="NOT_IN_FORCE",
+            )
+            trace_note(compliance_judgment="NOT_IN_FORCE", compliance_judgment_ref=ref)
+            return reason
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
         trace_span(
             "tool.completed",
@@ -2156,7 +2078,7 @@ async def _dispatch_code_owned_compliance_judgment(
         verdict=verdict,
     )
     trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
-    return answer
+    return dated_answer(answer, valid_at)
 
 
 async def _dispatch_code_owned_compliance_conversation(
@@ -2169,7 +2091,8 @@ async def _dispatch_code_owned_compliance_conversation(
     tool_call_id = "code-owned-compliance-reading"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
-    valid_at = _extract_valid_date(question)
+    dated = False
+    valid_at = question_date(question)
     params: dict[str, Any] = {
         "question": question,
         "ref": ref,
@@ -2187,17 +2110,15 @@ async def _dispatch_code_owned_compliance_conversation(
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
-        if valid_at and isinstance(result, dict):
-            detail = str(result.get("error") or "")
-            if "no text in force" in detail.lower():
-                answer = f"As of {valid_at}: {detail} (reference: {ref})"
-                packet: dict[str, Any] = {}
-            else:
-                answer = "ABSTAIN — the compliance evidence packet could not be assembled."
-                packet = {}
-        else:
-            answer = "ABSTAIN — the compliance evidence packet could not be assembled."
-            packet: dict[str, Any] = {}
+        failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
+        answer = not_in_force(result, valid_at, ref)
+        trace_note(
+            compliance_reading="not_in_force" if answer else "unavailable",
+            compliance_reading_ref=ref,
+            compliance_reading_error=failure[:120],
+        )
+        answer = answer or "ABSTAIN — the compliance evidence packet could not be assembled."
+        packet: dict[str, Any] = {}
     else:
         answer = str(result.get("answer") or "").strip()
         raw_packet = result.get("evidence_packet")
@@ -2207,11 +2128,22 @@ async def _dispatch_code_owned_compliance_conversation(
             trace_note(compliance_reading="unavailable", compliance_reading_ref=ref)
         else:
             trace_note(compliance_reading="delivered", compliance_reading_ref=ref)
+            answer = dated_answer(answer, valid_at)
+            dated = bool(valid_at)
 
     from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 
     quotes = ComplianceQuotes()
     quotes.add_evidence_packet(packet)
+    if dated:
+        # A dated read returns no packet; ground its quotes on the text in force that day.
+        source = await tool_registry.dispatch(
+            "compliance_read",
+            {"ref": ref, "valid_at": valid_at},
+            request_id=request_id,
+            workspace_id=workspace_id,
+        )
+        quotes.add_results([{"name": "compliance_read", "content": json.dumps(source)}])
     answer = quotes.clean(answer) + quotes.finish()
     retrieval = packet.get("retrieval", {})
     trace_span(
@@ -2225,7 +2157,7 @@ async def _dispatch_code_owned_compliance_conversation(
         "tool.completed",
         tool="compliance_ask",
         tool_call_id=tool_call_id,
-        outcome="ok" if packet else "unavailable",
+        outcome="ok" if packet or dated else "unavailable",
         duration_ms=elapsed_ms,
     )
     return answer
