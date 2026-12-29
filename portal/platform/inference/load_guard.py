@@ -2974,8 +2974,10 @@ class LoadGuard:
                         else:
                             st = await self._omlx_status(client)
                             entry = _omlx_entry(st, model)
-                            if entry is None or (
-                                entry.get("loaded") and not entry.get("is_loading")
+                            # An unreadable status says nothing: keep the lock and poll again.
+                            if st is not None and (
+                                entry is None
+                                or (entry.get("loaded") and not entry.get("is_loading"))
                             ):
                                 return
                     except Exception:
