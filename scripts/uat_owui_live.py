@@ -244,23 +244,19 @@ def receipts(
 
 
 def _call_completed(call: dict[str, Any]) -> bool:
-    """True when this exec_audit tool call finished without an error.
+    """True when this exec_audit tool call returned a result that is not an error.
 
-    The exec_audit payload carries the tool's content in ``_output``. A call
-    with no output recorded did not complete, and an errored call's content is
-    an ``{"error": ...}`` envelope -- naming the tool is not enough, the call
-    must have completed.
+    The Pipeline's audit event stores the tool's content under ``output``: empty
+    when nothing came back, an ``{"error": ...}`` envelope when the call failed.
     """
-    output = call.get("_output")
-    if output is None:
+    output = str(call.get("output") or "").strip()
+    if not output:
         return False
-    if isinstance(output, str):
-        try:
-            parsed = json.loads(output)
-        except (json.JSONDecodeError, TypeError):
-            return True  # plain-text output: the call completed
-        return not (isinstance(parsed, dict) and bool(parsed.get("error")))
-    return True
+    try:
+        parsed = json.loads(output)
+    except json.JSONDecodeError:
+        return True  # plain text, or JSON the audit clipped
+    return not (isinstance(parsed, dict) and bool(parsed.get("error")))
 
 
 def checks_for(
