@@ -165,6 +165,96 @@ registry: BackendRegistry | None = None
 _notification_dispatcher: Any = None
 
 
+# ── Compliance date extraction ────────────────────────────────────────────────
+
+_MONTH_MAP: dict[str, int] = {
+    "january": 1,
+    "february": 2,
+    "march": 3,
+    "april": 4,
+    "may": 5,
+    "june": 6,
+    "july": 7,
+    "august": 8,
+    "september": 9,
+    "october": 10,
+    "november": 11,
+    "december": 12,
+}
+
+# Temporal markers that introduce the date the question is about.
+_TEMPORAL_MARKERS = (
+    "as of",
+    "in force on",
+    "in effect on",
+    "in effect in",
+    "back in",
+)
+
+# Pattern: marker + date (YYYY-MM-DD | MM/DD/YYYY | Month D, YYYY | Month YYYY | YYYY).
+_VALID_DATE_RE = re.compile(
+    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
+    r"\s+"
+    r"(?P<iso>\d{4}-\d{2}-\d{2})"
+    r"|"
+    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
+    r"\s+"
+    r"(?P<mmyyyy>\d{1,2}/\d{1,2}/\d{4})"
+    r"|"
+    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
+    r"\s+"
+    r"(?P<month>" + "|".join(_MONTH_MAP.keys()) + r")"
+    r"\s+"
+    r"(?P<year>\d{4})"
+    r"|"
+    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
+    r"\s+"
+    r"(?P<month2>" + "|".join(_MONTH_MAP.keys()) + r")"
+    r"\s+"
+    r"(?P<day>\d{1,2})(?:,\s*(?P<year2>\d{4}))?"
+    r"|"
+    r"(?:" + r"|".join(re.escape(m) for m in _TEMPORAL_MARKERS) + r")"
+    r"\s+"
+    r"(?P<yearonly>\d{4})"
+    r"(?![\-\d])",
+    re.IGNORECASE,
+)
+
+
+def _extract_valid_date(question: str) -> str | None:
+    """Return YYYY-MM-DD when the question states a date it is about (covers 'as of June 1, 2020', 'in force on 6/1/2020', 'in effect in June 2020', 'back in 2020'; month without day defaults to 15th; bare year to Dec 31)."""
+    m = _VALID_DATE_RE.search(question)
+    if m is None:
+        return None
+    iso = m.group("iso")
+    if iso:
+        return iso
+    mmyyyy = m.group("mmyyyy")
+    if mmyyyy:
+        parts = mmyyyy.split("/")
+        return f"{parts[2]}-{parts[0].zfill(2)}-{parts[1].zfill(2)}"
+    # Month + year (no day): "in effect in June 2020" → 2020-06-30
+    year = m.group("year")
+    month_s = m.group("month")
+    if month_s and year:
+        month = _MONTH_MAP.get(month_s.lower())
+        return f"{year}-{month:02d}-30"
+    # Month + day (+ optional year): "as of June 1, 2020" or "as of June 1"
+    month_s = m.group("month2")
+    if month_s:
+        month = _MONTH_MAP.get(month_s.lower())
+        day = m.group("day") or "15"
+        year = m.group("year2") or ""
+        if year:
+            return f"{year}-{month:02d}-{int(day):02d}"
+        return f"2024-{month:02d}-{int(day):02d}"
+    # Year only: "back in 2020" → 2020-12-31
+    year_only = m.group("yearonly")
+    if year_only:
+        return f"{year_only}-12-31"
+    return None
+
+
 # ── Module constants ──────────────────────────────────────────────────────────
 try:
     _PKG_VERSION = importlib.metadata.version("portal-5")
@@ -2004,15 +2094,28 @@ async def _dispatch_code_owned_compliance_judgment(
     tool_call_id = "code-owned-compliance-judgment"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
+    valid_at = _extract_valid_date(question)
+    params: dict[str, Any] = {
+        "question": question,
+        "ref": ref,
+        "store": False,
+        "structured_judgment": True,
+    }
+    if valid_at:
+        params["valid_at"] = valid_at
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False, "structured_judgment": True},
+        params,
         request_id=request_id,
         workspace_id=workspace_id,
         trusted_internal=True,
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
+        if valid_at and isinstance(result, dict):
+            detail = str(result.get("error") or "")
+            if "no text in force" in detail.lower():
+                return f"As of {valid_at}: {detail} (reference: {ref})"
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
         trace_span(
             "tool.completed",
@@ -2066,23 +2169,35 @@ async def _dispatch_code_owned_compliance_conversation(
     tool_call_id = "code-owned-compliance-reading"
     trace_span("tool.requested", tool="compliance_ask", tool_call_id=tool_call_id, allowed=True)
     started = time.monotonic()
+    valid_at = _extract_valid_date(question)
+    params: dict[str, Any] = {
+        "question": question,
+        "ref": ref,
+        "store": False,
+        "evidence_blend": True,
+    }
+    if valid_at:
+        params["valid_at"] = valid_at
     result = await tool_registry.dispatch(
         "compliance_ask",
-        {"question": question, "ref": ref, "store": False, "evidence_blend": True},
+        params,
         request_id=request_id,
         workspace_id=workspace_id,
         trusted_internal=True,
     )
     elapsed_ms = round((time.monotonic() - started) * 1000, 1)
     if not isinstance(result, dict) or result.get("error"):
-        failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
-        trace_note(
-            compliance_reading="unavailable",
-            compliance_reading_ref=ref,
-            compliance_reading_error=failure[:120],
-        )
-        answer = "ABSTAIN — the compliance evidence packet could not be assembled."
-        packet: dict[str, Any] = {}
+        if valid_at and isinstance(result, dict):
+            detail = str(result.get("error") or "")
+            if "no text in force" in detail.lower():
+                answer = f"As of {valid_at}: {detail} (reference: {ref})"
+                packet: dict[str, Any] = {}
+            else:
+                answer = "ABSTAIN — the compliance evidence packet could not be assembled."
+                packet = {}
+        else:
+            answer = "ABSTAIN — the compliance evidence packet could not be assembled."
+            packet: dict[str, Any] = {}
     else:
         answer = str(result.get("answer") or "").strip()
         raw_packet = result.get("evidence_packet")
