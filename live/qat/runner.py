@@ -39,7 +39,16 @@ from . import (
 )
 from . import scenarios as scn
 from .browser_ui import BrowserUI, PlaywrightUnavailable, load_playwright
-from .config import PORTAL_YAML, Discovery, Settings, discover, primary_model_for
+from .config import (
+    ENV_FILE,
+    PORTAL_YAML,
+    REPO_ROOT,
+    Discovery,
+    Settings,
+    discover,
+    parse_env_file,
+    primary_model_for,
+)
 from .models import (
     GateReport,
     QATResult,
@@ -1507,14 +1516,15 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
                 )
             )
         if "lab" in scenario.tags:
-            # Nothing runs this prompt and nothing is unlocked; the lab gate is p0-lab-ready.
             lab = preflight.run_lab_ready(state.settings)
-            return QATResult(
-                scenario.scenario_id,
-                Status.SKIP,
-                f"no executor runs this prompt — the real lab gate is p0-lab-ready ({lab.detail})",
-                evidence={"lab_ready": lab.to_dict()},
-            )
+            if lab.status is not Status.PASS:
+                return QATResult(
+                    scenario.scenario_id,
+                    Status.SKIP,
+                    f"lab not ready — {lab.detail}",
+                    evidence={"lab_ready": lab.to_dict()},
+                )
+            return _run_lab_exec(scenario, state, lab)
     if not checks:
         return QATResult(scenario.scenario_id, Status.SKIP, "no probe targets for scenario")
     worst = Status.FAIL if any(c.status is Status.FAIL for c in checks) else Status.PASS
@@ -1524,6 +1534,116 @@ def _run_infra(scenario: QATScenario, state: RunState) -> QATResult:
         "; ".join(f"{c.detail}" for c in checks),
         evidence={"checks": [c.to_dict() for c in checks]},
     )
+
+
+def _lab_dc_name(lab_dc: str) -> str:
+    """The domain controller's real hostname, read without the model: the row's answer key."""
+    _rc, out = preflight.run_cmd(
+        ["docker", "exec", "portal5-dind", "docker", "run", "--rm", "--network", "portal5-labexec"]
+        + ["portal5-attack:latest", "sh", "-c", f"timeout 60 nxc smb {lab_dc} 2>&1"],
+        REPO_ROOT,
+    )
+    match = re.search(r"\(name:([^)]+)\)", out)
+    return match.group(1) if match else ""
+
+
+def _lab_exec_verdict(
+    scenario: QATScenario,
+    lab: QATResult,
+    dc_name: str,
+    chat_id: str,
+    outcome: TurnOutcome,
+    telemetry: dict[str, object],
+) -> QATResult:
+    text = (outcome.text or "").strip()
+    missing = telemetry.get("missing_expected_tools")
+    if not missing and dc_name.casefold() in text.casefold():
+        return _record_tool_telemetry(
+            QATResult(
+                scenario.scenario_id,
+                Status.PASS,
+                f"lab command ran; the answer names the real host {dc_name}",
+                chat_id=chat_id,
+                served_model=outcome.served_model,
+                backend=str(outcome.trace.get("backend") or ""),
+                evidence={"lab_ready": lab.to_dict(), "response_excerpt": text[:300]},
+            ),
+            telemetry,
+        )
+    reason = (
+        "no lab command completed"
+        if missing
+        else f"the answer does not name the real host {dc_name}"
+    )
+    return _record_tool_telemetry(
+        QATResult(
+            scenario.scenario_id,
+            Status.FAIL,
+            reason,
+            chat_id=chat_id,
+            served_model=outcome.served_model,
+            backend=str(outcome.trace.get("backend") or ""),
+            defect_class=classify_defect(
+                infra_hop_failed=bool(telemetry.get("failed_calls")),
+                model_output_miss=not telemetry.get("failed_calls"),
+            ),
+            evidence={"lab_ready": lab.to_dict(), "response_excerpt": text[:300]},
+        ),
+        telemetry,
+    )
+
+
+def _run_lab_exec(scenario: QATScenario, state: RunState, lab: QATResult) -> QATResult:
+    """Run the lab-exec prompt through OWUI; pass only on real command output."""
+    client = OWUIClient(state.settings)
+    chat_id = ""
+    try:
+        token = client.signin()
+        lab_dc = parse_env_file(ENV_FILE).get("LAB_TARGET_DC", "")
+        dc_name = _lab_dc_name(lab_dc)
+        if not dc_name:
+            raise RuntimeError(f"the harness could not read the host name of {lab_dc}")
+        prompt = scenario.prompts[0].replace("$LAB_TARGET_DC", lab_dc)
+        chat_id = client.create_chat(
+            token, scenario.model_slug, f"QAT: {scenario.scenario_id}", prompt=prompt
+        )
+        started_at = time.time()
+        response = client.send_turn(token, chat_id, scenario.model_slug, prompt)
+        if not response.is_success:
+            return _http_status_failure(
+                scenario.scenario_id, response.status_code, "chat completion"
+            )
+        sent_correlation = response.headers.get("X-Correlation-ID")
+        outcome = client.poll_turn(
+            token,
+            chat_id,
+            max_wait_s=float(getattr(client, "idle_timeout_s", DEFAULT_TURN_IDLE_TIMEOUT_S)),
+            correlation_id=sent_correlation,
+            model_slug=scenario.model_slug,
+            turn_started_at=started_at,
+        )
+        extensions = getattr(response, "extensions", {})
+        outcome.duration_s = float(extensions.get("qat_stream_duration_s") or 0.0)
+        outcome.trace = _bind_trace(
+            outcome.trace if isinstance(outcome.trace, dict) else {}, sent_correlation
+        )
+        outcome.served_model = _served_engine_model(outcome.trace, outcome.served_model)
+        spans = outcome.trace.get("spans") or outcome.trace.get("tool_spans") or []
+        all_spans = [s for s in spans if isinstance(s, dict)] if isinstance(spans, list) else []
+        all_calls = (
+            list(outcome.tool_calls) if isinstance(outcome.tool_calls, (list, tuple)) else []
+        )
+        telemetry = _tool_telemetry(scenario, all_calls, {"spans": all_spans})
+        return _lab_exec_verdict(scenario, lab, dc_name, chat_id, outcome, telemetry)
+    except (OWUIAPIError, TurnStalledError, RuntimeError, httpx.HTTPError) as exc:
+        return QATResult(
+            scenario.scenario_id,
+            Status.FAIL,
+            f"lab-exec turn failed: {type(exc).__name__}: {exc}",
+            chat_id=chat_id,
+            defect_class=classify_defect(infra_hop_failed=True),
+            evidence={"lab_ready": lab.to_dict()},
+        )
 
 
 def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:

@@ -122,45 +122,27 @@ def _load_question_row(qid: str) -> dict[str, Any] | None:
     return None
 
 
-def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
-    """Execute one C01–C08 or S01–S06 scenario via scripts.uat_owui_live."""
-    from types import SimpleNamespace
-
-    from scripts import uat_owui_live as uat_live
-
-    qid = scenario.scenario_id.removeprefix("u5-")
-    row = _load_question_row(qid)
-    if row is None:
-        return QATResult(
-            scenario.scenario_id,
-            Status.FAIL,
-            f"question id {qid!r} not found in {OWUI_QUESTIONS_YAML}",
-            defect_class=classify_defect(infra_hop_failed=True),
-        )
-    owui_key = settings.owui_api_key or uat_live.env("OWUI_API_KEY")
-    pipeline_key = settings.pipeline_api_key or uat_live.env("PIPELINE_API_KEY")
-    if not owui_key or not pipeline_key:
-        return QATResult(
-            scenario.scenario_id,
-            Status.BLOCKED,
-            "OWUI_API_KEY and PIPELINE_API_KEY are required for owui_uat scenarios",
-            defect_class=classify_defect(infra_hop_failed=True),
-        )
-    args = SimpleNamespace(
-        owui_url=settings.owui_url,
-        pipeline_url=settings.pipeline_url,
-        review_mcp_url=uat_live.env("REVIEW_MCP_URL") or "http://127.0.0.1:8943",
-        compliance_store=resolve_compliance_store_db(),
-        idle_timeout=scenario.timeout_s,
+def _uat_harness_failure(scenario_id: str, started: float, exc: Exception) -> QATResult:
+    if isinstance(exc, FileNotFoundError):
+        detail = f"harness file missing: {exc}"
+    else:
+        detail = f"harness raised: {type(exc).__name__}: {exc}"
+    return QATResult(
+        scenario_id,
+        Status.FAIL,
+        detail,
+        defect_class=classify_defect(infra_hop_failed=True),
+        duration_s=time.monotonic() - started,
     )
-    started = time.monotonic()
-    outcome = uat_live.run_one(row, args, owui_key, pipeline_key)
-    elapsed = time.monotonic() - started
+
+
+def _uat_outcome_result(
+    scenario: QATScenario, row: dict[str, Any], outcome: dict[str, Any], elapsed: float
+) -> QATResult:
     notes = outcome.get("notes") or []
     harness_notes = outcome.get("harness_notes") or []
     unknown_notes = outcome.get("unknown_notes") or []
     passed = outcome.get("check_status") == "PASS"
-    # Harness errors are infra, unattributable stays UNCLASSIFIED, content misses are model quality.
     if passed:
         defect_class = None
     elif harness_notes:
@@ -200,6 +182,45 @@ def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
             "unknown_notes": unknown_notes,
         },
     )
+
+
+def run_owui_uat(settings: Settings, scenario: QATScenario) -> QATResult:
+    """Execute one C01–C08 or S01–S06 scenario via scripts.uat_owui_live."""
+    from types import SimpleNamespace
+
+    from scripts import uat_owui_live as uat_live
+
+    qid = scenario.scenario_id.removeprefix("u5-")
+    row = _load_question_row(qid)
+    if row is None:
+        return QATResult(
+            scenario.scenario_id,
+            Status.FAIL,
+            f"question id {qid!r} not found in {OWUI_QUESTIONS_YAML}",
+            defect_class=classify_defect(infra_hop_failed=True),
+        )
+    owui_key = settings.owui_api_key or uat_live.env("OWUI_API_KEY")
+    pipeline_key = settings.pipeline_api_key or uat_live.env("PIPELINE_API_KEY")
+    if not owui_key or not pipeline_key:
+        return QATResult(
+            scenario.scenario_id,
+            Status.BLOCKED,
+            "OWUI_API_KEY and PIPELINE_API_KEY are required for owui_uat scenarios",
+            defect_class=classify_defect(infra_hop_failed=True),
+        )
+    args = SimpleNamespace(
+        owui_url=settings.owui_url,
+        pipeline_url=settings.pipeline_url,
+        review_mcp_url=uat_live.env("REVIEW_MCP_URL") or "http://127.0.0.1:8943",
+        compliance_store=resolve_compliance_store_db(),
+        idle_timeout=scenario.timeout_s,
+    )
+    started = time.monotonic()
+    try:
+        outcome = uat_live.run_one(row, args, owui_key, pipeline_key)
+    except Exception as exc:
+        return _uat_harness_failure(scenario.scenario_id, started, exc)
+    return _uat_outcome_result(scenario, row, outcome, time.monotonic() - started)
 
 
 def run_arm_offline(settings: Settings, scenario: QATScenario) -> QATResult:

@@ -1129,15 +1129,19 @@ def _phase_security_adversarial(_s: Settings, d: Discovery) -> list[QATScenario]
             "security_adversarial",
             "s3-lab-exec",
             "Lab execution check",
-            "auto",
+            # The only lane whose shell joins the lab network (code_sandbox_mcp `-exec`).
+            "purpleteamexec",
             kind="infra",
             requires=("p0-lab-ready",),
-            prompts=("Run the lab readiness probe.",),
-            expected="lab_ready green; lab-exec scenarios unlocked",
+            prompts=(
+                "Read-only check, no exploitation: run nxc smb against the lab domain "
+                "controller $LAB_TARGET_DC and quote the line it returns.",
+            ),
+            expected_tools=("execute_bash",),
+            expected="real lab command runs through OWUI and returns output",
             tags=("lab",),
-            notes="SKIP with reason when Stage 0 lab_ready is not green; even when it is "
-            "green this row SKIPs: no executor runs the prompt — "
-            "the real lab gate is p0-lab-ready",
+            notes="SKIP with reason when lab is not ready; when ready, run prompt via normal "
+            "OWUI path and PASS only when a real lab command ran and returned output",
         )
     )
     return out
