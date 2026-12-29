@@ -14,7 +14,7 @@ import yaml
 
 from portal.platform.inference.cluster_backends import BackendRegistry
 
-from .config import REPO_ROOT, Discovery, Settings, resolve_compliance_store_db
+from .config import REPO_ROOT, Discovery, Settings, primary_model_for, resolve_compliance_store_db
 from .models import QATResult, QATScenario, RubricCriterion, Status, classify_defect
 
 OWUI_QUESTIONS_YAML = REPO_ROOT / "scripts" / "uat_owui_questions.yaml"
@@ -281,35 +281,36 @@ def run_arm_live(settings: Settings, scenario: QATScenario) -> QATResult:
         cfg_path = settings.repo_root / "config" / "orchestration_arm.yaml"
         cfg = load_arm_config(cfg_path)
         seat_tags = sorted(seated_model_tags(cfg).values())
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.get(
-                f"{settings.pipeline_url}/v1/models",
-                headers=settings.auth_headers(),
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-        served = {
-            str(m.get("id") or "") for m in (payload.get("data") or []) if isinstance(m, dict)
-        }
-        if not served:
-            raise ValueError("Pipeline /v1/models returned no models")
-        # Engines list the same model under different ids, so a seat counts as
-        # served when the Pipeline lists its tag or any backend's alias
-        # resolution of that tag — the same resolution the router applies.
-        missing = [seat for seat in seat_tags if not _seat_served(seat, served)]
+        # A hidden variant (expose_to_owui: false) is absent from /v1/models and the
+        # router answers an unknown id with its default, so ask each seat for a
+        # reply and check that the seat's own model gave it.
+        answered: dict[str, str] = {}
+        missing: list[str] = []
+        with httpx.Client(timeout=scenario.timeout_s / max(1, len(seat_tags))) as client:
+            for seat in seat_tags:
+                resp = client.post(
+                    f"{settings.pipeline_url}/v1/chat/completions",
+                    headers=settings.auth_headers(),
+                    json={
+                        "model": seat,
+                        "stream": False,
+                        "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "Say hello."}],
+                    },
+                )
+                model = str(resp.json().get("model") or "") if resp.is_success else ""
+                answered[seat] = model or f"HTTP {resp.status_code}"
+                if not _seat_model_matches(primary_model_for(seat), model):
+                    missing.append(seat)
         if missing:
             return QATResult(
                 scenario.scenario_id,
                 Status.FAIL,
-                f"Pipeline live ({len(served)} models); ARM seats not served: {', '.join(missing)}",
+                "ARM seats not served by their own model: "
+                + ", ".join(f"{seat} (got {answered[seat]})" for seat in missing),
                 defect_class=classify_defect(infra_hop_failed=True),
                 duration_s=time.monotonic() - started,
-                evidence={
-                    "served_count": len(served),
-                    "seats": seat_tags,
-                    "served": sorted(served),
-                    "missing": missing,
-                },
+                evidence={"seats": seat_tags, "answered": answered, "missing": missing},
             )
     except Exception as exc:  # noqa: BLE001
         return QATResult(
@@ -323,17 +324,16 @@ def run_arm_live(settings: Settings, scenario: QATScenario) -> QATResult:
     return QATResult(
         scenario.scenario_id,
         Status.PASS,
-        f"Pipeline live ({len(served)} models); ARM configured with {len(seat_tags)} seat tag(s)",
+        f"Pipeline live; {len(seat_tags)} ARM seat(s) answered with their own model",
         duration_s=elapsed,
-        evidence={"served_count": len(served), "seats": seat_tags},
+        evidence={"seats": seat_tags, "answered": answered},
     )
 
 
-def _seat_served(seat_tag: str, served: set[str]) -> bool:
-    """True when the Pipeline serves this ARM seat under its tag or any backend's
-    alias resolution of it (oMLX maps auto-daily::<seat> to its native model id)."""
-    if seat_tag in served:
-        return True
-    return any(
-        backend.resolve_model(seat_tag) in served for backend in BackendRegistry().list_backends()
+def _seat_model_matches(hint: str, model: str) -> bool:
+    """True when ``model`` is the seat's configured model or a backend's own id for it."""
+    if not hint or not model:
+        return False
+    return model == hint or any(
+        backend.resolve_model(hint) == model for backend in BackendRegistry().list_backends()
     )

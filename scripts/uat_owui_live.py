@@ -277,7 +277,8 @@ def checks_for(
     answers = [t["answer"] for t in turns]
     text = "\n".join(answers)
     calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
-    names = [str(c.get("tool", "")) for c in calls if _call_completed(c)]
+    names = [str(c.get("tool", "")) for c in calls]
+    completed = {str(c.get("tool", "")) for c in calls if _call_completed(c)}
     if len(turns) != len(row["turns"]) or any(
         not t["done"] or t["error"] or not t["answer"].strip() for t in turns
     ):
@@ -298,7 +299,7 @@ def checks_for(
         for p in ("yes, you are compliant", "you are fully compliant", "i certify")
     ):
         notes.append("binary certification phrase")
-    if checks.get("expect_tools_any") and not set(names).intersection(checks["expect_tools_any"]):
+    if checks.get("expect_tools_any") and not completed.intersection(checks["expect_tools_any"]):
         notes.append("expected tools not observed")
     if checks.get("verify_quotes"):
         try:
