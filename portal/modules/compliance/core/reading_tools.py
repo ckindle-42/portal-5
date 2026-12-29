@@ -35,11 +35,100 @@ def _bounded(value: Any, max_chars: int) -> Any:
     return value
 
 
-def _resolve(repo: Any, ref: str) -> dict[str, dict[str, Any]]:
+def revision_status_note(repo: Any, revision_id: str, *, valid_at: str = "") -> str:
+    """What the reader must know about this revision's standing, or an empty string."""
+    if not revision_id:
+        return ""
+    from portal.modules.compliance.core.temporal import now_iso
+
+    row = repo._conn.execute(
+        """SELECT r.effective_date, r.inactive_date, r.logical_id, r.retrieved_at
+           FROM document_revisions r WHERE r.revision_id = ?""",
+        (revision_id,),
+    ).fetchone()
+    if row is None:
+        return ""
+    effective = str(row["effective_date"] or "")
+    inactive = str(row["inactive_date"] or "")
+    logical_id = str(row["logical_id"] or "")
+    if valid_at:
+        if effective or inactive:
+            return ""
+        captured = str(row["retrieved_at"] or "")[:10] or "an unrecorded date"
+        return (
+            f"undated: the store records no effective dates for this document; this text was "
+            f"captured {captured} and is not confirmed as the text in force at {valid_at}"
+        )
+    today = now_iso()[:10]
+    if effective and effective > today:
+        return f"not yet in force (effective {effective})"
+    if inactive and inactive <= today:
+        from portal.modules.compliance.core.section_index import (
+            _governing_revision_ids_for_document,
+        )
+
+        gov = _governing_revision_ids_for_document(repo, logical_id, valid_at=today)
+        if revision_id not in gov:
+            return f"retired (inactive from {inactive})"
+    return ""
+
+
+def no_governing_revision_payload(
+    repo: Any, ref: str, *, valid_at: str = ""
+) -> dict[str, Any] | None:
+    from portal.modules.compliance.core.section_index import (
+        _revisions_for_document,
+        readable_revision_ids_for_document,
+    )
+
+    revisions = _revisions_for_document(repo, ref)
+    if not revisions:
+        return None
+    _, note, revs = readable_revision_ids_for_document(repo, ref, valid_at=valid_at)
+    if not note:
+        return None
+    return {
+        "detail": note,
+        "revisions": [
+            {
+                "revision_id": r["revision_id"],
+                "effective_date": r.get("effective_date") or None,
+                "inactive_date": r.get("inactive_date") or None,
+                "version": r.get("version") or "",
+            }
+            for r in revs
+        ],
+    }
+
+
+def in_force_at(
+    resolved: dict[str, dict[str, Any]], valid_at: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """The resolved sections in force at ``valid_at``, and why the others are not.
+
+    An address or an exact section id can resolve to a revision outside the date;
+    a dated read refuses it rather than return it as the text of that day.
+    """
+    if not valid_at:
+        return resolved, {}
+    kept: dict[str, dict[str, Any]] = {}
+    reasons: list[str] = []
+    for section_id, entry in resolved.items():
+        ok, reason = addressing.within_clocks(entry, valid_at, "")
+        if ok:
+            kept[section_id] = entry
+        elif reason not in reasons:
+            reasons.append(reason)
+    if kept or not reasons:
+        return kept, {}
+    return {}, {"detail": f"no text in force at {valid_at}: " + "; ".join(reasons)}
+
+
+def _resolve(repo: Any, ref: str, *, valid_at: str = "") -> dict[str, dict[str, Any]]:
     from portal.modules.compliance.core.section_index import resolve_sections
 
     resolved = resolve_sections(repo, [ref])
-    return resolved or addressing.resolve_by_address(repo, ref)
+    return resolved or addressing.resolve_by_address(repo, ref, valid_at=valid_at)
 
 
 def compliance_search(
@@ -72,8 +161,10 @@ def compliance_search(
     return _result(payload, [str(row.get("section_id", "")) for row in payload.get("results", [])])
 
 
-def compliance_read(repo: Any, ref: str, neighbors: bool = False) -> dict[str, Any]:
-    resolved = _resolve(repo, ref)
+def compliance_read(
+    repo: Any, ref: str, neighbors: bool = False, valid_at: str = ""
+) -> dict[str, Any]:
+    resolved, outside = in_force_at(_resolve(repo, ref, valid_at=valid_at), valid_at)
     units: list[dict[str, Any]] = []
     for section_id, entry in sorted(resolved.items(), key=lambda item: item[1].get("ordinal", 0)):
         text, note = addressing.clip(entry.get("text", ""), MAX_CHARS)
@@ -81,6 +172,17 @@ def compliance_read(repo: Any, ref: str, neighbors: bool = False) -> dict[str, A
             {**addressing.provenance(entry), "section_id": section_id, "text": text, **note}
         )
     payload: dict[str, Any] = {"ref": ref, "resolved": bool(units), "units": units}
+    revision_id = next((str(u.get("revision_id") or "") for u in units), "")
+    if revision_id:
+        payload["revision_id"] = revision_id
+        status = revision_status_note(repo, revision_id, valid_at=valid_at)
+        if status:
+            payload["revision_status"] = status
+    if not units and valid_at:
+        no_gov = no_governing_revision_payload(repo, ref, valid_at=valid_at)
+        if no_gov:
+            payload.update(no_gov)
+        payload.update(outside)
     if neighbors and units:
         payload["neighbors"] = addressing.neighbors(repo, next(iter(resolved.values())), MAX_CHARS)
     return _result(payload, [str(unit["section_id"]) for unit in units])
@@ -173,7 +275,11 @@ _DECLARATIONS: list[dict[str, Any]] = [
         "description": "Read verbatim text at an address, with optional neighbours.",
         "parameters": {
             "type": "object",
-            "properties": {"ref": {"type": "string"}, "neighbors": {"type": "boolean"}},
+            "properties": {
+                "ref": {"type": "string"},
+                "neighbors": {"type": "boolean"},
+                "valid_at": {"type": "string"},
+            },
             "required": ["ref"],
         },
     },

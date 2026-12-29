@@ -154,14 +154,14 @@ def within_clocks(entry: dict[str, Any], valid_at: str, known_at: str) -> tuple[
     return True, ""
 
 
-def resolve_by_address(repo: Any, ref: str) -> dict[str, dict[str, Any]]:
-    """Resolve a regulatory address, glossary term, or whole document."""
+def resolve_by_address(repo: Any, ref: str, *, valid_at: str = "") -> dict[str, dict[str, Any]]:
+    """Resolve a regulatory address, glossary term, or whole document (one governing revision at valid_at/default today)."""
     from portal.modules.compliance.core import reading_assembly, section_index
     from portal.modules.compliance.core.glossary import glossary_index
 
     parsed = reading_assembly.parse_ref(ref)
     if parsed is not None:
-        assembly = reading_assembly.assemble(repo, ref, include=["requirement"])
+        assembly = reading_assembly.assemble(repo, ref, include=["requirement"], valid_at=valid_at)
         ids = [
             section["section_id"]
             for component in assembly.get("components", [])
@@ -172,6 +172,16 @@ def resolve_by_address(repo: Any, ref: str) -> dict[str, dict[str, Any]]:
     entries = glossary_index(repo).get(ref.strip().lower())
     if entries:
         return section_index.resolve_sections(repo, [entry["section_id"] for entry in entries])
+    rev_ids, _note, _revisions = section_index.readable_revision_ids_for_document(
+        repo, ref, valid_at=valid_at
+    )
+    if rev_ids:
+        ids = []
+        for rev_id in rev_ids:
+            ids.extend(section_index.sections_in_scope(repo, logical_id=ref, revision_id=rev_id))
+        return section_index.resolve_sections(repo, ids[:200]) if ids else {}
+    if valid_at:
+        return {}
     ids = section_index.sections_in_scope(repo, logical_id=ref)
     return section_index.resolve_sections(repo, ids[:200]) if ids else {}
 
