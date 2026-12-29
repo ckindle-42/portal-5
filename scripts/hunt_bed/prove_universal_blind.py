@@ -20,9 +20,9 @@ import duckdb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 if TYPE_CHECKING:
-    from scripts.hunt_bed.score_cases import _digest
+    from scripts.hunt_bed.score_cases import _digest, _stage
 else:
-    from score_cases import _digest  # noqa: E402
+    from score_cases import _digest, _stage  # noqa: E402
 
 from portal.modules.security.core.hunt.notables import __main__ as hunt_cli  # noqa: E402
 from portal.modules.security.core.hunt.notables.knowledge import (  # noqa: E402
@@ -51,7 +51,29 @@ HUNT_STAGES = ("cards", "behaviours", "notables", "relate")
 TOP_K = (10, 25, 50, 100)
 WINDOW_SLACK_SECONDS = 60.0
 EVIDENCE_EXCERPT_CHARS = 400  # the hunt's retained evidence prefix; full raws come from the store
+CAUSE_CUT = 50  # the audit's findings cut: surfaced-below vs missed
+TRACE_CUT = 50  # the audit's first-50 slice for trace counts
+STORE_HEAD_CHARS = 64  # store prefix bucket resolving excerpt references
 _SOURCE_IN_QUERY = re.compile(r'source="([^"]+)"')
+CAUSE_RULE = (
+    "per labelled step or attack at the @50 cut (rank = position in the side's delivered list): "
+    "surfaced_below_cut = first credited rank sits above the cut (first_rank kept); "
+    "read_not_surfaced = the store holds a matching event but no delivered row credits it; "
+    "read_cut_short = no store match and a ledger read of its source was capped or declined; "
+    "never_read = no store match and no such read. Surfacing credit: a row is credited when its "
+    "own evidence resolves to a stored event that carries a labelled unit, from one of the row's "
+    "own sources (any member's, for a case) and inside the row's window ±60s — notables and cases alike, every key shape — so a "
+    "row's credit here can differ from the score's digest-based credit."
+)
+TRACE_RULE = (
+    "a delivered row is traced when at least one evidence reference (raw_sha256, or a raw/line "
+    "prefix) resolves to a store event whose source equals the row's anchor source and whose "
+    "time sits inside the row's window ±60s — so untraced means the row shows no evidence from "
+    "its own anchor. Anchor: notable source_id; case anchor-episode member, else first episode "
+    "member, else first member source. Row reasons: no_reference, no_anchor, "
+    "reference_not_in_store (no reference resolves), foreign_source (references resolve but "
+    "none from the anchor's source), outside_window; reference_failures counts every reference."
+)
 
 
 @dataclass(frozen=True)
@@ -73,6 +95,7 @@ class KeyData:
     scoring_method: str
     units: dict[str, str] = field(default_factory=dict)
     unit_hosts: dict[str, str] = field(default_factory=dict)
+    unit_sources: dict[str, set[str]] = field(default_factory=dict)
     intervals: list[AttackWindow] = field(default_factory=list)
     digest_units: dict[str, set[str]] = field(default_factory=dict)
 
@@ -250,13 +273,14 @@ def _load_json_key(path: Path) -> KeyData:
             unit = f"{name}|{host}|{source_name}|{source_no}"
             result.units[unit] = name
             result.unit_hosts[unit] = host
+            result.unit_sources[unit] = {source_name}
             bounds = _step_window(step, source)
             if bounds is not None:
                 result.intervals.append(AttackWindow(unit, host, source_name, bounds[0], bounds[1]))
     return result
 
 
-def _load_flaws_key(path: Path) -> KeyData:
+def _load_flaws_key(path: Path, *, labels_fallback: bool = False) -> KeyData:
     result = KeyData(
         unit_kind="keyed_events",
         scoring_method="retained-line digest via score_cases._digest; excerpts can miss long rows",
@@ -264,11 +288,15 @@ def _load_flaws_key(path: Path) -> KeyData:
     for row in _read_jsonl(path):
         digest = str(row.get("digest") or "")
         scenario = str(row.get("scenario") or "")
+        if not scenario and labels_fallback:
+            labels = [str(label) for label in row.get("labels") or () if label]
+            scenario = _stage(labels)
         if not digest or not scenario:
             continue
         unit = f"{digest}|{scenario}"
         result.units[unit] = scenario
         result.unit_hosts[unit] = str(row.get("host") or "")
+        result.unit_sources[unit] = {str(row.get("source") or "")}
         result.digest_units.setdefault(digest, set()).add(unit)
     return result
 
@@ -302,6 +330,7 @@ def _load_zeek_manifest_key(path: Path, payload: Mapping[str, Any]) -> KeyData |
         unit = f"{digest}|{step}"
         result.units[unit] = step
         result.unit_hosts[unit] = str(host)
+        result.unit_sources[unit] = {str(_source)}
         result.digest_units.setdefault(str(digest), set()).add(unit)
     return result if result.units else None
 
@@ -317,6 +346,27 @@ def load_key(index: str, path: Path) -> KeyData:
         if keyed is not None:
             return keyed
     return _load_json_key(path)
+
+
+def load_score_key(index: str, path: Path) -> KeyData:
+    """Key for a saved-run score: proof routing, else sniff keyed-events vs window shape."""
+    try:
+        return load_key(index, path)
+    except ValueError:
+        with path.open(encoding="utf-8") as stream:
+            head = stream.readline()
+        row = json.loads(head) if head.strip() else {}
+        if isinstance(row, Mapping) and row.get("digest"):
+            return _load_flaws_key(path, labels_fallback=True)
+        return _load_json_key(path)
+
+
+def _named_index(index: str) -> str:
+    """The proof-canonical index name, or the casefolded name for build-family scores."""
+    try:
+        return canonical_index(index)
+    except ValueError:
+        return index.strip().casefold()
 
 
 def _record_signature(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
@@ -507,44 +557,338 @@ def _event_count(run_dir: Path) -> int:
     return int(row[0] if row else 0)
 
 
-def _store_line_units(run_dir: Path, key: KeyData) -> dict[str, set[str]]:
-    """Attack units keyed by full-raw sha256 and evidence prefix, joined via manifest digests."""
+@dataclass
+class StoreIndex:
+    """Store lookup tables for trace resolution plus the keyed units the run read."""
+
+    by_sha: dict[str, list[tuple[str, float, str]]] = field(default_factory=dict)
+    by_head: dict[str, list[tuple[str, float, str]]] = field(default_factory=dict)
+    read_units: set[str] = field(default_factory=set)
+    event_units: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _store_read_units(
+    text: str, host: str, source_path: str, ts: float | None, key: KeyData
+) -> set[str]:
+    """Keyed units whose labelled line the row holds, or attack windows the row overlaps."""
+    if key.unit_kind == "attack_windows":
+        hit: set[str] = set()
+        if ts is None:
+            return hit
+        for window in key.intervals:
+            if (
+                _host_matches(host, window.host)
+                and _path_matches(source_path, window.log_path)
+                and window.start - WINDOW_SLACK_SECONDS <= ts <= window.end + WINDOW_SLACK_SECONDS
+            ):
+                hit.add(window.unit)
+        return hit
+    if not text:
+        return set()
+    return set(key.digest_units.get(_digest(host, source_path, text)) or ())
+
+
+def _store_index(run_dir: Path, key: KeyData) -> tuple[StoreIndex, dict[str, set[str]] | None]:
+    """One read-only store pass: trace tables, read units, and the keyed-lines unit map."""
     store = run_dir / "behaviours.duckdb"
     if not store.is_file():
-        return {}
+        raise FileNotFoundError(f"hunt behaviour store missing: {store}")
+    index = StoreIndex()
+    line_units: dict[str, set[str]] | None = {} if key.unit_kind == "keyed_lines" else None
     connection = duckdb.connect(str(store), read_only=True)
     try:
-        rows = connection.execute("SELECT host, raw, query FROM events").fetchall()
+        rows = connection.execute("SELECT source_id, host, ts, raw, query FROM events").fetchall()
     finally:
         connection.close()
-    found: dict[str, set[str]] = {}
-    for host, raw, query in rows:
+    for source_id, host, ts, raw, query in rows:
         text = str(raw or "")
-        named = _SOURCE_IN_QUERY.search(str(query or ""))
-        source = named.group(1) if named else ""
-        units = key.digest_units.get(_digest(str(host or ""), source, text))
-        if not units:
+        found = _SOURCE_IN_QUERY.search(str(query or ""))
+        source_path = found.group(1) if found else ""
+        units = _store_read_units(text, str(host or ""), source_path, ts, key)
+        sha = hashlib.sha256(text.encode()).hexdigest()
+        if units:
+            index.read_units.update(units)
+            index.event_units.setdefault(sha, set()).update(units)
+            if line_units is not None:
+                line_units.setdefault(sha, set()).update(units)
+                line_units.setdefault(text[:EVIDENCE_EXCERPT_CHARS], set()).update(units)
+        if not text:
             continue
-        found.setdefault(hashlib.sha256(text.encode()).hexdigest(), set()).update(units)
-        found.setdefault(text[:EVIDENCE_EXCERPT_CHARS], set()).update(units)
-    return found
+        entry = (str(source_id or ""), float(ts) if ts is not None else 0.0, text)
+        index.by_sha.setdefault(sha, []).append(entry)
+        index.by_head.setdefault(text[:STORE_HEAD_CHARS], []).append(entry)
+    return index, line_units
+
+
+def _ledger_cut_paths(run_dir: Path) -> frozenset[str]:
+    """Source paths named by capped or declined ledger reads, empty when no ledger exists."""
+    path = run_dir / "ledger.jsonl"
+    if not path.is_file():
+        return frozenset()
+    named: set[str] = set()
+    for row in _read_jsonl(path):
+        if row.get("capped") or row.get("reason"):
+            named.update(_SOURCE_IN_QUERY.findall(str(row.get("query") or "")))
+    return frozenset(named)
+
+
+def _unit_capped(sources: set[str], cut_paths: frozenset[str], cache: dict[str, bool]) -> bool:
+    for source in sorted(sources):
+        hit = cache.get(source)
+        if hit is None:
+            hit = any(_path_matches(source, named) for named in cut_paths)
+            cache[source] = hit
+        if hit:
+            return True
+    return False
+
+
+def _step_cause(record: Mapping[str, Any]) -> str:
+    rank = record["first_rank"]
+    if rank is not None:
+        return "covered" if rank <= CAUSE_CUT else "surfaced_below_cut"
+    if record["read"]:
+        return "read_not_surfaced"
+    return "read_cut_short" if record["capped"] else "never_read"
+
+
+def _loss_causes(
+    rows: Sequence[Mapping[str, Any]],
+    key: KeyData,
+    store: StoreIndex,
+    cut_paths: frozenset[str],
+) -> dict[str, Any]:
+    """Why each labelled step or attack missed the cut: surfaced, read and cut causes."""
+    first_rank: dict[str, int] = {}
+    for rank, row in enumerate(rows, 1):
+        for unit in _row_surface_units(row, store):
+            first_rank.setdefault(unit, rank)
+    steps: dict[str, dict[str, Any]] = {}
+    capped_cache: dict[str, bool] = {}
+    for unit, step in key.units.items():
+        record = steps.setdefault(step, {"read": False, "capped": False, "first_rank": None})
+        if unit in store.read_units:
+            record["read"] = True
+        if _unit_capped(key.unit_sources.get(unit, set()), cut_paths, capped_cache):
+            record["capped"] = True
+        seen = first_rank.get(unit)
+        if seen is not None and (record["first_rank"] is None or seen < record["first_rank"]):
+            record["first_rank"] = seen
+    counts = dict.fromkeys(
+        ("covered", "surfaced_below_cut", "read_not_surfaced", "read_cut_short", "never_read"), 0
+    )
+    per_step = []
+    for step in sorted(steps):
+        record = steps[step]
+        cause = _step_cause(record)
+        counts[cause] += 1
+        per_step.append(
+            {
+                "step": step,
+                "cause": cause,
+                "first_rank": record["first_rank"],
+                "read": record["read"],
+                "read_cut_short": record["capped"],
+            }
+        )
+    return {
+        "rule": CAUSE_RULE,
+        "cut": CAUSE_CUT,
+        "steps": len(steps),
+        "counts": counts,
+        "per_step": per_step,
+    }
+
+
+def _row_anchor(row: Mapping[str, Any]) -> tuple[str, Any, Any]:
+    """The row's anchor source and time window: source_id for notables, episode member for cases."""
+    start = row.get("start")
+    if start is None:
+        start = row.get("first_seen")
+    end = row.get("end")
+    if end is None:
+        end = row.get("last_seen")
+    source = str(row.get("source_id") or "")
+    if not source:
+        members = [m for m in row.get("members") or () if isinstance(m, Mapping)]
+        anchor = row.get("anchor_episode")
+        pick = next((m for m in members if m.get("id") == anchor and m.get("source_id")), None)
+        if pick is None:
+            pick = next(
+                (m for m in members if m.get("type") == "episode" and m.get("source_id")), None
+            )
+        if pick is None:
+            pick = next((m for m in members if m.get("source_id")), None)
+        source = str((pick or {}).get("source_id") or "")
+    if not source:
+        for item in row.get("sources") or ():
+            source = str(item)
+            break
+    return source, start, end
+
+
+def _ref_candidates(ref: Mapping[str, Any], store: StoreIndex) -> list[tuple[str, float, str]]:
+    """Store events a reference may denote: by raw_sha256, else excerpt prefix match."""
+    sha = str(ref.get("raw_sha256") or "")
+    text = ref.get("raw") or ref.get("_raw") or ref.get("line")
+    if sha:
+        return list(store.by_sha.get(sha, ()))
+    if text is None:
+        return []
+    excerpt = str(text)
+    if len(excerpt) <= STORE_HEAD_CHARS:
+        return list(store.by_sha.get(hashlib.sha256(excerpt.encode()).hexdigest(), ()))
+    return [
+        entry
+        for entry in store.by_head.get(excerpt[:STORE_HEAD_CHARS], ())
+        if entry[2].startswith(excerpt)
+    ]
+
+
+def _ref_outcome(
+    ref: Mapping[str, Any], store: StoreIndex, source: str, start: Any, end: Any
+) -> tuple[bool, str]:
+    """(traced, failure): traced when the reference resolves to an anchor-source event in window."""
+    candidates = _ref_candidates(ref, store)
+    if not candidates:
+        return False, "reference_not_in_store"
+    anchor = source.casefold()
+    source_hit = False
+    for event_source, ts, _raw in candidates:
+        if event_source.casefold() != anchor:
+            continue
+        source_hit = True
+        if start is None or end is None:
+            return True, ""
+        if start - WINDOW_SLACK_SECONDS <= ts <= end + WINDOW_SLACK_SECONDS:
+            return True, ""
+    return False, ("outside_window" if source_hit else "foreign_source")
+
+
+def _row_surface_units(row: Mapping[str, Any], store: StoreIndex) -> set[str]:
+    """Labelled units the row's evidence surfaces: store events of its own sources, in window.
+
+    A case joins several sources, so any member's source counts here; the trace check stays
+    on the anchor.
+    """
+    source, start, end = _row_anchor(row)
+    members = [m for m in row.get("members") or () if isinstance(m, Mapping)]
+    own = {
+        name.casefold()
+        for name in (source, *(str(m.get("source_id") or "") for m in members))
+        if name
+    }
+    hits: set[str] = set()
+    for ref in _line_records(row):
+        for event_source, ts, text in _ref_candidates(ref, store):
+            if event_source.casefold() not in own:
+                continue
+            if (
+                start is not None
+                and end is not None
+                and not start - WINDOW_SLACK_SECONDS <= ts <= end + WINDOW_SLACK_SECONDS
+            ):
+                continue
+            hits.update(store.event_units.get(hashlib.sha256(text.encode()).hexdigest(), set()))
+    return hits
+
+
+def _row_failure_reason(outcomes: Sequence[tuple[bool, str]]) -> str:
+    if all(fail == "reference_not_in_store" for _ok, fail in outcomes):
+        return "reference_not_in_store"
+    if not any(fail in ("", "outside_window") for _ok, fail in outcomes):
+        return "foreign_source"
+    return "outside_window"
+
+
+def _trace_rows(rows: Sequence[Mapping[str, Any]], store: StoreIndex) -> dict[str, Any]:
+    """Trace each delivered row: does it show evidence from its own anchor's source and window."""
+    traced = untraced = traced_cut = untraced_cut = 0
+    reasons: dict[str, int] = {}
+    ref_failures: dict[str, int] = {}
+    untraced_rows: list[dict[str, Any]] = []
+    for rank, row in enumerate(rows, 1):
+        source, start, end = _row_anchor(row)
+        refs = _line_records(row)
+        outcomes = [_ref_outcome(ref, store, source, start, end) for ref in refs]
+        reason = ""
+        if not refs:
+            reason = "no_reference"
+        elif not source:
+            reason = "no_anchor"
+        elif not any(ok for ok, _fail in outcomes):
+            reason = _row_failure_reason(outcomes)
+        if not reason:
+            traced += 1
+            if rank <= TRACE_CUT:
+                traced_cut += 1
+            continue
+        untraced += 1
+        reasons[reason] = reasons.get(reason, 0) + 1
+        if rank <= TRACE_CUT:
+            untraced_cut += 1
+        failures: dict[str, int] = {}
+        for _ok, fail in outcomes:
+            if fail:
+                failures[fail] = failures.get(fail, 0) + 1
+                ref_failures[fail] = ref_failures.get(fail, 0) + 1
+        untraced_rows.append(
+            {
+                "rank": rank,
+                "id": str(row.get("notable_id") or row.get("case_id") or ""),
+                "reason": reason,
+                "anchor": source,
+                "references": len(refs),
+                "reference_failures": failures,
+            }
+        )
+    return {
+        "rule": TRACE_RULE,
+        "cut": TRACE_CUT,
+        "rows": len(rows),
+        "traced": traced,
+        "untraced": untraced,
+        "traced_at_cut": traced_cut,
+        "untraced_at_cut": untraced_cut,
+        "reasons": dict(sorted(reasons.items())),
+        "reference_failures": dict(sorted(ref_failures.items())),
+        "untraced_rows": untraced_rows,
+    }
+
+
+def _score_side(
+    rows: list[dict[str, Any]],
+    key: KeyData,
+    line_units: Mapping[str, set[str]] | None,
+    store: StoreIndex,
+    cut_paths: frozenset[str],
+) -> dict[str, Any]:
+    """One side's score with the loss-cause and trace breakdowns added beside it."""
+    score = score_rows(rows, key, line_units)
+    score["loss_causes"] = _loss_causes(rows, key, store, cut_paths)
+    score["trace"] = _trace_rows(rows, store)
+    return score
 
 
 def score_corpus(
-    index: str, key_path: Path | None, run_dir: Path, elapsed: float
+    index: str, key_path: Path | None, run_dir: Path, elapsed: float, *, loose: bool = False
 ) -> dict[str, Any]:
     """Score one completed hunt directory; an absent key leaves recall unmeasurable (None)."""
     key = (
-        load_key(index, key_path)
+        (load_score_key(index, key_path) if loose else load_key(index, key_path))
         if key_path is not None
         else KeyData(unit_kind="unkeyed", scoring_method="no out-of-band key file; recall is None")
     )
-    line_units = _store_line_units(run_dir, key) if key.unit_kind == "keyed_lines" else None
+    store, line_units = _store_index(run_dir, key)
+    cut_paths = _ledger_cut_paths(run_dir)
     notables = _read_jsonl(run_dir / "notables.jsonl")
-    cases_payload = json.loads((run_dir / "cases.json").read_text(encoding="utf-8"))
-    cases = cases_payload.get("cases") or []
+    cases_path = run_dir / "cases.json"
+    if cases_path.is_file():
+        cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases") or []
+    else:
+        cases = []
     return {
-        "index": canonical_index(index),
+        "index": _named_index(index),
         "key_file": str(key_path),
         "run_dir": str(run_dir),
         "events": _event_count(run_dir),
@@ -552,8 +896,8 @@ def score_corpus(
         "notables": len(notables),
         "cases": len(cases),
         "scoring_method": key.scoring_method,
-        "notables_score": score_rows(notables, key, line_units),
-        "cases_score": score_rows(cases, key, line_units),
+        "notables_score": _score_side(notables, key, line_units, store, cut_paths),
+        "cases_score": _score_side(cases, key, line_units, store, cut_paths),
         "zero_knowledge": True,
         "zero_labels_in_splunk": True,
         "zero_labels_in_splunk_basis": (
@@ -613,6 +957,7 @@ def render_markdown(receipt: Mapping[str, Any]) -> str:
         f"- Zero labels in Splunk: `{receipt.get('zero_labels_in_splunk')}`",
         f"- Label basis: {receipt.get('zero_labels_in_splunk_basis')}",
         "- Scoring: FLAWS hashes retained excerpts; JSON keys use start_epoch..end_epoch ±60s, host when known, and log_path suffix when present; hb_uwf_zeek24 uses exact ingest-manifest line digests when the manifest is present.",
+        "- Loss-cause surfacing credit: a row is credited when its own evidence resolves to a stored event carrying a labelled unit from one of the row's own sources and inside its window — so a row's credit in the breakdown can differ from the digest-based score.",
         "",
         "| Corpus | Events read | Notables | Cases | Notable top-10 step | Notable top-25 step | Notable all-step | Case top-10 step | Case top-25 step | Case all-step | Notable precision | Case precision | Seconds |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -635,10 +980,50 @@ def render_markdown(receipt: Mapping[str, Any]) -> str:
                 elapsed=row.get("elapsed_seconds"),
             )
         )
+        lines.extend(_breakdown_lines(row))
     lines.extend(
         ("", "Live index label absence and the served hunt path require operator verification.", "")
     )
     return "\n".join(lines)
+
+
+_CAUSE_NAMES = (
+    "covered",
+    "surfaced_below_cut",
+    "read_not_surfaced",
+    "read_cut_short",
+    "never_read",
+)
+
+
+def _breakdown_lines(row: Mapping[str, Any]) -> list[str]:
+    """Per-side loss-cause and trace bullets for the receipt markdown."""
+    out: list[str] = []
+    for side, label in (("notables_score", "notables"), ("cases_score", "cases")):
+        score = row.get(side)
+        if not isinstance(score, Mapping):
+            continue
+        causes = score.get("loss_causes")
+        if isinstance(causes, Mapping):
+            counts = causes.get("counts")
+            if not isinstance(counts, Mapping):
+                counts = {}
+            out.append(
+                f"- Loss causes @{causes.get('cut', CAUSE_CUT)} ({label}): "
+                + " ".join(f"{name}={counts.get(name, 0)}" for name in _CAUSE_NAMES)
+                + f" of {causes.get('steps', 0)} steps"
+            )
+        trace = score.get("trace")
+        if isinstance(trace, Mapping):
+            reasons = trace.get("reasons")
+            failures = trace.get("reference_failures")
+            out.append(
+                f"- Trace ({label}): traced={trace.get('traced', 0)}/{trace.get('rows', 0)} "
+                f"(@{trace.get('cut', TRACE_CUT)}: {trace.get('traced_at_cut', 0)}), "
+                f"untraced={trace.get('untraced', 0)} reasons {reasons or '{}'} "
+                f"reference_failures {failures or '{}'}"
+            )
+    return out
 
 
 def write_receipt(out_dir: Path, receipt: Mapping[str, Any]) -> None:
@@ -652,9 +1037,20 @@ def write_receipt(out_dir: Path, receipt: Mapping[str, Any]) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    selection = parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--index", action="append", choices=PROOF_INDEXES)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--index", action="append", help="proof index to hunt (choices enforced for hunts)"
+    )
     selection.add_argument("--all-proof", action="store_true")
+    parser.add_argument(
+        "--score-run",
+        type=Path,
+        metavar="RUN_DIR",
+        help="score an existing run directory only: no hunt, no Splunk, no model",
+    )
+    parser.add_argument(
+        "--key", type=Path, help="key file for --score-run; else keys-dir resolution"
+    )
     parser.add_argument("--keys-dir", type=Path, default=Path("/Volumes/data01/hunt_keys"))
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--dry-run", action="store_true")
@@ -666,10 +1062,41 @@ def _default_out_dir() -> Path:
     return Path("results/hunt_proofs") / stamp
 
 
+def _score_saved_run(args: argparse.Namespace) -> int:
+    """Score a saved run directory only: no hunt, no Splunk; unkeyed unless --key is passed."""
+    if not args.score_run.is_dir():
+        print(f"score-run preflight: run directory missing: {args.score_run}", file=sys.stderr)
+        return 2
+    index = args.index[0] if args.index else args.score_run.name
+    key_path: Path | None = args.key
+    out_dir = args.out_dir or (
+        Path("results/hunt_proofs") / f"score_{_named_index(index)}_{_default_out_dir().name}"
+    )
+    started = time.monotonic()
+    try:
+        row = score_corpus(index, key_path, args.score_run, time.monotonic() - started, loose=True)
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as error:
+        print(f"score-run preflight: {error}", file=sys.stderr)
+        return 2
+    write_receipt(out_dir, build_receipt([row]))
+    print(f"proof receipt: {out_dir / 'PROOF_RECEIPT.md'}")
+    print(f"proof receipt: {out_dir / 'proof_receipt.json'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.score_run:
+        return _score_saved_run(args)
+    if not (args.index or args.all_proof):
+        parser.error("one of --index, --all-proof or --score-run is required")
     indexes = PROOF_INDEXES if args.all_proof else tuple(args.index or ())
+    unknown = [name for name in indexes if name not in PROOF_INDEXES]
+    if unknown:
+        parser.error(
+            f"--index must name proof indexes (got {unknown}; choices: {sorted(PROOF_INDEXES)})"
+        )
     try:
         validate_blind_mode()
         resolved = {index: resolve_key_path(index, args.keys_dir) for index in indexes}
