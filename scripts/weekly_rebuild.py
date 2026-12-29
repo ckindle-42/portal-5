@@ -191,6 +191,7 @@ def _sandbox_images() -> bool:
                 DOCKER,
                 "build",
                 "--pull",
+                "--no-cache",  # a cached apt layer hides new security updates
                 "-t",
                 "portal5-pwsh:latest",
                 "-f",
@@ -209,7 +210,9 @@ def _sandbox_images() -> bool:
     )
     ok &= (
         _run(
-            [DOCKER, "build", "--pull", "-t", "portal5-sandbox-data:latest", "-"], 1800, data
+            [DOCKER, "build", "--pull", "--no-cache", "-t", "portal5-sandbox-data:latest", "-"],
+            1800,
+            data,
         ).returncode
         == 0
     )
