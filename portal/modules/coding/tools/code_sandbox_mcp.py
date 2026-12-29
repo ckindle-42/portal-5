@@ -120,6 +120,8 @@ SANDBOX_NET_TIMEOUT_MAX = int(os.getenv("SANDBOX_NET_TIMEOUT_MAX", "300"))
 
 # Lab networking is available only to calls from an explicitly named exec variant.
 SANDBOX_LAB_EXEC = os.getenv("SANDBOX_LAB_EXEC", "false").lower() == "true"
+# Full ids, never a suffix: an undeclared "x::y-exec" model name falls back to its base seat.
+LAB_EXEC_WORKSPACES = frozenset({"auto-security::purpleteam-exec"})
 # Attack-capable image for the lab lane. Must contain the tooling the *-exec
 # workspaces invoke (nmap, impacket, netexec, etc.). No default that ships
 # attack tooling is pulled implicitly — operator sets this explicitly.
@@ -459,9 +461,7 @@ def _start_executor_monitor() -> None:
 
 def _lab_exec_requested() -> bool:
     """Return whether this call comes from an opted-in exec workspace variant."""
-    workspace_id = WORKSPACE_ID.get()
-    variant = workspace_id.rsplit("::", maxsplit=1)[-1]
-    return SANDBOX_LAB_EXEC and variant.endswith("-exec")
+    return SANDBOX_LAB_EXEC and WORKSPACE_ID.get() in LAB_EXEC_WORKSPACES
 
 
 def _executor_unavailable(lab_exec: bool) -> dict[str, Any] | None:

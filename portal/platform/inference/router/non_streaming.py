@@ -464,6 +464,11 @@ async def _run_non_streaming_chain(
                         continue
                     try:
                         d = _json.loads(line[6:])
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict) and d.get("error"):
+                        raise RuntimeError(f"engine error: {str(d['error'])[:200]}")
+                    try:
                         usage_frame = d.get("usage")
                         if isinstance(usage_frame, dict) and usage_frame:
                             hop_usage = d
@@ -472,8 +477,9 @@ async def _run_non_streaming_chain(
                             hop_parts.append(c)
                     except Exception:
                         pass
-            hop_text = "".join(hop_parts)
+            hop_failed = not "".join(hop_parts).strip()
         except Exception as exc:
+            hop_failed = True
             logger.warning(
                 "Non-streaming chain hop failed for workspace=%s model=%s: %s(%s)",
                 workspace_id,
@@ -481,14 +487,20 @@ async def _run_non_streaming_chain(
                 type(exc).__name__,
                 exc,
             )
-            hop_text = ""
+        hop_text = "".join(hop_parts)
         if hop_served:
             _record_engine_call(str(hop_body.get("model") or hop_model), workspace_id, hop_usage)
 
         collected.append(hop_text)
-        if hop_text:
-            sep = f"\n\n---\n\n{label}\n\n" if label else "\n\n---\n\n"
-            combined_parts.append(sep + hop_text)
+        sep = f"\n\n---\n\n{label}\n\n" if label else "\n\n---\n\n"
+        if hop_failed:
+            # A later hop must not build on a missing one; say what is not there and stop.
+            combined_parts.append(
+                f"{sep}{hop_text}\n\n⚠️ This step failed on {hop_model}, so it and any later "
+                "steps are missing or incomplete."
+            )
+            break
+        combined_parts.append(sep + hop_text)
 
     full_content = "".join(combined_parts)
     primary_data["choices"][0]["message"]["content"] = full_content

@@ -45,13 +45,11 @@ class OmlxKeyAuth(httpx.Auth):
     """Adds ``Authorization: Bearer $OMLX_API_KEY`` to requests bound for oMLX."""
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        key = os.environ.get("OMLX_API_KEY", "")
         if (
-            key
-            and "authorization" not in request.headers
+            "authorization" not in request.headers
             and request.url.netloc.decode().lower() in _omlx_netlocs()
         ):
-            request.headers["Authorization"] = f"Bearer {key}"
+            request.headers.update(omlx_headers())
         yield request
 
 

@@ -33,7 +33,8 @@ def _verify_key(authorization: str | None) -> None:
     if not authorization:
         raise HTTPException(status_code=401, detail="Missing Authorization header")
     token = authorization.removeprefix("Bearer ").strip()
-    if not hmac.compare_digest(token.encode(), PIPELINE_API_KEY.encode()):
+    # An empty configured key matches nothing, not an empty token.
+    if not PIPELINE_API_KEY or not hmac.compare_digest(token.encode(), PIPELINE_API_KEY.encode()):
         raise HTTPException(status_code=401, detail="Invalid API key")
 
 
@@ -60,5 +61,6 @@ def _verify_admin_key(authorization: str | None) -> None:
     if not authorization:
         raise HTTPException(status_code=401, detail="Missing Authorization header")
     token = authorization.removeprefix("Bearer ").strip()
-    if not hmac.compare_digest(token.encode(), PORTAL5_ADMIN_KEY.encode()):
+    # An empty configured key matches nothing, not an empty token.
+    if not PORTAL5_ADMIN_KEY or not hmac.compare_digest(token.encode(), PORTAL5_ADMIN_KEY.encode()):
         raise HTTPException(status_code=401, detail="Invalid admin key")
