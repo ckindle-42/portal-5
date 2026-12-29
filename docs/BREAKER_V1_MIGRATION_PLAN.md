@@ -20,11 +20,32 @@ brief assumed something the repo contradicts, the correction is in §1.3, not si
 > - **Stage 5 Conversational OWUI UAT (`--stage uat`)**: **20/20 journeys live-verified, 0 FAILs / 0 BLOCKED** (with verified `served_model` + `backend`, clean output hygiene `cjk=0, tags=0, max_rep=1`, native `<a:buChar>` PPTX bullets, DOCX Title recognition, live-verified 2-speaker Sortformer WAV fixture, `agentorchestrator` clarification rule, cross-session memory recall, and `s5-compliance-multiframework` `1P / 0W / 0F`).
 > - **CI & Repo Hygiene**: GitHub Actions `unit-tests` on `main` 100% green across consecutive merges; `lab_vulhub_fleet_sweep.py` and `config/lab_purple_sweep.yaml` are now on `main` and carry forward into Breaker v1.0.
 
+> **HEAD refresh at `aa5aa8ed4` (2026-12-29):** All paths, counts, commands, line references and model names
+> re-checked against HEAD. The `portal_wiki/` subdirectory structure
+> (canonical/archive/proposed) was retired; wiki units moved to `docs/_archive/units/` and `docs/_archive/proposed/`.
+> Several dated `docs/` and `tests/` files were already trimmed between `98dd977e7` and HEAD.
+
 Breaker v1.0 is a **clean, trimmed, refactored cut into a brand-new blank `breaker`
 repository** — not a copy of the Portal 5 tree. The migration is therefore three
 operations in one: (a) selective copy of the living product, (b) a mechanical
 `portal*` → `breaker*` rename across code, Docker, launchd, env, OWUI presets and
 metrics, and (c) leaving the dead weight behind.
+
+---
+
+## Open before the cut (2026-12-29)
+
+| Item | Owner | State |
+|---|---|---|
+| Release-review fixes (search rebuild data loss, Casefile status, compliance dates, media links, first run, docs) | orchestrator | In progress; each needs live proof |
+| Acceptance-harness fixes | orchestrator | In progress; the full run waits for them |
+| One full `uv run python -m live.qat --cutover` at one configuration on a quiet host | orchestrator, when the operator gives the window | Last full run is 2026-12-02 and predates the current grading |
+| Compliance `IN_SERVICE` (§5.4): flip it, or ship as pre-service and say so | operator | Undecided |
+| Blind hunt proof (V10) | operator | Not run for this cut |
+| Rotate the lab Splunk password and token committed in `.env.example` | operator approval, then orchestrator | Not done |
+| Go-ahead for Phase 1 | operator | HELD |
+
+Host steps (LaunchAgents, volumes, `.env`, Splunk index continuity) are part of the phases in §6 and start only after that go-ahead.
 
 ---
 
@@ -42,7 +63,7 @@ accumulation:
 | Inference Pipeline (stateless router) | `breaker/platform/inference/router_pipe.py` (`:9099`, container `breaker-pipeline`) |
 | Dual-engine routing: oMLX (MLX, `:8085`) + Ollama (GGUF, `:11434`) | `breaker/platform/inference/` + `config/backends.yaml` (sacred operator file, unchanged role) + `config/breaker.yaml` (renamed from `config/portal.yaml`) |
 | Universal Zero-Signature Corporate/OT Threat Hunter (Casefile) | `breaker/modules/security/` (264 `.py` files, ~128.6k lines, incl. `core/hunt/` and `core/casefile/`), `scripts/hunt_bed/` (21 `.py` files), lab corpora in `scripts/lab/splunk_setup/`. Investigation is Casefile-driven (`casefile_hunt` / `casefile_investigate` / `casefile_scope`, server-side receipts under `~/.portal5/review_state/casefiles/`; rename the state-dir env in §4.3). |
-| Compliance Engine (NERC CIP register, reading-in-conversation) | `breaker/modules/compliance/` (113 `.py` files, ~47.8k lines) + `scripts/compliance/` + `scripts/validation/compliance_*.py`. Mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `grader_v3.py`). |
+| Compliance Engine (NERC CIP register, reading-in-conversation) | `breaker/modules/compliance/` (113 `.py` files, ~47.8k lines) + `scripts/compliance/` + `scripts/validation/compliance_*.py`. Mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `portal/modules/compliance/eval/grader_v3.py`). |
 | Media: image/video/music, TTS, voice clone, transcription | `breaker/modules/media/`, host MFLUX (`:8933`), video-MLX (`:8935`), ACE-Step music (`:8912`, ACE-Step-only), whisper (`:8915`), TTS (`:8916`), MLX speech (`:8918`), MLX transcribe (`:8924`) |
 | Documents / RAG / Memory / Sandbox / CAD | `breaker/modules/{documents,general}` + platform retrieval/memory/embedding; services: documents (`:8913`), RAG (`:8921`), memory (`:8920`), sandbox+DinD (`:8914`), CAD render (`:8926`) — note there is no `portal/modules/rag/` directory; RAG tooling lives in the RAG MCP service + `portal/platform/retrieval/` |
 | Observability | Prometheus (`:9090`, `breaker-prometheus`) + Grafana (`:3000`, `breaker-grafana`) + `config/prometheus/prometheus.yml` + the dashboards in `config/grafana/dashboards/` |
@@ -91,19 +112,19 @@ The dispatch brief named things that did not match the tree at the 2026-11-24 au
 | `live/benchmarks/` is dead legacy | **Partially load-bearing.** `portal/modules/security/core/_data.py` and `portal/modules/security/core/matrix.py` import `bench_lab_exec` / `live.benchmarks.bench.notify` at runtime; `pyproject.toml` puts `live/benchmarks` on `pythonpath`. | Cannot drop wholesale. Split: keep `bench_lab_exec.py` + `bench/notify.py` (+ imports), drop one-off probes only after a reference grep (§3.3). |
 | `lab_vulhub_fleet_sweep.py` missing / to wire | **Exists on `main`.** `scripts/hunt_bed/lab_vulhub_fleet_sweep.py` and `config/lab_purple_sweep.yaml` are present (landed on `main`; see pre-cutover receipt). `scripts/hunt_bed/lab_purple_capture.py` also exists. | §5.5 treats the Vulhub fleet sweep + purple capture as existing harnesses to carry/rename; no "planned script" gap. |
 | "obsolete v6.1.0 docs" | **No file or doc names `v6.1.0`.** Closest real artifacts: compliance V6 closeout family — `scripts/verify_compliance_v2_closeout.py`, `scripts/verify_compliance_v6_closeout.py`, and `IN_SERVICE=False` pre-service annotations in compliance validators/QAT. | Trim list targets actual dated closeout/decision docs (§3.3), not a v6.1.0 name. |
-| Security/Compliance/QAT shape implied by Nov 2024 plan | **Materially evolved.** Security is Casefile-driven (`portal/modules/security/core/casefile/`, `casefile_hunt`/`casefile_investigate`/`casefile_scope`, receipts under `~/.portal5/review_state/casefiles/`). Compliance mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `grader_v3.py`). QAT is unified `S0`–`S9` model-makeup order (267 scenarios, `--dry-run` roster). | §1.1/§3/§4/§5/§6 updated for current architecture; keep data-continuity guarantees (§4.7) intact. |
+| Security/Compliance/QAT shape implied by Nov 2024 plan | **Materially evolved.** Security is Casefile-driven (`portal/modules/security/core/casefile/`, `casefile_hunt`/`casefile_investigate`/`casefile_scope`, receipts under `~/.portal5/review_state/casefiles/`). Compliance mapping/reading uses the single-shot curated reader (`portal/modules/compliance/core/requirement_reader.py` + `portal/modules/compliance/eval/grader_v3.py`). QAT is unified `S0`–`S9` model-makeup order (267 scenarios, `--dry-run` roster). | §1.1/§3/§4/§5/§6 updated for current architecture; keep data-continuity guarantees (§4.7) intact. |
 
 ---
 
 ## 2. Source-tree audit (what exists, with counts)
 
-All counts from HEAD `034e8fb31`, refreshed 2026-12-25 (re-derive before execution; see CLAUDE.md R12).
+All counts from HEAD `aa5aa8ed4`, refreshed 2026-12-29 (re-derive before execution; see CLAUDE.md R12).
 
 ```
-portal/                      645 .py files, 261,282 lines
-  portal/platform/           155 .py files,  52,421 lines
-  portal/modules/security/   264 .py files, 128,576 lines (incl. core/casefile/, core/hunt/)
-  portal/modules/compliance/ 113 .py files,  47,751 lines
+portal/                      646 .py files, 261,969 lines
+  portal/platform/           156 .py files,  52,788 lines
+  portal/modules/security/   264 .py files, 128,730 lines (incl. core/casefile/, core/hunt/)
+  portal/modules/compliance/ 113 .py files,  47,834 lines
   portal/modules/orchestration/ 30 files,   15,202 lines
   portal/modules/cad/         10 files,    3,360 lines
   portal/modules/research/     7 files,    2,810 lines
@@ -120,7 +141,7 @@ portal/                      645 .py files, 261,282 lines
   portal/modules/netforensics/ 3 files,      224 lines
   portal/modules/ocr/          3 files,      134 lines
   portal/modules/general/      3 files,       47 lines
-portal_wiki/    canonical 606 files · archive 1,056 files · proposed 40 files · 5 top-level files (re-verify at cutover)
+portal_wiki/    3 .py files (root only; canonical/archive/proposed subdirs retired at HEAD)
 portal_mcp/     filesystem + scrapling adapters
 portal_channels/ telegram + slack adapters
 scripts/        164 top-level .py + 292 .py total (incl. lib/ lab/ hunt_bed/ compliance/ validation/ ...)
@@ -128,11 +149,11 @@ tests/          63 .py files total (test floor policy: <=5% tracked lines)
 tests/unit/     36 .py files (37 files total)   live/qat/  18 files (S0-S9 model-makeup; 267 scenarios via --dry-run)
 tests/security/ 0 files        tests/fixtures/ 5     tests/data/ 6
 live/benchmarks/ 65 files (partially load-bearing, §1.3)   live/wfe/ 206 files (94 .py)
-config/         portal.yaml · backends.yaml · bench_workspaces.yaml
+config/         portal.yaml (3,760 lines) · backends.yaml (1,464 lines) · bench_workspaces.yaml (720 lines)
                 personas/ 110 production YAMLs + bench/ 2 · grafana/ prometheus/ compliance/ security/
 deploy/         portal-5/ (compose yml + lab yml + Dockerfile.openwebui)
                 launchd/ 13 plists · grafana/ · root/ · _archive/
-docs/           2,110 files (includes _archive/generated/history trees; re-derive before cutover)
+docs/           2,099 files total (includes _archive/ generated/ history trees; re-derive before cutover)
 coding_task/    lane/worktree scratch (not product surface)
 launch.sh       operator entrypoint
 ```
@@ -151,9 +172,9 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 |---|---|---|
 | `portal/platform/` → `breaker/platform/` | Pipeline router, CLI, registry, memory/retrieval/embedding/wiki host services | 181 files / 48,203 lines |
 | `portal/modules/{security,compliance,media,coding,documents,cad,research,binary_research,vulnintel,icsot,detection,data,netforensics,orchestration,general,eval}` | Product modules. Note: there is no `portal/modules/rag/` directory — RAG tooling lives in the RAG MCP service + `portal/platform/retrieval/`; `eval/` (8 files, bench personas) copies only if eval lanes carry over | see §2 table |
-| `portal_mcp/`, `portal_channels/`, `portal_wiki/` (→ `breaker_mcp/`, `breaker_channels/`, `breaker_wiki/`) | Filesystem/scrapling MCP adapters, Telegram/Slack adapters, wiki engine | small; wiki canonical 606 units |
-| `config/portal.yaml` → `config/breaker.yaml` | Workspace + MCP fleet source of truth (3,443 lines) | sacred-adjacent: rename keys only, never values/ports |
-| `config/backends.yaml` | Operator cluster-scaling file — copied **byte-identical** | 1,153 lines |
+| `portal_mcp/`, `portal_channels/`, `portal_wiki/` (→ `breaker_mcp/`, `breaker_channels/`, `breaker_wiki/`) | Filesystem/scrapling MCP adapters, Telegram/Slack adapters, wiki engine | small; wiki root has 3 .py files (canonical/archive/proposed subdirs retired at HEAD, units moved to `docs/_archive/units/`) |
+| `config/portal.yaml` → `config/breaker.yaml` | Workspace + MCP fleet source of truth (3,760 lines at HEAD) | sacred-adjacent: rename keys only, never values/ports |
+| `config/backends.yaml` | Operator cluster-scaling file — copied **byte-identical** | 1,464 lines at HEAD |
 | `config/personas/` | Persona roster (110 production YAMLs + `bench/` 2 — bench stays out of production roster) | 112 YAMLs |
 | `config/{bench_workspaces.yaml, engine_contract.yaml, arm_job_env_allowlist.yaml, arm_jobs/, challenge_classes.yaml, chat_templates/, compliance/, documents/, grafana/, inference/, modelfiles/, ollama_modelfiles/, prometheus/, routing_descriptions.json, routing_examples.json, searxng/, security/, spine_surfaces.yaml, complexity_budget.yaml, tool_catalog.yaml, cloudflared/, lab_targets.yaml, model_card_expectations.yaml, ollama_direct_allowlist.yaml, orchestration_arm.yaml, owui_tool_servers.yaml, attack_image_contract.json}` | Runtime config the product reads | — |
 | `deploy/portal-5/` → `deploy/breaker/` | Compose stack (24 services, 12 named volumes) + lab compose (4 services: incalmo-c2, mbptl-main, mbptl-internal, mbptl-app; 3 volumes; network `portal5-lab`) + `Dockerfile.openwebui`. Wazuh and blue-triage are removed from the lab compose on `main`. | — |
@@ -167,7 +188,7 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 | `Dockerfile.{pipeline,mcp,mcp.ocr,mcp.x86,dind,attack,binresearch,cad,pwsh}` | Image builds (renames inside, §4.2) | — |
 | `imports/openwebui/` | OWUI import bundle: functions/ (portal_router_pipe, portal_attachment_paths), tools/ (8 portal_*.json), workspaces/ (25 JSONs: 23 `workspace_auto_*` presets + `workspace_security_reviewer.json` + `workspaces_all.json` bundle), mcp-servers.json, rag_template.txt, config.env | — |
 | Root: `pyproject.toml`, `uv.lock`, `CLAUDE.md`, `KNOWN_LIMITATIONS.md`, `README.md`, `LICENSE`, `.env.example`, `.mcp.json`, `prompts/`, `playbooks/`, `fixtures/realuse_v1/`, `data/sandbox/` | Build + governance + shared-workspace contracts | — |
-| Ops docs (subset of `docs/`): `HOWTO.md`, `ADMIN_GUIDE.md`, `ALERTS.md`, `CLUSTER_SCALE.md`, `MCP_DEV_TOOLING.md`, `MODEL_SEAT_PROCESS.md`, `TASK_WORKSPACE_FITNESS_EVAL_V1.md`, `BACKUP_RESTORE.md`, `KNOWN_ISSUES.md`, `LAB_SETUP.md`, `BULLY_REVIEW_PROGRAM.md`, `DESIGN_WIKI_GENERATION_LOOP_V1.md`, `docs/hunt/` (22 files — the OrcaCyber + hunt design record) | Governing/operator docs | — |
+| Ops docs (subset of `docs/`): `HOWTO.md`, `ADMIN_GUIDE.md`, `ALERTS.md`, `CLUSTER_SCALE.md`, `MCP_DEV_TOOLING.md`, `MODEL_SEAT_PROCESS.md`, `TASK_WORKSPACE_FITNESS_EVAL_V1.md`, `BACKUP_RESTORE.md`, `KNOWN_ISSUES.md`, `LAB_SETUP.md`, `BULLY_REVIEW_PROGRAM.md`, `DESIGN_WIKI_GENERATION_LOOP_V1.md`, `docs/hunt/` (44 files — the OrcaCyber + hunt design record) | Governing/operator docs | — |
 | Live Splunk/hunt data: `hb_*` indexes, `/Volumes/data01/hunt_keys/`, `/Volumes/data01/omlx-models`, `~/AI_Output/` (`/workspace`), Ollama store, `~/.omlx` | **NOT repo files — untouched by the migration** (§4.7) | — |
 
 ### 3.2 KEEP with modifications (rename or regenerate)
@@ -178,7 +199,7 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 | `config/backends.yaml` `workspace_routing:` block | Regenerated by sync-config — never hand-copied |
 | `imports/openwebui/workspaces/*.json`, `config/modules.generated.yaml` | Regenerated by sync-config |
 | `config/MODEL_CATALOG.md` (2,400+ lines), `config/UNUSED_MODELS_*.md` | Copy + mechanical rename of tag/​group prose; `model_inventory.snapshot` recaptured fresh |
-| `config/bench_workspaces.yaml` (757 lines) | Copy + rename; eval lanes only merge when `modules.eval.enabled` — keep `enabled: false` default |
+| `config/bench_workspaces.yaml` (720 lines) | Copy + rename; eval lanes only merge when `modules.eval.enabled` — keep `enabled: false` default |
 | `CLAUDE.md` | Rewrite header identity Portal 5 → Breaker v1.0; all rules carry over verbatim (they are the design principles §1.2) |
 | `scripts/OPERATOR_TOOLS.md` | Copy + rename |
 
@@ -188,15 +209,15 @@ surface/metric scans shown in the refresh receipt; re-derive with the same filte
 
 | Leave behind | Size | Why |
 |---|---|---|
-| `portal_wiki/archive/` | 1,056 files | Frozen acceptance/bench evidence units (SEC_BENCH delta records, unit-acceptance-* snapshots). The wiki engine reads `canonical/`, not `archive/` |
-| `portal_wiki/proposed/` | 40 files | Stale July-2026 proposed SEC_BENCH deltas; the proposal flow can regenerate |
-| `coding_task/` except `WORKER_CONTRACT.md`, `CONTRACTS/` | 98 files total | Lane FINDING_*/REPORT_*/RUN_*.sh history belongs to Portal 5's process record; the standing worker contract + contracts are orchestrator infra and carry if the operator wants the same harness (note: `WORKER_CONTRACT.md` cites a `coding_task/BRIEF_TEMPLATE.md` that does not exist in the repo — recreate or drop the reference if carried) |
-| `docs/test_trim/` (12), `docs/reselection/` (2), `docs/reconciliation/` (1), `docs/history/` (1), `docs/archive/` (1), `docs/design/` (1), `docs/generated/` (2), `docs/wiki/` (2) | 22 files | Dated reconciliation/trim snapshots; regenerated on demand |
-| `docs/` root dated decision/eval snapshots: `DECISION_*_20261019.md` (3), `DESIGN_ENGINES_AND_PROMPTS_20261019.md`, `DESIGN_ROOTS_REFINEMENT_20261020.md`, `ENGINE_*_2026111*.md` (5), `FLEET_REVIEW_20261113.md`, `CAM_LDS_EXTRACTION_20261108.md`, `CORPUS_*_2026110*.md` (2), `COUNCIL_BENCH_20261019.md`, `GEMMA26B_QAT_CONSOLIDATION_20261106.md`, `HOST_MEMORY_SAFETY_V1_CLOSEOUT.md`, `EG2_FOLLOWUPS_AND_BULLY_ENGINE_V1_CLOSEOUT.md`, `HUNT_{JUDGE_RESULTS_20261112,KNOWLEDGE_S2_HANDOFF,P1_RESULTS_20261109,P3_RESEARCH_20261111}.md`, `LAB_REACHABILITY_DIAGNOSTIC_2026-06-30.md`, `SPINE_P0_ARCHIVE_RUN.md`, `BULLY_STATE_REVIEW_20261008.md`, `FINDING_ANCHOR_PROVENANCE_PHANTOM_PATH.md`, `ACCEPTANCE_RESULTS.md` | ~25 files | Point-in-time eval records; superseded by the closeout register `docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md` (which is KEEP — it is the authoritative disposition register) |
-| `tests/` root dated reports: `UAT_CATALOG_TRIAGE_2026-06-26.md`, `UAT_KNOWN_ISSUES_2026-06-27.md`, `UAT_RESULTS.md`, `UAT_RUN_LOG.md`, `ACCEPTANCE_EVIDENCE.md`, `EXEC_SEC_FULL_COVERAGE_V1.md`, `PORTAL5_BENCH_EXECUTE_V4.md`, `PORTAL5_BENCH_SEC_EXECUTE_V3.md`, `PORTAL5_CANDIDATE_EVAL_V1.md`, `PORTAL5_PERSONA_MATRIX_EXECUTE_V1.md`, `uat_dashboard.py`, `tests/uat_corpus/` (2 files), `tests/acceptance_corpus/` (8), `tests/compliance_probe/` (3), `tests/frontend/` (2), `tests/frontends/` (1), `tests/_netguard/` (2), `tests/toolpreselect/` (5 — verify zero imports first), `tests/scripts/` (3) | ~35 files | Superseded by `live/qat/`; the retired `tests/uat/` + `tests/acceptance/` are already gone. **Gate:** before dropping any `tests/` subtree, grep `pytest`/`pythonpath` references — `live/benchmarks` proved load-bearing (§1.3) |
+| `portal_wiki/archive/` | **RETIRED at HEAD** — subdirectory structure removed; wiki units moved to `docs/_archive/units/` (1,653 files) and `docs/_archive/proposed/` (40 files). The wiki engine reads `portal_wiki/` root files only (`__init__.py`, `mcp.py`, `wiki_mcp.py`). |
+| `portal_wiki/proposed/` | **RETIRED at HEAD** — subdirectory structure removed; wiki units moved to `docs/_archive/proposed/` (40 files). The wiki engine reads `portal_wiki/` root files only (`__init__.py`, `mcp.py`, `wiki_mcp.py`). |
+| `coding_task/` except `WORKER_CONTRACT.md`, `CONTRACTS/` | 98 files total | Lane FINDING_*/REPORT_*/RUN_*.sh history belongs to Portal 5's process record; the standing worker contract + contracts are orchestrator infra and carry if the operator wants the same harness (note: `coding_task/BRIEF_TEMPLATE.md` does not exist in the repo — recreate or drop the reference if carried; `coding_task/CONTRACTS/` exists but is empty) |
+| `docs/test_trim/` (13), `docs/reselection/` (2), `docs/reconciliation/` (1), `docs/history/` (1), `docs/archive/` (1), `docs/design/` (2), `docs/generated/` (1), `docs/wiki/` (0) | 22 files | Dated reconciliation/trim snapshots; regenerated on demand |
+| `docs/` root dated decision/eval snapshots: `DECISION_*_20261019.md` (3), `DESIGN_ENGINES_AND_PROMPTS_20261019.md`, `DESIGN_ROOTS_REFINEMENT_20261020.md`, `ENGINE_*_2026111*.md` (5), `FLEET_REVIEW_20261113.md`, `CAM_LDS_EXTRACTION_20261108.md`, `CORPUS_*_2026110*.md` (2), `COUNCIL_BENCH_20261019.md`, `GEMMA26B_QAT_CONSOLIDATION_20261106.md`, `HOST_MEMORY_SAFETY_V1_CLOSEOUT.md`, `EG2_FOLLOWUPS_AND_BULLY_ENGINE_V1_CLOSEOUT.md`, `HUNT_{JUDGE_RESULTS_20261112,KNOWLEDGE_S2_HANDOFF,P1_RESULTS_20261109,P3_RESEARCH_20261111}.md` (4), `LAB_REACHABILITY_DIAGNOSTIC_2026-06-30.md`, `BULLY_STATE_REVIEW_20261008.md`, `FINDING_ANCHOR_PROVENANCE_PHANTOM_PATH.md`, `ACCEPTANCE_RESULTS.md` | ~25 files | Point-in-time eval records; superseded by the closeout register `docs/MODEL_FLEET_CLOSEOUT_20260906.CLOSEOUT.md` (which is KEEP — it is the authoritative disposition register). Note: `SPINE_P0_ARCHIVE_RUN.md` moved to `docs/_archive/` (not root) between `98dd977e7` and HEAD. |
+| `tests/` root dated reports: `UAT_CATALOG_TRIAGE_2026-06-26.md`, `UAT_KNOWN_ISSUES_2026-06-27.md`, `UAT_RESULTS.md`, `UAT_RUN_LOG.md`, `ACCEPTANCE_EVIDENCE.md`, `EXEC_SEC_FULL_COVERAGE_V1.md`, `PORTAL5_BENCH_EXECUTE_V4.md`, `PORTAL5_BENCH_SEC_EXECUTE_V3.md`, `PORTAL5_CANDIDATE_EVAL_V1.md`, `PORTAL5_PERSONA_MATRIX_EXECUTE_V1.md`, `uat_dashboard.py` | ~11 files | Superseded by `live/qat/`; the retired `tests/uat/` + `tests/acceptance/` are already gone. **Note (HEAD):** all `.md` dated reports were already trimmed between `98dd977e7` and HEAD; only `tests/uat_dashboard.py` remains. `tests/uat_corpus/`, `tests/acceptance_corpus/`, `tests/toolpreselect/`, `tests/scripts/` directories are empty — not present. **Gate:** before dropping any `tests/` subtree, grep `pytest`/`pythonpath` references — `live/benchmarks` proved load-bearing (§1.3) |
 | `live/benchmarks/` one-off probes & history — keep ONLY `bench_lab_exec.py`, `bench/notify.py`, `fixtures/`, `engine_h2h.yaml` (renamed refs), `capability_lib.py` (imported by probes still kept) | 65 files (refreshed at `034e8fb31`) → keep ~10 | `bench_lab_exec` + `live.benchmarks.bench.notify` are runtime imports of `portal/modules/security/core/{_data,matrix}.py`. Drop `bench_*` one-offs, `results/`, `cad_gauntlet*`, `coding_shootout_analyze.py` only after a reference grep |
 | `scripts/_archive/` | frozen | Already the repo's own retirement ground (mlx-retired-3a0c58e, analyze_bench_v5, engine_h2h_20260924, bench_v5_ladders) |
-| `scripts/` one-off eval lanes (drop after grep): `bully_*` run/census scripts (17), `compliance_y2{1,3}_*`, `defensive_bully_*` (2), `dflash_ab.py`, `saluki_rule5_reverify.py`, `spine_p0_*` (3), `pending_verdicts_*` (3), `execute_pending_verdicts.py`, `collapse_snapshot.py`, `probe_single_part_live.py`, `retry_bully_sampled_window_entries.py`, `rebench_plan.py`, `remove_unused_models_20261115.sh`, `bench_supervisor.py` (verify no validator references), `arm_shadow_batch.py` | ~30 files | Point-in-time campaign harnesses. **Load-bearing and KEEP:** everything referenced by `launch.sh`, `scripts/validate_system.py`, `scripts/validation/registry.py` consumers, `scripts/ci_local.sh`, pre-commit/pre-push (`check_no_raw_run_output.sh`, `complexity_report.py`, `model_cleanup_audit.py`, `routing_regression.py`, `alias_census.py`, `project_compliance_sections.py`, `reconcile_security_arm.py`, `pending_verdicts_evidence.py` …), `scripts/OPERATOR_TOOLS.md`, and the WFE/QAT suites. The executor greps references per file before each drop |
+| `scripts/` one-off eval lanes (drop after grep): `bully_*` run/census scripts (12), `compliance_y2{1,3}_*`, `defensive_bully_*` (2), `dflash_ab.py`, `saluki_rule5_reverify.py`, `spine_p0_*` (0 — already trimmed), `pending_verdicts_*` (2), `execute_pending_verdicts.py`, `collapse_snapshot.py`, `probe_single_part_live.py`, `retry_bully_sampled_window_entries.py`, `rebench_plan.py`, `remove_unused_models_20261115.sh`, `bench_supervisor.py` (verify no validator references), `arm_shadow_batch.py` | ~27 files | Point-in-time campaign harnesses. **Load-bearing and KEEP:** everything referenced by `launch.sh`, `scripts/validate_system.py`, `scripts/validation/registry.py` consumers, `scripts/ci_local.sh`, pre-commit/pre-push (`check_no_raw_run_output.sh`, `complexity_report.py`, `model_cleanup_audit.py`, `routing_regression.py`, `alias_census.py`, `project_compliance_sections.py`, `reconcile_security_arm.py`, `pending_verdicts_evidence.py` …), `scripts/OPERATOR_TOOLS.md`, and the WFE/QAT suites. The executor greps references per file before each drop |
 | `config/` planning deadwood: `BENCH_REWIRE_PLAN_V1.md`, `FOLLOWUP_REASONING_OVERHAUL_REMAINING_V1.md`, `PROPOSED_REASONING_OVERHAUL_V3.md`, `TASK_{OMLX_REASONING_POOL_REPAIR,REASONING_GROUP_OVERHAUL,ROUTER_POSTURE_GATE,WEB_SEARCH_RESILIENCE}_V1.md`, `PENDING_MODEL_VERDICTS.md`, `UNUSED_MODELS_2026{0721,0810,0811}.md`, `model_inventory.snapshot` (recapture) | ~11 files | Planning/proposal residue; the closeout register supersedes the UNUSED/verdict series |
 | `deploy/_archive/omlx-canceled-P5-FUT-013/` | 1 dir | Canceled feature archive |
 | `reports/` dated subtrees (`bully_b1/`, `mawa/`, `review_eval/`, `runtime/`, `compliance/`, `PENDING_VERDICTS_ANALYSIS_*.md`) | ~keep the dir, drop dated runs | Eval output history; recaptured on demand |
@@ -209,8 +230,8 @@ issues.)
 
 | Block | Location | Content |
 |---|---|---|
-| Retired workspace aliases (16) | `config/portal.yaml` lines 686–751 `aliases:` | `auto-image/video/music/math`, `general-fast/deep`, `auto-nemotron`, `auto-data`, `auto-extract-uncensored`, `auto-uncensored-throwaway[::gemma4-heretic|::ornith15]`, `auto-creative`, `auto-bigfix`, `auto-cad`, `compliance-reading` — all `remove_after: 2026-12-31`. Breaker is brand-new: aliases cannot have live API callers, so they enter as `workspaces:` keys only |
-| Retired model entries (9+) | `config/portal.yaml` lines ~3404–3443 `models:` with `retired: true` | lily-cybersecurity, dolphin3-r1-mistral, whiterabbitneo, minimax-m2.1 (skip-138gb), deepseek-r1:32b, supergemma4-26b, dolphin-llama3:70b, llama3.3:70b … — disposition register stays (`docs/MODEL_FLEET_CLOSEOUT_20260906.*`) |
+| Retired workspace aliases (16) | `config/portal.yaml` lines 713–770 `aliases:` | `auto-image/video/music/math`, `general-fast/deep`, `auto-nemotron`, `auto-data`, `auto-extract-uncensored`, `auto-uncensored-throwaway[::gemma4-heretic|::ornith15]`, `auto-creative`, `auto-bigfix`, `auto-cad`, `compliance-reading` — all `remove_after: 2026-12-31`. Breaker is brand-new: aliases cannot have live API callers, so they enter as `workspaces:` keys only |
+| Retired model entries (8) | `config/portal.yaml` lines 3722–3760 `models:` with `retired: true` | lily-cybersecurity, dolphin3-r1-mistral, whiterabbitneo, minimax-m2.1 (skip-138gb), deepseek-r1:32b, supergemma4-26b, dolphin-llama3:70b, llama3.3:70b — disposition register stays (`docs/MODEL_FLEET_CLOSEOUT_20260906.*`) |
 
 **Stray historical task doc inside the Python package (leave behind):**
 
@@ -236,7 +257,7 @@ is a verified false positive ("Heuer's ACH" — Richards J. Heuer Jr., *Psycholo
 | Old | New | Files touched |
 |---|---|---|
 | `portal/` | `breaker/` | 645 `.py` files move (refreshed at `034e8fb31`); every `import portal…` / `from portal…` rewritten repo-wide |
-| `portal_wiki/` | `breaker_wiki/` | package + `pyproject.toml [tool.hatch] packages`, `scripts/native-mcp-service.sh` line 232 (`exec "$PY" -m portal_wiki.wiki_mcp`) |
+| `portal_wiki/` | `breaker_wiki/` | package + `pyproject.toml [tool.hatch] packages`, `scripts/native-mcp-service.sh` line 233 (`exec "$PY" -m portal_wiki.wiki_mcp`) |
 | `portal_mcp/` | `breaker_mcp/` | package + `pyproject.toml` (packages list, ruff per-file-ignores `"portal_mcp/**/*.py"`) |
 | `portal_channels/` | `breaker_channels/` | package + compose build context refs |
 | `[project.scripts]` `portal-pipeline = "portal.platform.inference.__main__:main"`, `portal = "portal.platform.inference.cli:app"` | `breaker-pipeline`, `breaker` | `pyproject.toml` lines 265–267 |
@@ -249,6 +270,8 @@ is a verified false positive ("Heuer's ACH" — Richards J. Heuer Jr., *Psycholo
 | Ruff per-file ignore paths (`pyproject.toml` lines 306–356: `scripts/_archive/**`, `portal_mcp/**`, …) | rewrite any `portal*` path | config only |
 
 ### 4.2 Docker & Compose
+
+> **HEAD drift note:** `deploy/portal-5/docker-compose.yml` line 87 mounts `../../portal_wiki/canonical:/app/portal_wiki/canonical:ro` but `portal_wiki/canonical/` does not exist at HEAD (the canonical/archive/proposed subdirectory structure was retired; wiki units moved to `docs/_archive/units/`). The mount is a no-op at runtime. This mount should be removed during the rename pass (§4.2) since the wiki engine only reads `portal_wiki/` root files (`__init__.py`, `mcp.py`, `wiki_mcp.py`).
 
 | Old | New |
 |---|---|
@@ -309,15 +332,15 @@ omlx, powermetrics, security-sweep, security-update, update-check, weekly-rebuil
   template, not the live set, as its source of truth)
 
 Rename mechanism: the service labels are **config-driven** — `config/portal.yaml`
-`mcp_fleet[].launchd_label:` (e.g. line 613 `com.portal5.compliance-mcp`) and
-`host_jobs[].label:` (lines 661–680). `portal/platform/inference/cli/module_services.py`
+`mcp_fleet[].launchd_label:` (e.g. line 640 `com.portal5.compliance-mcp`) and
+`host_jobs[].label:` (lines 688–712). `portal/platform/inference/cli/module_services.py`
 generates and bootstraps `~/Library/LaunchAgents/<label>.plist` from those labels
-(`_plist()` line 174, `launchctl bootstrap` line 169). So the cutover is:
+(`_plist()` line 175, `launchctl bootstrap` line 170). So the cutover is:
 1. rename labels in `config/breaker.yaml`; 2. `breaker module services-sync` (or
    equivalent CLI path) writes `com.breaker.*` plists; 3. `launchctl bootout` each
    `com.portal5.*` gui/$UID agent; 4. delete stale plists only after the breaker twin is
    confirmed healthy. `scripts/native-mcp-service.sh` (case list line 11–17, rewrite
-   hosts line ~48) renames its service-case unchanged — service *names* (`mlx-speech`
+   hosts `_hosts` line 36) renames its service-case unchanged — service *names* (`mlx-speech`
    etc.) are internal, only the label prefix changes.
 
 ### 4.5 Open WebUI workspaces, presets & display names
@@ -631,7 +654,7 @@ worktrees per CLAUDE.md R10; the fresh `breaker` repo starts on `main` at Phase 
    P2.8 atomically; verify in the Grafana UI, not just `ruff`.
 4. **LaunchAgent cutover half-state**: a `com.portal5.*` agent left loaded with
    rewritten script paths that no longer exist will crash-loop; bootout is per-label and
-   reversible (bootout ≠ plist deletion, per `module_services.py` line 153).
+   reversible (bootout ≠ plist deletion, per `module_services.py` line 158).
 5. **mypy is already clean** (`uv run mypy portal/ scripts/ --explicit-package-bases` → 0 errors in 937 source files at
    `98dd977e7`); the only remaining work is wiring `uv run mypy breaker/ scripts/ --explicit-package-bases` into
    `scripts/ci_local.sh` at cutover so Breaker never re-accumulates the debt. Never edit the mypy/complexity budget to
