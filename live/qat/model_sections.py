@@ -66,8 +66,8 @@ SECTIONS: tuple[ModelSection, ...] = (
     ModelSection(
         "S6",
         6,
-        "Coding, CAD & BigFix Specialists",
-        "qwen3-coder:30b-a3b (auto-coding::cad, ::bigfix) and coding specialist variants.",
+        "Coding & CAD Specialists",
+        "qwen3-coder:30b-a3b (auto-coding::cad) and coding specialist variants.",
     ),
     ModelSection(
         "S7",
@@ -196,7 +196,7 @@ def classify_section(scenario: QATScenario) -> str:
     ):
         return "S5"
 
-    # S6: Coding, CAD & BigFix specialists
+    # S6: Coding & CAD specialists
     if (
         any(
             tok in model

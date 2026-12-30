@@ -93,7 +93,6 @@ VALID_WORKSPACES = frozenset(
         # V9 candidate benches (TASK_MODEL_EVAL_V9_CANDIDATES)
         "bench-e2b-pentest",
         # June 2026 new production workspaces
-        "auto-bigfix",
         "auto-cad",
         # June 2026 bench candidates
         # June 2026 uncensored coding + stranded-model lanes (TASK_CODING_UNCENSORED_LANES_V1)

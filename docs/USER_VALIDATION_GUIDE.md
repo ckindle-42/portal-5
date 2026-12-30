@@ -47,7 +47,7 @@ Workspace IDs and model hints come from `config/portal.yaml`; the listed variant
 | `auto` | general | `huihui_ai/qwen3.5-abliterated:9b-ctx8k` | — |
 | `auto-general-uncensored` | general | `Inkling-2-Mini-abliterated-oQ4e-mtp` | `throwaway`, `throwaway-gemma4-heretic`, `throwaway-ornith15`, `creative` |
 | `auto-daily` | general | `hf.co/bartowski/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M-ctx32k` | `gemma-fast`, `fast`, `deep`, `nemotron`, `inkling` |
-| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | `laguna`, `cascade3`, `northmini`, `uncensored`, `uncensored-agentic`, `fast-repair`, `heavy`, `lite`, `ornith`, `cad`, `bigfix`, `devstral_coder`, `gemma4-heretic-coder`, `glm-coder`, `hauhaucs-coder`, `ornith15-coder`, `qwen38coder`, `qwen38coder-dflash` |
+| `auto-coding` | coding | `hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k` | `laguna`, `cascade3`, `northmini`, `uncensored`, `uncensored-agentic`, `fast-repair`, `heavy`, `lite`, `ornith`, `cad`, `devstral_coder`, `gemma4-heretic-coder`, `glm-coder`, `hauhaucs-coder`, `ornith15-coder`, `qwen38coder`, `qwen38coder-dflash` |
 | `auto-spl` | general | `Qwen3.8-27B-oQ4e-mtp` | `nano` |
 | `auto-security` | security | `Inkling-2-Mini-oQ4e-mtp` | `uncensored`, `pentest`, `blueteam`, `redteam`, `redteam-deep`, `purpleteam`, `purpleteam-deep`, `purpleteam-exec`, `blueteam-orchestrated`, `blueteam-council`, `security-council-qwen36-27b`, `bully-handoff-drafter`, `security-tool-granite41-8b`, `security-council-granite41-30b`, `security-council-mistral-small32-24b`, `security-expert-foundation-sec-8b` |
 | `tools-specialist` | general | `hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k` | `fast` |

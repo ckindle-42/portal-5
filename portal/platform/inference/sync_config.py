@@ -43,7 +43,7 @@ def _routing_default() -> list[str]:
 
 
 def _ws_filename(ws_id: str) -> str:
-    """workspace_auto_coding_bigfix.json for ws_id='auto-coding::bigfix'."""
+    """workspace_auto_coding_cad.json for ws_id='auto-coding::cad'."""
     return "workspace_" + ws_id.replace("::", "_").replace("-", "_") + ".json"
 
 

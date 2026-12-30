@@ -761,7 +761,7 @@ The `security`-group `supports_tools: true` versus `general`-group `false` split
 
 ### `hf.co/Mia-AiLab/Qwable-3.6-35b:Qwable-3.6-35b_q4_k_m.gguf` — DROPPED (not installed; pruned 2026-10-28) — REMOVED from security group
 
-This unit records the removal of Qwable-3.6-35B MoE from the security group and its substitution by `qwen3-coder:30b-a3b-q4_K_M`, the model_id this entry is anchored to. `config/backends.yaml` confirms the substitution target in the `coding` group with `supports_tools: true` and in the `general` group with `supports_tools: false`; Qwable itself (`hf.co/Mia-AiLab/Qwable-3.6-35b:Qwable-3.6-35b_q4_k_m.gguf`) is present only in `coding` (true) and absent from `security` — mechanically proving the removal. `config/portal.yaml`'s `bench-qwable-35b` records the retirement (0.64 security-chain coverage below the 2/2 WIN threshold) and the fleet `ollama rm`. `qwen3-coder:30b-a3b-q4_K_M` is additionally the `model_hint` for `auto-coding`, `auto-security`, `auto-bigfix`, and `auto-cad`.
+This unit records the removal of Qwable-3.6-35B MoE from the security group and its substitution by `qwen3-coder:30b-a3b-q4_K_M`, the model_id this entry is anchored to. `config/backends.yaml` confirms the substitution target in the `coding` group with `supports_tools: true` and in the `general` group with `supports_tools: false`; Qwable itself (`hf.co/Mia-AiLab/Qwable-3.6-35b:Qwable-3.6-35b_q4_k_m.gguf`) is present only in `coding` (true) and absent from `security` — mechanically proving the removal. `config/portal.yaml`'s `bench-qwable-35b` records the retirement (0.64 security-chain coverage below the 2/2 WIN threshold) and the fleet `ollama rm`. `qwen3-coder:30b-a3b-q4_K_M` is additionally the `model_hint` for `auto-coding`, `auto-security`, and `auto-cad`.
 
 ## Why
 
@@ -1899,11 +1899,11 @@ The `-ctx64k` cap was undersized for real opencode agentic requests (observed up
 
 ### `qwen3-coder:30b-a3b-q4_K_M-ctx16k`
 
-`qwen3-coder:30b-a3b-q4_K_M-ctx16k` is the derived tag of `qwen3-coder:30b-a3b-q4_K_M` with `PARAMETER num_ctx 16384` baked in via the `apply-params` command, required because Ollama's `/v1/chat/completions` drops request-time `options.num_ctx`. `config/backends.yaml` registers it in `group: coding` with `supports_tools: true`; the `omlx-coding` `aliases` block maps it to the oMLX `Qwen3-Coder-30B-A3B-Instruct-4bit` model. `config/portal.yaml` pins it as the `auto-bigfix` workspace `model_hint` with `context_limit: 16384`. (`auto-cad` used it from TASK_CAD_MODULE_OVERHAUL_V1 Phase 1 until TASK_CAD_ARM_REDEVELOP_V1 P4 moved it to the `-ctx32k` tag below — 8k had been too tight for the structured-intermediate JSON payloads and the self-correction loop.) (`auto-coding` moved to the `-ctx256k` tag above.) Base model detail lives in the parent unit.
+`qwen3-coder:30b-a3b-q4_K_M-ctx16k` is the derived tag of `qwen3-coder:30b-a3b-q4_K_M` with `PARAMETER num_ctx 16384` baked in via the `apply-params` command, required because Ollama's `/v1/chat/completions` drops request-time `options.num_ctx`. `config/backends.yaml` registers it in `group: coding` with `supports_tools: true`; the `omlx-coding` `aliases` block maps it to the oMLX `Qwen3-Coder-30B-A3B-Instruct-4bit` model. `config/portal.yaml` no longer pins it to a workspace; it remains a registered coding tag — many coding personas list it in `preferred_models`. (`auto-cad` used it from TASK_CAD_MODULE_OVERHAUL_V1 Phase 1 until TASK_CAD_ARM_REDEVELOP_V1 P4 moved it to the `-ctx32k` tag below — 8k had been too tight for the structured-intermediate JSON payloads and the self-correction loop.) (`auto-coding` moved to the `-ctx256k` tag above.) Base model detail lives in the parent unit.
 
 ## Why
 
-The ctx16k variant is the tag the auto-bigfix and auto-cad lanes actually serve, so the grounding is the coding-group registration plus those `model_hint` pins with their matching `context_limit`. The omlx alias is recorded because it lets the same GGUF hint reach the oMLX backend. The bake-in mechanism is stated because the endpoint cannot take the context bound per request.
+The ctx16k variant is still a registered coding-group tag and a coding-persona `preferred_models` entry, so the grounding is the coding-group registration plus those persona references. The omlx alias is recorded because it lets the same GGUF hint reach the oMLX backend. The bake-in mechanism is stated because the endpoint cannot take the context bound per request.
 
 ---
 

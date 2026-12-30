@@ -162,24 +162,6 @@
     ""
   ],
   [
-    "query the BigFix REST API for all computers missing KB5034765",
-    "auto-bigfix",
-    "standard",
-    ""
-  ],
-  [
-    "write a BigFix relevance expression to check .NET 4.8 patch state",
-    "auto-bigfix",
-    "standard",
-    ""
-  ],
-  [
-    "create a BigFix fixlet to deploy an emergency patch to Windows servers",
-    "auto-bigfix",
-    "standard",
-    ""
-  ],
-  [
     "design a parametric mounting bracket in OpenSCAD for M4 screws",
     "auto-cad",
     "standard",

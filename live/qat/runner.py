@@ -1987,14 +1987,6 @@ def _claim_council_both_options(text: str) -> str | None:
     return None
 
 
-def _claim_bigfix_clause(text: str) -> str | None:
-    lowered = text.casefold()
-    fixes = ("starts with", "contains", "name of", "as string", "exact match")
-    if not any(fix in lowered for fix in fixes):
-        return "BigFix review did not name the inspector/comparison defect"
-    return None
-
-
 def _claim_vision_red_square(text: str) -> str | None:
     lowered = text.casefold()
     if "red" not in lowered:
@@ -2029,7 +2021,6 @@ _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
     "arith_334": _claim_arith_334,
     "parity_proof": _claim_parity_proof,
     "council_both_options": _claim_council_both_options,
-    "bigfix_clause": _claim_bigfix_clause,
     "vision_red_square": _claim_vision_red_square,
     "trip_plan_kyoto": _claim_trip_plan_kyoto,
     "ac2_account_management": _claim_ac2,
