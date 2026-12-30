@@ -725,8 +725,10 @@ live free-memory snapshot (`vm_stat` on macOS) and returns a structured,
 retryable refusal rather than letting the job OOM the box. Video keys are
 size-aware (`video_mlx:ltx-2.5-q4-512` measured vs `-704` estimated). Before
 refusing, the check asks the Pipeline's load guard to evict idle LLM
-residents (`POST /admin/reclaim-idle`) and re-samples free memory. It fails
-open when free memory can't be measured.
+residents (`POST /admin/reclaim-idle`) and re-samples free memory. A seat
+served within the last two minutes stays resident unless the job's measured
+peak does not fit in free memory; then its bytes are reclaimed and the next
+request reloads it. It fails open when free memory can't be measured.
 
 #### Safe co-residency matrix
 

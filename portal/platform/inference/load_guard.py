@@ -4247,10 +4247,13 @@ class LoadGuard:
             ),
         }
 
-    async def reclaim_idle_memory(self, ollama_base: str, need: float) -> dict[str, Any]:
+    async def reclaim_idle_memory(
+        self, ollama_base: str, need: float, *, allow_recent: bool = False
+    ) -> dict[str, Any]:
         """Unload idle residents through the same path used for cold-load admission."""
         if need <= 0:
             return {"unloads": [], "residents": []}
+        recent_shield_s = 0.0 if allow_recent else _JOB_RECLAIM_RECENT_S
         job_token = _ADMIT_JOB_WORKSPACE.set("media")
         release = None
         try:
@@ -4265,7 +4268,7 @@ class LoadGuard:
                         client,
                         ollama_base,
                         resident,
-                        recent_shield_s=_JOB_RECLAIM_RECENT_S,
+                        recent_shield_s=recent_shield_s,
                     )
                     unloads = [
                         {"engine": OLLAMA, "model": name, "status": "requested"}
@@ -4280,7 +4283,7 @@ class LoadGuard:
                         idle,
                         used,
                         need,
-                        recent_shield_s=_JOB_RECLAIM_RECENT_S,
+                        recent_shield_s=recent_shield_s,
                     )
                 return {
                     "unloads": unloads,
