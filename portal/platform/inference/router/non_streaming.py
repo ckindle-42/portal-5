@@ -1607,7 +1607,20 @@ async def _maybe_retry_ungrounded_ns(
         or not any((c.get("message") or {}).get("content") for c in data.get("choices") or [])
     ):
         return data, model_started
-    ask = no_tool_call_retry(loop.guard, loop.require_tool)
+    draft_text = next(
+        (
+            (c.get("message") or {}).get("content") or ""
+            for c in data.get("choices") or []
+            if (c.get("message") or {}).get("content")
+        ),
+        "",
+    )
+    ask = no_tool_call_retry(
+        loop.guard,
+        loop.require_tool,
+        list(loop.messages or []),
+        draft_text=draft_text,
+    )
     if ask is None:
         return data, model_started
     _answer_without_tool_retried.labels(workspace=workspace_id).inc()

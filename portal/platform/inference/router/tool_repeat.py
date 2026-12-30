@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from portal.platform.inference.router.trace import note
 from portal.platform.inference.router.trace import span as trace_span
+from portal.platform.inference.router.user_text import is_owui_task_prompt
 from portal.platform.mcp_host.tool_support import (
     tool_result_byte_budget as _tool_result_byte_budget,
 )
@@ -58,15 +60,20 @@ CITED_SYNTHESIS_REQUEST = {
     ),
 }
 #: Sent once on a workspace that requires a tool before it answers (portal.yaml
-#: `require_tool_before_answer`) when a turn ended with an answer and no tool call.
+#: `require_tool_before_answer`) when a data turn ended with an answer and no tool call.
 GROUNDING_REQUEST = {
     "role": "user",
     "content": (
-        "If the conversation already answers the question, answer from it. Otherwise "
-        "answer only from a query result: call run_sql, profile_table, or execute_python "
+        "Answer only from a query result: call run_sql, profile_table, or execute_python "
         "first, then answer."
     ),
 }
+#: Structural gate: conversation has data, and the draft itself claims a quantity.
+_ATTACHED_FILE_RE = re.compile(r"\[Attached file\b", re.IGNORECASE)
+_DATA_FILE_RE = re.compile(r"\.(?:csv|tsv|parquet|pq|json|xlsx|xls)\b", re.IGNORECASE)
+_TOOL_CARRY_MARK = "<summary>Tool results</summary>"
+_TABLE_RE = re.compile(r"\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[$€£¥₹]\s*)?\d+(?:[.,]\d+)*(?:\s*%)?(?![A-Za-z0-9_])")
 _QUERY_TOOLS = frozenset({"run_sql", "profile_table"})
 #: Sent once when the request said tool_choice="required" and the first completion
 #: answered with no tool call — Ollama cannot express "required" on /api/chat
@@ -384,18 +391,72 @@ def pin_owed_document(
         body["tools"] = pinned
 
 
+def _msg_text(msg: dict[str, Any]) -> str:
+    content = msg.get("content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(
+            str(p.get("text", ""))
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "text"
+        )
+    return str(content)
+
+
+def _conversation_has_data(messages: list[dict[str, Any]]) -> bool:
+    """True when this conversation holds an upload, a data file, a table, or a prior tool result."""
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        if role == "tool" or (role == "assistant" and msg.get("tool_calls")):
+            return True
+        text = _msg_text(msg)
+        if (
+            _ATTACHED_FILE_RE.search(text)
+            or _DATA_FILE_RE.search(text)
+            or _TOOL_CARRY_MARK in text
+            or _TABLE_RE.search(text)
+        ):
+            return True
+    return False
+
+
+def _quantity_tokens(text: str) -> set[str]:
+    return {re.sub(r"[^\d.,]", "", match.group(0)) for match in _NUMBER_RE.finditer(text or "")}
+
+
+def _draft_claims_quantity(draft_text: str) -> bool:
+    return bool(_TABLE_RE.search(draft_text) or _quantity_tokens(draft_text))
+
+
+def needs_query_grounding(
+    messages: list[dict[str, Any]] | None,
+    draft_text: str | None = None,
+) -> bool:
+    """True when a data conversation's ungrounded draft claims a quantity."""
+    msgs = list(messages or [])
+    if is_owui_task_prompt(msgs) or not _conversation_has_data(msgs):
+        return False
+    if draft_text is None:
+        return True
+    return _draft_claims_quantity(draft_text)
+
+
 def hold_ungrounded_answer(
     guard: ToolRepeatGuard,
     require_tool: bool,
     required_choice: bool,
     tools_offered: bool,
     pending_documents: tuple[str, ...] = (),
+    messages: list[dict[str, Any]] | None = None,
 ) -> bool:
     """True when this hop's answer should be held for one tool-call retry."""
     if not tools_offered or guard.grounding_retried or guard.required_retried:
         return False
     if require_tool and not guard.grounded:
-        return True
+        return needs_query_grounding(messages)
     if required_choice and not guard.dispatched:
         return True
     # Computed, then stopped before the requested file: hold that answer once.
@@ -411,13 +472,19 @@ def owed_document_retry(
     return no_tool_call_retry(guard, False)
 
 
-def no_tool_call_retry(guard: ToolRepeatGuard, require_tool: bool) -> dict[str, str] | None:
+def no_tool_call_retry(
+    guard: ToolRepeatGuard,
+    require_tool: bool,
+    messages: list[dict[str, Any]] | None = None,
+    *,
+    draft_text: str | None = None,
+) -> dict[str, str] | None:
     """The one follow-up message for an answer given with no tool call, or ``None``
     when this turn's single retry is spent. A ``require_tool_before_answer`` workspace
     gets the grounding ask; any other request gets the call-first ask, which is how
     ``tool_choice="required"`` is enforced (Ollama cannot express it)."""
     if require_tool:
-        if guard.grounding_retried:
+        if guard.grounding_retried or not needs_query_grounding(messages, draft_text=draft_text):
             return None
         guard.grounding_retried = True
         return GROUNDING_REQUEST
