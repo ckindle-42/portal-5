@@ -1066,16 +1066,27 @@ def _clip_chat(text: str) -> str:
     return text[: _CHAT_TEXT_CAP - 40] + "\n\n… truncated; read the stored run for the rest."
 
 
+_LIVE_MARKUP = (
+    (re.compile(r"\](?=[(\[:])"), "] "),
+    (re.compile(r"!(?=\[)"), "! "),
+    (re.compile(r"<(?=[A-Za-z/!?])"), "< "),
+    (re.compile(r"&(?=#|[A-Za-z][A-Za-z0-9]*;)"), "& "),
+    (re.compile(r"(?i)http(?=s?:/)"), "hxxp"),
+    (re.compile(r"(?i)www\.(?=\w)"), "www[.]"),
+)
+
+
 def _inert(text: str) -> str:
     """Log-derived text in a chat may not render as a link, an image or HTML."""
-    text = re.sub(r"\](?=[(\[])", "] ", text)
-    text = re.sub(r"<(?=[A-Za-z/!?])", "< ", text)
-    return re.sub(r"(?i)\bhttp(?=s?://)", "hxxp", text)
+    for pattern, replacement in _LIVE_MARKUP:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def _guard_chat_text(tool: str, text: str, source: str) -> str:
-    guarded, _ = untrusted.guard_text(tool, _inert(text), source)
-    return _clip_chat(redact_secrets(guarded, max_chars=_CHAT_TEXT_CAP))
+    # Scan what the log really said; neutralising first would hide a planted boundary.
+    guarded, _ = untrusted.guard_text(tool, text, source)
+    return _clip_chat(redact_secrets(_inert(guarded), max_chars=_CHAT_TEXT_CAP))
 
 
 def _post_chat(chat_id: str, message_id: str, text: str) -> bool | None:
