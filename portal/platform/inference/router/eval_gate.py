@@ -40,6 +40,12 @@ def bind_attached_uploads(body: Mapping[str, Any]) -> None:
     eval_scope.ATTACHED_UPLOADS.set(eval_scope.upload_ids(ids))
 
 
+def bind_chat_id(body: Mapping[str, Any]) -> None:
+    """Bind the originating Open WebUI chat from the inlet filter's ``portal_chat_id``."""
+    raw = body.get("portal_chat_id")
+    eval_scope.CHAT_ID.set(raw.strip() if isinstance(raw, str) else "")
+
+
 def bind_conversation_turns(body: Mapping[str, Any]) -> None:
     """Bind this request's prior user turns for MCP forwarding, so kb_search can rewrite a
     follow-up question into a standalone query. The request body is the only source and the

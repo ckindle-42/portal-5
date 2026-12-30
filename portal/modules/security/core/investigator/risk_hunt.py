@@ -3501,6 +3501,7 @@ def _work(run_id: str) -> None:
     finally:
         _save(path, record)
         _persist_progress_state(path, record)
+        investigations.deliver_risk_hunt(record, lambda: _save(path, record))
         lock.close()
 
 
@@ -4026,6 +4027,7 @@ def start(
         "cases": [],
         "events": {},
     }
+    investigations.stamp(record)
     _save(path, record)
     _schedule(run_id)
     return _bound_payload(

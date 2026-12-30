@@ -276,7 +276,13 @@ def bootstrap(
     record["sessions"] = []
     record.setdefault("findings", [])
     record.setdefault("follow", dict(FOLLOW_DEFAULTS))
-    base = loop.instructions(source, window, record["budget"], cases=len(record["parts"]) == 1)
+    base = loop.instructions(
+        source,
+        window,
+        record["budget"],
+        cases=len(record["parts"]) == 1,
+        can_ask=bool(record.get("chat_id")),
+    )
     parallel = int(record.get("parallel", 3))
     hunter = loop.prompt_budget(record["workspace"], parallel)
     if len(record["parts"]) == 1:
@@ -314,7 +320,15 @@ def bootstrap(
 def _lead_session(record: Record, source: EvidenceSource) -> Record:
     window = Window(**record["window"])
     text = (
-        loop.instructions(source, window, int(record["lead_budget"]), cases=True) + "\n" + _CONNECT
+        loop.instructions(
+            source,
+            window,
+            int(record["lead_budget"]),
+            cases=True,
+            can_ask=bool(record.get("chat_id")),
+        )
+        + "\n"
+        + _CONNECT
     )
     head = "Begin. Estate census:\n" + quote(str(record["census"])) + "\n\n"
     budget = loop.prompt_budget(record["workspace"], int(record.get("parallel", 3)), lead=True)
@@ -887,7 +901,12 @@ def _follow_session(
     window = Window(**record["window"])
     budget = max(1, min(int(settings.get("budget") or 1), _MAX_FOLLOW_BUDGET))
     parallel = max(1, min(int(settings.get("parallel") or 1), 8))
-    text = loop.instructions(source, window, budget) + "\n" + _TAKE_FURTHER + _HANDOFF
+    text = (
+        loop.instructions(source, window, budget, can_ask=bool(record.get("chat_id")))
+        + "\n"
+        + _TAKE_FURTHER
+        + _HANDOFF
+    )
     if notes is None:
         part = findings[0].get("part")
         given = "The note:\n" + _finding_note(findings) + (f"\n\n{extra}" if extra else "")

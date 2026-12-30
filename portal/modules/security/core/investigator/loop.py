@@ -150,6 +150,28 @@ def _more_tool() -> Record:
     }
 
 
+def _ask_analyst_tool() -> Record:
+    return {
+        "type": "function",
+        "function": {
+            "name": "ask_analyst",
+            "description": (
+                "Pause this investigation only when an analyst decision or missing detail blocks "
+                "useful work. State the specific question and enough evidence-grounded context "
+                "for the analyst to answer."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "context": {"type": "string"},
+                },
+                "required": ["question", "context"],
+            },
+        },
+    }
+
+
 def _case_tool() -> Record:
     return {
         "type": "function",
@@ -332,7 +354,9 @@ def _ruling_tool() -> Record:
     }
 
 
-def instructions(source: EvidenceSource, window: Window, budget: int, cases: bool = False) -> str:
+def instructions(
+    source: EvidenceSource, window: Window, budget: int, cases: bool = False, can_ask: bool = False
+) -> str:
     dates = [datetime.fromtimestamp(t, UTC).isoformat() for t in (window.start, window.end)]
     hand_in = (
         " Before the report, hand each case in with the case tool, one call each, and each thing "
@@ -343,7 +367,7 @@ def instructions(source: EvidenceSource, window: Window, budget: int, cases: boo
         if cases
         else ""
     )
-    return (
+    prompt = (
         f"You are investigating an unfamiliar estate. You have one read-only {source.language} "
         f"query tool. {source.guide}\nInvestigate {dates[0]} to {dates[1]} (end exclusive). "
         "Earlier events are history. Learn what is ordinary. Nothing found is a valid outcome. "
@@ -356,6 +380,13 @@ def instructions(source: EvidenceSource, window: Window, budget: int, cases: boo
         "Cite numbered results like [R1] beside each claim and put literal values in backticks."
         + hand_in
     )
+    if can_ask:
+        prompt += (
+            " If information only the analyst can supply blocks useful work, call ask_analyst "
+            "with a focused question and the evidence-grounded context. Wait for the analyst's "
+            "answer; do not guess or restart the investigation."
+        )
+    return prompt
 
 
 def _number(value: object) -> int | None:
@@ -534,6 +565,13 @@ def _arguments(name: str, args: Record, terminal: str) -> Record:
         return _finding_arguments(args)
     if name == "ruling":
         return _ruling_arguments(args)
+    if name == "ask_analyst":
+        question, context = args.get("question"), args.get("context")
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("ask_analyst needs a focused question.")
+        if not isinstance(context, str) or not context.strip():
+            raise ValueError("ask_analyst needs context for the question.")
+        return {"question": question.strip()[:1000], "context": context.strip()[:2000]}
     key = {"report": "text", "handoff": "text", "trace": "value"}.get(name, "query")
     value = args.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -547,12 +585,15 @@ def _parse_calls(
     terminal: str,
     cases: bool = False,
     findings: bool = False,
+    can_ask: bool = False,
 ) -> list[tuple[str, Record]]:
     allowed = (
         {query_tool, "trace", "more", terminal}
         | ({"case"} if cases else set())
         | ({"finding"} if findings else set())
     )
+    if can_ask:
+        allowed.add("ask_analyst")
     names = ", ".join(sorted(allowed))
     calls = message.get("tool_calls")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 32:
@@ -569,6 +610,8 @@ def _parse_calls(
             raise ValueError(f"Call one of: {names}.")
         if name == terminal and len(calls) != 1:
             raise ValueError(f"Call {terminal} on its own.")
+        if name == "ask_analyst" and len(calls) != 1:
+            raise ValueError("Call ask_analyst on its own.")
         args = fn["arguments"]
         if isinstance(args, str):
             args = json.loads(args)
@@ -663,6 +706,7 @@ def observe(record: Record, turn: Record, session: Record) -> Record:
                 session["terminal"],
                 session["terminal"] == "report",
                 session.get("role") in ("investigate", "follow"),
+                bool(record.get("chat_id")),
             )
         )
     except (KeyError, TypeError, ValueError, IndexError) as exc:
@@ -772,6 +816,8 @@ def tools_for(record: Record, session: Record) -> list[Record]:
         _trace_tool(),
         _more_tool(),
     ]
+    if record.get("chat_id"):
+        tools.append(_ask_analyst_tool())
     if terminal == "report":
         tools.append(_case_tool())
     if session.get("role") in ("investigate", "follow"):
@@ -1852,6 +1898,26 @@ def _handed_in(record: Record, session: Record) -> bool:
     )
 
 
+def _ask_analyst(
+    record: Record,
+    session: Record,
+    args: Record,
+    replies: list[str],
+    save: Callable[[], None],
+    lock: Any,
+) -> None:
+    with _guard(lock):
+        session["status"] = "paused"
+        record.update(
+            status="paused",
+            question=args["question"],
+            question_context=args["context"],
+            paused_at=[session["slot"], len(session["turns"])],
+        )
+        replies.append("Waiting for the analyst's answer before continuing this run.")
+        save()
+
+
 def _one(
     record: Record,
     session: Record,
@@ -1872,6 +1938,9 @@ def _one(
             replies.append(_closing(session))
             save()
         return False, False
+    if name == "ask_analyst":
+        _ask_analyst(record, session, args, replies, save, lock)
+        return True, False
     if name in ("report", "handoff"):
         with _guard(lock):
             if name == "report" and "lead_told" not in record:

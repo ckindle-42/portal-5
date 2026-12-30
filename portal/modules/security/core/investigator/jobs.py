@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import math
 import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -23,6 +25,8 @@ import yaml
 
 from portal.modules.security.core.review.model_client import _default_base_url, _setting
 from portal.platform import untrusted
+from portal.platform.mcp_host.eval_scope import CHAT_ID
+from portal.platform.mcp_host.logging_config import redact_secrets
 
 from . import challenge, loop, spl_time
 from .evidence import EvidenceSource, Window
@@ -33,6 +37,9 @@ from .render import front_page
 from .team import FOLLOW_DEFAULTS, coverage, investigate, resume_paused
 
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigator")
+_CHAT_RETRY_SECONDS = 10
+_CHAT_WORKER: threading.Thread | None = None
+_CHAT_WORKER_LOCK = threading.Lock()
 _ACTIVE = {"queued", "running", "challenging"}
 _PAGE = 4000
 _KEEP_RUNS = 20
@@ -441,6 +448,7 @@ def create(
         challenge=challenge,
         sampling=sampling,
     )
+    stamp(record)
     run_id = str(record["id"])
     path = directory(run_id)
     path.mkdir(mode=0o700, parents=True)
@@ -619,20 +627,61 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
             if callable(close):
                 close()
         _save(path, record)
+        deliver_investigation(record, lambda: _save(path, record))
 
 
-def resume(run_id: str, *, background: bool = False, complete: Complete | None = None) -> None:
+def _answer_question(record: Record, answer: str) -> None:
+    if CHAT_ID.get().strip() != record.get("chat_id"):
+        raise ValueError("answer this investigation from its originating chat")
+    answer = answer.strip()
+    if not answer or len(answer) > 4000:
+        raise ValueError("answer must contain 1 to 4000 characters")
+    position = record.get("paused_at")
+    if not isinstance(position, list) or len(position) != 2:
+        raise ValueError("the investigation question checkpoint is not readable")
+    slot, count = position
+    if not isinstance(slot, int) or not isinstance(count, int) or count < 1:
+        raise ValueError("the investigation question checkpoint is not readable")
+    try:
+        turn = record["sessions"][slot]["turns"][count - 1]
+    except (IndexError, KeyError, TypeError):
+        raise ValueError("the investigation question checkpoint is not readable") from None
+    if not turn.get("actions") or turn["actions"][-1][0] != "ask_analyst":
+        raise ValueError("the investigation is not waiting for an analyst answer")
+    turn.setdefault("replies", []).append(answer)
+    record.pop("question", None)
+    record.pop("question_context", None)
+
+
+def resume(
+    run_id: str,
+    *,
+    background: bool = False,
+    complete: Complete | None = None,
+    answer: str | None = None,
+) -> None:
     lock = (directory(run_id) / "worker.lock").open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        lock.close()
-        return
+        if answer is None:
+            lock.close()
+            return
+        fcntl.flock(lock, fcntl.LOCK_EX)
     try:
         record = load(run_id)
         if record["status"] == "paused":
+            if record.get("question"):
+                if answer is None:
+                    lock.close()
+                    return
+                _answer_question(record, answer)
+            elif answer is not None:
+                raise ValueError("the investigation is not waiting for an analyst answer")
             resume_paused(record)
             _save(directory(run_id), record)
+        elif answer is not None:
+            raise ValueError("the investigation is not waiting for an analyst answer")
         if background:
             _WORKERS.submit(_work, run_id, lock, complete)
         else:
@@ -767,11 +816,15 @@ def start(
     return follow(run_id)
 
 
-def follow(run_id: str) -> Record:
+def follow(run_id: str, answer: str | None = None) -> Record:
     record = load(run_id)
-    if record["status"] in _ACTIVE or record["status"] == "paused" or _challenge_wanted(record):
-        resume(run_id, background=True)
-        record = load(run_id)
+    waiting_for_answer = record["status"] == "paused" and bool(record.get("question"))
+    if waiting_for_answer:
+        if answer is not None:
+            resume(run_id, background=True, answer=answer)
+    elif record["status"] in _ACTIVE or record["status"] == "paused" or _challenge_wanted(record):
+        resume(run_id, background=True, answer=answer)
+    record = load(run_id)
     return _status(record)
 
 
@@ -832,3 +885,293 @@ def read(
     if scan is not None:
         response["untrusted_scan"] = scan
     return response
+
+
+logger = logging.getLogger(__name__)
+_CHAT_ID = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+_CHAT_DONE = {"complete", "failed", "paused", "exhausted", "partial"}
+_CHAT_TEXT_CAP = 8000
+
+
+def stamp(record: Record) -> None:
+    """Record the originating chat from MCP context; CLI and tool arguments leave it unset."""
+    chat_id = CHAT_ID.get().strip()
+    if _CHAT_ID.fullmatch(chat_id):
+        record["chat_id"] = chat_id
+
+
+def deliver_investigation(record: Record, save: Callable[[], None]) -> None:
+    _deliver_chat(record, save, _investigation_chat_text(record), "investigation")
+
+
+def deliver_risk_hunt(record: Record, save: Callable[[], None]) -> None:
+    _deliver_chat(record, save, _risk_chat_text(record), "risk hunt")
+
+
+def _deliver_chat(record: Record, save: Callable[[], None], text: str, kind: str) -> None:
+    """Post once to the originating chat; a missing chat or key never fails the run."""
+    chat_id = str(record.get("chat_id") or "")
+    token = _chat_token(record)
+    if not chat_id or record.get("status") not in _CHAT_DONE or not token:
+        return
+    delivered = list(record.get("chat_delivered") or [])
+    if token in delivered:
+        return
+    try:
+        message_id = uuid.uuid5(
+            uuid.NAMESPACE_URL, f"portal5:{chat_id}:{record.get('id')}:{token}"
+        ).hex
+        posted = _post_chat(chat_id, message_id, text)
+    except Exception:
+        logger.exception("%s %s chat delivery failed", kind, record.get("id"))
+        return
+    if posted is None:
+        return
+    delivered.append(token)
+    record["chat_delivered"] = delivered
+    save()
+    if not posted:
+        logger.info("%s %s chat %s was not writable", kind, record.get("id"), chat_id)
+
+
+def _chat_token(record: Record) -> str:
+    status = str(record.get("status") or "")
+    if status == "paused":
+        if not record.get("question"):
+            return f"paused:{record.get('paused_at')}:{record.get('error') or ''}"
+        detail = record["question"]
+        fingerprint = uuid.uuid5(
+            uuid.NAMESPACE_URL, f"{record.get('id')}:{record.get('paused_at')}:{detail}"
+        ).hex
+        return f"paused:{fingerprint}"
+    return status
+
+
+def _investigation_chat_text(record: Record) -> str:
+    run_id = record.get("id")
+    status = record.get("status")
+    window = record.get("window") or {}
+    period = f" Window {_period(window)}." if window.get("start") and window.get("end") else ""
+    if status == "paused":
+        if question := record.get("question"):
+            context = record.get("question_context") or ""
+            text = (
+                f"Investigation `{run_id}` needs your input.{period}\n\n{context}\n\n"
+                f"Question: {question}\n\nReply with your answer. The same run will continue."
+            )
+            return _guard_chat_text("investigation_read", text, "investigation store")
+        reason = record.get("error") or "the run stopped and can continue"
+        text = (
+            f"Investigation `{run_id}` paused and needs a follow to continue.{period}\n\n"
+            f"{reason}\n\n"
+            f"Reply in this chat with the run id and say to continue it."
+        )
+        return _guard_chat_text("investigation_read", text, "investigation store")
+    if status in {"failed", "exhausted"}:
+        reason = record.get("error") or status
+        return _guard_chat_text(
+            "investigation_read",
+            f"Investigation `{run_id}` {status}.{period}\n\n{reason}",
+            "investigation store",
+        )
+    page = front_page(record, coverage(record))
+    return _guard_chat_text(
+        "investigation_read",
+        f"Investigation `{run_id}` finished.{period}\n\n{page}",
+        "investigation store",
+    )
+
+
+def _risk_chat_text(record: Record) -> str:
+    run_id = record.get("id")
+    status = record.get("status")
+    error = record.get("error")
+    cases = record.get("cases") or []
+    window = record.get("window") or {}
+    period = f" Window {_period(window)}." if window.get("start") and window.get("end") else ""
+    lines = [f"Risk hunt `{run_id}` {status}.{period}", f"Cases found: {len(cases)}."]
+    for number, case in enumerate(cases[:12], 1):
+        entity = " ".join(str(case.get("entity") or "unknown entity").split())[:180]
+        kind = " ".join(str(case.get("entity_type") or "entity").split())[:60]
+        summary = " ".join(str(case.get("summary") or "").split())
+        if not summary:
+            claims = case.get("claims") or []
+            summary = "; ".join(
+                " ".join(str(claim.get("claim") or "").split())
+                for claim in claims[:2]
+                if isinstance(claim, dict) and claim.get("claim")
+            )
+        summary = summary[:420] or "No case summary was produced."
+        lines.append(f"\n{number}. {kind} `{entity}` — {summary}")
+        shown, total = case.get("evidence_shown"), case.get("evidence_total")
+        if isinstance(shown, int) and isinstance(total, int):
+            lines.append(f"   Evidence rows shown: {shown} of {total}.")
+        unknowns = case.get("unknowns") or []
+        if isinstance(unknowns, list) and unknowns and isinstance(unknowns[0], str):
+            lines.append(f"   Still unknown: {' '.join(unknowns[0].split())[:220]}")
+    if len(cases) > 12:
+        lines.append(f"\nShowing 12 of {len(cases)} cases; ask for the remaining case pages.")
+    if not cases:
+        flagged = [item for item in record.get("entities") or [] if item.get("flagged")]
+        lines.append(
+            f"Entities evaluated: {len(record.get('entities') or [])}; flagged: {len(flagged)}."
+        )
+        for item in flagged[:6]:
+            entity = " ".join(str(item.get("entity") or "unknown entity").split())[:160]
+            kind = " ".join(str(item.get("entity_type") or "entity").split())[:60]
+            lines.append(f"\n- {kind} `{entity}`, score {item.get('score', 'unknown')}.")
+    if error:
+        lines.append(f"\n\nRun detail: {error}")
+    if len(cases) > 12:
+        lines.append("Use risk_hunt_read with section `cases` and an offset to page further.")
+    return _guard_chat_text("risk_hunt_read", "\n".join(lines), "risk-hunt store")
+
+
+def _clip_chat(text: str) -> str:
+    if len(text) <= _CHAT_TEXT_CAP:
+        return text
+    return text[: _CHAT_TEXT_CAP - 40] + "\n\n… truncated; read the stored run for the rest."
+
+
+def _guard_chat_text(tool: str, text: str, source: str) -> str:
+    guarded, _ = untrusted.guard_text(tool, text, source)
+    return _clip_chat(redact_secrets(guarded, max_chars=_CHAT_TEXT_CAP))
+
+
+def _post_chat(chat_id: str, message_id: str, text: str) -> bool | None:
+    key = os.environ.get("OWUI_API_KEY", "").strip()
+    if not key:
+        return None
+    base = (os.environ.get("OPENWEBUI_URL") or "http://localhost:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=httpx.Timeout(10.0)) as client:
+        chat = client.get(f"{base}/api/v1/chats/{chat_id}", headers=headers)
+        if chat.status_code == 404:
+            return False
+        if chat.status_code in {401, 403}:
+            return None
+        chat.raise_for_status()
+        payload = chat.json()
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("run_ids"):
+            return None
+        chat_data = payload.get("chat")
+        history = chat_data.get("history", {}) if isinstance(chat_data, dict) else {}
+        messages = history.get("messages", {}) if isinstance(history, dict) else {}
+        if not isinstance(messages, dict):
+            messages = {}
+        if message_id not in messages:
+            body: dict[str, Any] = {
+                "messages": {
+                    message_id: {
+                        "id": message_id,
+                        "role": "assistant",
+                        "content": text,
+                        "parentId": _chat_current_id(payload),
+                        "childrenIds": [],
+                        "done": True,
+                        "timestamp": int(time.time()),
+                    }
+                }
+            }
+            posted = client.post(
+                f"{base}/api/v1/chats/{chat_id}/messages", headers=headers, json=body
+            )
+            if posted.status_code == 404:
+                return False
+            if posted.status_code in {401, 403}:
+                return None
+            posted.raise_for_status()
+        reloaded = client.post(
+            f"{base}/api/v1/chats/{chat_id}/messages/{message_id}/event",
+            headers=headers,
+            json={"type": "chat:reload", "data": {}},
+        )
+        if reloaded.status_code == 404:
+            return False
+        if reloaded.status_code in {401, 403}:
+            return None
+        reloaded.raise_for_status()
+    return True
+
+
+def _chat_current_id(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    chat = payload.get("chat") if isinstance(payload.get("chat"), dict) else payload
+    history = chat.get("history") if isinstance(chat, dict) else None
+    current = history.get("currentId") if isinstance(history, dict) else None
+    if isinstance(current, str) and current:
+        return current
+    current = payload.get("current_message_id") or payload.get("currentId")
+    return current if isinstance(current, str) and current else None
+
+
+def _delivery_roots(risk_root: Path | None) -> list[tuple[str, Path]]:
+    output = Path(os.getenv("AI_OUTPUT_DIR", str(Path.home() / "AI_Output"))).expanduser()
+    investigation_roots = [
+        output / "review/investigations",
+        output / "review/experiments/investigations",
+        Path.home() / "AI_Output/review/investigations",
+        Path.home() / "AI_Output/review/experiments/investigations",
+        Path("/Volumes/data01/portal5_hunt/investigations"),
+    ]
+    if configured := os.getenv("PORTAL_INVESTIGATOR_DIR"):
+        investigation_roots.append(Path(configured).expanduser())
+    roots = [("investigation", root) for root in investigation_roots]
+    if risk_root is not None:
+        roots.append(("risk hunt", risk_root))
+    seen: set[tuple[str, Path]] = set()
+    unique: list[tuple[str, Path]] = []
+    for kind, root in roots:
+        item = (kind, root.absolute())
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return unique
+
+
+def _retry_chat_deliveries(roots: list[tuple[str, Path]]) -> None:
+    while True:
+        for kind, root in roots:
+            try:
+                records = list(root.glob("*/record.json")) if root.is_dir() else []
+            except OSError:
+                continue
+            for path in records:
+                try:
+                    with (path.parent / "worker.lock").open("a") as lock:
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            continue
+                        record: Record = json.loads(path.read_text(encoding="utf-8"))
+
+                        def save(path: Path = path, record: Record = record) -> None:
+                            _save(path.parent, record)
+
+                        if kind == "risk hunt":
+                            deliver_risk_hunt(record, save)
+                        else:
+                            deliver_investigation(record, save)
+                except (OSError, ValueError, TypeError):
+                    logger.exception("chat delivery retry failed for run %s", path.parent.name)
+        time.sleep(_CHAT_RETRY_SECONDS)
+
+
+def start_chat_delivery_worker(risk_root: Path | None = None) -> None:
+    global _CHAT_WORKER
+    if not os.environ.get("OWUI_API_KEY", "").strip():
+        logger.warning("chat delivery retry worker disabled because OWUI_API_KEY is missing")
+        return
+    with _CHAT_WORKER_LOCK:
+        if _CHAT_WORKER is not None and _CHAT_WORKER.is_alive():
+            return
+        _CHAT_WORKER = threading.Thread(
+            target=_retry_chat_deliveries,
+            args=(_delivery_roots(risk_root),),
+            name="investigation-chat-delivery",
+            daemon=True,
+        )
+        _CHAT_WORKER.start()
