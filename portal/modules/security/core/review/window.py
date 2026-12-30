@@ -19,7 +19,7 @@ from typing import Any, Protocol
 import httpx
 
 from ..siem.cim_scope import coverage_gap
-from ..siem.spl_backend import SplunkBackend
+from ..siem.spl_backend import SplunkBackend, splunk_verify
 from .wall import assert_label_free
 
 DEFAULT_PARTITION_SECONDS = 600
@@ -391,7 +391,13 @@ class SplunkWindowSource:
 
     def _ensure_covered(self, search: str) -> None:
         """Raise after a data-model search whose rows are not all the named index holds."""
-        gap = coverage_gap(search, self.url, (self.user, self.password), transport=self.transport)
+        gap = coverage_gap(
+            search,
+            self.url,
+            (self.user, self.password),
+            verify=splunk_verify(),
+            transport=self.transport,
+        )
         if gap:
             raise WindowFetchError(gap, censored=True, reason="not_covered")
 
@@ -400,7 +406,7 @@ class SplunkWindowSource:
         try:
             with (
                 httpx.Client(
-                    verify=False,
+                    verify=splunk_verify(),
                     timeout=self.timeout_seconds,
                     transport=self.transport,
                 ) as client,
@@ -471,7 +477,7 @@ class SplunkWindowSource:
             pending = None  # generator close/timeouts of the interpreter are not hunt errors
         try:
             with httpx.Client(
-                verify=False,
+                verify=splunk_verify(),
                 timeout=min(5.0, max(0.1, timeout_seconds)),
                 transport=self.transport,
             ) as cancel_client:
@@ -517,7 +523,7 @@ class SplunkWindowSource:
         terminal = False
         try:
             with httpx.Client(
-                verify=False,
+                verify=splunk_verify(),
                 timeout=httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds)),
                 transport=self.transport,
             ) as client:
@@ -709,7 +715,7 @@ class SplunkWindowSource:
         """Probe Splunk's read-only index catalog and return aggregate index counts."""
         try:
             with httpx.Client(
-                verify=False,
+                verify=splunk_verify(),
                 timeout=self.timeout_seconds,
                 transport=self.transport,
             ) as client:

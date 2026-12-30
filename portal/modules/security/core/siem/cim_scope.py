@@ -36,7 +36,7 @@ def _named(search: str) -> set[str]:
     names = {(quoted or bare).strip() for quoted, bare in _INDEX.findall(search)}
     for body in _INDEX_IN.findall(search):
         names.update(item.strip().strip('"') for item in body.split(","))
-    return {name for name in names if name and "*" not in name}
+    return {name for name in names if name}
 
 
 def _some(names: Sequence[str]) -> str:
@@ -52,12 +52,18 @@ def _index_gap(get: Get, model: str, named: set[str]) -> str | None:
     if not _PATTERN_LIST.fullmatch(definition):
         return f"Which indexes the {model} data model covers is unknown. {_NOT_ABSENCE}"
     patterns = re.findall(r"index=([\w.*-]+)", definition)
+    if not named:
+        return (
+            f"This search named no index, and the {model} data model covers only "
+            f"{_some(patterns)}. {_NOT_ABSENCE}"
+        )
+    # A wildcard is covered only when one macro pattern takes in everything it can match.
     outside = sorted(
         name for name in named if not any(fnmatch.fnmatchcase(name, item) for item in patterns)
     )
     if not outside:
         return None
-    return f"The {model} data model does not cover {_some(outside)}. {_NOT_ABSENCE}"
+    return f"The {model} data model does not cover all of {_some(outside)}. {_NOT_ABSENCE}"
 
 
 def _summary_gap(get: Get, models: Sequence[str]) -> str | None:
@@ -83,7 +89,7 @@ def _summary_gap(get: Get, models: Sequence[str]) -> str | None:
 
 
 def coverage_gap(
-    search: str, url: str, auth: tuple[str, str], *, verify: Any = False, transport: Any = None
+    search: str, url: str, auth: tuple[str, str], *, verify: Any, transport: Any = None
 ) -> str | None:
     """Why this search may have missed events; None when its data models covered what it named.
 

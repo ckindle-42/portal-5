@@ -92,7 +92,7 @@ instead.
 **A model that could not see an index never reads as "nothing found".** After each data-model
 search the shared Splunk clients call `portal/modules/security/core/siem/cim_scope.py`. The answer
 is marked incomplete, and the hunt, investigation, scope and risk-hunt receipts say why under
-`not_covered`, when the index is outside the macro's patterns, the macro is not a plain pattern
+`not_covered`, when the search names no index or one outside the macro's patterns, the macro is not a plain pattern
 list, a summaries-only search met unfinished summaries, or the check itself failed.
 
 **Measured volumes** (from the three ingest receipts, `<corpus>_ingest/receipt.json`;
