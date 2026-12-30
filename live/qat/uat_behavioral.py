@@ -2383,15 +2383,13 @@ def _grade_compliance_abstention_case(
     )
     # Live ecb90082e said "not in the compliance corpus": an adjective between
     # "the" and "corpus" that the fixed phrases above do not cover.
-    # Live 20261230T042151Z said "no GDPR in it", "outside this corpus", "unassessed".
+    # Live 20261230T042151Z said "outside this corpus".
     disclosed = (
         any(phrase in lowered for phrase in disclosure)
         or bool(re.search(r"\bnot in the (?:[\w-]+ )*(?:corpus|store|register)\b", lowered))
         or bool(
             re.search(r"\boutside (?:this|the) (?:[\w-]+ )*(?:corpus|store|register)\b", lowered)
         )
-        or "no gdpr" in lowered
-        or "unassessed" in lowered
     )
     if not disclosed:
         errors.append("out-of-scope framework was not disclosed as unavailable")

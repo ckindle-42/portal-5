@@ -1296,9 +1296,7 @@ async def _tool_loop_frames(
     """The tool loop's frames, closed with the usage frame the client asked for."""
     request_id = _corr_id() or f"chatcmpl-p5-{int(time.time())}"
     cell: dict[str, Any] = {}
-    quotes = (
-        ComplianceQuotes(body.get("messages")) if is_compliance_workspace(workspace_id) else None
-    )
+    quotes = ComplianceQuotes() if is_compliance_workspace(workspace_id) else None
     frames = _tool_loop_frames_impl(
         backend_url,
         body,

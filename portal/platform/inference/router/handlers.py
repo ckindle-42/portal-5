@@ -2241,6 +2241,42 @@ def _explicit_roster_tools(body: dict[str, Any], workspace_id: str, persona: str
     return list(_select_explicit_required_tools(body.get("messages") or [], roster) or [])
 
 
+async def _code_owned_judgment_answers(
+    request: Request, question: str, refs: list[str], workspace_id: str
+) -> list[str] | Response:
+    """Judge each named Part; fall back to a grounded reading where a verdict cannot be made."""
+    answers: list[str] = []
+    failed: list[str] = []
+    for ref in refs:
+        answer = await cancel_on_disconnect(
+            request,
+            _dispatch_code_owned_compliance_judgment(question, ref, workspace_id),
+            "compliance_judgment",
+        )
+        if isinstance(answer, Response):
+            return answer
+        if answer is None:
+            failed.append(ref)
+        else:
+            answers.append(answer)
+    if not failed:
+        return answers
+    fallback = await cancel_on_disconnect(
+        request,
+        _dispatch_code_owned_compliance_conversation(question, failed[0], workspace_id),
+        "compliance_reading",
+    )
+    if isinstance(fallback, Response):
+        return fallback
+    note = (
+        "A structured judgment could not be produced for "
+        + ", ".join(failed)
+        + "; here is the grounded reading instead."
+    )
+    answers.append(f"{note}\n\n{fallback}" if fallback else note)
+    return answers
+
+
 async def _maybe_dispatch_compliance_judgment(
     request: Request,
     slot: RequestSlot,
@@ -2286,16 +2322,10 @@ async def _maybe_dispatch_compliance_judgment(
     slot.release_for_nested()
     answers = []
     if is_judgment:
-        for ref in refs:
-            dispatch = _dispatch_code_owned_compliance_judgment(question, ref, workspace_id)
-            op_name = "compliance_judgment"
-            answer = await cancel_on_disconnect(request, dispatch, op_name)
-            if isinstance(answer, Response):
-                return answer
-            if answer is None:
-                answers = ["The compliance judgment could not be made."]
-                break
-            answers.append(answer)
+        resolved = await _code_owned_judgment_answers(request, question, refs, workspace_id)
+        if isinstance(resolved, Response):
+            return resolved
+        answers = resolved
     else:
         ref = refs[0]
         answer = await cancel_on_disconnect(

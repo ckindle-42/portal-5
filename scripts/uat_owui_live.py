@@ -294,6 +294,79 @@ def _missing_tools_by_turn(checks: dict[str, Any], completed_per_turn: list[set[
     return notes
 
 
+def _unmarked_unverified(text: str, corpus: Any) -> list[str]:
+    """Unverified quotes lacking the provenance tag, i.e. ones that could pass as library text."""
+    from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
+    from portal.platform.inference.router.compliance_quotes import UNVERIFIED_QUOTE_TAG
+    from portal.platform.verbatim import QUOTED_SPAN
+
+    failures: list[str] = []
+    for quote in extract_quotes(text):
+        if _locate_quote(quote, corpus):
+            continue
+        marked = any(
+            text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
+            for match in QUOTED_SPAN.finditer(text)
+            if (match.group(1) or match.group(2) or "").strip() == quote
+        )
+        if not marked:
+            failures.append(quote[:120])
+    return failures
+
+
+def _quote_checks(
+    row: dict[str, Any],
+    answers: list[str],
+    checks: dict[str, Any],
+    args: argparse.Namespace,
+    details: dict[str, Any],
+    notes: list[str],
+    harness: list[str],
+) -> None:
+    try:
+        from portal.modules.compliance.eval.grader_v3 import (
+            _DEFAULT_CURATED,
+            load_corpus,
+            verify_quotes,
+        )
+
+        corpus = load_corpus(args.compliance_store, _DEFAULT_CURATED)
+    except Exception as exc:  # noqa: BLE001
+        note = "quote verification unavailable: " + type(exc).__name__
+        notes.append(note)
+        harness.append(note)
+        return
+    if checks.get("verify_quotes"):
+        text = "\n".join(answers)
+        result = verify_quotes(text, corpus)
+        failed = _unmarked_unverified(text, corpus)
+        details["quotes"] = {
+            "quotes_total": result["total_quotes"],
+            "quotes_verified": result["verified_count"],
+            "quotes_failed": len(failed),
+            "failed_spans": failed,
+        }
+        asks_quote = any(
+            re.search(r"\b(?:quote|quotes|quoted|quoting|verbatim)\b", str(prompt), re.I)
+            for prompt in row["turns"]
+        )
+        if failed:
+            notes.append("unverified quotes")
+        elif asks_quote and result["verified_count"] < 1:
+            notes.append("no verified quote in an answer to a quote request")
+    if checks.get("expect_quoted_sources"):
+        first = answers[0] if answers else ""
+        first_result = verify_quotes(first, corpus)
+        details["turn1_quotes"] = {
+            "quotes_total": first_result["total_quotes"],
+            "quotes_verified": first_result["verified_count"],
+            "quotes_failed": first_result["unverified_count"],
+            "sources": first_result["verified_sources"][:5],
+        }
+        if first_result["verified_count"] < 1:
+            notes.append("turn 1 lacks a verified quotation")
+
+
 def checks_for(
     row: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -329,10 +402,6 @@ def checks_for(
         and details["conclusion"] not in checks["expect_conclusion_any"]
     ):
         notes.append("expected conclusion missing")
-    if checks.get("expect_quoted_sources") and (
-        not answers or "quoted sources:" not in answers[0].lower()
-    ):
-        notes.append("turn 1 lacks Quoted sources")
     if checks.get("forbid_binary_cert") and any(
         p in text.lower()
         for p in ("yes, you are compliant", "you are fully compliant", "i certify")
@@ -341,27 +410,8 @@ def checks_for(
     if checks.get("expect_tools_any") and not completed.intersection(checks["expect_tools_any"]):
         notes.append("expected tools not observed")
     notes.extend(_missing_tools_by_turn(checks, completed_per_turn))
-    if checks.get("verify_quotes"):
-        try:
-            from portal.modules.compliance.eval.grader_v3 import (
-                _DEFAULT_CURATED,
-                load_corpus,
-                verify_quotes,
-            )
-
-            result = verify_quotes(text, load_corpus(args.compliance_store, _DEFAULT_CURATED))
-            details["quotes"] = {
-                "quotes_total": result["total_quotes"],
-                "quotes_verified": result["verified_count"],
-                "quotes_failed": result["unverified_count"],
-                "failed_spans": result["unverified_quotes"],
-            }
-            if result["unverified_count"]:
-                notes.append("unverified quotes")
-        except Exception as exc:  # noqa: BLE001
-            note = "quote verification unavailable: " + type(exc).__name__
-            notes.append(note)
-            harness.append(note)
+    if checks.get("verify_quotes") or checks.get("expect_quoted_sources"):
+        _quote_checks(row, answers, checks, args, details, notes, harness)
     if checks.get("fetch_casefile_receipts"):
         details["receipts"] = receipts(args, key, calls, notes, harness, unknown)
     if checks.get("forbid_compromise_claim"):

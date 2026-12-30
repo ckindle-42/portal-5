@@ -1579,11 +1579,7 @@ def _init_ns_loop_state(
             _select_explicit_required_tools,
         )
         + cad_pending_delivery(list(req_body.get("messages") or []), set(ns_tools), workspace_id),
-        quote_filter=(
-            ComplianceQuotes(req_body.get("messages"))
-            if is_compliance_workspace(workspace_id)
-            else None
-        ),
+        quote_filter=(ComplianceQuotes() if is_compliance_workspace(workspace_id) else None),
     )
 
 
