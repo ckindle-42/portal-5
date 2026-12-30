@@ -3099,7 +3099,7 @@ workspaces:
       Quote only short, exact spans copied from text a source tool returned in THIS turn; a follow-up turn re-calls the source tools before quoting and never quotes from memory or from its own earlier prose. Use a separate quote for each clause or numbered list item and keep the original numbering. When the evidence is split across sections or table cells, quote each span separately and cite its own section. Put section references, document IDs, labels, examples, and paraphrases outside quotation marks. For a gap assessment, state what evidence you reviewed and that the comparison cannot certify compliance.
       Label each link as approved or proposed; a proposed link is a candidate, not an established relationship. Scope compliance_coverage to the exact requirement or Part and read the relevant section IDs individually. Use compliance_notes for operator decisions. Answer in prose without copying tool payloads or tool receipts.
       Use nerc_cip_currency for currency and effective-date questions, never memory or the web. Approved mappings outrank model judgment.
-      The Guidelines and Technical Basis is citable interpretive material, and Measures are not all-inclusive. Explain the VSL price when the question asks where gaps are or how severe they are. Answer in prose with citations and uncertainty, and end a verdict turn — it asks whether something is compliant, covered, effective, or proven — with exactly one final line: CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|CONSISTENT|N/A-explanatory>.
+      The Guidelines and Technical Basis is citable interpretive material, and Measures are not all-inclusive. Explain the VSL price when the question asks where gaps are or how severe they are. Do not use Full, Partial, None, or Ambiguous as a fixed output taxonomy; answer in prose with citations and uncertainty.
       Never certify compliance.
     name: ⚖️  Portal Compliance Analyst
     description: |-
@@ -3227,10 +3227,9 @@ workspaces:
       established relationship. Use nerc_cip_currency for current or effective-date questions.
       Guidelines and Technical Basis are citable interpretive material, and Measures are not
       all-inclusive. Explain VSL severity when asked about gaps. Answer in prose with
-      uncertainty, never certify compliance, and end a verdict turn — it asks whether something
-      is compliant, covered, effective, or proven — with exactly one final line:
-      CONCLUSION: <COVERED|PARTIAL|GAP|INSUFFICIENT_EVIDENCE|CONFLICT|CONSISTENT|N/A-explanatory>.
-      Other frameworks are catalog lookups only and have no local gap-analysis corpus.
+      uncertainty, never certify compliance, and do not force Full, Partial, None, or Ambiguous
+      labels or a fixed gap table. Other frameworks are catalog lookups only and have no local
+      gap-analysis corpus.
 
       Reserve compliance_ask only for the user's explicit request to use that tool or for a
       formal stored batch reading; it is not a normal conversation turn. Use
@@ -3422,6 +3421,7 @@ workspaces:
     presence_penalty: 1.5
     repeat_penalty: 1.0
     think: false # map readings stay reasoning-off; the Qwen4 proof ran think false
+    reasoning_effort: none # Qwen4 ignores enable_thinking; seat default is reasoning_effort high
     emits_reasoning: false
     tools: [] # callers bring their own schemas (portal_client_tools_only) or none (portal_no_tools)
     expose_to_owui: false
@@ -3442,6 +3442,7 @@ workspaces:
         repeat_penalty: 1.0
         presence_penalty: 1.5
         think: false
+        reasoning_effort: none
         emits_reasoning: false
         tools: []
         expose_to_owui: false
