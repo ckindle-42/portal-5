@@ -295,11 +295,11 @@ def _missing_tools_by_turn(checks: dict[str, Any], completed_per_turn: list[set[
 
 
 def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str]:
-    """Unmarked quotes absent from the corpus, excluding unattributed dense echoes of the asker."""
+    """Corpus-absent quotes carrying no mark; an echo passes only when labeled as the asker's wording."""
     from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
     from portal.platform.inference.router.compliance_quotes import (
+        ECHO_QUOTE_TAG,
         UNVERIFIED_QUOTE_TAG,
-        _attributed_part_ids,
         is_asker_echo,
     )
     from portal.platform.verbatim import QUOTED_SPAN, normalize_verbatim
@@ -313,15 +313,15 @@ def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str
             for match in QUOTED_SPAN.finditer(text)
             if (match.group(1) or match.group(2) or "").strip() == quote
         ]
-        marked = any(
+        if any(
             text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
             for match in matches
-        )
-        if marked:
+        ):
             continue
         folded = normalize_verbatim(quote).rstrip(".,")
-        if is_asker_echo(folded, prompts) and all(
-            _attributed_part_ids(text, match) is None for match in matches
+        if is_asker_echo(folded, prompts) and any(
+            text[match.end() : match.end() + len(ECHO_QUOTE_TAG)] == ECHO_QUOTE_TAG
+            for match in matches
         ):
             continue
         failures.append(quote[:120])

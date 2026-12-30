@@ -33,6 +33,11 @@ _UNVERIFIED_NOTICE = (
     "\n\nQuotations marked [not verified against the retrieved sources] do not appear in any "
     "source retrieved this turn; do not cite them as library text."
 )
+ECHO_QUOTE_TAG = " [your wording, not confirmed as library text]"
+_ECHO_NOTICE = (
+    "\n\nQuotations marked [your wording, not confirmed as library text] repeat your own words; "
+    "they were not confirmed against this turn's retrieved sources."
+)
 _FAILED_READ_NOTICE = (
     "\n\nA source payload reported found/resolved=true, and a source read was cut or refused. "
     "Treat any no-results claim as unverified."
@@ -407,6 +412,7 @@ class ComplianceQuotes:
         self.requirement_named = False
         self.requirement_invoked = False
         self.verified_quote_seen = False
+        self.echo_marked = False
         self.verified_quotes: list[tuple[str, str]] = []
         self.heading_seen = False
         self._observed: dict[int, tuple[bool, set[str]]] = {}
@@ -596,9 +602,9 @@ class ComplianceQuotes:
                 if not any(known == words for known, _ in self.verified_quotes):
                     self.verified_quotes.append((words, label))
                 return match.group()
-            # The asker's words can ground an echo, never a quote attributed to a requirement.
-            if cited is None and self._is_echo(folded):
-                return match.group()
+            # An ungrounded echo is always labeled as the asker's wording, whatever the attribution.
+            if self._is_echo(folded):
+                return self._mark_echo(match.group())
             return self._mark_unverified(match.group())
 
         return self._clean_blockquotes(QUOTED_SPAN.sub(replace, text))
@@ -612,6 +618,13 @@ class ComplianceQuotes:
             return span
         self.changed = True
         return span + UNVERIFIED_QUOTE_TAG
+
+    def _mark_echo(self, span: str) -> str:
+        # A calm, truthful label: these are the asker's words, not confirmed library text.
+        if not self._has_grounding():
+            return span
+        self.echo_marked = True
+        return span + ECHO_QUOTE_TAG
 
     def _clean_blockquotes(self, text: str) -> str:
         if not self._has_grounding():
@@ -641,7 +654,10 @@ class ComplianceQuotes:
                 cited = _enclosing_citations(text, offset, _indent(lines[i]))
                 label = self._source_label(folded, cited)
                 if label is None:
-                    if not (cited is None and self._is_echo(folded)):
+                    if self._is_echo(folded):
+                        self.echo_marked = True
+                        lines[j - 1] += ECHO_QUOTE_TAG
+                    else:
                         self.changed = True
                         lines[j - 1] += UNVERIFIED_QUOTE_TAG
                 else:
@@ -663,12 +679,16 @@ class ComplianceQuotes:
         tail = self.clean(self.pending)
         self.pending = ""
         # A turn that engaged no retrieved source makes no source claim; alarming it is a false warning.
-        abstained = not (self.requirement_named or self.verified_quote_seen or self.changed)
+        abstained = not (
+            self.requirement_named or self.verified_quote_seen or self.changed or self.echo_marked
+        )
         notices = []
         if self.source_tools_seen or self.part_sources:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_UNVERIFIED_NOTICE)
+        if self.echo_marked:
+            notices.append(_ECHO_NOTICE)
         if self.positive_result_with_failed_read:
             notices.append(_FAILED_READ_NOTICE)
         elif self.positive_result_seen and not abstained:
