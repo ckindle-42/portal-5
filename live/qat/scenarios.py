@@ -613,7 +613,13 @@ def _stage4_prompt_note(pid: str) -> str:
     action = _STAGE4_TOOL_ACTIONS.get(pid) or _STAGE4_TOOL_ACTIONS.get(pid.split("::", 1)[0])
     if action is None or action[0] not in workspace_tools_for(pid):
         return ""
-    date = "2026-11-23" if pid == "auto-general-uncensored" or not direct else "2026-11-22"
+    date = (
+        "2026-12-30"
+        if pid in ("auto-coding::cad", "security-reviewer")
+        else "2026-11-23"
+        if pid == "auto-general-uncensored" or not direct
+        else "2026-11-22"
+    )
     return (
         f"prompt tuned {date} for {pid}: generic -tools prompt drew tool_calls=0; "
         f"seat-specific prompt names {action[0]}"
@@ -644,6 +650,11 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
         "Use the generate_image tool to generate a PNG of a red lighthouse on a cliff "
         "at dusk, then cite the saved file path.",
     ),
+    "auto-coding::cad": (
+        "generate_part",
+        "Use the generate_part tool to create a 10 mm cube, then report the bounding box "
+        "it measured and the file URLs it returned.",
+    ),
     "auto-daily": (
         "remember",
         "Use the remember tool to store that my preferred text editor is vim, then "
@@ -673,6 +684,11 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
         "generate_image",
         "Use the generate_image tool to generate a PNG of a green version of the "
         "attached image's subject, then cite the saved file path.",
+    ),
+    "security-reviewer": (
+        "review_queue",
+        "Use the review_queue tool to list what is currently waiting in the security "
+        "review queue, and confirm what you listed.",
     ),
 }
 
