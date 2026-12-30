@@ -1762,6 +1762,10 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
                 served_model=served_model,
                 backend=str(trace.get("backend") or ""),
                 defect_class=classify_defect(model_output_miss=True),
+                evidence={
+                    "text_chars": len(answer),
+                    "answer_excerpt": " ".join(answer.split())[:300],
+                },
             ),
             tool_telemetry,
         )
