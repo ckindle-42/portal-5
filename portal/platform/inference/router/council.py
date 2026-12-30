@@ -100,6 +100,7 @@ Return exactly one JSON object and no Markdown:
   an assumption you need is stated as an assumption, never as the user's.
 - Every substantive finding must identify the evidence or the assumption it rests on.
 - The material may be a question, decision, plan, comparison, or draft. Judge what it asks.
+- If it asks a question, one finding claim states the answer in the form asked.
 - SUPPORT: the request or proposal is sound as given; no change is required. A question
   that can be answered as asked without material conditions is a SUPPORT.
 - REVISE: it is sound only with the changes or conditions you name. A missing constraint
@@ -127,7 +128,10 @@ Use only the supplied review material and validated reviewer records. Do not
 invent claims or evidence. Attribute material findings to reviewer ids. Preserve
 meaningful dissent and missing evidence.
 
-Return concise Markdown with exactly these headings:
+The first line of your reply answers the original request directly, in the form
+it asked for. Do not start with a heading or a vote word.
+
+Then return concise Markdown with exactly these headings:
 ## Recommendation
 ## Evidence and findings
 ## Strongest objection
@@ -135,14 +139,22 @@ Return concise Markdown with exactly these headings:
 ## Conditions that would change the recommendation
 ## Next actions
 
-If the original material asks for yes or no, the first line under ## Recommendation is exactly Yes or No.
+A proposal, plan, or draft still gets that full review. The first line is the
+recommendation in plain language.
 """.strip()
 
 
-_ASKS_YES_NO = re.compile(r"\byes\s+or\s+no\b", re.IGNORECASE)
-_RECOMMENDATION_YES_NO = re.compile(
-    r"^## Recommendation\s+[*_]*\s*(yes|no)\b",
-    re.IGNORECASE | re.MULTILINE,
+_BARE_VERDICT = re.compile(
+    r"^(SUPPORT|REVISE|REJECT|ESCALATE|ABSTAIN)\.?$",
+    re.IGNORECASE,
+)
+_VERDICT_THEN_ANSWER = re.compile(
+    r"^(?:\*\*|__)?(SUPPORT|REVISE|REJECT|ESCALATE|ABSTAIN)(?:\*\*|__)?\s*[.:—-]\s+(.+)$",
+    re.IGNORECASE,
+)
+_RECOMMENDATION_BLOCK = re.compile(
+    r"^## Recommendation\s*\n+(.*?)(?=^## |\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
 )
 
 
@@ -1113,8 +1125,7 @@ async def _synthesize(
     )
     text = result.text.strip()
     if result.called and text:
-        # The machine decision is always rendered first, even if a weak
-        # synthesizer later writes contradictory prose.
+        # Keep the machine decision in the body; delivery leads with the answer.
         prefix = (
             f"**Code-determined decision: {aggregate.decision}**  \n"
             f"Participation: {aggregate.participating}/{aggregate.roster}; "
@@ -1608,28 +1619,74 @@ def _latency_notice(
     return f"{notice}\n\n{content}"
 
 
-def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    for message in reversed(messages):
-        if str(message.get("role") or "").lower() != "user":
-            continue
-        content = message.get("content", "")
-        if isinstance(content, str):
-            return content
-        return json.dumps(content, ensure_ascii=False, default=str)
+def _plain_line(line: str) -> str:
+    return re.sub(r"[*_`]+", "", line).strip()
+
+
+def _usable_answer_line(line: str) -> str:
+    plain = _plain_line(line)
+    if not plain or plain.startswith("#"):
+        return ""
+    if plain.startswith("Code-determined decision:") or plain.startswith("Participation:"):
+        return ""
+    if plain.startswith("Council review took") or plain.startswith("Council reviewers"):
+        return ""
+    matched = _VERDICT_THEN_ANSWER.match(plain)
+    if matched:
+        rest = matched.group(2).strip()
+        if rest.lower().startswith("participation") or "votes:" in rest.lower():
+            return ""
+        return rest
+    if _BARE_VERDICT.match(plain):
+        return ""
+    return line.strip()
+
+
+def _answer_from_recommendation(content: str) -> str:
+    block = _RECOMMENDATION_BLOCK.search(content)
+    if not block:
+        return ""
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", block.group(1)) if part.strip()]
+    for paragraph in paragraphs:
+        for line in paragraph.splitlines():
+            answer = _usable_answer_line(line)
+            if answer:
+                return answer
     return ""
 
 
-def _lead_requested_yes_no(content: str, messages: list[dict[str, Any]]) -> str:
-    """Put Yes/No first when the user asked for that word; council wrappers otherwise bury it."""
-    if not _ASKS_YES_NO.search(_last_user_text(messages)):
+def _answer_lead(content: str) -> str:
+    """First sentence that answers the request, skipping wrappers and bare verdicts."""
+    for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("## "):
+            break
+        answer = _usable_answer_line(stripped)
+        if answer:
+            return answer
+    return _answer_from_recommendation(content)
+
+
+def _lead_with_answer(content: str) -> str:
+    lead = _answer_lead(content)
+    if not lead:
         return content
-    found = _RECOMMENDATION_YES_NO.search(content)
-    if not found:
+    first = next((line.strip() for line in content.splitlines() if line.strip()), "")
+    if _plain_line(first) == _plain_line(lead):
         return content
-    word = found.group(1).capitalize()
-    if content.lstrip().lower().startswith(word.lower()):
-        return content
-    return f"{word}\n\n{content}"
+    return f"{lead}\n\n{content}"
+
+
+def _deliver_council_content(
+    content: str,
+    council: dict[str, Any],
+    speed: dict[str, Any],
+    reviewer_count: int,
+    elapsed: float,
+) -> str:
+    return _lead_with_answer(_latency_notice(content, council, speed, reviewer_count, elapsed))
 
 
 async def run_council_review(
@@ -1749,11 +1806,12 @@ async def run_council_review(
                 "index": 0,
                 "message": {
                     "role": "assistant",
-                    "content": _lead_requested_yes_no(
-                        _latency_notice(
-                            content, council, speed, len(members), cast(float, timings["wall_s"])
-                        ),
-                        body.get("messages") or [],
+                    "content": _deliver_council_content(
+                        content,
+                        council,
+                        speed,
+                        len(members),
+                        cast(float, timings["wall_s"]),
                     ),
                 },
                 "finish_reason": "stop",
