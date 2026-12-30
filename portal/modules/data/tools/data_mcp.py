@@ -25,7 +25,6 @@ from starlette.responses import JSONResponse, Response
 from portal.platform.mcp_host import eval_scope
 from portal.platform.mcp_host.build_info import build_info
 from portal.platform.mcp_host.eval_scope import bind_native_context
-from portal.platform.mcp_host.workspace import resolve_upload_path
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("DATA_MCP_PORT") or os.environ.get("MCP_PORT", "8939"))
@@ -171,12 +170,9 @@ def _resolve(path: str) -> Path:
             raise FileNotFoundError(f"not found in the evaluation namespace: {path}")
         return p
     p = _under_root(_host_source(path), path)
-    if p.exists():
-        return p
-    found = resolve_upload_path(path)
-    if found is not None:
-        return _under_root(found.resolve(), path)
-    raise FileNotFoundError(f"not found under data root: {path}")
+    if not p.exists():
+        raise FileNotFoundError(f"not found under data root: {path}")
+    return p
 
 
 def _db_path(session_id: str) -> str:
