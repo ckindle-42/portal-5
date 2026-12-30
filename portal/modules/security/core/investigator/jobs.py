@@ -912,11 +912,9 @@ def _deliver_chat(record: Record, save: Callable[[], None], text: str, kind: str
     """Post once to the originating chat; a missing chat or key never fails the run."""
     chat_id = str(record.get("chat_id") or "")
     token = _chat_token(record)
-    if not chat_id or record.get("status") not in _CHAT_DONE or not token:
+    if not _chat_pending(record):
         return
     delivered = list(record.get("chat_delivered") or [])
-    if token in delivered:
-        return
     try:
         message_id = uuid.uuid5(
             uuid.NAMESPACE_URL, f"portal5:{chat_id}:{record.get('id')}:{token}"
@@ -932,6 +930,16 @@ def _deliver_chat(record: Record, save: Callable[[], None], text: str, kind: str
     save()
     if not posted:
         logger.info("%s %s chat %s was not writable", kind, record.get("id"), chat_id)
+
+
+def _chat_pending(record: Record) -> bool:
+    token = _chat_token(record)
+    return bool(
+        record.get("chat_id")
+        and record.get("status") in _CHAT_DONE
+        and token
+        and token not in (record.get("chat_delivered") or [])
+    )
 
 
 def _chat_token(record: Record) -> str:
@@ -1133,6 +1141,8 @@ def _delivery_roots(risk_root: Path | None) -> list[tuple[str, Path]]:
 
 
 def _retry_chat_deliveries(roots: list[tuple[str, Path]]) -> None:
+    # Run records reach many megabytes: read one again only after its file changes.
+    settled: dict[Path, int] = {}
     while True:
         for kind, root in roots:
             try:
@@ -1141,12 +1151,18 @@ def _retry_chat_deliveries(roots: list[tuple[str, Path]]) -> None:
                 continue
             for path in records:
                 try:
+                    changed = path.stat().st_mtime_ns
+                    if settled.get(path) == changed:
+                        continue
                     with (path.parent / "worker.lock").open("a") as lock:
                         try:
                             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         except BlockingIOError:
                             continue
                         record: Record = json.loads(path.read_text(encoding="utf-8"))
+                        if not _chat_pending(record):
+                            settled[path] = changed
+                            continue
 
                         def save(path: Path = path, record: Record = record) -> None:
                             _save(path.parent, record)
