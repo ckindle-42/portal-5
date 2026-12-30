@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import json
 import logging
 import os
 import re
@@ -76,6 +77,28 @@ def _audio_sibling(hit: Path) -> Path | None:
         if p.is_file() and p.suffix.lower() in _AUDIO_EXTS
     ]
     return max(cands, key=lambda p: p.stat().st_mtime) if cands else None
+
+
+def _reference_transcript(ref: Path) -> str:
+    """Transcript OWUI's STT pre-processing cached beside an uploaded audio file, or ''."""
+    stem = ref.stem
+    bases = {stem, stem.removesuffix("_converted")}
+    cands = sorted(
+        {ref.parent / f"{base}{suffix}.json" for base in bases for suffix in ("", "_converted")},
+        key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
+        reverse=True,
+    )
+    for path in cands:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        text = data.get("text") if isinstance(data, dict) else None
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+    return ""
 
 
 def _resolve_reference(reference_audio: str) -> Path | None:
@@ -255,7 +278,7 @@ async def speak(text: str, voice: str = "af_heart") -> dict[str, Any]:
 async def clone_voice(
     reference_audio: str = "", text: str = "", reference_text: str = ""
 ) -> dict[str, Any]:
-    """Clone and speak a reference voice; blank reference_text allows transcript-free cloning."""
+    """Clone and speak a reference voice; a blank reference_text uses the upload's stored transcript."""
     if not text.strip():
         return {"error": "text is required"}
     ref = _resolve_reference(reference_audio)
@@ -265,6 +288,8 @@ async def clone_voice(
         # Host-visible path (CLI/direct): let the host clone from it directly.
         return await _speech_speak(text, f"clone:{reference_audio}")
 
+    if not reference_text.strip():
+        reference_text = _reference_transcript(ref)
     ephemeral = f"oneoff-{secrets.token_hex(4)}"
     reg = await _post_register(ephemeral, ref, "", reference_text)
     if reg.get("status") != "success":
