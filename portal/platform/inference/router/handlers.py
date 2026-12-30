@@ -2208,6 +2208,7 @@ async def _dispatch_code_owned_compliance_conversation(
     question: str, ref: str, workspace_id: str, context: list[str] | None = None
 ) -> str:
     """Fetch one assembled evidence packet and answer without a tool loop."""
+    from portal.platform.inference.router.tools import _apply_tool_model_default
     from portal.platform.inference.tool_registry import tool_registry
 
     request_id = get_correlation_id()
@@ -2222,6 +2223,9 @@ async def _dispatch_code_owned_compliance_conversation(
         "store": False,
         "evidence_blend": True,
     }
+    if not ref:
+        # With no Part named, the smaller reading seat merged the evaluate and act deadlines.
+        _apply_tool_model_default(workspace_id, "compliance_ask", params)
     if context:
         params["conversation_context"] = context
     if valid_at:
