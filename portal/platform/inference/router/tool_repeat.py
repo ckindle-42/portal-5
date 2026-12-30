@@ -62,7 +62,8 @@ CITED_SYNTHESIS_REQUEST = {
 GROUNDING_REQUEST = {
     "role": "user",
     "content": (
-        "Answer only from a query result: call run_sql, profile_table, or execute_python "
+        "If the conversation already answers the question, answer from it. Otherwise "
+        "answer only from a query result: call run_sql, profile_table, or execute_python "
         "first, then answer."
     ),
 }
