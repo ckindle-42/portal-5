@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from ..siem.cim_scope import coverage_gap
 from ..siem.spl_backend import SplunkBackend
 from .wall import assert_label_free
 
@@ -388,6 +389,12 @@ class SplunkWindowSource:
         if partition_seconds <= 0:
             raise ValueError("partition_seconds must be positive")
 
+    def _ensure_covered(self, search: str) -> None:
+        """Raise after a data-model search whose rows are not all the named index holds."""
+        gap = coverage_gap(search, self.url, (self.user, self.password), transport=self.transport)
+        if gap:
+            raise WindowFetchError(gap, censored=True, reason="not_covered")
+
     def iter_post(self, search: str, start: float, end: float) -> Iterator[Mapping[str, Any]]:
         """Stream final rows from a read-only export without materializing a full corpus slice."""
         try:
@@ -415,6 +422,7 @@ class SplunkWindowSource:
                 yield from _iter_result_objects(response.iter_text())
         except httpx.HTTPError as exc:
             raise WindowFetchError(f"Splunk export failed: {exc}") from exc
+        self._ensure_covered(search)
 
     def _cancel_job(self, client: httpx.Client, sid: str) -> None:
         try:
@@ -528,6 +536,7 @@ class SplunkWindowSource:
                 cancel.release()
             if sid and not terminal:
                 self._cancel_preserving(sid, timeout_seconds)
+        self._ensure_covered(search)
 
     def _submit_bounded(
         self, client: httpx.Client, search: str, start: float, end: float, deadline: float

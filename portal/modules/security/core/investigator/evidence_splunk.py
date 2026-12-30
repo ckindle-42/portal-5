@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from ..siem.cim_scope import coverage_gap
 from ..siem.spl_backend import SplunkBackend, splunk_verify
 from . import spl_estate, spl_guard, spl_time
 from .evidence import EvidenceSource, QueryResult, SourceDownError, Window
@@ -935,6 +936,8 @@ class SplunkEvidence(EvidenceSource):
         self._seen: dict[tuple[str, str], list[str]] = {}
         self._part_hosts: set[str] | None = None
         self._part_hosts_complete = False
+        #: What data-model searches could not cover, in words an analyst can read.
+        self.coverage_gaps: list[str] = []
 
     def query(self, text: str, window: Window) -> QueryResult:
         _check_window(window)
@@ -974,7 +977,10 @@ class SplunkEvidence(EvidenceSource):
                 f"The search did not run: {exc}. Try again, or narrow the search.",
                 "ERROR",
             )
-        shaped = self._typed(search, answer, self._shape(search, answer, began), start, end, window)
+        shaped = self._covered(
+            scoped,
+            self._typed(search, answer, self._shape(search, answer, began), start, end, window),
+        )
         notes = [
             note
             for note in (
@@ -1048,7 +1054,25 @@ class SplunkEvidence(EvidenceSource):
             )
             if note
         ]
-        return self._pages_result(search, answer, notes, began, start, end, window)
+        return self._covered(
+            scoped, self._pages_result(search, answer, notes, began, start, end, window)
+        )
+
+    def _covered(self, search: str, result: QueryResult) -> QueryResult:
+        """The same answer, or an incomplete one when its data model left out part of the index."""
+        gap = coverage_gap(
+            search,
+            self.url,
+            (self.user, self.password),
+            verify=self.verify,
+            transport=self.transport,
+        )
+        if gap is None:
+            return result
+        if gap not in self.coverage_gaps:
+            self.coverage_gaps.append(gap)
+        text = f"{gap} {_strip_empty(result.error) or ''}".strip()
+        return _stated(result.columns, result.rows, True, result.seconds, text, "TRUNCATED")
 
     def census(self, window: Window) -> str:
         _check_window(window)
@@ -1867,7 +1891,7 @@ class SplunkEvidence(EvidenceSource):
                 del names[FIELD_CACHE_PER_SOURCE:]
 
     def _fields_hint(self, text: str) -> str:
-        keys = _source_keys(text, self._seen)
+        keys = _source_keys(text, dict(self._seen))
         names = sorted({name for key in keys for name in self._seen[key] if name != "_raw"})[
             :FIELD_HINT_LIMIT
         ]

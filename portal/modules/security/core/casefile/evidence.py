@@ -8,9 +8,11 @@ import ipaddress
 import json
 import os
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -1165,6 +1167,7 @@ class EvidenceCollector:
     ) -> None:
         self.index, self.start, self.end, self.budget = index, start, end, budget
         self._sources: dict[tuple[str, int], SplunkEvidence] = {}
+        self._lock = threading.Lock()  # a hunt's component searches run side by side
         self._catalog: dict[str, Any] | None = None
         self._next_reference = first_reference
         self._metadata_limits: dict[str, dict[str, Any]] = {}
@@ -1172,6 +1175,11 @@ class EvidenceCollector:
         self._pivot_cache: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self._pivot_totals: dict[tuple[str, str, float, float], dict[str, Any]] = {}
         self.pivot_guard_results: list[dict[str, Any]] = []
+
+    def not_covered(self) -> dict[str, list[str]]:
+        """The receipt entry naming what the data models could not cover; empty when all was."""
+        gaps = [gap for source in self._sources.values() for gap in source.coverage_gaps]
+        return {"not_covered": list(dict.fromkeys(gaps))} if gaps else {}
 
     def _source(self, index: str | None = None, row_limit: int = ROW_LIMIT) -> SplunkEvidence:
         key = index or self.index
@@ -1200,11 +1208,14 @@ class EvidenceCollector:
             return QueryResult((), (), False, 0.0, f"Not run: {refusal}.")
         selected_window = window or Window(self.start, self.end)
         began = time.monotonic()
-        self.budget.queries += 1
+        with self._lock:
+            self.budget.queries += 1
+            source = self._source(index, row_limit)
         try:
-            result = self._source(index, row_limit).query(query, cast(Any, selected_window))
+            result = source.query(query, cast(Any, selected_window))
         finally:
-            self.budget.splunk_seconds += time.monotonic() - began
+            with self._lock:
+                self.budget.splunk_seconds += time.monotonic() - began
         return cast(QueryResult, result)
 
     def _section(
@@ -3430,8 +3441,6 @@ def _run_component_queries(
     coverage_prior = _tstats(
         model, "count as events", "sourcetype", index, prior.start, prior.end, summaries_only=True
     )
-    coverage_now_result = collector.query(coverage_now, current)
-    coverage_prior_result = collector.query(coverage_prior, prior)
     query_now = (
         _tstats(model, "count as events", by, index, current.start, current.end)
         + " | sort 0 events"
@@ -3439,9 +3448,14 @@ def _run_component_queries(
     query_prior = (
         _tstats(model, "count as events", by, index, prior.start, prior.end) + " | sort 0 events"
     )
-    now_result = collector.query(query_now, current, row_limit=row_limit)
-    prior_result = collector.query(query_prior, prior, row_limit=row_limit)
-    return coverage_now_result, coverage_prior_result, now_result, prior_result
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = (
+            pool.submit(collector.query, coverage_now, current),
+            pool.submit(collector.query, coverage_prior, prior),
+            pool.submit(collector.query, query_now, current, row_limit=row_limit),
+            pool.submit(collector.query, query_prior, prior, row_limit=row_limit),
+        )
+    return jobs[0].result(), jobs[1].result(), jobs[2].result(), jobs[3].result()
 
 
 def _hunt_coverage_flags(
@@ -3535,12 +3549,25 @@ def _run_hunt_queries(
     basis: dict[str, str] = {}
     within: set[str] = set()
     row_limit = int(casefile_config()["hunt"]["max_aggregate_rows"])
-    for key, tool, by in definitions:
+    # Splunk 10.9 spends seconds planning each data-model search, so the components run together.
+    with ThreadPoolExecutor(max_workers=len(definitions)) as pool:
+        answers = {
+            key: pool.submit(
+                _run_component_queries,
+                collector,
+                index,
+                MODEL_ROOTS[tool],
+                by,
+                current,
+                prior,
+                row_limit,
+            )
+            for key, tool, by in definitions
+        }
+    for key, tool, _by in definitions:
         model = MODEL_ROOTS[tool]
         coverage_note = f"missing CIM coverage: the {model} datamodel returned no rows"
-        coverage_now_result, coverage_prior_result, now_result, prior_result = (
-            _run_component_queries(collector, index, model, by, current, prior, row_limit)
-        )
+        coverage_now_result, coverage_prior_result, now_result, prior_result = answers[key].result()
         cur_no_cov, pri_no_cov, cur_unk, pri_unk, cov_entries = _hunt_coverage_flags(
             key, coverage_now_result, coverage_prior_result, now_result, prior_result
         )
@@ -5280,6 +5307,7 @@ def hunt(index: str, start: float | None = None, end: float | None = None) -> di
         "incomplete_causes": causes,
         "baseline_unavailable_components": baseline_unavailable,
         "no_coverage_components": no_coverage,
+        **collector.not_covered(),
         "component_basis": component_basis,
         "within_window_components": sorted(within),
         "coverage_semantics": (
