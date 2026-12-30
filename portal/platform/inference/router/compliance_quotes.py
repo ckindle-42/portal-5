@@ -71,10 +71,12 @@ _IDENTITY_FIELDS = frozenset(
         "section_id",
     }
 )
-_ELLIPSIS = re.compile(r"\.{3}|…")
+_ELLIPSIS = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: An ellipsis may shorten a quote but not flip it: a gap carrying a negation is never faithful.
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|none|nothing|without)\b", re.IGNORECASE)
 _MIN_ELLIPSIS_FRAGMENT_CHARS = 16
+#: An echo may omit words but keeps at least half of a contiguous span of the asker's text.
+_ECHO_WINDOW_FACTOR = 2
 #: A multi-level section number ("3.5.1.1") is a droppable list marker, not source wording.
 _SECTION_MARKER = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?![\d.])")
 
@@ -353,12 +355,35 @@ def _quote_in_source(folded: str, source: str) -> bool:
     return True
 
 
-def _is_subsequence(words: list[str], source_words: list[str]) -> bool:
-    index = 0
-    for word in source_words:
-        if index < len(words) and word == words[index]:
-            index += 1
-    return bool(words) and index == len(words)
+def _is_dense_subsequence(words: list[str], source_words: list[str]) -> bool:
+    """Ordered words within a window of at most ``_ECHO_WINDOW_FACTOR`` x the quote length."""
+    count = len(words)
+    if not count:
+        return False
+    limit = _ECHO_WINDOW_FACTOR * count
+    total = len(source_words)
+    for start in range(total):
+        if source_words[start] != words[0]:
+            continue
+        index = 1
+        pos = start + 1
+        end = min(total, start + limit)
+        while index < count and pos < end:
+            if source_words[pos] == words[index]:
+                index += 1
+            pos += 1
+        if index == count:
+            return True
+    return False
+
+
+def is_asker_echo(folded: str, user_texts: Iterable[str]) -> bool:
+    """Whether a folded span repeats the asker's own words densely enough to be an echo."""
+    words = _TOKEN.findall(folded)
+    return any(
+        _is_dense_subsequence(words, _TOKEN.findall(normalize_verbatim(text)))
+        for text in user_texts
+    )
 
 
 def _is_address(folded: str) -> bool:
@@ -399,7 +424,7 @@ class ComplianceQuotes:
 
     def _is_echo(self, folded: str) -> bool:
         words = _TOKEN.findall(folded)
-        return any(_is_subsequence(words, source) for source in self.user_words)
+        return any(_is_dense_subsequence(words, source) for source in self.user_words)
 
     def _apply_facts(self, facts: tuple[bool, set[str]]) -> None:
         positive, requirement_ids = facts
@@ -571,7 +596,8 @@ class ComplianceQuotes:
                 if not any(known == words for known, _ in self.verified_quotes):
                     self.verified_quotes.append((words, label))
                 return match.group()
-            if self._is_echo(folded):
+            # The asker's words can ground an echo, never a quote attributed to a requirement.
+            if cited is None and self._is_echo(folded):
                 return match.group()
             return self._mark_unverified(match.group())
 
@@ -593,10 +619,12 @@ class ComplianceQuotes:
         lines = text.split("\n")
         out: list[str] = []
         i = 0
+        offset = 0
         while i < len(lines):
             content = _blockquote_content(lines[i])
             if content is None or QUOTED_SPAN.search(lines[i]):
                 out.append(lines[i])
+                offset += len(lines[i]) + 1
                 i += 1
                 continue
             run = [content]
@@ -610,9 +638,10 @@ class ComplianceQuotes:
             passage = " ".join(part for part in run if part)
             folded = normalize_verbatim(passage).rstrip(".,")
             if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS and not _is_address(folded):
-                label = self._source_label(folded, None)
+                cited = _enclosing_citations(text, offset, _indent(lines[i]))
+                label = self._source_label(folded, cited)
                 if label is None:
-                    if not self._is_echo(folded):
+                    if not (cited is None and self._is_echo(folded)):
                         self.changed = True
                         lines[j - 1] += UNVERIFIED_QUOTE_TAG
                 else:
@@ -620,6 +649,7 @@ class ComplianceQuotes:
                     if not any(known == passage for known, _ in self.verified_quotes):
                         self.verified_quotes.append((passage, label))
             out.extend(lines[i:j])
+            offset += sum(len(lines[k]) + 1 for k in range(i, j))
             i = j
         return "\n".join(out)
 

@@ -294,23 +294,37 @@ def _missing_tools_by_turn(checks: dict[str, Any], completed_per_turn: list[set[
     return notes
 
 
-def _unmarked_unverified(text: str, corpus: Any) -> list[str]:
-    """Unverified quotes lacking the provenance tag, i.e. ones that could pass as library text."""
+def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str]:
+    """Unmarked quotes absent from the corpus, excluding unattributed dense echoes of the asker."""
     from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
-    from portal.platform.inference.router.compliance_quotes import UNVERIFIED_QUOTE_TAG
-    from portal.platform.verbatim import QUOTED_SPAN
+    from portal.platform.inference.router.compliance_quotes import (
+        UNVERIFIED_QUOTE_TAG,
+        _attributed_part_ids,
+        is_asker_echo,
+    )
+    from portal.platform.verbatim import QUOTED_SPAN, normalize_verbatim
 
     failures: list[str] = []
     for quote in extract_quotes(text):
         if _locate_quote(quote, corpus):
             continue
-        marked = any(
-            text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
+        matches = [
+            match
             for match in QUOTED_SPAN.finditer(text)
             if (match.group(1) or match.group(2) or "").strip() == quote
+        ]
+        marked = any(
+            text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
+            for match in matches
         )
-        if not marked:
-            failures.append(quote[:120])
+        if marked:
+            continue
+        folded = normalize_verbatim(quote).rstrip(".,")
+        if is_asker_echo(folded, prompts) and all(
+            _attributed_part_ids(text, match) is None for match in matches
+        ):
+            continue
+        failures.append(quote[:120])
     return failures
 
 
@@ -339,7 +353,7 @@ def _quote_checks(
     if checks.get("verify_quotes"):
         text = "\n".join(answers)
         result = verify_quotes(text, corpus)
-        failed = _unmarked_unverified(text, corpus)
+        failed = _unmarked_unverified(text, corpus, row["turns"])
         details["quotes"] = {
             "quotes_total": result["total_quotes"],
             "quotes_verified": result["verified_count"],
