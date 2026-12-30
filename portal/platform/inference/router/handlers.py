@@ -2032,6 +2032,65 @@ async def _classify_compliance_judgment(
     return is_judgment
 
 
+_COMPLIANCE_READING_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
+Return one JSON object: {"intent":"reading"} or {"intent":"other"}.
+Use reading only when the user asks what the NERC CIP reliability standards require, or what
+evidence demonstrates compliance with them: obligations, deadlines, patch or evaluation
+intervals, mitigation rules, or what an auditor would request under CIP. Use other for CVE or
+vulnerability triage, questions about which documents are ingested (inventory), OSCAL export,
+producing a document, or any request not about CIP regulatory obligations. If uncertain,
+choose other."""
+
+
+async def _classify_compliance_reading(
+    question: str,
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    start_time: float,
+) -> bool:
+    """Whether an address-less turn is a CIP regulatory reading the reader can serve."""
+    if not candidates:
+        return False
+    classify_body = {
+        **body,
+        "messages": [
+            {"role": "system", "content": _COMPLIANCE_READING_INTENT_SYSTEM},
+            {"role": "user", "content": question},
+        ],
+        "stream": False,
+        "tools": [],
+        "tool_choice": "none",
+        "portal_no_tools": True,
+        "temperature": 0,
+        "max_tokens": 96,
+        "response_format": {"type": "json_object"},
+    }
+    try:
+        response = await _try_non_streaming(
+            candidates[0],
+            classify_body,
+            workspace_id,
+            start_time,
+            persona=persona,
+            tried={},
+            max_hops=1,
+        )
+        payload = json.loads(bytes(response.body)) if response is not None else {}
+        content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
+        intent = str(json.loads(content).get("intent") or "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 - routing uncertainty stays conversational
+        trace_span("compliance.reading.classifier", outcome="unavailable", detail=str(exc)[:120])
+        return False
+    is_reading = intent == "reading"
+    trace_span(
+        "compliance.reading.classifier",
+        outcome="reading" if is_reading else "other",
+    )
+    return is_reading
+
+
 async def _dispatch_code_owned_compliance_judgment(
     question: str, ref: str, workspace_id: str
 ) -> str | None:
@@ -2278,6 +2337,50 @@ async def _code_owned_judgment_answers(
     return answers
 
 
+async def _compliance_code_owned_route(
+    request: Request,
+    slot: RequestSlot,
+    question: str,
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    start_time: float,
+) -> tuple[list[str], bool] | Response | None:
+    """Refs + judgment flag for a code-owned turn; None leaves it to the tool loop."""
+    refs = _named_part_addresses(question)
+    if not refs:
+        # An address-less turn may still be a CIP reading; classify it before the tool loop.
+        reading = await cancel_on_disconnect(
+            request,
+            _classify_compliance_reading(
+                question, body, workspace_id, persona, candidates, start_time
+            ),
+            "compliance_reading_classifier",
+        )
+        if isinstance(reading, Response):
+            slot.release()
+            return reading
+        if not reading:
+            return None
+        trace_note(compliance_judgment_route="conversation")
+        return [""], False
+    classification = await cancel_on_disconnect(
+        request,
+        _classify_compliance_judgment(
+            question, body, workspace_id, persona, candidates, start_time
+        ),
+        "compliance_judgment_classifier",
+    )
+    if isinstance(classification, Response):
+        slot.release()
+        return classification
+    is_judgment = bool(classification)
+    if not is_judgment:
+        trace_note(compliance_judgment_route="conversation")
+    return refs, is_judgment
+
+
 async def _maybe_dispatch_compliance_judgment(
     request: Request,
     slot: RequestSlot,
@@ -2302,22 +2405,12 @@ async def _maybe_dispatch_compliance_judgment(
         # Skip the code-owned compliance_ask dispatch so this tool reaches the model.
         trace_note(compliance_explicit_tools=named)
         return None
-    refs = _named_part_addresses(question)
-    if not refs:
-        return None
-    classification = await cancel_on_disconnect(
-        request,
-        _classify_compliance_judgment(
-            question, body, workspace_id, persona, candidates, start_time
-        ),
-        "compliance_judgment_classifier",
+    owned = await _compliance_code_owned_route(
+        request, slot, question, body, workspace_id, persona, candidates, start_time
     )
-    if isinstance(classification, Response):
-        slot.release()
-        return classification
-    is_judgment = bool(classification)
-    if not is_judgment:
-        trace_note(compliance_judgment_route="conversation")
+    if owned is None or isinstance(owned, Response):
+        return owned
+    refs, is_judgment = owned
 
     # The MCP reader calls this pipeline again for its pinned seat.
     slot.release_for_nested()
