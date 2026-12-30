@@ -84,6 +84,31 @@ _MIN_ELLIPSIS_FRAGMENT_CHARS = 16
 _ECHO_WINDOW_FACTOR = 2
 #: A multi-level section number ("3.5.1.1") is a droppable list marker, not source wording.
 _SECTION_MARKER = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?![\d.])")
+#: An inline section-id citation is opaque to a reader; rewrite it to the retrieved source's label.
+_SECTION_CITE = re.compile(r"\b[ci]section-[0-9a-f]{16,}\b")
+_SECTION_LABEL_DOC_FIELDS = ("document_title", "document", "logical_id")
+_SECTION_LABEL_PATH_FIELDS = ("path", "headings", "title", "section")
+
+
+def _section_hash(section_id: str) -> str:
+    prefix, _, tail = section_id.strip().partition("-")
+    return tail if prefix in {"csection", "isection"} else ""
+
+
+def _section_label(item: dict[str, Any]) -> str:
+    doc = next(
+        (str(item[k]).strip() for k in _SECTION_LABEL_DOC_FIELDS if str(item.get(k) or "").strip()),
+        "",
+    )
+    path = next(
+        (
+            str(item[k]).strip()
+            for k in _SECTION_LABEL_PATH_FIELDS
+            if str(item.get(k) or "").strip()
+        ),
+        "",
+    )
+    return " / ".join(part for part in (doc, path) if part)
 
 
 def is_compliance_workspace(workspace_id: str) -> bool:
@@ -403,6 +428,7 @@ class ComplianceQuotes:
         self.part_sources: dict[str, set[str]] = {}
         self.part_labels: dict[str, str] = {}
         self.other_sources: dict[str, str] = {}
+        self.section_labels: dict[str, str] = {}
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
@@ -484,6 +510,7 @@ class ComplianceQuotes:
             if payload.get("error"):
                 self._failed_read()
                 continue
+            self._remember_sections(payload)
             valid_at = payload.get("valid_at")
             for part_id, label, source in _source_entries(
                 payload, valid_at=valid_at if isinstance(valid_at, str) else ""
@@ -509,11 +536,47 @@ class ComplianceQuotes:
             parts = [str(source[key]).strip() for key in ("document", "section") if source.get(key)]
             label = " / ".join(parts) or "retrieved document"
             self.other_sources.setdefault(normalize_verbatim(text), label)
+            section_hash = _section_hash(str(source.get("section_id") or ""))
+            if section_hash:
+                self.section_labels.setdefault(section_hash, label)
         for identity in packet.get("requirement_ids", []):
             if isinstance(identity, str):
                 self.requirement_ids.update(
                     match.group(1).upper() for match in _REQUIREMENT_ID.finditer(identity)
                 )
+
+    def _remember_sections(self, payload: Any) -> None:
+        """Map each retrieved section id to its document/section label for inline citations."""
+
+        def visit(value: Any) -> None:
+            if isinstance(value, dict):
+                section_hash = _section_hash(str(value.get("section_id") or ""))
+                if section_hash and section_hash not in self.section_labels:
+                    label = _section_label(value)
+                    if label:
+                        self.section_labels[section_hash] = label
+                for child in value.values():
+                    if isinstance(child, (dict, list)):
+                        visit(child)
+            elif isinstance(value, list):
+                for item in value:
+                    visit(item)
+
+        visit(payload)
+
+    def _rewrite_section_cites(self, text: str) -> str:
+        """Replace opaque inline section ids with the retrieved source's label, never inside a quote."""
+        if not self.section_labels:
+            return text
+        quoted = [(span.start(), span.end()) for span in QUOTED_SPAN.finditer(text)]
+
+        def replace(match: re.Match[str]) -> str:
+            if any(start <= match.start() and match.end() <= end for start, end in quoted):
+                return match.group()
+            label = self.section_labels.get(_section_hash(match.group()))
+            return label if label else match.group()
+
+        return _SECTION_CITE.sub(replace, text)
 
     def _identifies_one_part(self, folded: str) -> str | None:
         """Unattributed: a Part's own words, enough of them, and not a dropped enumeration."""
@@ -607,7 +670,7 @@ class ComplianceQuotes:
                 return self._mark_echo(match.group())
             return self._mark_unverified(match.group())
 
-        return self._clean_blockquotes(QUOTED_SPAN.sub(replace, text))
+        return self._rewrite_section_cites(self._clean_blockquotes(QUOTED_SPAN.sub(replace, text)))
 
     def _has_grounding(self) -> bool:
         return bool(self.part_sources or self.other_sources or self.requirement_invoked)
