@@ -3249,15 +3249,6 @@ def compliance_ask(
                     "ref": ref,
                     "valid_at": valid_at,
                 }
-        else:
-            measured = requirement_reader.read_curated_requirement(
-                repo,
-                question,
-                ref,
-                report_progress=report_progress,
-            )
-            if measured is not None:
-                return measured
         if structured_judgment:
             named_part_result = _ask_named_part(
                 repo,
@@ -3271,9 +3262,19 @@ def compliance_ask(
             )
             if named_part_result is not None:
                 return named_part_result
-        if evidence_blend and not valid_at:
+        if not valid_at and (evidence_blend or store):
+            # Blended packet for interactive reads; measured reader only for store=False calls.
             packet = _build_evidence_packet(repo, question, ref)
             return _answer_evidence_packet(question, packet, model or reading_seat())
+        if not valid_at:
+            measured = requirement_reader.read_curated_requirement(
+                repo,
+                question,
+                ref,
+                report_progress=report_progress,
+            )
+            if measured is not None:
+                return measured
         return read(
             repo,
             question,
