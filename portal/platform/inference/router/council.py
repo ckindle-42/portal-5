@@ -1880,7 +1880,10 @@ async def stream_council_review(
                 "choices": [
                     {
                         "index": 0,
-                        "delta": {"role": "assistant"},
+                        "delta": {
+                            "role": "assistant",
+                            "content": "_Council reviewers are working independently…_\n\n",
+                        },
                         "finish_reason": None,
                     }
                 ],
