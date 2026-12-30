@@ -321,90 +321,6 @@ def _read_audio_any(path: Path) -> Any:
     return audio.astype(np.float32), sr
 
 
-# Higgs clone is stable on 5-15s of one speaker; longer or mixed clips are not.
-_CLONE_REF_MAX_S = 15.0
-_CLONE_REF_MIN_S = 5.0
-_CLONE_GAP_S = 0.7
-
-
-def _speech_spans(audio: Any, sr: int) -> list[tuple[float, float]]:
-    """Return (start_s, end_s) speech islands separated by silence >= _CLONE_GAP_S."""
-    import numpy as np
-
-    win = max(1, int(sr * 0.05))
-    step = win / sr
-    n = len(audio)
-    rms = [float(np.sqrt(np.mean(np.square(audio[i : i + win])))) for i in range(0, n, win)]
-    speech = [r for r in rms if r >= 0.015]
-    med = sorted(speech)[len(speech) // 2] if speech else 0.05
-    thr = max(0.012, 0.18 * med)
-    voiced = [r >= thr for r in rms]
-    spans: list[tuple[float, float]] = []
-    i = 0
-    frames = len(voiced)
-    dur = n / sr
-    while i < frames:
-        while i < frames and not voiced[i]:
-            i += 1
-        if i >= frames:
-            break
-        last = i
-        silent = 0
-        j = i
-        while j < frames:
-            if voiced[j]:
-                last = j
-                silent = 0
-            else:
-                silent += 1
-                if silent * step >= _CLONE_GAP_S:
-                    break
-            j += 1
-        spans.append((i * step, min(dur, (last + 1) * step)))
-        i = j
-    return spans
-
-
-def _slice_ref_text(text: str, start: float, end: float, duration: float) -> str:
-    """Keep transcript sentences whose midpoint falls inside the chosen window."""
-    cleaned = text.strip()
-    if not cleaned or duration <= 0 or (start <= 0.05 and end >= duration - 0.05):
-        return cleaned
-    sents = [s for s in re.split(r"(?<=[.!?])\s+", cleaned) if s]
-    if not sents:
-        return cleaned
-    chars = [max(len(s), 1) for s in sents]
-    total = sum(chars)
-    t = 0.0
-    kept: list[str] = []
-    for sent, n in zip(sents, chars, strict=True):
-        t1 = t + duration * n / total
-        mid = (t + t1) / 2
-        if start <= mid <= end:
-            kept.append(sent)
-        t = t1
-    return " ".join(kept) if kept else cleaned
-
-
-def _limit_clone_reference(audio: Any, sr: int, ref_text: str) -> tuple[Any, str]:
-    """Keep one 5-15s speaker span so Higgs is not given a mixed or overlong clip."""
-    duration = len(audio) / sr
-    spans = _speech_spans(audio, sr)
-    long = [sp for sp in spans if sp[1] - sp[0] >= _CLONE_REF_MIN_S]
-    if duration <= _CLONE_REF_MAX_S and len(long) <= 1:
-        return audio, ref_text.strip()
-    if long:
-        start, end = max(long, key=lambda sp: sp[1] - sp[0])
-    else:
-        start, end = 0.0, min(duration, _CLONE_REF_MAX_S)
-    if end - start > _CLONE_REF_MAX_S:
-        end = start + _CLONE_REF_MAX_S
-    if end - start < _CLONE_REF_MIN_S:
-        return audio, ref_text.strip()
-    sliced = audio[int(start * sr) : int(end * sr)]
-    return sliced, _slice_ref_text(ref_text, start, end, duration)
-
-
 def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dict[str, Any]:
     """Persist a named trainer-voice profile from a reference clip + transcript."""
     src = Path(ref_audio_path)
@@ -465,14 +381,11 @@ def _voice_clone(
         from scipy.signal import resample_poly
 
         ref = resample_poly(ref, 24000, ref_sr).astype(np.float32)
-        ref_sr = 24000
-    ref, ref_text = _limit_clone_reference(ref, ref_sr, ref_text or "")
 
     model = _get_clone_model()
-    # 25 fps; ~6 frames/char leaves margin over the ~2 frames/char of normal speech.
-    max_frames = min(1200, max(100, len(text) * 6))
+    # Upstream Higgs v2 zero-shot cloning uses temperature 0.3; 0.7 collapses/drifts.
     results = list(
-        model.generate(text=text, ref_audio=ref, ref_text=ref_text or "", max_new_frames=max_frames)
+        model.generate(text=text, ref_audio=ref, ref_text=ref_text or "", temperature=0.3)
     )
     if not results:
         return {"error": "clone engine generated no audio"}
