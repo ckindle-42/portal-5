@@ -1072,6 +1072,7 @@ _LIVE_MARKUP = (
     (re.compile(r"<(?=[A-Za-z/!?])"), "< "),
     (re.compile(r"&(?=#|[A-Za-z][A-Za-z0-9]*;)"), "& "),
     (re.compile(r"(?i)http(?=s?:/)"), "hxxp"),
+    (re.compile(r"(?i)ftp(?=s?:/)"), "fxp"),
     (re.compile(r"(?i)www\.(?=\w)"), "www[.]"),
 )
 
@@ -1084,9 +1085,10 @@ def _inert(text: str) -> str:
 
 
 def _guard_chat_text(tool: str, text: str, source: str) -> str:
-    # Scan what the log really said; neutralising first would hide a planted boundary.
+    # Scan and redact what the log really said; neutralising first would hide both.
     guarded, _ = untrusted.guard_text(tool, text, source)
-    return _clip_chat(redact_secrets(_inert(guarded), max_chars=_CHAT_TEXT_CAP))
+    redacted = redact_secrets(guarded, max_chars=max(2 * len(guarded), _CHAT_TEXT_CAP))
+    return _clip_chat(_inert(redacted))
 
 
 def _post_chat(chat_id: str, message_id: str, text: str) -> bool | None:
