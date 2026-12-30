@@ -19,7 +19,6 @@ from typing import Any
 
 from portal.platform.inference.router.trace import note
 from portal.platform.inference.router.trace import span as trace_span
-from portal.platform.inference.router.user_text import own_user_text
 from portal.platform.mcp_host.tool_support import (
     tool_result_byte_budget as _tool_result_byte_budget,
 )
@@ -60,25 +59,16 @@ CITED_SYNTHESIS_REQUEST = {
     ),
 }
 #: Sent once on a workspace that requires a tool before it answers (portal.yaml
-#: `require_tool_before_answer`) when a data turn ended with an answer and no tool call.
+#: `require_tool_before_answer`) when a turn ended with an answer and no tool call.
 GROUNDING_REQUEST = {
     "role": "user",
     "content": (
-        "Answer only from a query result: call run_sql, profile_table, or execute_python "
+        "If the conversation already answers the question, answer from it. Otherwise "
+        "answer only from a query result: call run_sql, profile_table, or execute_python "
         "first, then answer."
     ),
 }
-#: A require-tool retry is for turns that ask for a computation, not conversation recall.
-_QUERY_TURN_RE = re.compile(
-    r"(?:"
-    r"\b(?:attach_source|run_sql|profile_table|list_session|execute_python|create_excel|kb_search)\b"
-    r"|\b(?:sql|csv|parquet|xlsx|spreadsheet|dataset|query|queries|table|tables|column|columns)\b"
-    r"|\b(?:attach|profile|analy[sz]e|analysis|average|median|correlation|data|tools?)\b"
-    r"|\b(?:sum|total|count|mean|rows?)\b"
-    r"|\.(?:csv|parquet|xlsx|json)\b"
-    r")",
-    re.IGNORECASE,
-)
+_ANSWER_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,}[A-Za-z0-9]")
 _QUERY_TOOLS = frozenset({"run_sql", "profile_table"})
 #: Sent once when the request said tool_choice="required" and the first completion
 #: answered with no tool call — Ollama cannot express "required" on /api/chat
@@ -396,10 +386,59 @@ def pin_owed_document(
         body["tools"] = pinned
 
 
-def needs_query_grounding(messages: list[dict[str, Any]] | None) -> bool:
-    """True when the latest user turn asks for a data computation."""
-    text = own_user_text(list(messages or []))
-    return not text or _QUERY_TURN_RE.search(text) is not None
+def _message_text(message: dict[str, Any]) -> str:
+    content = message.get("content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return str(content) if content else ""
+
+
+def conversation_supports_answer(messages: list[dict[str, Any]] | None, answer: str) -> bool:
+    """True when the answer restates a fact already present in earlier turns."""
+    if not answer or not messages:
+        return False
+    grounding = str(GROUNDING_REQUEST["content"])
+    usable = [
+        message
+        for message in messages
+        if isinstance(message, dict)
+        and not (message.get("role") == "user" and _message_text(message) == grounding)
+    ]
+    last_user = next(
+        (i for i in range(len(usable) - 1, -1, -1) if usable[i].get("role") == "user"),
+        None,
+    )
+    if last_user is None:
+        return False
+    prior_msgs = usable[:last_user]
+    if not any(message.get("role") in {"user", "assistant", "tool"} for message in prior_msgs):
+        return False
+    prior_tokens = {
+        token.casefold()
+        for message in prior_msgs
+        if message.get("role") in {"user", "tool"}
+        for token in _ANSWER_TOKEN_RE.findall(_message_text(message))
+    }
+    if not prior_tokens:
+        return False
+    question_tokens = {
+        token.casefold() for token in _ANSWER_TOKEN_RE.findall(_message_text(usable[last_user]))
+    }
+    for token in _ANSWER_TOKEN_RE.findall(answer):
+        folded = token.casefold()
+        if (
+            folded in prior_tokens
+            and folded not in question_tokens
+            and (any(char.isdigit() for char in folded) or len(folded) >= 6)
+        ):
+            return True
+    return False
 
 
 def hold_ungrounded_answer(
@@ -408,13 +447,12 @@ def hold_ungrounded_answer(
     required_choice: bool,
     tools_offered: bool,
     pending_documents: tuple[str, ...] = (),
-    messages: list[dict[str, Any]] | None = None,
 ) -> bool:
     """True when this hop's answer should be held for one tool-call retry."""
     if not tools_offered or guard.grounding_retried or guard.required_retried:
         return False
     if require_tool and not guard.grounded:
-        return needs_query_grounding(messages)
+        return True
     if required_choice and not guard.dispatched:
         return True
     # Computed, then stopped before the requested file: hold that answer once.
@@ -430,17 +468,13 @@ def owed_document_retry(
     return no_tool_call_retry(guard, False)
 
 
-def no_tool_call_retry(
-    guard: ToolRepeatGuard,
-    require_tool: bool,
-    messages: list[dict[str, Any]] | None = None,
-) -> dict[str, str] | None:
+def no_tool_call_retry(guard: ToolRepeatGuard, require_tool: bool) -> dict[str, str] | None:
     """The one follow-up message for an answer given with no tool call, or ``None``
     when this turn's single retry is spent. A ``require_tool_before_answer`` workspace
     gets the grounding ask; any other request gets the call-first ask, which is how
     ``tool_choice="required"`` is enforced (Ollama cannot express it)."""
     if require_tool:
-        if guard.grounding_retried or not needs_query_grounding(messages):
+        if guard.grounding_retried:
             return None
         guard.grounding_retried = True
         return GROUNDING_REQUEST

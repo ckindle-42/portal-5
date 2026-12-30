@@ -129,6 +129,7 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
+    conversation_supports_answer,
     hold_ungrounded_answer,
     next_hop_tool_offer,
     next_tool_action,
@@ -1467,7 +1468,6 @@ def _new_stream_hop_state(turn: _StreamToolLoopState) -> _StreamHopState:
             turn.required_choice,
             tools_offered,
             turn.pending_documents,
-            list(turn.current_body.get("messages") or []),
         )
         else None
     )
@@ -2144,11 +2144,7 @@ def _maybe_retry_ungrounded_answer(
                 tools_offered=bool(turn.current_body.get("tools")),
             )
             if document_stop
-            else no_tool_call_retry(
-                turn.repeat_guard,
-                turn.require_tool,
-                list(turn.current_body.get("messages") or []),
-            )
+            else no_tool_call_retry(turn.repeat_guard, turn.require_tool)
         )
         if ask is not None:
             _answer_without_tool_retried.labels(workspace=turn.workspace_id).inc()
@@ -2346,7 +2342,7 @@ async def _handle_hop_tool_calls(
 
 
 def _finish_stream_without_tools(
-    turn: _StreamToolLoopState, finish_reason: str | None
+    turn: _StreamToolLoopState, finish_reason: str | None, answer: str = ""
 ) -> list[bytes]:
     """Emit terminal notices, carry/audit frames, finish chunk, and response-time metric."""
     out: list[bytes] = []
@@ -2355,6 +2351,7 @@ def _finish_stream_without_tools(
         and turn.current_body.get("tools")
         and not turn.repeat_guard.grounded
         and turn.repeat_guard.grounding_retried
+        and not conversation_supports_answer(turn.current_body.get("messages"), answer)
     ):
         out.append(_content_chunk(turn.request_id, turn.workspace_id, UNGROUNDED_NOTICE))
     if turn.exec_audit and turn.exec_audit_calls:
@@ -2415,7 +2412,9 @@ async def _tool_loop_frames_impl(
         if should_retry:
             continue
         if hop_state.finish_reason != "tool_calls":
-            for frame in _finish_stream_without_tools(turn, hop_state.finish_reason):
+            for frame in _finish_stream_without_tools(
+                turn, hop_state.finish_reason, hop_state.content_buf
+            ):
                 yield frame
             return
         async for frame in _handle_hop_tool_calls(turn, hop_state):

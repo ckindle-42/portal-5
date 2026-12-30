@@ -84,6 +84,7 @@ from portal.platform.inference.router.tool_repeat import (
     ToolRepeatGuard,
     apply_tool_byte_budget,
     clip_fresh_calls,
+    conversation_supports_answer,
     next_hop_tool_offer,
     no_tool_call_retry,
     owed_document_retry,
@@ -1604,7 +1605,7 @@ async def _maybe_retry_ungrounded_ns(
         or not any((c.get("message") or {}).get("content") for c in data.get("choices") or [])
     ):
         return data, model_started
-    ask = no_tool_call_retry(loop.guard, loop.require_tool, list(loop.messages or []))
+    ask = no_tool_call_retry(loop.guard, loop.require_tool)
     if ask is None:
         return data, model_started
     _answer_without_tool_retried.labels(workspace=workspace_id).inc()
@@ -1850,7 +1851,9 @@ async def _finalize_ns_response(
     if loop.guard.grounding_retried and not loop.guard.grounded:
         for choice in data.get("choices") or []:
             msg = choice.get("message") or {}
-            msg["content"] = (msg.get("content") or "") + UNGROUNDED_NOTICE
+            answer = msg.get("content") or ""
+            if not conversation_supports_answer(loop.messages, answer):
+                msg["content"] = answer + UNGROUNDED_NOTICE
     from portal.platform.inference.router.context_inject import schedule_writeback
 
     schedule_writeback(workspace_id, body.get("messages", []), get_correlation_id())
