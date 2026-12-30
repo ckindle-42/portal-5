@@ -36,11 +36,14 @@ CONVERSATION_TURNS: ContextVar[tuple[str, ...]] = ContextVar(
 )
 MAX_CONVERSATION_TURNS = 4
 _TURN_MAX_CHARS = 400
+#: Originating Open WebUI chat, forwarded by the pipeline from the inlet filter.
+CHAT_ID: ContextVar[str] = ContextVar("portal_chat_id", default="")
 EVAL_META_KEY = "portal5/eval"
 REQUEST_ID_META_KEY = "portal5/request_id"
 WORKSPACE_ID_META_KEY = "portal5/workspace"
 UPLOADS_META_KEY = "portal5/uploads"
 HISTORY_META_KEY = "portal5/history"
+CHAT_ID_META_KEY = "portal5/chat_id"
 TOOL_TIMEOUT_META_KEY = "portal5/timeout_s"
 
 
@@ -68,6 +71,8 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
         workspace_token = WORKSPACE_ID.set(workspace_id if isinstance(workspace_id, str) else "")
         uploads_token = ATTACHED_UPLOADS.set(upload_ids(meta.get(UPLOADS_META_KEY)))
         turns_token = CONVERSATION_TURNS.set(conversation_turns(meta.get(HISTORY_META_KEY)))
+        chat_id = meta.get(CHAT_ID_META_KEY)
+        chat_token = CHAT_ID.set(chat_id.strip() if isinstance(chat_id, str) else "")
         try:
             if is_debug_logs_enabled():
                 log_user_content(_mcp_logger, "MCP call", tool=name, arguments=arguments)
@@ -76,6 +81,7 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
                 log_user_content(_mcp_logger, "MCP result", tool=name, result=result)
             return result
         finally:
+            CHAT_ID.reset(chat_token)
             CONVERSATION_TURNS.reset(turns_token)
             ATTACHED_UPLOADS.reset(uploads_token)
             WORKSPACE_ID.reset(workspace_token)

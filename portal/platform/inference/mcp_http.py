@@ -11,6 +11,7 @@ from typing import Any, Literal
 import httpx
 
 from portal.platform.mcp_host.eval_scope import (
+    CHAT_ID_META_KEY,
     EVAL_META_KEY,
     HISTORY_META_KEY,
     REQUEST_ID_META_KEY,
@@ -379,6 +380,7 @@ async def call_tool(
                 WORKSPACE_ID_META_KEY,
                 UPLOADS_META_KEY,
                 HISTORY_META_KEY,
+                CHAT_ID_META_KEY,
             }
         }
     result = await _request(client, base_url, "tools/call", params, timeout_s)

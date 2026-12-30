@@ -37,6 +37,8 @@ from portal.platform.inference.config import get_pipeline_mcp_servers, load_port
 from portal.platform.inference.mcp_http import MCPHTTPError, call_tool, list_tools, map_tool_result
 from portal.platform.mcp_host.eval_scope import (
     ATTACHED_UPLOADS,
+    CHAT_ID,
+    CHAT_ID_META_KEY,
     CONVERSATION_TURNS,
     EVAL_META_KEY,
     EVAL_SCOPE,
@@ -299,6 +301,25 @@ def _tool_timeout(tdef: dict[str, Any]) -> float | None:
         if math.isfinite(value) and value > 0:
             return min(value, TOOL_DISPATCH_MAX_TIMEOUT_S)
     return None
+
+
+def _native_call_metadata(request_id: str, workspace_id: str) -> dict[str, Any]:
+    """Eval, request, workspace, upload, history, and chat metadata for one MCP call."""
+    metadata: dict[str, Any] = {}
+    scope = EVAL_SCOPE.get()
+    if scope is not None:
+        metadata[EVAL_META_KEY] = scope
+    if request_id:
+        metadata[REQUEST_ID_META_KEY] = request_id
+    if workspace_id:
+        metadata[WORKSPACE_ID_META_KEY] = workspace_id
+    if uploads := ATTACHED_UPLOADS.get():
+        metadata[UPLOADS_META_KEY] = list(uploads)
+    if turns := CONVERSATION_TURNS.get():
+        metadata[HISTORY_META_KEY] = list(turns)
+    if chat_id := CHAT_ID.get():
+        metadata[CHAT_ID_META_KEY] = chat_id
+    return metadata
 
 
 def _effective_timeout_s(tool: ToolDefinition) -> float:
@@ -701,18 +722,7 @@ class ToolRegistry:
         server_url = tool.server_url
         if tool.server_id == "compliance" and EVAL_SCOPE.get() is not None:
             server_url = os.environ.get("MCP_COMPLIANCE_EVAL_URL", "").rstrip("/")
-        metadata: dict[str, Any] = {}
-        scope = EVAL_SCOPE.get()
-        if scope is not None:
-            metadata[EVAL_META_KEY] = scope
-        if request_id:
-            metadata[REQUEST_ID_META_KEY] = request_id
-        if workspace_id:
-            metadata[WORKSPACE_ID_META_KEY] = workspace_id
-        if uploads := ATTACHED_UPLOADS.get():
-            metadata[UPLOADS_META_KEY] = list(uploads)
-        if turns := CONVERSATION_TURNS.get():
-            metadata[HISTORY_META_KEY] = list(turns)
+        metadata = _native_call_metadata(request_id, workspace_id)
         if not server_url:
             return {
                 "error": "no compliance evaluation instance is configured "

@@ -174,7 +174,8 @@ keeps high. They share one model, and an investigation does not accept a differe
 silently. `investigation_start` defaults to 25 queries per investigator, 40 for the lead, 6 parts,
 and 4 investigators at once; follow-up and challenge settings remain those in the workspace.
 Use `investigation_follow` for progress and `investigation_read` for the first page, evidence rows,
-coverage, or a session turn.
+coverage, or a session turn. A run started from chat writes its finish, failure, or pause back
+into that same chat; a pause asks for a reply that continues the same run.
 
 ---
 

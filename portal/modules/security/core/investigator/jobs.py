@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import math
 import os
 import re
@@ -23,6 +24,7 @@ import yaml
 
 from portal.modules.security.core.review.model_client import _default_base_url, _setting
 from portal.platform import untrusted
+from portal.platform.mcp_host.eval_scope import CHAT_ID
 
 from . import challenge, loop, spl_time
 from .evidence import EvidenceSource, Window
@@ -441,6 +443,7 @@ def create(
         challenge=challenge,
         sampling=sampling,
     )
+    stamp(record)
     run_id = str(record["id"])
     path = directory(run_id)
     path.mkdir(mode=0o700, parents=True)
@@ -619,6 +622,7 @@ def _work(run_id: str, lock: IO[str], complete: Complete | None) -> None:
             if callable(close):
                 close()
         _save(path, record)
+        deliver_investigation(record, lambda: _save(path, record))
 
 
 def resume(run_id: str, *, background: bool = False, complete: Complete | None = None) -> None:
@@ -832,3 +836,145 @@ def read(
     if scan is not None:
         response["untrusted_scan"] = scan
     return response
+
+
+logger = logging.getLogger(__name__)
+_CHAT_ID = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+_CHAT_DONE = {"complete", "failed", "paused", "exhausted", "partial"}
+_CHAT_TEXT_CAP = 8000
+
+
+def stamp(record: Record) -> None:
+    """Record the originating chat from MCP context; CLI and tool arguments leave it unset."""
+    chat_id = CHAT_ID.get().strip()
+    if _CHAT_ID.fullmatch(chat_id):
+        record["chat_id"] = chat_id
+
+
+def deliver_investigation(record: Record, save: Callable[[], None]) -> None:
+    _deliver_chat(record, save, _investigation_chat_text(record), "investigation")
+
+
+def deliver_risk_hunt(record: Record, save: Callable[[], None]) -> None:
+    _deliver_chat(record, save, _risk_chat_text(record), "risk hunt")
+
+
+def _deliver_chat(record: Record, save: Callable[[], None], text: str, kind: str) -> None:
+    """Post once to the originating chat; a missing chat or key never fails the run."""
+    chat_id = str(record.get("chat_id") or "")
+    token = _chat_token(record)
+    if not chat_id or record.get("status") not in _CHAT_DONE or not token:
+        return
+    delivered = list(record.get("chat_delivered") or [])
+    if token in delivered:
+        return
+    try:
+        posted = _post_chat(chat_id, text)
+    except Exception:
+        logger.exception("%s %s chat delivery failed", kind, record.get("id"))
+        return
+    if posted is None:
+        return
+    delivered.append(token)
+    record["chat_delivered"] = delivered
+    save()
+    if not posted:
+        logger.info("%s %s chat %s was not writable", kind, record.get("id"), chat_id)
+
+
+def _chat_token(record: Record) -> str:
+    status = str(record.get("status") or "")
+    if status == "paused":
+        return f"paused:{record.get('paused_at')}:{record.get('error') or ''}"
+    return status
+
+
+def _investigation_chat_text(record: Record) -> str:
+    run_id = record.get("id")
+    status = record.get("status")
+    window = record.get("window") or {}
+    period = f" Window {_period(window)}." if window.get("start") and window.get("end") else ""
+    if status == "paused":
+        reason = record.get("error") or "the run stopped and can continue"
+        return (
+            f"Investigation `{run_id}` paused and needs a follow to continue.{period}\n\n"
+            f"{reason}\n\n"
+            "Reply in this chat to continue this same run."
+        )
+    if status in {"failed", "exhausted"}:
+        reason = record.get("error") or status
+        return f"Investigation `{run_id}` {status}.{period}\n\n{reason}"
+    page = front_page(record, coverage(record))
+    return _clip_chat(f"Investigation `{run_id}` finished.{period}\n\n{page}")
+
+
+def _risk_chat_text(record: Record) -> str:
+    run_id = record.get("id")
+    status = record.get("status")
+    error = record.get("error")
+    cases = record.get("cases") or []
+    summary = f"Risk hunt `{run_id}` {status}. Cases: {len(cases)}."
+    if error:
+        summary += f"\n\n{error}"
+    if status == "failed":
+        return summary
+    return _clip_chat(summary + "\n\nAsk in this chat to read the stored report.")
+
+
+def _clip_chat(text: str) -> str:
+    if len(text) <= _CHAT_TEXT_CAP:
+        return text
+    return text[: _CHAT_TEXT_CAP - 40] + "\n\n… truncated; read the stored run for the rest."
+
+
+def _post_chat(chat_id: str, text: str) -> bool | None:
+    key = os.environ.get("OWUI_API_KEY", "").strip()
+    if not key:
+        return None
+    base = (os.environ.get("OPENWEBUI_URL") or "http://localhost:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    with httpx.Client(timeout=httpx.Timeout(10.0)) as client:
+        chat = client.get(f"{base}/api/v1/chats/{chat_id}", headers=headers)
+        if chat.status_code in {401, 403, 404}:
+            return False
+        chat.raise_for_status()
+        parent = _chat_current_id(chat.json())
+        message_id = str(uuid.uuid4())
+        body = {
+            "messages": {
+                message_id: {
+                    "id": message_id,
+                    "role": "assistant",
+                    "content": text,
+                    "parentId": parent,
+                    "childrenIds": [],
+                    "done": True,
+                    "timestamp": int(time.time()),
+                }
+            }
+        }
+        posted = client.post(f"{base}/api/v1/chats/{chat_id}/messages", headers=headers, json=body)
+        if posted.status_code in {401, 403, 404}:
+            return False
+        posted.raise_for_status()
+        try:
+            client.post(
+                f"{base}/api/v1/chats/{chat_id}/messages/{message_id}/event",
+                headers=headers,
+                json={"type": "chat:reload", "data": {}},
+            )
+        except httpx.HTTPError:
+            logger.info("chat %s reload after delivery failed", chat_id)
+    return True
+
+
+def _chat_current_id(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    chat = payload.get("chat") if isinstance(payload.get("chat"), dict) else payload
+    history = chat.get("history") if isinstance(chat, dict) else None
+    current = history.get("currentId") if isinstance(history, dict) else None
+    if isinstance(current, str) and current:
+        return current
+    current = payload.get("current_message_id") or payload.get("currentId")
+    return current if isinstance(current, str) and current else None
