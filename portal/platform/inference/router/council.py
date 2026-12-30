@@ -22,6 +22,7 @@ import itertools
 import json
 import logging
 import math
+import re
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
@@ -133,7 +134,16 @@ Return concise Markdown with exactly these headings:
 ## Missing evidence
 ## Conditions that would change the recommendation
 ## Next actions
+
+If the original material asks for yes or no, the first line under ## Recommendation is exactly Yes or No.
 """.strip()
+
+
+_ASKS_YES_NO = re.compile(r"\byes\s+or\s+no\b", re.IGNORECASE)
+_RECOMMENDATION_YES_NO = re.compile(
+    r"^## Recommendation\s+[*_]*\s*(yes|no)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 @dataclass
@@ -1574,6 +1584,30 @@ def _latency_notice(
     return f"{notice}\n\n{content}"
 
 
+def _last_user_text(messages: list[dict[str, Any]]) -> str:
+    for message in reversed(messages):
+        if str(message.get("role") or "").lower() != "user":
+            continue
+        content = message.get("content", "")
+        if isinstance(content, str):
+            return content
+        return json.dumps(content, ensure_ascii=False, default=str)
+    return ""
+
+
+def _lead_requested_yes_no(content: str, messages: list[dict[str, Any]]) -> str:
+    """Put Yes/No first when the user asked for that word; council wrappers otherwise bury it."""
+    if not _ASKS_YES_NO.search(_last_user_text(messages)):
+        return content
+    found = _RECOMMENDATION_YES_NO.search(content)
+    if not found:
+        return content
+    word = found.group(1).capitalize()
+    if content.lstrip().lower().startswith(word.lower()):
+        return content
+    return f"{word}\n\n{content}"
+
+
 async def run_council_review(
     body: dict[str, Any],
     council: dict[str, Any],
@@ -1691,8 +1725,11 @@ async def run_council_review(
                 "index": 0,
                 "message": {
                     "role": "assistant",
-                    "content": _latency_notice(
-                        content, council, speed, len(members), cast(float, timings["wall_s"])
+                    "content": _lead_requested_yes_no(
+                        _latency_notice(
+                            content, council, speed, len(members), cast(float, timings["wall_s"])
+                        ),
+                        body.get("messages") or [],
                     ),
                 },
                 "finish_reason": "stop",
