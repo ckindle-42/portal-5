@@ -26,6 +26,7 @@ import yaml
 from portal.modules.security.core.review.model_client import _default_base_url, _setting
 from portal.platform import untrusted
 from portal.platform.mcp_host.eval_scope import CHAT_ID
+from portal.platform.mcp_host.logging_config import redact_secrets
 
 from . import challenge, loop, spl_time
 from .evidence import EvidenceSource, Window
@@ -1034,7 +1035,7 @@ def _clip_chat(text: str) -> str:
 
 def _guard_chat_text(tool: str, text: str, source: str) -> str:
     guarded, _ = untrusted.guard_text(tool, text, source)
-    return _clip_chat(guarded)
+    return _clip_chat(redact_secrets(guarded, max_chars=_CHAT_TEXT_CAP))
 
 
 def _post_chat(chat_id: str, message_id: str, text: str) -> bool | None:
