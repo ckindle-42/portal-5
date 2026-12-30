@@ -1525,8 +1525,11 @@ class LoadGuard:
         return max(local, self._active_models(OMLX))
 
     async def _wait_change(self, timeout: float) -> None:
+        from portal.platform.inference.router.streaming import mark_stream_activity
+
         _admit_waited.set(True)
         event = self._changed
+        mark_stream_activity()
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(event.wait(), timeout=max(0.0, timeout))
 

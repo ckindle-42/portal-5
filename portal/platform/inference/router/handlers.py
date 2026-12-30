@@ -577,29 +577,34 @@ async def _turn_engine_alive() -> bool:
     ``request_timeout``, dead (or no engine request in flight) stalls as before.
     """
     ref = _STREAM_ENGINE.get()
-    engine = ref.engine if ref is not None else None
-    if engine is None:
+    engines = tuple(dict.fromkeys(ref.engines.values())) if ref is not None else ()
+    if not engines:
         return False
     from portal.platform.inference.router.backend_introspect import (
         _backend_type_for_url,
         turn_engine_alive,
     )
 
-    try:
-        alive = await turn_engine_alive(engine[0], engine[1])
-    except Exception:
-        logger.exception("turn deadline liveness probe failed for %s", engine[0])
-        return False
-    if alive:
-        engine_type = _backend_type_for_url(engine[0].split("/v1/")[0])
+    results = await asyncio.gather(
+        *(turn_engine_alive(url, model) for url, model in engines),
+        return_exceptions=True,
+    )
+    for (url, model), alive in zip(engines, results, strict=True):
+        if isinstance(alive, BaseException):
+            logger.warning("turn deadline liveness probe failed for %s: %s", url, alive)
+            continue
+        if not alive:
+            continue
+        engine_type = _backend_type_for_url(url.split("/v1/")[0])
         _turn_deadline_extended_total.labels(engine=engine_type).inc()
         logger.info(
             "turn deadline lapsed but %s still holds the request (model=%s, corr=%s); extending",
             engine_type,
-            engine[1],
+            model,
             get_correlation_id(),
         )
-    return alive
+        return True
+    return False
 
 
 def _turn_timeout_s() -> float:
