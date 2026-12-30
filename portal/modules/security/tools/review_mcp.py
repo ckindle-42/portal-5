@@ -203,9 +203,17 @@ def _tracked(
         if isinstance(persisted, dict) and "run_id" not in persisted:
             persisted["run_id"] = run_id
     if "error" in result and len(result) == 1:
-        _progress_finish(run_id, started, {"status": "error", "error": str(result["error"])[:300]})
-        if isinstance(result, dict):
-            result["run_id"] = run_id
+        error = str(result["error"])
+        receipt = {
+            "status": "error",
+            "error": error,
+            "run_id": run_id,
+            "tool": tool,
+            "index": index,
+            "window": {"start": start, "end": end},
+        }
+        _progress_finish(run_id, started, {"status": "error", "error": error[:300]}, receipt)
+        result["run_id"] = run_id
         return result
     result_status = str(result.get("status", "")) if isinstance(result, dict) else ""
     status = result_status if result_status in {"partial", "blocked"} else "complete"
@@ -946,6 +954,8 @@ def _reference_conflicts(
     end: str | None,
     start_epoch: float,
     end_epoch: float,
+    *,
+    allow_covering: bool = False,
 ) -> list[str]:
     """Explicit arguments that disagree with the referenced run; empty means clean inherit."""
     conflicts: list[str] = []
@@ -960,16 +970,26 @@ def _reference_conflicts(
         conflicts.append(
             f"entity_type {entity_type!r} but the referenced lead is {resolved_entity_type!r}"
         )
-    for label, given, resolved in (("start", start, start_epoch), ("end", end, end_epoch)):
+    parsed: dict[str, float] = {}
+    for label, given in (("start", start), ("end", end)):
         if given is None:
             continue
         try:
-            given_epoch = _epoch(given)
+            parsed[label] = _epoch(given)
         except Exception:  # noqa: BLE001 -- any parse failure is a conflict to report
             conflicts.append(f"{label} {given!r} is not a parseable time")
-            continue
-        if abs(given_epoch - resolved) > 1e-6:
-            conflicts.append(f"{label} {given!r} but the referenced window is {resolved:.3f}")
+    covering = (
+        allow_covering
+        and "start" in parsed
+        and "end" in parsed
+        and parsed["start"] <= start_epoch
+        and parsed["end"] >= end_epoch
+    )
+    if not covering:
+        if "start" in parsed and abs(parsed["start"] - start_epoch) > 1e-6:
+            conflicts.append(f"start {start!r} but the referenced window is {start_epoch:.3f}")
+        if "end" in parsed and abs(parsed["end"] - end_epoch) > 1e-6:
+            conflicts.append(f"end {end!r} but the referenced window is {end_epoch:.3f}")
     return conflicts
 
 
@@ -981,6 +1001,8 @@ def _resolve_hunt_lead(
     entity_type: str | None,
     start: str | None,
     end: str | None,
+    *,
+    allow_covering: bool = False,
 ) -> tuple[str, str, str, float, float, dict[str, Any]]:
     """Resolve a persisted hunt lead: index, window, entity and type; explicit args must agree."""
     if hunt_rank < 1:
@@ -1004,7 +1026,16 @@ def _resolve_hunt_lead(
     resolved_entity_type = str(lead.get("entity_type") or "")
     resolved_entity = str(lead.get("entity") or "")
     conflicts = _reference_conflicts(
-        result, lead, index, entity, entity_type, start, end, start_epoch, end_epoch
+        result,
+        lead,
+        index,
+        entity,
+        entity_type,
+        start,
+        end,
+        start_epoch,
+        end_epoch,
+        allow_covering=allow_covering,
     )
     if conflicts:
         raise ValueError(
@@ -1069,7 +1100,7 @@ def casefile_investigate(
     hunt_run_id: str | None = None,
     hunt_rank: int = 1,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit. When hunt_run_id is omitted but index and entity match a lead from a recent persisted hunt of the same index, that lead is inherited automatically under the same conflict rules; an explicit argument that disagrees falls back to the caller's own index, entity and window."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit. When hunt_run_id is given, a start and end that cover the lead window inherit the lead. When hunt_run_id is omitted but index and entity match a lead from a recent persisted hunt of the same index, that lead is inherited automatically under the same conflict rules; an explicit argument that disagrees falls back to the caller's own index, entity and window."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -1083,7 +1114,14 @@ def casefile_investigate(
         lead_ref: dict[str, Any] | None = None
         if hunt_run_id is not None:
             index_name, kind, value, start_epoch, end_epoch, lead_ref = _resolve_hunt_lead(
-                hunt_run_id, hunt_rank, index, entity, entity_type, start, end
+                hunt_run_id,
+                hunt_rank,
+                index,
+                entity,
+                entity_type,
+                start,
+                end,
+                allow_covering=True,
             )
         else:
             if not index or not entity:

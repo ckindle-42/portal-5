@@ -64,7 +64,7 @@ cases:
     prompts:
       - >-
         Start one read-only investigation with investigation_start for index botsv1 from
-        2026-11-30 through 2026-12-07 (end exclusive), using the normal defaults. Return the
+        2016-08-10 through 2016-08-17 (end exclusive), using the normal defaults. Return the
         run id and the recorded date range. Do not wait for completion or claim findings.
     tools: [server:mcp:portal_review]
     function_calling: true
