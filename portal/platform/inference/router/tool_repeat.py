@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,7 +67,6 @@ GROUNDING_REQUEST = {
         "first, then answer."
     ),
 }
-_ANSWER_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,}[A-Za-z0-9]")
 _QUERY_TOOLS = frozenset({"run_sql", "profile_table"})
 #: Sent once when the request said tool_choice="required" and the first completion
 #: answered with no tool call — Ollama cannot express "required" on /api/chat
@@ -384,61 +382,6 @@ def pin_owed_document(
     pinned = tools_for_owed_document(tools, choice, pending)
     if pinned is not None:
         body["tools"] = pinned
-
-
-def _message_text(message: dict[str, Any]) -> str:
-    content = message.get("content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return " ".join(
-            str(part.get("text", ""))
-            for part in content
-            if isinstance(part, dict) and part.get("type") == "text"
-        )
-    return str(content) if content else ""
-
-
-def conversation_supports_answer(messages: list[dict[str, Any]] | None, answer: str) -> bool:
-    """True when the answer restates a fact already present in earlier turns."""
-    if not answer or not messages:
-        return False
-    grounding = str(GROUNDING_REQUEST["content"])
-    usable = [
-        message
-        for message in messages
-        if isinstance(message, dict)
-        and not (message.get("role") == "user" and _message_text(message) == grounding)
-    ]
-    last_user = next(
-        (i for i in range(len(usable) - 1, -1, -1) if usable[i].get("role") == "user"),
-        None,
-    )
-    if last_user is None:
-        return False
-    prior_msgs = usable[:last_user]
-    if not any(message.get("role") in {"user", "assistant", "tool"} for message in prior_msgs):
-        return False
-    prior_tokens = {
-        token.casefold()
-        for message in prior_msgs
-        if message.get("role") in {"user", "tool"}
-        for token in _ANSWER_TOKEN_RE.findall(_message_text(message))
-    }
-    if not prior_tokens:
-        return False
-    question_tokens = {
-        token.casefold() for token in _ANSWER_TOKEN_RE.findall(_message_text(usable[last_user]))
-    }
-    for token in _ANSWER_TOKEN_RE.findall(answer):
-        folded = token.casefold()
-        if (
-            folded in prior_tokens
-            and folded not in question_tokens
-            and (any(char.isdigit() for char in folded) or len(folded) >= 6)
-        ):
-            return True
-    return False
 
 
 def hold_ungrounded_answer(

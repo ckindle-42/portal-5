@@ -84,7 +84,6 @@ from portal.platform.inference.router.tool_repeat import (
     ToolRepeatGuard,
     apply_tool_byte_budget,
     clip_fresh_calls,
-    conversation_supports_answer,
     next_hop_tool_offer,
     no_tool_call_retry,
     owed_document_retry,
@@ -1851,9 +1850,7 @@ async def _finalize_ns_response(
     if loop.guard.grounding_retried and not loop.guard.grounded:
         for choice in data.get("choices") or []:
             msg = choice.get("message") or {}
-            answer = msg.get("content") or ""
-            if not conversation_supports_answer(loop.messages, answer):
-                msg["content"] = answer + UNGROUNDED_NOTICE
+            msg["content"] = (msg.get("content") or "") + UNGROUNDED_NOTICE
     from portal.platform.inference.router.context_inject import schedule_writeback
 
     schedule_writeback(workspace_id, body.get("messages", []), get_correlation_id())

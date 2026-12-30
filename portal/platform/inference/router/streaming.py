@@ -129,7 +129,6 @@ from portal.platform.inference.router.tool_repeat import (
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
-    conversation_supports_answer,
     hold_ungrounded_answer,
     next_hop_tool_offer,
     next_tool_action,
@@ -2342,7 +2341,7 @@ async def _handle_hop_tool_calls(
 
 
 def _finish_stream_without_tools(
-    turn: _StreamToolLoopState, finish_reason: str | None, answer: str = ""
+    turn: _StreamToolLoopState, finish_reason: str | None
 ) -> list[bytes]:
     """Emit terminal notices, carry/audit frames, finish chunk, and response-time metric."""
     out: list[bytes] = []
@@ -2351,7 +2350,6 @@ def _finish_stream_without_tools(
         and turn.current_body.get("tools")
         and not turn.repeat_guard.grounded
         and turn.repeat_guard.grounding_retried
-        and not conversation_supports_answer(turn.current_body.get("messages"), answer)
     ):
         out.append(_content_chunk(turn.request_id, turn.workspace_id, UNGROUNDED_NOTICE))
     if turn.exec_audit and turn.exec_audit_calls:
@@ -2412,9 +2410,7 @@ async def _tool_loop_frames_impl(
         if should_retry:
             continue
         if hop_state.finish_reason != "tool_calls":
-            for frame in _finish_stream_without_tools(
-                turn, hop_state.finish_reason, hop_state.content_buf
-            ):
+            for frame in _finish_stream_without_tools(turn, hop_state.finish_reason):
                 yield frame
             return
         async for frame in _handle_hop_tool_calls(turn, hop_state):
