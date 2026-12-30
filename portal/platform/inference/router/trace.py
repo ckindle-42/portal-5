@@ -196,6 +196,7 @@ def _receipt_field(key: str, value: Any) -> Any | None:
             "outcome",
             "index",
             "citation",
+            "ref",
             "source",
             "source_file",
             "filename",
