@@ -19,11 +19,7 @@ from typing import Any
 
 from portal.platform.inference.router.trace import note
 from portal.platform.inference.router.trace import span as trace_span
-from portal.platform.inference.router.user_text import (
-    _last_user_content,
-    is_owui_task_prompt,
-    own_user_text,
-)
+from portal.platform.inference.router.user_text import is_owui_task_prompt
 from portal.platform.mcp_host.tool_support import (
     tool_result_byte_budget as _tool_result_byte_budget,
 )
@@ -72,78 +68,12 @@ GROUNDING_REQUEST = {
         "first, then answer."
     ),
 }
-#: Gate for `require_tool_before_answer`: skip holding/retrying ordinary conversation turns.
+#: Structural gate: conversation has data, and the draft itself claims a quantity.
 _ATTACHED_FILE_RE = re.compile(r"\[Attached file\b", re.IGNORECASE)
-_EXPLICIT_DATA_ASK_RE = re.compile(
-    r"(?:"
-    r"\b(?:attach_source|run_sql|profile_table|list_session|execute_python|create_excel|kb_search)\b"
-    r"|\.(?:csv|parquet|xlsx|xls|tsv|json)\b"
-    r")",
-    re.IGNORECASE,
-)
-_DATA_TOPIC_RE = re.compile(
-    r"(?:"
-    r"\b(?:sql|csv|parquet|xlsx|xls|tsv|duckdb|pandas|numpy|matplotlib|excel|spreadsheet|dataset|database)\b"
-    r"|\b(?:revenue|sales|profit|cost|price|churn|refunds?|customers?|orders?|units?|metric|kpi|yoy|mom|q[1-4])\b"
-    r"|\b(?:average|avg|median|mean|variance|stddev?|quartile|percentile|correlation|regression|forecast|trend|sum|total|count|how\s+many|how\s+much|percent(?:age)?|ratio|rate|calculate|compute|aggregate|plot|chart|histogram)\b"
-    r")",
-    re.IGNORECASE,
-)
-_DEFINITION_DATASET_RE = re.compile(
-    r"(?:"
-    r"\b(?:in|for|from|of|on|with)\s+(?:our|my|this|these|those)\b"
-    r"|\b(?:our|my|attached)\b"
-    r"|\.(?:csv|parquet|xlsx|xls|tsv|json)\b"
-    r"|\bq[1-4]\b"
-    r")",
-    re.IGNORECASE,
-)
-_DEFINITION_PATTERNS = (
-    re.compile(
-        r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:explain|define|describe)\s+(?:what|how)\s+(?:a|an)\s+.+$",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:explain|define)\s+(?:the\s+)?(?:meaning|definition|concept)\s+of\s+.+$",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?define\s+[a-z0-9\s-]+\??$",
-        re.IGNORECASE,
-    ),
-    re.compile(r"^what\s+(?:does|do)\s+.+?\s+mean\s*\??$", re.IGNORECASE),
-    re.compile(
-        r"^(?:(?:can|could|would)\s+you\s+)?(?:tell\s+me\s+)?what\s+(?:is|are)\s+(?:a|an)\s+.+$",
-        re.IGNORECASE,
-    ),
-    re.compile(r"^how\s+(?:does|do)\s+(?:a|an)\s+.+?\s+work\s*\??$", re.IGNORECASE),
-    re.compile(r"^¿?\s*qué\s+(?:es\s+(?:un|una)|significa)\s+.+$", re.IGNORECASE),
-    re.compile(r"^was\s+(?:ist\s+(?:ein|eine)|bedeutet)\s+.+$", re.IGNORECASE),
-    re.compile(r"^qu['’]est-ce\s+qu['’]?(?:un|une)\s+.+$|^que\s+signifie\s+.+$", re.IGNORECASE),
-    re.compile(r"^o\s+que\s+(?:é\s+(?:um|uma)|significa)\s+.+$", re.IGNORECASE),
-)
-_QUESTION_OR_REQUEST_RE = re.compile(
-    r"(?:"
-    r"[?？¿؟]"
-    r"|^(?:what|who|whom|whose|which|where|when|why|how|did|do|does|is|are|was|were|will|would|could|should|can|have|has)\b"
-    r"|^(?:please\s+)?(?:show|list|give|tell|find|calculate|compute|compare|summari[sz]e|break\s+down|plot|chart|graph|rank|sort|filter|count|total|sum|average|check|analy[sz]e|profile|query|run|export|create|fetch|get|look\s+up)\b"
-    r"|^(?:i\s+(?:want|need)\s+to\s+(?:see|know|check|find|compare|calculate|analy[sz]e)|i['’]d\s+like\s+to\s+(?:see|know|check|find|compare|calculate|analy[sz]e)|let['’]s\s+(?:see|check|look\s+at|compare|analy[sz]e))\b"
-    r")",
-    re.IGNORECASE,
-)
-_QUANTITATIVE_CLAIM_RE = re.compile(
-    r"(?:"
-    r"[$€£¥₹]\s*\d"
-    r"|\b(?:USD|EUR|GBP)\s*\d"
-    r"|\d\s*%"
-    r"|\b\d{1,3}(?:,\d{3})+\b"
-    r"|\b\d+\.\d+\b"
-    r"|(?<![A-Za-z0-9:-])\d{2,}(?![A-Za-z0-9:-]|am\b|pm\b)"
-    r"|\|[^\n]+\|\s*\n\s*\|[\s:-]+\|"
-    r")",
-    re.IGNORECASE,
-)
-_HISTORY_TABLE_OR_METRIC_RE = re.compile(r"(?:[$€£¥₹]\s*\d|\d\s*%|\|[^\n]+\|\s*\n\s*\|[\s:-]+\|)")
+_DATA_FILE_RE = re.compile(r"\.(?:csv|tsv|parquet|pq|json|xlsx|xls)\b", re.IGNORECASE)
+_TOOL_CARRY_MARK = "<summary>Tool results</summary>"
+_TABLE_RE = re.compile(r"\|[^\n]+\|\s*\n\s*\|[\s:|-]+\|")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[$€£¥₹]\s*)?\d+(?:[.,]\d+)*(?:\s*%)?(?![A-Za-z0-9_])")
 _QUERY_TOOLS = frozenset({"run_sql", "profile_table"})
 #: Sent once when the request said tool_choice="required" and the first completion
 #: answered with no tool call — Ollama cannot express "required" on /api/chat
@@ -474,8 +404,8 @@ def _msg_text(msg: dict[str, Any]) -> str:
     return str(content)
 
 
-def _has_data_context(messages: list[dict[str, Any]]) -> bool:
-    """True when the conversation has an attached file, prior tool call, or prior data output."""
+def _conversation_has_data(messages: list[dict[str, Any]]) -> bool:
+    """True when this conversation holds an upload, a data file, a table, or a prior tool result."""
     for msg in messages:
         if not isinstance(msg, dict):
             continue
@@ -483,56 +413,35 @@ def _has_data_context(messages: list[dict[str, Any]]) -> bool:
         if role == "tool" or (role == "assistant" and msg.get("tool_calls")):
             return True
         text = _msg_text(msg)
-        if role == "user" and (
-            _ATTACHED_FILE_RE.search(text) or _EXPLICIT_DATA_ASK_RE.search(text)
-        ):
-            return True
-        if role == "assistant" and (
-            _HISTORY_TABLE_OR_METRIC_RE.search(text) or "[Tool result carry]" in text
+        if (
+            _ATTACHED_FILE_RE.search(text)
+            or _DATA_FILE_RE.search(text)
+            or _TOOL_CARRY_MARK in text
+            or _TABLE_RE.search(text)
         ):
             return True
     return False
 
 
-def _is_definition_question(text: str) -> bool:
-    """True for pure concept/definition questions unrelated to the user's own data."""
-    stripped = text.strip()
-    if not stripped or ";" in stripped or stripped.count("?") > 1 or stripped.count("？") > 1:
-        return False
-    if _DEFINITION_DATASET_RE.search(stripped):
-        return False
-    return any(pat.match(stripped) for pat in _DEFINITION_PATTERNS)
+def _quantity_tokens(text: str) -> set[str]:
+    return {re.sub(r"[^\d.,]", "", match.group(0)) for match in _NUMBER_RE.finditer(text or "")}
 
 
-def _draft_has_quantitative_claim(draft_text: str) -> bool:
-    return bool(draft_text) and _QUANTITATIVE_CLAIM_RE.search(draft_text) is not None
+def _draft_claims_quantity(draft_text: str) -> bool:
+    return bool(_TABLE_RE.search(draft_text) or _quantity_tokens(draft_text))
 
 
 def needs_query_grounding(
     messages: list[dict[str, Any]] | None,
     draft_text: str | None = None,
 ) -> bool:
-    """True when the turn needs a query or grounding notice, skipping ordinary conversation."""
+    """True when a data conversation's ungrounded draft claims a quantity."""
     msgs = list(messages or [])
-    if is_owui_task_prompt(msgs):
+    if is_owui_task_prompt(msgs) or not _conversation_has_data(msgs):
         return False
-    if _ATTACHED_FILE_RE.search(_last_user_content(msgs)):
+    if draft_text is None:
         return True
-    text = own_user_text(msgs)
-    if not text or _is_definition_question(text):
-        return False
-    data_ctx = _has_data_context(msgs)
-    if _QUESTION_OR_REQUEST_RE.search(text):
-        if data_ctx or _DATA_TOPIC_RE.search(text):
-            return True
-        if draft_text is None:
-            return True
-        return not draft_text.strip() or _draft_has_quantitative_claim(draft_text)
-    if _EXPLICIT_DATA_ASK_RE.search(text):
-        return True
-    if draft_text is not None and draft_text.strip():
-        return _draft_has_quantitative_claim(draft_text)
-    return data_ctx
+    return _draft_claims_quantity(draft_text)
 
 
 def hold_ungrounded_answer(
