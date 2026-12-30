@@ -498,19 +498,12 @@ _STREAM_ACTIVITY: contextvars.ContextVar[Callable[[], None] | None] = contextvar
 
 
 class _EngineRequestRef:
-    """Mutable marker for the engine request this turn currently awaits.
+    """Mutable engine request markers shared with the turn deadline's pump task."""
 
-    The turn deadline owns the instance and publishes it through
-    ``_STREAM_ENGINE`` before driving the stream. A plain object is the seam
-    on purpose: the deadline reads via a pump task whose context is a copy of
-    the turn task's, so a contextvar ``set`` inside the stream would be
-    invisible to it — attribute writes on a shared object are not.
-    """
-
-    __slots__ = ("engine",)
+    __slots__ = ("engines",)
 
     def __init__(self) -> None:
-        self.engine: tuple[str, str] | None = None
+        self.engines: dict[object, tuple[str, str]] = {}
 
 
 _STREAM_ENGINE: contextvars.ContextVar[_EngineRequestRef | None] = contextvars.ContextVar(
@@ -522,14 +515,14 @@ def note_stream_engine(url: str, model: str) -> None:
     """Record the engine request this turn is awaiting, for deadline liveness."""
     ref = _STREAM_ENGINE.get()
     if ref is not None:
-        ref.engine = (url, model)
+        ref.engines[asyncio.current_task() or ref] = (url, model)
 
 
 def clear_stream_engine() -> None:
-    """The hop's engine request ended; until the next one opens there is nothing alive."""
+    """Clear this task's engine request from the turn's shared liveness marker."""
     ref = _STREAM_ENGINE.get()
     if ref is not None:
-        ref.engine = None
+        ref.engines.pop(asyncio.current_task() or ref, None)
 
 
 def mark_stream_activity() -> None:
