@@ -594,9 +594,9 @@ def investigation_start(
 
 
 @mcp.tool()
-def investigation_follow(run_id: str) -> dict[str, Any]:
-    """Return progress and resume an interrupted investigation from its last recorded answer."""
-    return _guard("investigation_follow", lambda: investigations.follow(run_id))
+def investigation_follow(run_id: str, answer: str | None = None) -> dict[str, Any]:
+    """Return progress or resume; pass the analyst's reply verbatim in answer after a run question."""
+    return _guard("investigation_follow", lambda: investigations.follow(run_id, answer))
 
 
 @mcp.tool()
@@ -1311,4 +1311,5 @@ async def casefile_progress_result(request: Request) -> JSONResponse:
 bind_native_context(mcp)
 
 if __name__ == "__main__":
+    investigations.start_chat_delivery_worker(risk_hunt._root())
     mcp.run(transport="streamable-http", host="0.0.0.0", port=_port)
