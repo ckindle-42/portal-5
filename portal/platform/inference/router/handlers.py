@@ -2032,14 +2032,19 @@ async def _classify_compliance_judgment(
     return is_judgment
 
 
-_COMPLIANCE_READING_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
-Return one JSON object: {"intent":"reading"} or {"intent":"other"}.
-Use reading when the user asks what a NERC CIP requirement obliges them to do, keep, or prove,
-or what evidence demonstrates compliance with one, on any subject. A follow-up that continues
-such a question is also reading; resolve it against the earlier conversation. Use other for CVE
-or vulnerability triage, questions about which documents are ingested (inventory), OSCAL export,
-producing or drafting a document, or any request not about CIP regulatory obligations. If
-uncertain, choose other."""
+_COMPLIANCE_READING_INTENT_SYSTEM = """You route questions for a compliance assistant at an electric utility that must follow the
+NERC CIP standards. Its library holds the CIP standards and the utility's own procedures.
+
+Answer READING when the question can be answered by reading that library: what must be done, how
+often, how long, by when, by whom, to what it applies, what to keep, what proves it, or what
+follows if it is missed. The user often will not name CIP or a standard. If the topic is one CIP
+regulates, take it as a CIP question. A follow-up that continues such a question is also READING.
+
+Answer OTHER when it needs something else: a look-up or triage of a specific vulnerability, a list
+of which documents are loaded, an export, a document to be written or edited, the wording of a law
+or framework outside CIP, or anything unrelated.
+
+Reply with one word: READING or OTHER."""
 
 
 def _prior_user_turns(body: dict[str, Any]) -> list[str]:
@@ -2088,8 +2093,8 @@ async def _classify_compliance_reading(
         "tool_choice": "none",
         "portal_no_tools": True,
         "temperature": 0,
-        "max_tokens": 96,
-        "response_format": {"type": "json_object"},
+        # One word, not JSON: under a JSON constraint this seat returned "[]" for real questions.
+        "max_tokens": 12,
     }
     try:
         response = await _try_non_streaming(
@@ -2103,11 +2108,13 @@ async def _classify_compliance_reading(
         )
         payload = json.loads(bytes(response.body)) if response is not None else {}
         content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
-        intent = str(json.loads(content).get("intent") or "").strip().lower()
+        verdict = content.strip().strip("*.\"'` ").upper()
+        if verdict not in {"READING", "OTHER"}:
+            raise ValueError(f"unusable reply {verdict[:40]!r}")
     except Exception as exc:  # noqa: BLE001 - routing uncertainty stays conversational
         trace_span("compliance.reading.classifier", outcome="unavailable", detail=str(exc)[:120])
         return False
-    is_reading = intent == "reading"
+    is_reading = verdict == "READING"
     trace_span(
         "compliance.reading.classifier",
         outcome="reading" if is_reading else "other",
