@@ -121,6 +121,9 @@ async def classify_refusal(
     from portal.platform.inference.router.non_streaming import _is_capacity_error
 
     engine_name = _engine_name(engine, backend)
+    # oMLX 409 unload-pending: the seat's own unload raced the next hop; retry after it lands.
+    if engine_name == "omlx" and status == 409 and "unload is pending" in (detail or "").lower():
+        return RefusalDecision("unload_pending", f"status=409 detail={(detail or '')[:160]!r}")
     capacity = _is_capacity_error(detail or "")
     if not capacity or status not in (None, 0, 200, 400, 507):
         kind = "request_error" if status in (400, 413, 422) else "engine_failure"
