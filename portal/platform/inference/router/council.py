@@ -131,6 +131,15 @@ meaningful dissent and missing evidence.
 The first line of your reply answers the original request directly, in the form
 it asked for. Do not start with a heading or a vote word.
 
+When the code-determined decision is ESCALATE because no vote reached the
+required threshold or a seat did not vote, the first line still answers the
+original request directly from the valid reviewers' findings whenever they
+support an answer; then say plainly, using the packet's exact counts, that the
+council did not reach its decision threshold and name which seats did not vote.
+Never reply only that the question is unanswered when valid findings answer it.
+Repeat the packet's participating/roster counts, votes, and required votes
+exactly; never invent how many advisors abstained or were invalid.
+
 Then return concise Markdown with exactly these headings:
 ## Recommendation
 ## Evidence and findings
@@ -155,6 +164,11 @@ _VERDICT_THEN_ANSWER = re.compile(
 _RECOMMENDATION_BLOCK = re.compile(
     r"^## Recommendation\s*\n+(.*?)(?=^## |\Z)",
     re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+_ESCALATION_NON_ANSWER = re.compile(
+    r"(?i)\b(?:no final recommendation|no recommendation can be issued|"
+    r"no recommendation reached|remains unanswered|remains unresolved|"
+    r"question is unanswered|not been formally resolved)\b"
 )
 
 
@@ -1679,14 +1693,35 @@ def _lead_with_answer(content: str) -> str:
     return f"{lead}\n\n{content}"
 
 
+def _fallback_escalation_lead(opinions: list[CouncilOpinion] | None) -> str:
+    """A valid advisor's answer claim, for an escalation reply that withheld one."""
+    for opinion in opinions or []:
+        if not opinion.participated:
+            continue
+        for finding in opinion.findings:
+            claim = " ".join(str(finding.get("claim") or "").split())
+            if claim:
+                return claim
+    return ""
+
+
 def _deliver_council_content(
     content: str,
     council: dict[str, Any],
     speed: dict[str, Any],
     reviewer_count: int,
     elapsed: float,
+    opinions: list[CouncilOpinion] | None = None,
+    aggregate: CouncilAggregate | None = None,
 ) -> str:
-    return _lead_with_answer(_latency_notice(content, council, speed, reviewer_count, elapsed))
+    delivered = _latency_notice(content, council, speed, reviewer_count, elapsed)
+    if aggregate is not None and aggregate.decision == "ESCALATE":
+        lead = _answer_lead(delivered)
+        if not lead or _ESCALATION_NON_ANSWER.search(lead):
+            hint = _fallback_escalation_lead(opinions)
+            if hint:
+                delivered = f"{hint}\n\n{delivered}"
+    return _lead_with_answer(delivered)
 
 
 async def run_council_review(
@@ -1812,6 +1847,8 @@ async def run_council_review(
                         speed,
                         len(members),
                         cast(float, timings["wall_s"]),
+                        opinions,
+                        aggregate,
                     ),
                 },
                 "finish_reason": "stop",

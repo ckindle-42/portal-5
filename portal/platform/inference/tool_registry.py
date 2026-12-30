@@ -52,6 +52,18 @@ from portal.platform.mcp_host.logging_config import log_user_content
 
 logger = logging.getLogger(__name__)
 
+
+def _chat_tool_lease(workspace_id: str) -> Any | None:
+    """Mark a person-facing turn's tool call so nested pipeline job calls run."""
+    from portal.platform.inference.config import is_job_workspace
+    from portal.platform.inference.router import no_answer
+    from portal.platform.inference.router.parallel_seat import hold_chat_tool
+
+    if no_answer.chat_ui() or (workspace_id and not is_job_workspace(workspace_id)):
+        return hold_chat_tool()
+    return None
+
+
 # MCP server base URLs — derived from the portal.yaml fleet table; env vars
 # MCP_<ID_UPPER>_URL override individual entries.
 _PORTAL_CONFIG = load_portal_config()
@@ -675,6 +687,24 @@ class ToolRegistry:
         Returns:
             The MCP's parsed JSON response (success) or an error dict.
         """
+        from portal.platform.inference.router.parallel_seat import release_priority_lock
+
+        lease = _chat_tool_lease(workspace_id)
+        try:
+            return await self._dispatch_scoped(
+                tool_name, arguments, request_id, workspace_id, trusted_internal
+            )
+        finally:
+            release_priority_lock(lease)
+
+    async def _dispatch_scoped(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+        request_id: str,
+        workspace_id: str,
+        trusted_internal: bool,
+    ) -> Any:
         tool = self.get(tool_name)
         if tool is None:
             await self._refresh_on_miss()

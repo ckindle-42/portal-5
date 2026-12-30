@@ -11,7 +11,10 @@ security-investigator — yield the same way: chat-first at the turn boundary.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import fcntl
 import logging
+import os
 from typing import Any
 
 import httpx
@@ -19,6 +22,81 @@ import httpx
 from portal.platform.inference.model_names import model_key
 
 logger = logging.getLogger(__name__)
+
+#: Background requests wait this long for a person's chat turn before proceeding.
+CHAT_PRIORITY_WAIT_S = float(os.environ.get("PORTAL_CHAT_PRIORITY_WAIT_S", "300"))
+_CHAT_ACTIVE_LOCK = "chat-active.lock"
+_CHAT_TOOL_LOCK = "chat-tool.lock"
+
+
+def _priority_lock(name: str) -> Any:
+    from portal.platform.inference import load_guard
+
+    load_guard._PROCESS_LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    return (load_guard._PROCESS_LOCK_DIR / name).open("a+")
+
+
+def hold_chat_turn() -> Any | None:
+    """Shared lock every person-facing turn holds until its request (stream) ends."""
+    handle = None
+    try:
+        handle = _priority_lock(_CHAT_ACTIVE_LOCK)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        return handle
+    except OSError as exc:
+        if handle is not None:
+            handle.close()
+        logger.warning("chat priority: could not take the chat lease: %s", exc)
+        return None
+
+
+def hold_chat_tool() -> Any | None:
+    """Shared lock held while a chat turn is inside a tool call (nested pipeline work)."""
+    handle = None
+    try:
+        handle = _priority_lock(_CHAT_TOOL_LOCK)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        return handle
+    except OSError as exc:
+        if handle is not None:
+            handle.close()
+        logger.warning("chat priority: could not mark tool wait: %s", exc)
+        return None
+
+
+def release_priority_lock(handle: Any | None) -> None:
+    if handle is None:
+        return
+    with contextlib.suppress(OSError):
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    handle.close()
+
+
+def _lock_taken(name: str) -> bool:
+    handle = None
+    try:
+        handle = _priority_lock(name)
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return False
+    finally:
+        if handle is not None:
+            handle.close()
+
+
+def chat_turn_active() -> bool:
+    """Any worker holds a person-facing chat lease."""
+    return _lock_taken(_CHAT_ACTIVE_LOCK)
+
+
+def chat_tool_active() -> bool:
+    """A chat turn is waiting on a tool call, so its nested model calls must run."""
+    return _lock_taken(_CHAT_TOOL_LOCK)
 
 
 def _workspace(workspace_id: str) -> dict[str, Any]:

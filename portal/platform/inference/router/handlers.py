@@ -1293,6 +1293,14 @@ def _note_incoming_request(body: dict[str, Any]) -> None:
         trace_note(owui_task=True)
 
 
+async def _parse_request_body(request: Request, slot: RequestSlot) -> dict[str, Any]:
+    """Parse the body and hold the chat-turn lease before any routing work starts."""
+    body = await _parse_and_guard_body(request)
+    if no_answer.is_chat_ui(request.headers, body):
+        slot.hold_chat_lease()
+    return body
+
+
 async def _parse_and_guard_body(request: Request) -> dict[str, Any]:
     """Parse the chat body: 400 on an empty prompt, SafetyRefusalError on a hard-line hit."""
     try:
@@ -1312,6 +1320,17 @@ async def _parse_and_guard_body(request: Request) -> dict[str, Any]:
             usage_wanted=stream_usage_requested(body),
         )
     return body
+
+
+async def _acquire_workspace_slot(
+    request: Request, slot: RequestSlot, workspace_id: str, body: dict[str, Any]
+) -> None:
+    """Hold chat priority for a person-facing turn; background job turns wait."""
+    await slot.acquire_workspace(
+        workspace_id,
+        chat=no_answer.is_chat_ui(request.headers, body) or not is_job_workspace(workspace_id),
+        disconnected=request.is_disconnected,
+    )
 
 
 async def _resolve_request_route(
@@ -1335,7 +1354,7 @@ async def _resolve_request_route(
     if registry is None:
         raise HTTPException(status_code=503, detail="Backend registry not initialised")
 
-    body = await _parse_and_guard_body(request)
+    body = await _parse_request_body(request, slot)
     current_turn_text = _capture_current_turn_text(body)
     workspace_id = body.get("model") or "auto"
     _original_model_id = workspace_id
@@ -1435,7 +1454,7 @@ async def _resolve_request_route(
         )
 
     # Per-workspace semaphore + gauge
-    await slot.acquire_workspace(workspace_id)
+    await _acquire_workspace_slot(request, slot, workspace_id, body)
 
     _request_count[workspace_id] = _request_count.get(workspace_id, 0) + 1
     _record_daily_request(
@@ -2264,7 +2283,7 @@ async def _maybe_dispatch_compliance_judgment(
         trace_note(compliance_judgment_route="conversation")
 
     # The MCP reader calls this pipeline again for its pinned seat.
-    slot.release()
+    slot.release_for_nested()
     answers = []
     if is_judgment:
         for ref in refs:
