@@ -609,11 +609,17 @@ def _stage4_timeout(pid: str) -> float:
 
 def _stage4_prompt_note(pid: str) -> str:
     """Seat-specific -tools prompt, dated from the commit that introduced it."""
-    direct = pid in _STAGE4_TOOL_ACTIONS
-    action = _STAGE4_TOOL_ACTIONS.get(pid) or _STAGE4_TOOL_ACTIONS.get(pid.split("::", 1)[0])
+    root = pid.split("::", 1)[0]
+    action = _STAGE4_TOOL_ACTIONS.get(pid) or _STAGE4_TOOL_ACTIONS.get(root)
     if action is None or action[0] not in workspace_tools_for(pid):
         return ""
-    date = "2026-11-23" if pid == "auto-general-uncensored" or not direct else "2026-11-22"
+    date = (
+        "2026-11-23"
+        if root == "auto-general-uncensored"
+        else "2026-12-30"
+        if root == "auto-compliance"
+        else "2026-11-22"
+    )
     return (
         f"prompt tuned {date} for {pid}: generic -tools prompt drew tool_calls=0; "
         f"seat-specific prompt names {action[0]}"
@@ -668,6 +674,11 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
         "web_search",
         "Use the web_search tool to look up the current Python 3.13 release status, "
         "then cite the tool result.",
+    ),
+    "auto-compliance": (
+        "nerc_cip_requirement",
+        "Use the nerc_cip_requirement tool to look up CIP-007-6 R2 Part 2.2 and cite "
+        "its patch evaluation interval.",
     ),
     "auto-vision": (
         "generate_image",
