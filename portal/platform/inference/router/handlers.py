@@ -2260,13 +2260,8 @@ async def _maybe_dispatch_compliance_judgment(
             if isinstance(answer, Response):
                 return answer
             if answer is None:
-                await slot.reacquire(
-                    request.headers.get("authorization", "").removeprefix("Bearer ").strip(),
-                    no_answer.user_id(request.headers),
-                    workspace_id,
-                )
-                trace_note(compliance_judgment_fallback="unresolved")
-                return None
+                answers = ["The compliance judgment could not be made."]
+                break
             answers.append(answer)
     else:
         ref = refs[0]

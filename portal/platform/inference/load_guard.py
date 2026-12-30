@@ -2012,7 +2012,10 @@ class LoadGuard:
             for m in idle:
                 if covered >= want:
                     break
-                r = await client.post(f"{url}/admin/api/models/{quote(m['id'], safe='')}/unload")
+                r = await client.post(
+                    f"{url}/admin/api/models/{quote(m['id'], safe='')}/unload",
+                    timeout=max(30.0, _OMLX_SETTLE_S + 5.0),
+                )
                 any_post = True
                 size = _omlx_admin_bytes(m)
                 if r.status_code == 200:
@@ -2050,8 +2053,22 @@ class LoadGuard:
                 unsettled -= size
             return freed, queued, after, posted, unloads
         except Exception as e:
-            logger.warning("load_guard: could not free oMLX memory: %s", e)
-            return 0.0, {}, None, 0.0, []
+            return await self._omlx_freed_after_error(client, used, e)
+
+    async def _omlx_freed_after_error(
+        self,
+        client: httpx.AsyncClient,
+        used: float,
+        error: BaseException,
+    ) -> tuple[float, dict[str, _Free], float | None, float, list[dict[str, str]]]:
+        logger.warning("load_guard: could not free oMLX memory: %s", error or type(error).__name__)
+        try:
+            after = await self._omlx_used(client)
+        except Exception:
+            after = None
+        if after is not None and after < used:
+            return max(0.0, used - after), {}, after, 0.0, []
+        return 0.0, {}, None, 0.0, []
 
     async def _free_ollama(
         self,
