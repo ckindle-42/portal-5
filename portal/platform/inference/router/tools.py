@@ -31,6 +31,7 @@ from portal.platform.inference.router.tool_repeat import ToolRepeatGuard, is_rea
 from portal.platform.inference.router.trace import (
     add_tool_time,
     bounded_tool_result,
+    tool_result_failed,
 )
 from portal.platform.inference.router.trace import (
     capture as trace_capture,
@@ -618,8 +619,9 @@ async def _dispatch_tool_call(
        healthy. The split between this whitelist and the registry's
        circuit breaker is deliberate: this is "is this combination
        authorized?", the registry is "is this tool reachable?".
-    3. **Registry dispatch returns ``{"error": ...}``** → emitted
-       as the tool's content; metrics tag ``tool_call_errors``.
+    3. **Registry dispatch returns a failed payload** (``error``,
+       ``isError``, ``success: false``, timeout) → emitted as the
+       tool's content; metrics tag ``tool_call_errors``.
 
     Records three Prometheus metrics on every dispatch (success or
     error): ``portal5_tool_calls_total``,
@@ -740,7 +742,7 @@ async def _dispatch_tool_call(
     finally:
         note_dispatch_finished(request_id)
     elapsed = time.monotonic() - t0
-    dispatch_error = isinstance(result, dict) and "error" in result
+    dispatch_error = tool_result_failed(result)
     _trace_tool_completed(
         tool_name,
         tool_call_id,

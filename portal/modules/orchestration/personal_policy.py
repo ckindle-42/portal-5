@@ -385,14 +385,20 @@ def _unrecovered_tool_error(tool_outputs: list[str]) -> str | None:
     last_success = -1
     for index, output in enumerate(tool_outputs):
         parsed = _json_object(output)
-        if isinstance(parsed, dict) and parsed.get("error"):
+        if isinstance(parsed, dict) and (
+            parsed.get("error")
+            or parsed.get("isError") is True
+            or parsed.get("success") is False
+            or parsed.get("timed_out")
+        ):
             last_error = index
         else:
             last_success = index
     if last_error < 0 or last_success > last_error:
         return None
     failed = _json_object(tool_outputs[last_error]) or {}
-    return str(failed.get("error"))[:200]
+    detail = failed.get("error") or failed.get("text") or "tool failed"
+    return str(detail)[:200]
 
 
 def _document_delivered(called: list[str], tool_outputs: list[str]) -> bool:
@@ -410,6 +416,11 @@ def _document_delivered(called: list[str], tool_outputs: list[str]) -> bool:
 
 def _reports_a_file(output: str) -> bool:
     parsed = _json_object(output)
-    if not isinstance(parsed, dict) or parsed.get("error") or parsed.get("success") is False:
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("error")
+        or parsed.get("isError") is True
+        or parsed.get("success") is False
+    ):
         return False
     return any(isinstance(parsed.get(key), str) and parsed[key] for key in _DELIVERED_KEYS)

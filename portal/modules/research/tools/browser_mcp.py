@@ -371,9 +371,15 @@ def _unwrap_mcp_content(result: dict[str, Any]) -> dict[str, Any]:
     texts = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text"]
     if len(texts) == 1:
         try:
-            return cast("dict[str, Any]", json.loads(texts[0]))
+            parsed = json.loads(texts[0])
         except (json.JSONDecodeError, TypeError):
             return {"text": texts[0], "isError": bool(result.get("isError"))}
+        if result.get("isError"):
+            if isinstance(parsed, dict):
+                parsed = {**parsed, "isError": True}
+                return parsed
+            return {"result": parsed, "isError": True}
+        return cast("dict[str, Any]", parsed)
     payload: dict[str, Any] = {"content": parts}
     if result.get("isError"):
         payload["isError"] = True
