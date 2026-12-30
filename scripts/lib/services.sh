@@ -583,9 +583,28 @@ _launch_pull_asr_models() {
         "$ASR_PY" "$PORTAL_ROOT/scripts/fetch_mlx_asr_models.py" "$@"
 }
 
+_launch_speech_stop_pid() {
+    local pid="$1" command waited=0
+    kill -0 "$pid" 2>/dev/null || return 0
+    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    case "$command" in
+        *scripts/mlx-speech.py*) ;;
+        *) return 1 ;;
+    esac
+    kill -TERM "$pid" 2>/dev/null || return 1
+    while kill -0 "$pid" 2>/dev/null; do
+        [ "$waited" -lt 30 ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
 _launch_start_speech() {
     set -a; source "$ENV_FILE" 2>/dev/null || true; set +a
     local speech_py="$PORTAL_ROOT/.venv/bin/python3"
+    local label="com.portal5.mlx-speech" domain="gui/$(id -u)"
+    local port="${MLX_SPEECH_PORT:-8918}" health_url="http://127.0.0.1:${MLX_SPEECH_PORT:-8918}/health"
+    local clone_model
 
     if [ "$(uname -m)" != "arm64" ]; then
         echo "  ℹ️  MLX Speech requires Apple Silicon. Docker TTS/ASR services are available as fallback."
@@ -598,34 +617,81 @@ _launch_start_speech() {
     fi
 
     mkdir -p "${VOICE_PROFILES_DIR:-$HOME/.portal5/voice_profiles}"
-    # Warm the voice-clone weights so the first clone isn't a cold multi-GB download.
-    _clone_model="${MLX_CLONE_MODEL:-${MLX_CHATTERBOX_MODEL:-mlx-community/higgs-audio-v2-3B-mlx-q8}}"
-    "$speech_py" -c "from mlx_audio.tts.utils import load_model; load_model('${_clone_model}')" >/dev/null 2>&1 \
-        && echo "  ✅ Voice-clone model ready (${_clone_model})" \
-        || echo "  ⚠️  Voice-clone warmup failed — first clone will cold-load (or run: uv sync --extra apple-silicon)"
-
-    PID_FILE="/tmp/portal-mlx-speech.pid"
-    LOG_FILE="$HOME/.portal5/logs/mlx-speech.log"
-    mkdir -p "$(dirname "$LOG_FILE")"
-
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        echo "  ℹ️  MLX Speech already running (PID $(cat "$PID_FILE"))"
+    if [ "$(uname -s)" = "Darwin" ] && _launchd_job_loaded "$domain" "$label"; then
+        if ! _launchd_ctl "$domain" kickstart -k "$domain/$label"; then
+            echo "  ❌ Could not restart $label"
+            exit 1
+        fi
+        if ! _launchd_serving "$domain" "$label" "$health_url" 60; then
+            echo "  ❌ MLX Speech did not return healthy on :$port"
+            exit 1
+        fi
+        echo "  ✅ MLX Speech restarted under launchd on :$port"
         exit 0
     fi
 
+    # Clear a leftover unmanaged process before registering the launchd service.
+    _launch_stop_speech || exit 1
+
+    # Warm the voice-clone weights before launchd starts the offline service.
+    clone_model="${MLX_CLONE_MODEL:-${MLX_CHATTERBOX_MODEL:-mlx-community/higgs-audio-v2-3B-mlx-q8}}"
+    "$speech_py" -c "from mlx_audio.tts.utils import load_model; load_model('${clone_model}')" >/dev/null 2>&1 \
+        && echo "  ✅ Voice-clone model ready (${clone_model})" \
+        || echo "  ⚠️  Voice-clone warmup failed — first clone will cold-load (or run: uv sync --extra apple-silicon)"
+
     echo "Starting MLX Speech Server (Kokoro + voice clone + Qwen3-ASR)..."
-    nohup "$speech_py" "$PORTAL_ROOT/scripts/mlx-speech.py" >> "$LOG_FILE" 2>&1 &
-    echo $! > "$PID_FILE"
-    echo "  ✅ MLX Speech started (PID $!, port ${MLX_SPEECH_PORT:-8918})"
-    echo "  📋 Log: $LOG_FILE"
+    _ensure_native_mcp_service "mlx-speech" "$label" "$port" "mlx-speech" || exit 1
+    if [ "$(uname -s)" = "Darwin" ]; then
+        if ! _launchd_serving "$domain" "$label" "$health_url" 60; then
+            echo "  ❌ MLX Speech did not return healthy on :$port"
+            exit 1
+        fi
+    else
+        local waited=0
+        until curl -fsS -m 3 "$health_url" &>/dev/null 2>&1; do
+            [ "$waited" -lt 60 ] || { echo "  ❌ MLX Speech did not return healthy on :$port"; exit 1; }
+            sleep 2
+            waited=$((waited + 2))
+        done
+    fi
+    echo "  ✅ MLX Speech running on :$port"
     echo "  💡 Models load lazily on first TTS/ASR request."
 }
 
 _launch_stop_speech() {
-    PID_FILE="/tmp/portal-mlx-speech.pid"
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        kill "$(cat "$PID_FILE")"
-        rm -f "$PID_FILE"
+    set -a; source "$ENV_FILE" 2>/dev/null || true; set +a
+    local label="com.portal5.mlx-speech" domain="gui/$(id -u)"
+    local port="${MLX_SPEECH_PORT:-8918}" health_url="http://127.0.0.1:${MLX_SPEECH_PORT:-8918}/health"
+    local pid listener_pids stopped=0
+
+    if [ "$(uname -s)" = "Darwin" ] && _launchd_job_loaded "$domain" "$label"; then
+        if ! _launchd_ctl "$domain" bootout "$domain/$label"; then
+            echo "  ❌ Could not stop $label" >&2
+            exit 1
+        fi
+        if ! _launchd_wait_gone "$domain" "$label" 30; then
+            echo "  ❌ $label is still loaded after bootout" >&2
+            exit 1
+        fi
+        stopped=1
+    fi
+
+    if command -v lsof >/dev/null 2>&1; then
+        listener_pids="$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+        for pid in $listener_pids; do
+            if ! _launch_speech_stop_pid "$pid"; then
+                echo "  ❌ Port $port is held by a process that is not MLX Speech (PID $pid)" >&2
+                exit 1
+            fi
+            stopped=1
+        done
+    fi
+
+    if curl -fsS -m 3 "$health_url" &>/dev/null 2>&1; then
+        echo "  ❌ MLX Speech still answers on :$port after stop" >&2
+        exit 1
+    fi
+    if [ "$stopped" -eq 1 ]; then
         echo "  ✅ MLX Speech stopped"
     else
         echo "  ℹ️  MLX Speech not running"
