@@ -145,7 +145,7 @@ class SplunkBackend:
         r = httpx.post(
             f"{self.url.rstrip('/')}/services/search/jobs/export",
             auth=(self.user, self.pw),
-            verify=False,
+            verify=splunk_verify(),
             timeout=90.0,
             data={
                 "search": search,
@@ -187,7 +187,7 @@ class SplunkBackend:
             fields = {k: v for k, v in result.items() if k != "_time" and k not in _HOST_FIELDS}
             line = json.dumps(result)
             rows.append({"_time": _time, "host": host, "raw": line, "fields": fields})
-        gap = coverage_gap(search, self.url, (self.user, self.pw))
+        gap = coverage_gap(search, self.url, (self.user, self.pw), verify=splunk_verify())
         if gap:
             raise CoverageGapError(gap)
         return rows
