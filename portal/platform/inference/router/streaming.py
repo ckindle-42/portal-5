@@ -1467,6 +1467,7 @@ def _new_stream_hop_state(turn: _StreamToolLoopState) -> _StreamHopState:
             turn.required_choice,
             tools_offered,
             turn.pending_documents,
+            list(turn.current_body.get("messages") or []),
         )
         else None
     )
@@ -2143,7 +2144,11 @@ def _maybe_retry_ungrounded_answer(
                 tools_offered=bool(turn.current_body.get("tools")),
             )
             if document_stop
-            else no_tool_call_retry(turn.repeat_guard, turn.require_tool)
+            else no_tool_call_retry(
+                turn.repeat_guard,
+                turn.require_tool,
+                list(turn.current_body.get("messages") or []),
+            )
         )
         if ask is not None:
             _answer_without_tool_retried.labels(workspace=turn.workspace_id).inc()
