@@ -141,7 +141,7 @@ The QAT stage requests capabilities only when the current seeded preset grants t
 | Video | Generate a four-second clip | `ffprobe` sees a video stream, non-zero frames and dimensions, and duration of at least three seconds |
 | Music | Generate an instrumental WAV | Valid WAV, at least eight seconds, measurable non-silent RMS |
 | TTS | Speak a supplied sentence to WAV, upload that WAV in the next turn, and transcribe it back | `speak` and `transcribe_audio` spans, valid WAV, duration and non-silent RMS, expected words recovered |
-| Voice clone | Clone from the provided two-speaker clip and speak a new sentence | `clone_voice` trace and non-silent WAV; response must not invent a source transcript |
+| Voice clone | Speak a full sentence in the registered trainer voice | `list_voices` and `speak` traces, WAV duration bounded by the sentence, expected words recovered by transcription; response must not invent a source transcript |
 | STT | Transcribe the provided two-speaker recording | `transcribe_with_speakers`, speaker labels, transcript file; operator checks exact wording against playback |
 | CAD | Build a 20 mm cube and render it | STL triangle geometry has approximately 20 mm bounds on each axis; rendered PNG is nonblank |
 

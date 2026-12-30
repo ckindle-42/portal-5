@@ -20,6 +20,7 @@ Usage:
 import asyncio
 import contextlib
 import gc
+import inspect
 import json
 import logging
 import os
@@ -364,6 +365,74 @@ def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dic
     }
 
 
+# Higgs codec frames are 40 ms; the default 1200-frame cap is ~48 s.
+_CLONE_FRAME_S = 0.04
+_CLONE_ATTEMPTS = 3
+_CLONE_MIN_RMS = 0.01
+
+
+def _clone_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
+def _clone_max_seconds(text: str) -> float:
+    return min(40.0, max(8.0, 0.65 * max(1, len(_clone_words(text))) + 4.0))
+
+
+def _clone_max_frames(text: str) -> int:
+    return int(_clone_max_seconds(text) / _CLONE_FRAME_S) + 24
+
+
+def _clone_missing_words(requested: str, heard: str) -> list[str]:
+    from difflib import SequenceMatcher
+
+    heard_words = set(_clone_words(heard))
+    missing: list[str] = []
+    for word in _clone_words(requested):
+        if word in heard_words:
+            continue
+        if len(word) >= 5 and any(
+            hw.startswith(word[:2]) and SequenceMatcher(None, word, hw).ratio() >= 0.66
+            for hw in heard_words
+        ):
+            continue
+        missing.append(word)
+    return missing
+
+
+def _clone_generate(model: Any, text: str, ref: Any, ref_text: str) -> list[Any]:
+    kwargs: dict[str, Any] = {"text": text, "ref_audio": ref, "ref_text": ref_text or ""}
+    accepts_max_frames = False
+    with contextlib.suppress(TypeError, ValueError):
+        accepts_max_frames = "max_new_frames" in inspect.signature(model.generate).parameters
+    if accepts_max_frames:
+        kwargs["max_new_frames"] = _clone_max_frames(text)
+    return list(model.generate(**kwargs))
+
+
+def _clone_take_reject(text: str, audio_np: Any, sr: int, path: Path) -> str | None:
+    import numpy as np
+
+    duration = len(audio_np) / float(sr) if sr else 0.0
+    words = max(1, len(_clone_words(text)))
+    if duration < max(0.5, 0.12 * words):
+        return f"too short ({duration:.1f}s)"
+    if duration > _clone_max_seconds(text) + 1.0:
+        return f"too long ({duration:.1f}s)"
+    rms = float(np.sqrt(np.mean(np.square(audio_np)))) if len(audio_np) else 0.0
+    if rms < _CLONE_MIN_RMS:
+        return "near-silent"
+    if not _asr_model_cached(QWEN3_ASR_MODEL):
+        return "ASR model not cached"
+    heard = _transcribe(str(path), "English")
+    if "error" in heard:
+        return str(heard["error"])
+    missing = _clone_missing_words(text, str(heard.get("text") or ""))
+    if missing:
+        return "spoken words did not match the request"
+    return None
+
+
 def _voice_clone(
     text: str, ref_audio_path: str, ref_text: str, output_path: Path
 ) -> dict[str, Any]:
@@ -383,13 +452,23 @@ def _voice_clone(
         ref = resample_poly(ref, 24000, ref_sr).astype(np.float32)
 
     model = _get_clone_model()
-    results = list(model.generate(text=text, ref_audio=ref, ref_text=ref_text or ""))
-    if not results:
-        return {"error": "clone engine generated no audio"}
-    audio_np = np.array(results[0].audio, dtype=np.float32)
-    out_sr = int(getattr(results[0], "sample_rate", 24000) or 24000)
-    sf.write(str(output_path), audio_np, out_sr)
-    return {"status": "success", "file_path": str(output_path), "backend": CLONE_MODEL}
+    last_reject = "clone engine generated no audio"
+    for attempt in range(1, _CLONE_ATTEMPTS + 1):
+        results = _clone_generate(model, text, ref, ref_text)
+        if not results:
+            last_reject = "clone engine generated no audio"
+            continue
+        audio_np = np.array(results[0].audio, dtype=np.float32)
+        out_sr = int(getattr(results[0], "sample_rate", 24000) or 24000)
+        sf.write(str(output_path), audio_np, out_sr)
+        reject = _clone_take_reject(text, audio_np, out_sr, output_path)
+        if reject is None:
+            return {"status": "success", "file_path": str(output_path), "backend": CLONE_MODEL}
+        last_reject = reject
+        logger.warning("Clone take %d/%d rejected: %s", attempt, _CLONE_ATTEMPTS, reject)
+    with contextlib.suppress(OSError):
+        output_path.unlink()
+    return {"error": f"Voice clone did not speak the requested sentence ({last_reject})."}
 
 
 def _resolve_host_ref(ref: str) -> Path | None:
