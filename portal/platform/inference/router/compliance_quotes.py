@@ -73,7 +73,7 @@ def _canonical_part_id(value: str) -> str:
     return re.sub(r"\s+", " ", value).upper()
 
 
-def _requirement_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def _requirement_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
     valid_at = payload.get("valid_at")
     if not isinstance(valid_at, str) or not valid_at:
         return
@@ -103,10 +103,10 @@ def _requirement_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, st
                 continue
             if valid_to and valid_at >= valid_to:
                 continue
-        yield _canonical_part_id(match.group("part_id")), text
+        yield _canonical_part_id(match.group("part_id")), match.group("part_id"), text
 
 
-def _read_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def _read_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
     """``compliance_read`` units, keyed by the address asked for, never by the row's ties."""
     if payload.get("resolved") is not True:
         return
@@ -123,10 +123,10 @@ def _read_part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
             continue
         match = _PART_ID.fullmatch(identity)
         if match is not None:
-            yield _canonical_part_id(match.group("part_id")), text
+            yield _canonical_part_id(match.group("part_id")), match.group("part_id"), text
 
 
-def _part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str]]:
+def _part_sources(payload: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
     yield from _requirement_part_sources(payload)
     yield from _read_part_sources(payload)
 
@@ -283,11 +283,30 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
+def _prior_quotes(messages: Any) -> set[str]:
+    spans: set[str] = set()
+    if not isinstance(messages, list):
+        return spans
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if not isinstance(content, str):
+            continue
+        for match in QUOTED_SPAN.finditer(content):
+            folded = normalize_verbatim(match.group(1) or match.group(2) or "").rstrip(".,")
+            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS:
+                spans.add(folded)
+    return spans
+
+
 class ComplianceQuotes:
     """Ground displayed quotes against text returned by this turn's source tools."""
 
-    def __init__(self) -> None:
+    def __init__(self, messages: Any = None) -> None:
         self.part_sources: dict[str, set[str]] = {}
+        self.part_labels: dict[str, str] = {}
+        self.prior_quotes = _prior_quotes(messages)
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
@@ -296,6 +315,8 @@ class ComplianceQuotes:
         self.positive_result_with_failed_read = False
         self.requirement_named = False
         self.verified_quote_seen = False
+        self.verified_quotes: list[tuple[str, str]] = []
+        self.heading_seen = False
         self._observed: dict[int, tuple[bool, set[str]]] = {}
 
     def _apply_facts(self, facts: tuple[bool, set[str]]) -> None:
@@ -350,8 +371,9 @@ class ComplianceQuotes:
             if payload.get("error"):
                 self._failed_read()
                 continue
-            for part_id, source in _part_sources(payload):
+            for part_id, label, source in _part_sources(payload):
                 self.part_sources.setdefault(part_id, set()).add(normalize_verbatim(source))
+                self.part_labels.setdefault(part_id, label)
 
     def add_evidence_packet(self, packet: dict[str, Any]) -> None:
         """Bind one-shot packet text to the Part identities carried with it."""
@@ -375,29 +397,33 @@ class ComplianceQuotes:
             [{"name": "compliance_context", "content": json.dumps(payload, ensure_ascii=False)}]
         )
 
-    def _identifies_one_part(self, folded: str) -> bool:
+    def _identifies_one_part(self, folded: str) -> str | None:
         """Unattributed: a Part's own words, enough of them, and not a dropped enumeration."""
         if len(folded.split()) < _MIN_IDENTIFYING_QUOTE_WORDS:
-            return False
+            return None
         bearing = [
-            sources
-            for sources in self.part_sources.values()
+            (part_id, sources)
+            for part_id, sources in self.part_sources.items()
             if any(folded in source for source in sources)
         ]
-        if len(bearing) != 1:
-            return False
-        return not _enumeration_lead_in(folded, bearing[0])
+        if len(bearing) != 1 or _enumeration_lead_in(folded, bearing[0][1]):
+            return None
+        return self.part_labels.get(bearing[0][0], bearing[0][0])
 
-    def _verified(self, text: str, quote: re.Match[str], folded: str) -> bool:
+    def _verified(self, text: str, quote: re.Match[str], folded: str) -> str | None:
+        if any(folded in known for known in self.prior_quotes):
+            return "earlier in this conversation"
         cited = _attributed_part_ids(text, quote)
         if cited is None:
             return self._identifies_one_part(folded)
-        parts = _resolved(cited, self.part_sources)
-        return any(
-            folded in source for part_id in parts for source in self.part_sources.get(part_id, ())
-        )
+        for part_id in sorted(_resolved(cited, self.part_sources)):
+            if any(folded in source for source in self.part_sources.get(part_id, ())):
+                return self.part_labels.get(part_id, part_id)
+        return None
 
     def clean(self, text: str) -> str:
+        if "quoted sources:" in text.lower():
+            self.heading_seen = True
         folded_text = " ".join(normalize_verbatim(text).upper().split())
         if any(requirement_id in folded_text for requirement_id in self.requirement_ids):
             self.requirement_named = True
@@ -405,13 +431,26 @@ class ComplianceQuotes:
         def replace(match: re.Match[str]) -> str:
             words = match.group(1) or match.group(2)
             folded = normalize_verbatim(words).rstrip(".,")
-            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS and self._verified(text, match, folded):
+            label = (
+                self._verified(text, match, folded)
+                if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS
+                else None
+            )
+            if label is not None:
                 self.verified_quote_seen = True
+                if not any(known == words for known, _ in self.verified_quotes):
+                    self.verified_quotes.append((words, label))
                 return match.group()
             self.changed = True
             return words
 
         return QUOTED_SPAN.sub(replace, text)
+
+    def _sources_section(self) -> str:
+        if not self.verified_quotes or self.heading_seen:
+            return ""
+        lines = [f'- "{quote}"  ({label})' for quote, label in self.verified_quotes]
+        return "\n\nQuoted sources:\n" + "\n".join(lines)
 
     def finish(self) -> str:
         tail = self.clean(self.pending)
@@ -428,14 +467,14 @@ class ComplianceQuotes:
         if self.requirement_named and not self.verified_quote_seen:
             trace_note(compliance_requirement_quote_missing=True)
             notices.append(_QUOTE_REQUIRED_NOTICE)
-        return tail + "".join(notices)
+        return tail + self._sources_section() + "".join(notices)
 
     async def frames(self, frames: AsyncGenerator[bytes, None]) -> AsyncGenerator[bytes, None]:
         """Keep complete quote spans together across content deltas."""
         template: dict[str, Any] | None = None
         async with aclosing(frames):
             async for frame in frames:
-                event = _read_event(frame) if self.source_tools_seen or self.part_sources else {}
+                event = _read_event(frame)
                 choices = event.get("choices") or []
                 choice = choices[0] if choices else {}
                 delta = choice.get("delta") or {}

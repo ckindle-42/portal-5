@@ -591,11 +591,10 @@ def _apply_non_stream_response(
         if quote_filter is None:
             quotes.observe_results(published_results or [])
             quotes.add_results(published_results or [])
-        if quotes.source_tools_seen:
-            for choice in data.get("choices") or []:
-                msg = choice.get("message") or {}
-                if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
-                    msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
+        for choice in data.get("choices") or []:
+            msg = choice.get("message") or {}
+            if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
+                msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
 
     if tool_result_carry:
         for choice in data.get("choices") or []:
@@ -1580,7 +1579,11 @@ def _init_ns_loop_state(
             _select_explicit_required_tools,
         )
         + cad_pending_delivery(list(req_body.get("messages") or []), set(ns_tools), workspace_id),
-        quote_filter=ComplianceQuotes() if is_compliance_workspace(workspace_id) else None,
+        quote_filter=(
+            ComplianceQuotes(req_body.get("messages"))
+            if is_compliance_workspace(workspace_id)
+            else None
+        ),
     )
 
 
