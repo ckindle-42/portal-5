@@ -2704,5 +2704,6 @@ def investigate(
         )
     result["window"] = {"start": start, "end": end}
     result["window_selection"] = window_selection
+    result.update(collector.not_covered())
     result.update(_lead_provenance(lead, questions_seeded))
     return result

@@ -1294,6 +1294,7 @@ def scope_case(
         "grounding": grounding,
         "evidence_pack": pack.public(),
         "errors": errors,
+        **collector.not_covered(),
         "phase_costs": {"scope": budget.cost()},
         **reader_diagnostics(budget),
         "within_soft_targets": budget.elapsed <= 600,

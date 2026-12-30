@@ -1023,10 +1023,12 @@ def _no_lead_payload(hunt_run_id: str, hunt: dict[str, Any]) -> dict[str, Any]:
             key: bounds[key] for key in ("earliest_utc", "latest_utc") if key in bounds
         },
         "components_with_gaps": gaps,
+        "not_covered": hunt.get("not_covered") or [],
         "analyst_reply": (
             "The hunt found no leads, so there is nothing to investigate. Say in plain words "
             "what the index held (event count, active span), what could not be seen "
-            "(components_with_gaps and their cause in the hunt receipt), and that no lead "
+            "(components_with_gaps and their cause in the hunt receipt, and every not_covered "
+            "sentence), and that no lead "
             "exists. Do not invent a lead."
         ),
     }

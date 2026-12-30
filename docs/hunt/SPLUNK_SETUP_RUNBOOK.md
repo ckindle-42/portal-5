@@ -83,6 +83,18 @@ is in scope the moment it exists:
 whether the control's events actually reach the models is what stage 5's `control_model_scope`
 row probe asserts. Stage 5's macro checks assert the parser expansion carries all three families.
 
+**Splunk 10.9 plans data-model searches more slowly (measured on 10.9.0.3, 2026-12-30).** It
+prepares every index the macro names before each data-model search, even when the search names one
+index; 10.2 does not. Keep the family patterns anyway: a shorter list saves time but hides an index
+from the hunts as soon as it gets data. The casefile hunt runs its component searches side by side
+instead.
+
+**A model that could not see an index never reads as "nothing found".** After each data-model
+search the shared Splunk clients call `portal/modules/security/core/siem/cim_scope.py`. The answer
+is marked incomplete, and the hunt, investigation, scope and risk-hunt receipts say why under
+`not_covered`, when the index is outside the macro's patterns, the macro is not a plain pattern
+list, a summaries-only search met unfinished summaries, or the check itself failed.
+
 **Measured volumes** (from the three ingest receipts, `<corpus>_ingest/receipt.json`;
 regenerate with `uv run python -m scripts.lab.splunk_setup inventory`; the full table is
 `scripts/lab/splunk_setup/inventory.json`):
@@ -116,7 +128,7 @@ uv run python -m scripts.lab.splunk_setup preflight | tee coding_task/scratch/sp
 It reads `/services/server/info`, the seven TAs' enable state, whether each `_v2` index exists,
 and the acceleration state of the seven models (via `| rest /services/data/models`).
 
-**Expected:** `version` starts `10.2`; every TA in `apps` is `false` except `Splunk_TA_nix` /
+**Expected:** `version` starts `10.9`; every TA in `apps` is `false` except `Splunk_TA_nix` /
 `Splunk_TA_aws` (already enabled today); every `_v2` index is `false`; every model shows
 `acceleration.enabled = 0`.
 

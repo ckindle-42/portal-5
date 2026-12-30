@@ -3248,10 +3248,12 @@ def _splunk_run(
         evidence_rows=len(evidence),
     )
     _collect_evidence(source, specs, entities, evidence, window, path, record)
+    record["coverage"]["not_covered"] = list(getattr(source, "coverage_gaps", ()))
     partial = (
         bool(unsupported)
         or bool(failures)
         or bool(status_counts["query_error"])
+        or bool(record["coverage"]["not_covered"])
         or bool(record["coverage"].get("propagation_error"))
     )
     _finish_run(path, record, entities, evidence, partial)
@@ -3661,6 +3663,7 @@ def _partial_reasons(record: dict[str, Any], coverage: dict[str, Any]) -> list[s
     )
     if query_errors:
         reasons.append(f"query_error={query_errors}")
+    reasons.extend(str(gap) for gap in coverage.get("not_covered") or [])
     prop = coverage.get("propagation_error")
     if isinstance(prop, dict) and prop:
         stage = _short_text(prop.get("stage"), 80) or "propagation"

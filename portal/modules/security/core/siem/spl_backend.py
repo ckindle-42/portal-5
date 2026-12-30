@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from .cim_scope import CoverageGapError, coverage_gap
+
 # Host-field priority order for row extraction
 _HOST_FIELDS = ("host", "ComputerName", "dest", "Computer", "src")
 _EPISODE_PIPE_COMMANDS = frozenset(
@@ -185,6 +187,9 @@ class SplunkBackend:
             fields = {k: v for k, v in result.items() if k != "_time" and k not in _HOST_FIELDS}
             line = json.dumps(result)
             rows.append({"_time": _time, "host": host, "raw": line, "fields": fields})
+        gap = coverage_gap(search, self.url, (self.user, self.pw))
+        if gap:
+            raise CoverageGapError(gap)
         return rows
 
     def query(self, technique_id: str, window: dict[str, Any]) -> dict[str, Any]:
