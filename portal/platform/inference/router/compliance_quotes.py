@@ -56,6 +56,7 @@ _BARE_PART_ID = re.compile(
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+)*")
+_TOKEN = re.compile(r"[a-z0-9]+")
 _MIN_VERIFIED_QUOTE_CHARS = 4
 _MIN_IDENTIFYING_QUOTE_WORDS = 3
 _IDENTITY_FIELDS = frozenset(
@@ -70,6 +71,12 @@ _IDENTITY_FIELDS = frozenset(
         "section_id",
     }
 )
+_ELLIPSIS = re.compile(r"\.{3}|…")
+#: An ellipsis may shorten a quote but not flip it: a gap carrying a negation is never faithful.
+_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|none|nothing|without)\b", re.IGNORECASE)
+_MIN_ELLIPSIS_FRAGMENT_CHARS = 16
+#: A multi-level section number ("3.5.1.1") is a droppable list marker, not source wording.
+_SECTION_MARKER = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?![\d.])")
 
 
 def is_compliance_workspace(workspace_id: str) -> bool:
@@ -318,6 +325,47 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
+def _gap_faithful(gap: str) -> bool:
+    return _NEGATION.search(gap) is None
+
+
+def _quote_in_source(folded: str, source: str) -> bool:
+    """Contiguous match, or an ellipsis whose ordered fragments lie in one source with negation-free gaps."""
+    folded = " ".join(_SECTION_MARKER.sub(" ", folded).split())
+    source = " ".join(_SECTION_MARKER.sub(" ", source).split())
+    if not folded:
+        return False
+    if folded in source:
+        return True
+    fragments = [frag.strip() for frag in _ELLIPSIS.split(folded) if frag.strip()]
+    if len(fragments) < 2:
+        return False
+    pos = 0
+    for index, frag in enumerate(fragments):
+        if len(frag) < _MIN_ELLIPSIS_FRAGMENT_CHARS:
+            return False
+        start = source.find(frag, pos)
+        if start < 0:
+            return False
+        if index and not _gap_faithful(source[pos:start]):
+            return False
+        pos = start + len(frag)
+    return True
+
+
+def _is_subsequence(words: list[str], source_words: list[str]) -> bool:
+    index = 0
+    for word in source_words:
+        if index < len(words) and word == words[index]:
+            index += 1
+    return bool(words) and index == len(words)
+
+
+def _is_address(folded: str) -> bool:
+    """A bare requirement/Part address is a label, not a claim about the source's words."""
+    return bool(_PART_ID.fullmatch(folded) or _REQUIREMENT_ID.fullmatch(folded))
+
+
 class ComplianceQuotes:
     """Ground displayed quotes against text returned by this turn's source tools."""
 
@@ -338,6 +386,20 @@ class ComplianceQuotes:
         self.heading_seen = False
         self._observed: dict[int, tuple[bool, set[str]]] = {}
         self._in_details = False
+        self.user_words: list[list[str]] = []
+
+    def add_conversation(self, messages: list[dict[str, Any]]) -> None:
+        """The asker's own words are a ground for echoes, never a library source."""
+        for message in messages:
+            if message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                self.user_words.append(_TOKEN.findall(normalize_verbatim(content)))
+
+    def _is_echo(self, folded: str) -> bool:
+        words = _TOKEN.findall(folded)
+        return any(_is_subsequence(words, source) for source in self.user_words)
 
     def _apply_facts(self, facts: tuple[bool, set[str]]) -> None:
         positive, requirement_ids = facts
@@ -429,25 +491,31 @@ class ComplianceQuotes:
         bearing = [
             (part_id, sources)
             for part_id, sources in self.part_sources.items()
-            if any(folded in source for source in sources)
+            if any(_quote_in_source(folded, source) for source in sources)
         ]
         if len(bearing) != 1 or _enumeration_lead_in(folded, bearing[0][1]):
             return None
         return self.part_labels.get(bearing[0][0], bearing[0][0])
 
     def _part_bearing(self, folded: str) -> bool:
-        return any(folded in source for sources in self.part_sources.values() for source in sources)
+        return any(
+            _quote_in_source(folded, source)
+            for sources in self.part_sources.values()
+            for source in sources
+        )
 
     def _other_label(self, folded: str) -> str | None:
         for source, label in self.other_sources.items():
-            if folded in source:
+            if _quote_in_source(folded, source):
                 return label
         return None
 
     def _source_label(self, folded: str, cited: set[str] | None) -> str | None:
         parts = _resolved(cited, self.part_sources) if cited is not None else set()
         for part_id in sorted(parts):
-            if any(folded in source for source in self.part_sources.get(part_id, ())):
+            if any(
+                _quote_in_source(folded, source) for source in self.part_sources.get(part_id, ())
+            ):
                 return self.part_labels.get(part_id, part_id)
         label = self._identifies_one_part(folded)
         if label is not None:
@@ -455,7 +523,7 @@ class ComplianceQuotes:
         # Real text held by some Part is a library quote even if the prose misattributes it.
         if self._part_bearing(folded):
             for part_id in sorted(self.part_sources):
-                if any(folded in source for source in self.part_sources[part_id]):
+                if any(_quote_in_source(folded, source) for source in self.part_sources[part_id]):
                     return self.part_labels.get(part_id, part_id)
         return self._other_label(folded)
 
@@ -494,7 +562,7 @@ class ComplianceQuotes:
         def replace(match: re.Match[str]) -> str:
             words = match.group(1) or match.group(2)
             folded = normalize_verbatim(words).rstrip(".,")
-            if len(folded) < _MIN_VERIFIED_QUOTE_CHARS:
+            if len(folded) < _MIN_VERIFIED_QUOTE_CHARS or _is_address(folded):
                 return match.group()
             cited = _attributed_part_ids(text, match)
             label = self._source_label(folded, cited)
@@ -502,6 +570,8 @@ class ComplianceQuotes:
                 self.verified_quote_seen = True
                 if not any(known == words for known, _ in self.verified_quotes):
                     self.verified_quotes.append((words, label))
+                return match.group()
+            if self._is_echo(folded):
                 return match.group()
             return self._mark_unverified(match.group())
 
@@ -539,11 +609,12 @@ class ComplianceQuotes:
                 j += 1
             passage = " ".join(part for part in run if part)
             folded = normalize_verbatim(passage).rstrip(".,")
-            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS:
+            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS and not _is_address(folded):
                 label = self._source_label(folded, None)
                 if label is None:
-                    self.changed = True
-                    lines[j - 1] += UNVERIFIED_QUOTE_TAG
+                    if not self._is_echo(folded):
+                        self.changed = True
+                        lines[j - 1] += UNVERIFIED_QUOTE_TAG
                 else:
                     self.verified_quote_seen = True
                     if not any(known == passage for known, _ in self.verified_quotes):

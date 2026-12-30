@@ -2167,6 +2167,7 @@ async def _dispatch_code_owned_compliance_conversation(
     from portal.platform.inference.router.compliance_quotes import ComplianceQuotes
 
     quotes = ComplianceQuotes()
+    quotes.add_conversation([{"role": "user", "content": question}])
     quotes.add_evidence_packet(packet)
     if dated:
         # A dated read returns no packet; ground its quotes on the text in force that day.

@@ -1562,6 +1562,9 @@ def _init_ns_loop_state(
     """Initialise per-turn guards, budgets, and dispatch state for the non-stream tool loop."""
     tool_calls = _collect_tool_calls(data)
     dispatchable = bool(ns_tools) and _all_offered(tool_calls, ns_tools)
+    quote_filter = ComplianceQuotes() if is_compliance_workspace(workspace_id) else None
+    if quote_filter is not None:
+        quote_filter.add_conversation(list(req_body.get("messages") or []))
     return _NonStreamLoopState(
         messages=list(req_body.get("messages") or []),
         tool_calls=tool_calls,
@@ -1579,7 +1582,7 @@ def _init_ns_loop_state(
             _select_explicit_required_tools,
         )
         + cad_pending_delivery(list(req_body.get("messages") or []), set(ns_tools), workspace_id),
-        quote_filter=(ComplianceQuotes() if is_compliance_workspace(workspace_id) else None),
+        quote_filter=quote_filter,
     )
 
 

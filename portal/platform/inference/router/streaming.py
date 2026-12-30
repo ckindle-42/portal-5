@@ -1297,6 +1297,8 @@ async def _tool_loop_frames(
     request_id = _corr_id() or f"chatcmpl-p5-{int(time.time())}"
     cell: dict[str, Any] = {}
     quotes = ComplianceQuotes() if is_compliance_workspace(workspace_id) else None
+    if quotes is not None:
+        quotes.add_conversation(list(body.get("messages") or []))
     frames = _tool_loop_frames_impl(
         backend_url,
         body,
