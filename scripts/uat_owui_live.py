@@ -256,7 +256,14 @@ def _call_completed(call: dict[str, Any]) -> bool:
         parsed = json.loads(output)
     except json.JSONDecodeError:
         return True  # plain text, or JSON the audit clipped
-    return not (isinstance(parsed, dict) and bool(parsed.get("error")))
+    return not (
+        isinstance(parsed, dict)
+        and (
+            bool(parsed.get("error"))
+            or parsed.get("isError") is True
+            or parsed.get("success") is False
+        )
+    )
 
 
 def checks_for(

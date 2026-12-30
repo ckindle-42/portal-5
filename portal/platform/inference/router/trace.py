@@ -143,6 +143,10 @@ def _error_message(parsed: dict[str, Any] | None) -> str:
         value = parsed.get(key)
         if isinstance(value, str) and value.strip():
             return value
+    if parsed.get("isError") is True:
+        text = parsed.get("text")
+        if isinstance(text, str) and text.strip():
+            return text
     return ""
 
 
@@ -370,12 +374,19 @@ def _tool_status(parsed: dict[str, Any] | None, error_type: str) -> tuple[bool, 
     etype = declared[:80] if isinstance(declared, str) else ""
     if not etype and parsed.get("timed_out"):
         etype = "timeout"
-    elif not etype and "error" in parsed:
+    elif not etype and ("error" in parsed or parsed.get("isError") is True):
         etype = "tool_error"
     success = bool(parsed.get("success")) if "success" in parsed else not etype
-    if parsed.get("timed_out"):
+    if parsed.get("timed_out") or parsed.get("isError") is True:
         success = False
     return success, etype
+
+
+def tool_result_failed(result: Any) -> bool:
+    """True when a tool payload is a failure, including MCP ``isError``."""
+    parsed = result if isinstance(result, dict) else None
+    success, _etype = _tool_status(parsed, "")
+    return not success
 
 
 def bounded_tool_result(result: Any, *, error_type: str = "") -> dict[str, Any]:

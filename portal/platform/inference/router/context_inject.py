@@ -29,7 +29,7 @@ from portal.platform.inference.router.metrics import (
 )
 from portal.platform.inference.router.preinject import append_text_to_content
 from portal.platform.inference.router.trace import note as trace_note
-from portal.platform.inference.router.trace import note_routing_memory_chars
+from portal.platform.inference.router.trace import note_routing_memory_chars, tool_result_failed
 from portal.platform.inference.router.user_text import is_owui_task_prompt, own_user_text
 from portal.platform.inference.router.workspaces import WORKSPACES
 from portal.platform.inference.tool_registry import tool_registry
@@ -87,7 +87,7 @@ def _extract_snippets(result: dict[str, Any]) -> list[str]:
     gate surfaces a live-contract mismatch (honest-BLOCKED) rather than silently
     dropping grounding.
     """
-    if not isinstance(result, dict) or "error" in result:
+    if not isinstance(result, dict) or tool_result_failed(result):
         return []
     for key in ("results", "memories", "matches", "documents", "hits"):
         items = result.get(key)
@@ -137,7 +137,7 @@ def _dispatch_outcome(source: str, result: dict[str, Any], snippets: list[str]) 
     KB had nothing" (the failure mode that hid auto-RAG being dead for months).
     Auto-context is best-effort, so we do not raise into the request path.
     """
-    if isinstance(result, dict) and "error" in result:
+    if isinstance(result, dict) and tool_result_failed(result):
         logger.warning(
             "auto-context: %s dispatch returned an error, not a miss: %s",
             source,
@@ -276,7 +276,7 @@ async def writeback_memory(workspace_id: str, messages: list[dict[str, Any]], ci
         {"text": text, "category": "fact", "tags": [workspace_id, "auto_writeback"]},
         cid,
     )
-    outcome = "error" if (isinstance(result, dict) and "error" in result) else "stored"
+    outcome = "error" if tool_result_failed(result) else "stored"
     _auto_context_inject_total.labels(source="writeback", outcome=outcome).inc()
 
 

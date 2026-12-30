@@ -1500,7 +1500,13 @@ def _execute_calls(calls: list, turn: int, sandbox: Sandbox, tool_log: list, mes
         error = bool(err) or str(out).startswith("ERROR:")
         if proxied and not error:  # a defined proxy result can still be an error payload
             with contextlib.suppress(json.JSONDecodeError):
-                error = "error" in json.loads(out)
+                parsed = json.loads(out)
+                error = isinstance(parsed, dict) and (
+                    "error" in parsed
+                    or parsed.get("isError") is True
+                    or parsed.get("success") is False
+                    or bool(parsed.get("timed_out"))
+                )
         errors += error
         tool_log.append(
             {
