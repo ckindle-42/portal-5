@@ -162,6 +162,21 @@ def window_of(start: float | str, end: float | str) -> Window:
     return Window(first, last)
 
 
+def _index_catalogued(source: SplunkEvidence, name: str) -> bool:
+    """True when Splunk's index catalog lists this name, even if the window is empty."""
+    try:
+        response = httpx.get(
+            f"{source.url}/services/data/indexes/{name}",
+            params={"output_mode": "json"},
+            auth=(source.user, source.password),
+            verify=source.verify,
+            timeout=10.0,
+        )
+    except httpx.RequestError:
+        return False
+    return response.status_code == 200
+
+
 def _indexes(indexes: tuple[str, ...] | list[str] | None, window: Window) -> tuple[str, ...] | None:
     if indexes is None:
         return None
@@ -170,15 +185,17 @@ def _indexes(indexes: tuple[str, ...] | list[str] | None, window: Window) -> tup
         return None
     source = splunk_source(names)
     available = source.available_indexes(window)
-    if not available:
+    missing = sorted(
+        name for name in names if name not in available and not _index_catalogued(source, name)
+    )
+    if missing:
+        if not available:
+            raise ValueError(
+                "Splunk listed no indexes with events in this window and its lookback; check the "
+                "connection, dates, or index names"
+            )
         raise ValueError(
-            "Splunk listed no indexes with events in this window and its lookback; check the "
-            "connection, dates, or index names"
-        )
-    unknown = sorted(set(names) - set(available))
-    if unknown:
-        raise ValueError(
-            f"index {', '.join(unknown)} is not readable; check its spelling and source access"
+            f"index {', '.join(missing)} is not readable; check its spelling and source access"
         )
     return names
 
