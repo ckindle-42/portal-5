@@ -481,7 +481,7 @@ def _p3_uat_parity_scenarios(d: Discovery, tier: int) -> list[QATScenario]:
                 "Obscura: live browser navigate + snapshot",
                 "auto-coding",
                 prompts=(
-                    "Use browser_navigate to open http://host.docker.internal:8080 and then "
+                    "Use browser_navigate to open https://example.com and then "
                     "browser_snapshot to report the page's main heading. Cite the heading "
                     "text exactly as the snapshot returned it.",
                 ),
