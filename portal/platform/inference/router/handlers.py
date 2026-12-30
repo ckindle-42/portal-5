@@ -785,11 +785,13 @@ async def admin_reclaim_idle_memory(
 
     A missing or empty body means "reclaim every idle resident" (unbounded).
     ``{"need_gib": <float>}`` unloads up to that many GiB; ``{}`` returns 422.
+    ``allow_recent: true`` lets a seat served within the reclaim shield be evicted.
     """
     _verify_key(authorization)
     from portal.platform.inference import load_guard
 
     raw = await request.body()
+    allow_recent = False
     if not raw:
         need_bytes = float("inf")
     else:
@@ -804,6 +806,9 @@ async def admin_reclaim_idle_memory(
         need_gib = body["need_gib"]
         if not isinstance(need_gib, (int, float)) or not math.isfinite(need_gib) or need_gib <= 0:
             raise HTTPException(status_code=422, detail="need_gib must be a positive finite number")
+        allow_recent = body.get("allow_recent", False)
+        if not isinstance(allow_recent, bool):
+            raise HTTPException(status_code=422, detail="allow_recent must be a boolean")
         need_bytes = float(need_gib) * 1024**3
     ollama = (
         next((b.url for b in registry.list_backends() if b.type == "ollama"), None)
@@ -813,7 +818,9 @@ async def admin_reclaim_idle_memory(
     if load_guard.GUARD is None or not ollama:
         raise HTTPException(status_code=503, detail="load guard not initialised")
     try:
-        reclaim = await load_guard.GUARD.reclaim_idle_memory(ollama.rstrip("/"), need_bytes)
+        reclaim = await load_guard.GUARD.reclaim_idle_memory(
+            ollama.rstrip("/"), need_bytes, allow_recent=allow_recent
+        )
     except load_guard.LoadRefusedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:

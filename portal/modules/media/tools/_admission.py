@@ -83,7 +83,9 @@ def _pipeline_api_key() -> str:
     return (os.environ.get("PIPELINE_API_KEY") or os.environ.get("PORTAL_API_KEY") or "").strip()
 
 
-async def request_pipeline_reclaim(need_gib: float) -> dict[str, list[dict[str, Any]]] | None:
+async def request_pipeline_reclaim(
+    need_gib: float, *, allow_recent: bool = False
+) -> dict[str, list[dict[str, Any]]] | None:
     """Ask Pipeline's load guard to evict idle LLM residents covering ``need_gib``."""
     if need_gib <= 0:
         return {"unloads": [], "residents": []}
@@ -93,7 +95,9 @@ async def request_pipeline_reclaim(need_gib: float) -> dict[str, list[dict[str, 
         return None
     url = f"{_pipeline_url()}/admin/reclaim-idle"
     headers = {"Authorization": f"Bearer {api_key}"}
-    payload = {"need_gib": round(float(need_gib), 3)}
+    payload: dict[str, Any] = {"need_gib": round(float(need_gib), 3)}
+    if allow_recent:
+        payload["allow_recent"] = True
     try:
         async with httpx.AsyncClient(timeout=RECLAIM_TIMEOUT_S) as client:
             resp = await client.post(url, headers=headers, json=payload)
@@ -217,7 +221,10 @@ async def admit(model_key: str) -> dict[str, Any] | None:
     if needed_gb <= free_gb:
         return None
 
-    reclaim = await request_pipeline_reclaim(needed_gb - free_gb)
+    # Evict a recent seat only when the job's peak exceeds free memory.
+    reclaim = await request_pipeline_reclaim(
+        needed_gb - free_gb, allow_recent=free_gb < estimated_gb
+    )
     free_gb = await free_unified_gb()
     if free_gb is None or needed_gb <= free_gb:
         return None
