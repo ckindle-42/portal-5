@@ -607,17 +607,34 @@ def _stage4_timeout(pid: str) -> float:
     return 360.0
 
 
+_STAGE4_PROMPTS_20261230: frozenset[str] = frozenset(
+    {
+        "auto-audio::music",
+        "auto-audio::video",
+        "auto-coding",
+        "auto-coding::bigfix",
+        "auto-coding::cad",
+        "auto-compliance",
+        "auto-general-uncensored",
+        "auto-research",
+        "auto-spl",
+        "security-reviewer",
+    }
+)
+
+
 def _stage4_prompt_note(pid: str) -> str:
     """Seat-specific -tools prompt, dated from the commit that introduced it."""
-    direct = pid in _STAGE4_TOOL_ACTIONS
-    action = _STAGE4_TOOL_ACTIONS.get(pid) or _STAGE4_TOOL_ACTIONS.get(pid.split("::", 1)[0])
+    root = pid.split("::", 1)[0]
+    key = pid if pid in _STAGE4_TOOL_ACTIONS else root
+    action = _STAGE4_TOOL_ACTIONS.get(key)
     if action is None or action[0] not in workspace_tools_for(pid):
         return ""
     date = (
         "2026-12-30"
-        if pid in ("auto-coding::cad", "security-reviewer")
+        if key in _STAGE4_PROMPTS_20261230
         else "2026-11-23"
-        if pid == "auto-general-uncensored" or not direct
+        if key != pid
         else "2026-11-22"
     )
     return (
@@ -650,6 +667,24 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
         "Use the generate_image tool to generate a PNG of a red lighthouse on a cliff "
         "at dusk, then cite the saved file path.",
     ),
+    "auto-audio::music": (
+        "music_models",
+        "Use the music_models tool to list the available music engines and report which "
+        "one is available.",
+    ),
+    "auto-audio::video": (
+        "video_models",
+        "Use the video_models tool to list the configured video models and report the default.",
+    ),
+    "auto-coding": (
+        "execute_python",
+        "Use the execute_python tool to compute 17 * 23 - 456 / 8 and report the result.",
+    ),
+    "auto-coding::bigfix": (
+        "web_search",
+        "Use the web_search tool to look up the BigFix relevance inspector for the "
+        "operating system and cite the source.",
+    ),
     "auto-coding::cad": (
         "generate_part",
         "Use the generate_part tool to create a 10 mm cube, then report the bounding box "
@@ -676,9 +711,25 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
         "and the affected product.",
     ),
     "auto-general-uncensored": (
-        "web_search",
-        "Use the web_search tool to look up the current Python 3.13 release status, "
-        "then cite the tool result.",
+        "remember",
+        "Use the remember tool to store that my preferred shell is zsh, then confirm "
+        "what you stored.",
+    ),
+    "auto-compliance": (
+        "nerc_cip_requirement",
+        "Use the nerc_cip_requirement tool to look up CIP-007-6 R2 Part 2.2 and cite "
+        "its patch evaluation interval.",
+    ),
+    "auto-research": (
+        "kb_search",
+        "Use the kb_search tool to search the knowledge bases for 'portal' and cite the "
+        "top result's kb_id.",
+    ),
+    "auto-spl": (
+        "spl_validate_syntax",
+        "Use the spl_validate_syntax tool to validate this SPL query and report what the "
+        "tool returned: index=main sourcetype=syslog earliest=-24h latest=now | stats "
+        "count by host",
     ),
     "auto-vision": (
         "generate_image",
