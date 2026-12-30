@@ -571,8 +571,8 @@ All commands below are the actual `case` branches in `launch.sh` (or dispatch in
 ./launch.sh pull-models     # cli models pull
 
 ### MLX native services (Apple Silicon)
-./launch.sh start-speech    # Start MLX speech server (:8918) — idempotent, reports if running
-./launch.sh stop-speech     # Stop MLX speech server
+./launch.sh start-speech    # Start or restart MLX speech under launchd; wait for /health (:8918)
+./launch.sh stop-speech     # Stop MLX Speech and verify :8918 no longer answers
 ./launch.sh start-transcribe  # Start mlx-transcribe (:8924)
 ./launch.sh stop-transcribe   # Stop mlx-transcribe
 ./launch.sh pull-asr-models   # Fetch/verify MLX ASR weights (:8924 Parakeet+Sortformer, :8918 Qwen3-ASR); idempotent
