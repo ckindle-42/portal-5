@@ -100,7 +100,9 @@ Return exactly one JSON object and no Markdown:
   an assumption you need is stated as an assumption, never as the user's.
 - Every substantive finding must identify the evidence or the assumption it rests on.
 - The material may be a question, decision, plan, comparison, or draft. Judge what it asks.
-- If it asks a question, one finding claim states the answer in the form asked.
+- If it asks a question or for advice, your first finding claim states your direct answer
+  in the form asked, under any assumption you name; missing context is listed in
+  missing_evidence and never withholds the answer.
 - SUPPORT: the request or proposal is sound as given; no change is required. A question
   that can be answered as asked without material conditions is a SUPPORT.
 - REVISE: it is sound only with the changes or conditions you name. A missing constraint
@@ -122,14 +124,24 @@ _REPAIR_MAX_TOKENS = 2048
 _SYNTHESIS_CONTRACT = """
 You are Portal Council Review's synthesizer. Code has already determined the
 decision from the full configured roster. You may explain that decision, but
-you MUST NOT change it.
+you MUST NOT change it. The decision is the roster's tally on the request, not
+the answer to it: on a question, SUPPORT means answerable as asked, REVISE means
+answerable with the conditions a reviewer named, REJECT means the premise is
+wrong; either way the reply still answers the question.
 
 Use only the supplied review material and validated reviewer records. Do not
 invent claims or evidence. Attribute material findings to reviewer ids. Preserve
 meaningful dissent and missing evidence.
 
 The first line of your reply answers the original request directly, in the form
-it asked for. Do not start with a heading or a vote word.
+it asked for, as the council's best judgement in plain language: never a
+heading, a vote word, a restatement of the vote, or a statement that more
+information is needed. For a question or request for advice, give the
+recommendation the reviewers' findings support together and name the assumption
+it rests on when they named conditions; when the findings support no answer, say
+the council cannot answer and why. Never present one reviewer's opinion as the
+council's answer. State what would change the recommendation in the
+Recommendation section, and list it under the Conditions heading.
 
 When the code-determined decision is ESCALATE because no vote reached the
 required threshold or a seat did not vote, the first line still answers the
@@ -1134,13 +1146,7 @@ async def _synthesize(
     )
     text = result.text.strip()
     if result.called and text:
-        # Keep the machine decision in the body; delivery leads with the answer.
-        prefix = (
-            f"**Code-determined decision: {aggregate.decision}**  \n"
-            f"Participation: {aggregate.participating}/{aggregate.roster}; "
-            f"votes: {aggregate.votes}.\n\n"
-        )
-        return prefix + _with_seat_report(text, opinions), result
+        return _with_seat_report(text, opinions), result
     return _with_seat_report(_fallback_markdown(aggregate, opinions, settled), opinions), result
 
 
@@ -1611,23 +1617,6 @@ def prepare_council_request(council: dict[str, Any], body: dict[str, Any]) -> di
     return merged
 
 
-def _latency_notice(
-    content: str,
-    council: dict[str, Any],
-    speed: dict[str, Any],
-    reviewer_count: int,
-    elapsed: float,
-) -> str:
-    if not council.get("latency_notice"):
-        return content
-    order = "sequential " if speed["sequential"] else ""
-    notice = (
-        f"_Council review took {elapsed:.1f} seconds for {reviewer_count} {order}advisor reviews "
-        "and final synthesis._"
-    )
-    return f"{notice}\n\n{content}"
-
-
 def _plain_line(line: str) -> str:
     return re.sub(r"[*_`]+", "", line).strip()
 
@@ -1651,22 +1640,10 @@ def _usable_answer_line(line: str) -> str:
     return line.strip()
 
 
-def _answer_from_recommendation(content: str) -> str:
-    block = _RECOMMENDATION_BLOCK.search(content)
-    if not block:
-        return ""
-    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", block.group(1)) if part.strip()]
-    for paragraph in paragraphs:
-        for line in paragraph.splitlines():
-            answer = _usable_answer_line(line)
-            if answer:
-                return answer
-    return ""
-
-
-def _answer_lead(content: str) -> str:
-    """First sentence that answers the request, skipping wrappers and bare verdicts."""
-    for line in content.splitlines():
+def _answer_span(content: str) -> tuple[str, int, int]:
+    """The request's answer text and the line span [start, end) that holds it."""
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
         stripped = line.strip()
         if not stripped:
             continue
@@ -1674,28 +1651,78 @@ def _answer_lead(content: str) -> str:
             break
         answer = _usable_answer_line(stripped)
         if answer:
-            return answer
-    return _answer_from_recommendation(content)
+            return answer, index, index + 1
+    block = _RECOMMENDATION_BLOCK.search(content)
+    if not block:
+        return "", -1, -1
+    start = content[: block.start(1)].count("\n")
+    body = block.group(1).splitlines()
+    begin = next((offset for offset, line in enumerate(body) if line.strip()), -1)
+    if begin < 0:
+        return "", -1, -1
+    end = begin
+    while end < len(body) and body[end].strip():
+        end += 1
+    answer = next((found for found in map(_usable_answer_line, body[begin:end]) if found), "")
+    if not answer:
+        return "", -1, -1
+    return answer, start + begin, start + end
 
 
-def _lead_with_answer(content: str) -> str:
-    lead = _answer_lead(content)
-    if not lead:
+def _answer_first(content: str) -> str:
+    """Deliver the answer once, before the review body it was written in."""
+    answer, start, end = _answer_span(content)
+    if start < 0:
         return content
-    first = next((line.strip() for line in content.splitlines() if line.strip()), "")
-    if _plain_line(first) == _plain_line(lead):
-        return content
-    return f"{lead}\n\n{content}"
+    lines = content.splitlines()
+    first = next((position for position, line in enumerate(lines) if line.strip()), -1)
+    if start == first:
+        if _plain_line(lines[start]) == _plain_line(answer):
+            return content
+        lines[start] = answer
+        return "\n".join(lines)
+    lifted = list(lines[start:end])
+    if _plain_line(lifted[0]) != _plain_line(answer):
+        lifted[0] = answer
+    rest = re.sub(r"\n{3,}", "\n\n", "\n".join([*lines[:start], *lines[end:]])).strip()
+    block = _RECOMMENDATION_BLOCK.search(rest)
+    if block is not None and not block.group(1).strip():
+        rest = _RECOMMENDATION_BLOCK.sub("", rest, count=1).strip()
+    lead = "\n".join(lifted).strip()
+    return f"{lead}\n\n{rest}" if rest else lead
 
 
-def _deliver_council_content(
-    content: str,
+def _audit_footer(
+    aggregate: CouncilAggregate,
     council: dict[str, Any],
     speed: dict[str, Any],
     reviewer_count: int,
     elapsed: float,
 ) -> str:
-    return _lead_with_answer(_latency_notice(content, council, speed, reviewer_count, elapsed))
+    """Elapsed time and the code-determined tally, after the answer."""
+    parts: list[str] = []
+    if council.get("latency_notice"):
+        order = "sequential " if speed["sequential"] else ""
+        parts.append(
+            f"_Council review took {elapsed:.1f} seconds for {reviewer_count} {order}advisor "
+            "reviews and final synthesis._"
+        )
+    parts.append(
+        f"**Code-determined decision: {aggregate.decision}**  \n"
+        f"Participation: {aggregate.participating}/{aggregate.roster}; votes: {aggregate.votes}."
+    )
+    return "\n\n".join(parts)
+
+
+def _deliver_council_content(
+    content: str,
+    aggregate: CouncilAggregate,
+    council: dict[str, Any],
+    speed: dict[str, Any],
+    reviewer_count: int,
+    elapsed: float,
+) -> str:
+    return f"{_answer_first(content)}\n\n{_audit_footer(aggregate, council, speed, reviewer_count, elapsed)}"
 
 
 async def run_council_review(
@@ -1817,6 +1844,7 @@ async def run_council_review(
                     "role": "assistant",
                     "content": _deliver_council_content(
                         content,
+                        aggregate,
                         council,
                         speed,
                         len(members),
