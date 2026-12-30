@@ -669,16 +669,189 @@ def _nothing_section(record: Record, by_number: dict[int, Record]) -> list[str]:
     return sections
 
 
+_PERSON_CLAIM = 240
+_PERSON_SHOWN = 6
+
+
+def _clip_claim(text: object, limit: int = _PERSON_CLAIM) -> str:
+    plain = _plain(text)
+    if len(plain) <= limit:
+        return plain
+    return plain[: limit - 1].rstrip() + "…"
+
+
+def _finding_unshown(finding: Record) -> list[str]:
+    checks = finding.get("checks") or {}
+    if not isinstance(checks, dict):
+        return []
+    missing = [str(value) for value, found in checks.items() if not found]
+    missing.sort(key=lambda value: (not any(ch.isdigit() for ch in value), -len(value)))
+    return missing[:3]
+
+
+def _open_steps(verdict: Record) -> str:
+    opened = [step for step in verdict.get("steps") or [] if int(step.get("open") or 0) > 0]
+    if not opened:
+        return ""
+    return f"{len(opened)} step{'s' if len(opened) != 1 else ''} left open."
+
+
+def _unshown_note(values: list[Any]) -> str:
+    if not values:
+        return ""
+    named = ", ".join(f"`{_plain(value)}`" for value in values[:3])
+    return f" The write-up names {named}, which its own rows do not show."
+
+
+def _sure_case(verdict: Record) -> str:
+    line = f"Case {verdict['case']}: {_case_head(verdict)}."
+    if extra := _open_steps(verdict):
+        line += f" {extra}"
+    line += _unshown_note(list(verdict.get("unshown") or [])[:3])
+    if verdict.get("open"):
+        line += f" Not settled: {_clip_claim(verdict['open'], 180)}"
+    return line
+
+
+def _person_case(verdict: Record, limit: int = _PERSON_CLAIM) -> list[str]:
+    statement = verdict.get("statement") or verdict.get("claim") or ""
+    facts = verdict.get("facts") or {}
+    where = _plain(facts.get("where") or verdict.get("where") or "place not stated")
+    when = _plain(facts.get("when") or verdict.get("when") or "time not stated")
+    number = verdict.get("case", verdict.get("number"))
+    return [
+        f"- Case {number}: {_clip_claim(statement, limit)}",
+        f"  {where}; {when}.",
+    ]
+
+
+def _person_finding(finding: Record, limit: int = _PERSON_CLAIM) -> list[str]:
+    lines = [
+        f"- Finding {finding['number']}, called {_plain(finding.get('says'))}: "
+        f"{_clip_claim(finding.get('claim'), limit)}"
+    ]
+    if note := _unshown_note(_finding_unshown(finding)):
+        lines.append(f"  {note.strip()}")
+    return lines
+
+
+def _person_next(
+    action: list[Record], decisions: list[Record], uncovered: list[Record], pending: bool
+) -> str:
+    if pending:
+        return "This run has not finished its review. Ask to continue it, or ask about a finding."
+    if action:
+        return (
+            "These cases were marked to act on. You still decide. "
+            "Ask for a case number to see the rows behind it."
+        )
+    if decisions or uncovered:
+        return (
+            "A person still needs to decide the items above. "
+            "Ask about one of them, or ask to see the rows."
+        )
+    return (
+        "Nothing was marked to act on. Ask to see the rows behind this, "
+        "or ask about anything left unsettled."
+    )
+
+
+def _person_found(
+    record: Record, shown_cases: list[Record], ordinary: list[Record], uncovered: list[Record]
+) -> list[str]:
+    lines = ["What was found"]
+    pending_cases = [] if record.get("verdicts") else list(record.get("cases") or [])
+    listed = shown_cases or ordinary or pending_cases
+    case_limit = 900 if len(listed) == 1 else _PERSON_CLAIM
+    for item in listed[:_PERSON_SHOWN]:
+        lines.extend(_person_case(item, case_limit))
+    if len(listed) > _PERSON_SHOWN:
+        lines.append(f"- and {len(listed) - _PERSON_SHOWN} more cases.")
+    findings = uncovered
+    if not record.get("verdicts"):
+        rank = {"hostile": 0, "unsettled": 1, "ordinary": 2}
+        findings = sorted(
+            record.get("findings") or [],
+            key=lambda finding: (rank.get(str(finding.get("says")), 3), finding.get("number") or 0),
+        )
+    if findings:
+        lines.append("Findings:" if not record.get("verdicts") else "Findings no case covers:")
+        finding_limit = 700 if len(findings) == 1 else _PERSON_CLAIM
+        for finding in findings[:_PERSON_SHOWN]:
+            lines.extend(_person_finding(finding, finding_limit))
+        if len(findings) > _PERSON_SHOWN:
+            lines.append(f"- and {len(findings) - _PERSON_SHOWN} more findings.")
+    if not listed and not findings:
+        lines.append("No case and no finding was handed in.")
+    return lines
+
+
+def _person_coverage(record: Record, view: Record | None) -> list[str]:
+    lines = ["What was not looked at"]
+    looked = _not_looked_at(view or {})
+    lines.extend(looked[:8] or ["- Coverage was not recorded."])
+    if len(looked) > 8:
+        lines.append(f"- and {len(looked) - 8} more coverage lines.")
+    if record.get("unknown_references"):
+        lines.append(
+            "- The report cites result numbers that do not exist: "
+            f"{_rows(sorted(record['unknown_references']))}."
+        )
+    return lines
+
+
+def person_page(record: Record, view: Record | None = None) -> str:
+    """What the person who asked reads: what was found, how sure, gaps, and what to ask."""
+    from . import loop  # noqa: PLC0415 -- loop imports this module
+
+    verdicts = record.get("verdicts") or []
+    action = [verdict for verdict in verdicts if verdict["where"] == "act"]
+    decisions = [verdict for verdict in verdicts if verdict["where"] == "decide"]
+    ordinary = [verdict for verdict in verdicts if verdict["where"] == "ordinary"]
+    owed, called = loop.uncovered(record)
+    uncovered = [*owed, *called]
+    shown_cases = [*action, *decisions]
+    pending = not verdicts and bool(record.get("cases") or record.get("findings"))
+    sections = [
+        (
+            f"{len(action)} case{'s' if len(action) != 1 else ''} to act on, "
+            f"{len(decisions)} decision{'s' if len(decisions) != 1 else ''} wanted, "
+            f"{len(ordinary)} examined as ordinary."
+        ),
+        "",
+        *_person_found(record, shown_cases, ordinary, uncovered),
+        "",
+        "How sure",
+    ]
+    if line := _same_model_line(record):
+        sections.append(line)
+    sure_for = shown_cases or ordinary
+    sections.extend(_sure_case(verdict) for verdict in sure_for[:_PERSON_SHOWN])
+    if pending:
+        sections.append("These cases and findings have not been challenged yet.")
+    elif not sure_for:
+        sections.append("There is no challenged case to measure certainty against.")
+    sections.extend(["", *_person_coverage(record, view), "", "What to ask next"])
+    sections.append(
+        _person_next(action, decisions, uncovered or record.get("findings") or [], pending)
+    )
+    sections.extend(
+        [
+            "",
+            "To check",
+            "The receipt, model settings, and numbered rows stay on the stored run. "
+            "Ask for a cited row by number to check a claim.",
+        ]
+    )
+    return "\n".join(sections).strip() + "\n"
+
+
 def front_page(record: Record, view: Record | None = None) -> str:
     """What the analyst reads first; the lead's full report and its rows stay behind it."""
     verdicts = record.get("verdicts") or []
     findings = _findings_page(record)
     by_number = {finding["number"]: finding for finding in record.get("findings") or []}
     sections: list[str] = []
-    if line := _receipt_line(record):
-        sections.extend([line, ""])
-    if line := _same_model_line(record):
-        sections.extend([line, ""])
     action = [verdict for verdict in verdicts if verdict["where"] == "act"]
     decisions = [verdict for verdict in verdicts if verdict["where"] == "decide"]
     if action:
@@ -714,4 +887,8 @@ def front_page(record: Record, view: Record | None = None) -> str:
             f"- The report cites result numbers that do not exist: "
             f"{_rows(sorted(record['unknown_references']))}."
         )
+    if line := _same_model_line(record):
+        sections.extend(["", line])
+    if line := _receipt_line(record):
+        sections.extend(["", line])
     return "\n".join(sections).strip() + "\n"

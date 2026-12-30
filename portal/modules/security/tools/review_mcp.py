@@ -572,6 +572,8 @@ def investigation_start(
     budget: queries for each investigator; lead_budget: queries for the lead who connects them.
     temperature, top_p, top_k, min_p: optional per-run sampling overrides for the investigator.
     estate: a recorded DuckDB file instead of Splunk. The newest 20 runs are kept.
+    A run started from chat writes its result back into that chat when it finishes, fails, or
+    needs an answer. Do not tell the analyst to check back.
     """
     names = [n.strip() for n in indexes.split(",")] if isinstance(indexes, str) else indexes
     names = [n for n in names if n] if names else None
@@ -595,7 +597,7 @@ def investigation_start(
 
 @mcp.tool()
 def investigation_follow(run_id: str, answer: str | None = None) -> dict[str, Any]:
-    """Return progress or resume; pass the analyst's reply verbatim in answer after a run question."""
+    """Return progress or resume; a chat-started run writes its own result back."""
     return _guard("investigation_follow", lambda: investigations.follow(run_id, answer))
 
 

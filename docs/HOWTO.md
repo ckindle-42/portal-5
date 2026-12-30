@@ -175,9 +175,11 @@ silently. `investigation_start` defaults to 25 queries per investigator, 40 for 
 and 4 investigators at once; follow-up and challenge settings remain those in the workspace.
 Use `investigation_follow` for progress and `investigation_read` for the first page, evidence rows,
 coverage, or a session turn. A run started from chat writes its finish, failure, question, or pause
-back into that same chat. When the run asks a question, reply there; the reviewer calls
-`investigation_follow` with the same run id and your answer to resume that checkpoint. A risk-hunt
-return includes case summaries and evidence counts, with remaining case pages named when capped.
+back into that same chat, leading with what was found, how sure it is, what was not looked at, and
+what to ask next. The receipt and numbered rows stay on the stored run. When the run asks a question,
+reply there; the reviewer calls `investigation_follow` with the same run id and your answer to resume
+that checkpoint. A risk-hunt return includes case summaries and evidence counts, with remaining case
+pages named when capped.
 
 ---
 

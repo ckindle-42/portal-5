@@ -260,8 +260,8 @@ def _finding_tool() -> Record:
                 "Hand in one finding, one call each, before your handoff: what happened, which "
                 "hosts, accounts, addresses and files, and when, in one or two sentences; the "
                 "result numbers its rows are in; and whether you say it is hostile, ordinary or "
-                "unsettled. Every finding not called ordinary is followed by a fresh session, and "
-                "the lead must account for each one."
+                "unsettled. A name decides nothing. Every finding not called ordinary is followed "
+                "by a fresh session, and the lead must account for each one."
             ),
             "parameters": {
                 "type": "object",
@@ -377,8 +377,8 @@ def instructions(
         "before the window and in it; trace costs no query. "
         "Call more with a result number to read the rest of that answer for free. "
         f"Explain what each question will settle. You have {budget} queries. "
-        "Cite numbered results like [R1] beside each claim and put literal values in backticks."
-        + hand_in
+        "Cite numbered results like [R1] beside each claim and put literal values in backticks. "
+        "A name decides nothing; judge the rows." + hand_in
     )
     if can_ask:
         prompt += (
