@@ -383,10 +383,7 @@ def _voice_clone(
         ref = resample_poly(ref, 24000, ref_sr).astype(np.float32)
 
     model = _get_clone_model()
-    # Upstream Higgs v2 zero-shot cloning uses temperature 0.3; 0.7 collapses/drifts.
-    results = list(
-        model.generate(text=text, ref_audio=ref, ref_text=ref_text or "", temperature=0.3)
-    )
+    results = list(model.generate(text=text, ref_audio=ref, ref_text=ref_text or ""))
     if not results:
         return {"error": "clone engine generated no audio"}
     audio_np = np.array(results[0].audio, dtype=np.float32)
