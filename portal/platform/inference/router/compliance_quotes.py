@@ -332,6 +332,7 @@ class ComplianceQuotes:
         self.positive_result_seen = False
         self.positive_result_with_failed_read = False
         self.requirement_named = False
+        self.requirement_invoked = False
         self.verified_quote_seen = False
         self.verified_quotes: list[tuple[str, str]] = []
         self.heading_seen = False
@@ -487,6 +488,8 @@ class ComplianceQuotes:
         folded_text = " ".join(normalize_verbatim(body).upper().split())
         if any(requirement_id in folded_text for requirement_id in self.requirement_ids):
             self.requirement_named = True
+        if _REQUIREMENT_ID.search(body):
+            self.requirement_invoked = True
 
         def replace(match: re.Match[str]) -> str:
             words = match.group(1) or match.group(2)
@@ -504,15 +507,18 @@ class ComplianceQuotes:
 
         return self._clean_blockquotes(QUOTED_SPAN.sub(replace, text))
 
+    def _has_grounding(self) -> bool:
+        return bool(self.part_sources or self.other_sources or self.requirement_invoked)
+
     def _mark_unverified(self, span: str) -> str:
-        # No retrieved source text means nothing to verify against (a correct abstention): no label.
-        if not (self.part_sources or self.other_sources):
+        # Nothing retrieved and no requirement invoked: a correct abstention, nothing to verify against.
+        if not self._has_grounding():
             return span
         self.changed = True
         return span + UNVERIFIED_QUOTE_TAG
 
     def _clean_blockquotes(self, text: str) -> str:
-        if not (self.part_sources or self.other_sources):
+        if not self._has_grounding():
             return text
         lines = text.split("\n")
         out: list[str] = []
