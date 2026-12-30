@@ -33,7 +33,7 @@ from .evidence import EvidenceSource, Window
 from .evidence_duckdb import DuckDBEvidence
 from .evidence_splunk import SplunkEvidence
 from .loop import Complete, Record
-from .render import front_page
+from .render import front_page, person_page
 from .team import FOLLOW_DEFAULTS, coverage, investigate, resume_paused
 
 _WORKERS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigator")
@@ -732,7 +732,7 @@ def _status(record: Record) -> Record:
     verdicts = record.get("verdicts") or []
     findings = record.get("findings") or []
     owed, called = loop.uncovered(record)
-    return {
+    status: Record = {
         "id": record["id"],
         "status": record["status"],
         "source": source.get("kind", "duckdb"),
@@ -787,6 +787,12 @@ def _status(record: Record) -> Record:
         "unsupported": sum(1 for values in checks.values() if not values),
         "unknown_references": record.get("unknown_references", []),
     }
+    if record.get("chat_id"):
+        status["chat"] = (
+            "This run writes its result into the originating chat when it finishes, "
+            "fails, or needs an answer. The analyst does not need to check back."
+        )
+    return status
 
 
 def start(
@@ -977,15 +983,28 @@ def _investigation_chat_text(record: Record) -> str:
         return _guard_chat_text("investigation_read", text, "investigation store")
     if status in {"failed", "exhausted"}:
         reason = record.get("error") or status
-        return _guard_chat_text(
-            "investigation_read",
-            f"Investigation `{run_id}` {status}.{period}\n\n{reason}",
-            "investigation store",
+        text = (
+            f"The investigation did not finish.{period}\n\n"
+            f"{reason}\n\n"
+            "There is no finding from this run. Ask to start it again after the failure is cleared.\n\n"
+            f"To check: run `{run_id}`."
         )
-    page = front_page(record, coverage(record))
+        return _guard_chat_text("investigation_read", text, "investigation store")
+    if status == "cancelled":
+        text = (
+            f"The investigation was cancelled.{period}\n\n"
+            "It stopped before a finished report. What was handed in so far is below.\n\n"
+            f"{person_page(record, coverage(record))}\n"
+            f"Run `{run_id}`."
+        )
+        return _guard_chat_text("investigation_read", text, "investigation store")
+    page = person_page(record, coverage(record))
+    lead = (
+        "The investigation finished." if status == "complete" else f"The investigation is {status}."
+    )
     return _guard_chat_text(
         "investigation_read",
-        f"Investigation `{run_id}` finished.{period}\n\n{page}",
+        f"{lead}{period}\n\n{page}Run `{run_id}`.",
         "investigation store",
     )
 
