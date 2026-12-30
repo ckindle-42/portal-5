@@ -2197,6 +2197,7 @@ def _maybe_retry_ungrounded_answer(
                 turn.repeat_guard,
                 turn.require_tool,
                 list(turn.current_body.get("messages") or []),
+                draft_text=getattr(hop_state, "content_buf", ""),
             )
         )
         if ask is not None:
