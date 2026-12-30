@@ -320,8 +320,27 @@ class RequestSlot:
             "chat priority: holding background workspace %s while a chat turn is active",
             workspace_id,
         )
+        # A parked request must not occupy the shared slots the chat turn needs.
+        parked, self._held = self._held, []
+        for sem in reversed(parked):
+            sem.release()
+        await self._wait_while_chatting(
+            workspace_id, disconnected, CHAT_PRIORITY_WAIT_S, chat_turn_active, chat_tool_active
+        )
+        for sem in parked:
+            await sem.acquire()
+            self._held.append(sem)
+
+    @staticmethod
+    async def _wait_while_chatting(
+        workspace_id: str,
+        disconnected: Callable[[], Awaitable[bool]] | None,
+        limit_s: float,
+        chat_turn_active: Callable[[], bool],
+        chat_tool_active: Callable[[], bool],
+    ) -> None:
         started = time.monotonic()
-        deadline = started + max(0.0, CHAT_PRIORITY_WAIT_S)
+        deadline = started + max(0.0, limit_s)
         while chat_turn_active() and not chat_tool_active():
             if disconnected is not None and await disconnected():
                 raise HTTPException(status_code=499, detail="Client disconnected")

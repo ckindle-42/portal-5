@@ -983,10 +983,16 @@ def _investigation_chat_text(record: Record) -> str:
         return _guard_chat_text("investigation_read", text, "investigation store")
     if status in {"failed", "exhausted"}:
         reason = record.get("error") or status
+        so_far = "Nothing was handed in before it stopped, so this run says nothing either way."
+        if record.get("findings") or record.get("cases"):
+            so_far = (
+                "What was handed in before it stopped is below.\n\n"
+                f"{person_page(record, coverage(record)).strip()}"
+            )
         text = (
             f"The investigation did not finish.{period}\n\n"
             f"{reason}\n\n"
-            "There is no finding from this run. Ask to start it again after the failure is cleared.\n\n"
+            f"{so_far}\n\nAsk to start it again after the failure is cleared.\n\n"
             f"To check: run `{run_id}`."
         )
         return _guard_chat_text("investigation_read", text, "investigation store")

@@ -806,26 +806,51 @@ def person_page(record: Record, view: Record | None = None) -> str:
 
     verdicts = record.get("verdicts") or []
     action = [verdict for verdict in verdicts if verdict["where"] == "act"]
-    decisions = [verdict for verdict in verdicts if verdict["where"] == "decide"]
     ordinary = [verdict for verdict in verdicts if verdict["where"] == "ordinary"]
+    context = [verdict for verdict in verdicts if verdict["where"] == "context"]
+    settled = ("act", "ordinary", "context")
+    # An unreviewed case, or a placement this page does not know, is a person's to decide.
+    decisions = [verdict for verdict in verdicts if verdict["where"] not in settled]
     owed, called = loop.uncovered(record)
+    numbers = {number for verdict in verdicts for number in verdict.get("buried") or []}
+    buried = [item for item in record.get("findings") or [] if item.get("number") in numbers]
+    open_findings = len(owed) + len(buried)
     uncovered = [*owed, *called]
     shown_cases = [*action, *decisions]
     pending = not verdicts and bool(record.get("cases") or record.get("findings"))
-    sections = [
-        (
+    if pending:
+        headline = (
+            f"Cases handed in: {len(record.get('cases') or [])}. "
+            f"Findings handed in: {len(record.get('findings') or [])}. "
+            "None has been reviewed yet."
+        )
+    else:
+        headline = (
             f"{len(action)} case{'s' if len(action) != 1 else ''} to act on, "
             f"{len(decisions)} decision{'s' if len(decisions) != 1 else ''} wanted, "
-            f"{len(ordinary)} examined as ordinary."
-        ),
+            f"{len(ordinary)} examined as ordinary"
+            + (f", {len(context)} kept as historical context" if context else "")
+            + "."
+            + (f" Findings a person must settle: {open_findings}." if open_findings else "")
+        )
+    sections = [
+        headline,
         "",
-        *_person_found(record, shown_cases, ordinary, uncovered),
+        *_person_found(record, shown_cases, ordinary or context, uncovered),
+        *(
+            [
+                "Called hostile when found, then ordinary in a case; a person must decide:",
+                *(line for finding in buried for line in _person_finding(finding)),
+            ]
+            if buried
+            else []
+        ),
         "",
         "How sure",
     ]
     if line := _same_model_line(record):
         sections.append(line)
-    sure_for = shown_cases or ordinary
+    sure_for = shown_cases or ordinary or context
     sections.extend(_sure_case(verdict) for verdict in sure_for[:_PERSON_SHOWN])
     if pending:
         sections.append("These cases and findings have not been challenged yet.")
@@ -833,7 +858,9 @@ def person_page(record: Record, view: Record | None = None) -> str:
         sections.append("There is no challenged case to measure certainty against.")
     sections.extend(["", *_person_coverage(record, view), "", "What to ask next"])
     sections.append(
-        _person_next(action, decisions, uncovered or record.get("findings") or [], pending)
+        _person_next(
+            action, decisions, buried or uncovered or record.get("findings") or [], pending
+        )
     )
     sections.extend(
         [
