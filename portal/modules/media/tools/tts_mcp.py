@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import secrets
+import urllib.parse
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
@@ -175,6 +176,23 @@ async def _speech_speak(text: str, voice: str) -> dict[str, Any]:
         if "error" in published:
             return published
         url = published["url"]
+        verify = r.headers.get("x-clone-verify", "")
+        heard = urllib.parse.unquote(r.headers.get("x-clone-heard", ""))
+        if verify == "unverified":
+            detail = f' (heard: "{heard}")' if heard else ""
+            return {
+                "status": "unverified",
+                "verified": False,
+                "voice": voice,
+                "filename": published["filename"],
+                "download_url": url,
+                "audio_bytes": len(r.content),
+                "heard": heard,
+                "message": (
+                    f"Spoke {len(text)} chars with '{voice}', but verification was unsure"
+                    f"{detail}. Listen before using. [Download audio]({url})"
+                ),
+            }
         return {
             "status": "success",
             "voice": voice,
@@ -232,10 +250,14 @@ async def openai_audio_speech(request: Request) -> Response:
     if r.status_code == 200 and not r.headers.get("content-type", "").startswith(
         "application/json"
     ):
+        headers = {"Content-Disposition": "attachment; filename=speech.wav"}
+        for key in ("x-clone-verify", "x-clone-heard"):
+            if key in r.headers:
+                headers[key] = r.headers[key]
         return Response(
             content=r.content,
             media_type="audio/wav",
-            headers={"Content-Disposition": "attachment; filename=speech.wav"},
+            headers=headers,
         )
     payload = (
         r.json()

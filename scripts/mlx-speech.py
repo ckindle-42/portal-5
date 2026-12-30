@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -375,8 +376,8 @@ _CLONE_ACTIVE_RMS = 0.005
 _CLONE_MAX_TRAILING_SILENCE_S = 3.0
 _CLONE_CHUNK_MAX_CHARS = 240
 _CLONE_CHUNK_PAUSE_S = 0.25
-_CLONE_MIN_PHONEME_RATIO = 0.85
-_CLONE_MAX_SPAN_DIFF = 5
+_CLONE_MIN_UNSURE_RATIO = 0.50
+_CLONE_CUTOFF_PHONEMES = 10
 _en_g2p: Any = None
 
 
@@ -486,32 +487,63 @@ def _clone_phonemes(text: str, language: str | None) -> str:
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
-def _clone_words_match(requested: str, heard: str, language: str | None) -> bool:
-    """Accept transcripts that sound like the request; reject dropped or wrong spans."""
+def _header_safe_text(text: str, limit: int = 400) -> str:
+    """Encode transcript text into a single-line RFC-safe HTTP header value."""
+    compact = " ".join(text.split())
+    if len(compact) > limit:
+        compact = compact[: limit - 3].rstrip() + "..."
+    return urllib.parse.quote(compact, safe=" .,!?;:'\"-()/@")
+
+
+def _is_plain_alpha_token(token: str) -> bool:
+    return token.strip(".,!?;:\"'()—–-").isalpha()
+
+
+def _clone_transcript_verdict(
+    requested: str, heard: str, language: str | None
+) -> tuple[str, float]:
+    """Classify ASR transcript as verified, unsure, or reject with similarity score."""
     from difflib import SequenceMatcher
 
     req_plain = "".join(c for c in requested.casefold() if c.isalnum())
     heard_plain = "".join(c for c in heard.casefold() if c.isalnum())
     if not req_plain:
-        return True
+        return "verified", 1.0
     if not heard_plain:
-        return False
+        return "reject", 0.0
     if req_plain == heard_plain:
-        return True
+        return "verified", 1.0
     pa = _clone_phonemes(requested, language)
     pb = _clone_phonemes(heard, language)
     if not pa:
-        return True
+        return "verified", 1.0
     if not pb:
-        return False
+        return "reject", 0.0
+    if pa == pb:
+        return "verified", 1.0
     sm = SequenceMatcher(None, pa, pb, autojunk=False)
-    if sm.ratio() < _CLONE_MIN_PHONEME_RATIO:
-        return False
-    worst = max(
-        (max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in sm.get_opcodes() if tag != "equal"),
-        default=0,
-    )
-    return worst < _CLONE_MAX_SPAN_DIFF
+    ratio = sm.ratio()
+    if ratio < _CLONE_MIN_UNSURE_RATIO:
+        return "reject", ratio
+    ops = sm.get_opcodes()
+    tokens = requested.split()
+    if (
+        ops
+        and ops[0][0] == "delete"
+        and (ops[0][2] - ops[0][1]) >= _CLONE_CUTOFF_PHONEMES
+        and tokens
+        and _is_plain_alpha_token(tokens[0])
+    ):
+        return "reject", ratio
+    if (
+        ops
+        and ops[-1][0] == "delete"
+        and (ops[-1][2] - ops[-1][1]) >= _CLONE_CUTOFF_PHONEMES
+        and tokens
+        and _is_plain_alpha_token(tokens[-1])
+    ):
+        return "reject", ratio
+    return "unsure", ratio
 
 
 def _clone_trailing_silence_s(audio_np: Any, sr: int) -> float:
@@ -542,32 +574,34 @@ def _clone_generate(model: Any, text: str, ref: Any, ref_text: str) -> list[Any]
     return list(model.generate(**kwargs))
 
 
-def _clone_take_reject(
+def _clone_take_check(
     text: str, audio_np: Any, sr: int, path: Path, language: str | None = "English"
-) -> str | None:
+) -> tuple[str, str, float]:
     import numpy as np
 
     duration = len(audio_np) / float(sr) if sr else 0.0
     words = max(1, len(_clone_words(text)))
     if duration < max(0.5, 0.12 * words):
-        return f"too short ({duration:.1f}s)"
+        return "reject", f"too short ({duration:.1f}s)", 0.0
     if duration > _clone_max_seconds(text) + 1.0:
-        return f"too long ({duration:.1f}s)"
+        return "reject", f"too long ({duration:.1f}s)", 0.0
     rms = float(np.sqrt(np.mean(np.square(audio_np)))) if len(audio_np) else 0.0
     if rms < _CLONE_MIN_RMS:
-        return "near-silent"
+        return "reject", "near-silent", 0.0
     trailing_s = _clone_trailing_silence_s(audio_np, sr)
     if trailing_s > _CLONE_MAX_TRAILING_SILENCE_S:
-        return f"trailing silence ({trailing_s:.1f}s)"
+        return "reject", f"trailing silence ({trailing_s:.1f}s)", 0.0
     if not _asr_model_cached(QWEN3_ASR_MODEL):
-        return "ASR model not cached"
+        return "reject", "ASR model not cached", 0.0
     asr_lang = language if language and language.casefold() != "auto" else None
     heard = _transcribe(str(path), asr_lang)
     if "error" in heard:
-        return str(heard["error"])
-    if not _clone_words_match(text, str(heard.get("text") or ""), language):
-        return "spoken words did not match the request"
-    return None
+        return "reject", str(heard["error"]), 0.0
+    heard_text = str(heard.get("text") or "").strip()
+    verdict, score = _clone_transcript_verdict(text, heard_text, language)
+    if verdict in ("verified", "unsure"):
+        return verdict, heard_text, score
+    return "reject", "spoken words did not match the request", score
 
 
 def _clone_chunk(
@@ -577,11 +611,13 @@ def _clone_chunk(
     ref_text: str,
     path: Path,
     language: str | None,
-) -> tuple[Any, int] | str:
-    """Synthesize and verify one chunk, returning (audio_np, sr) or an error reason."""
+) -> tuple[Any, int, str | None] | str:
+    """Synthesize and verify one chunk, returning (audio_np, sr, unverified_heard) or error."""
     import numpy as np
     import soundfile as sf
 
+    best_unsure: tuple[float, Any, int, str] | None = None
+    prev_heard_plain: str | None = None
     last_reject = "clone engine generated no audio"
     for attempt in range(1, _CLONE_ATTEMPTS + 1):
         results = _clone_generate(model, chunk, ref, ref_text)
@@ -591,11 +627,30 @@ def _clone_chunk(
         audio_np = np.array(results[0].audio, dtype=np.float32)
         out_sr = int(getattr(results[0], "sample_rate", 24000) or 24000)
         sf.write(str(path), audio_np, out_sr)
-        reject = _clone_take_reject(chunk, audio_np, out_sr, path, language)
-        if reject is None:
-            return audio_np, out_sr
-        last_reject = reject
-        logger.warning("Clone take %d/%d rejected: %s", attempt, _CLONE_ATTEMPTS, reject)
+        status, detail, score = _clone_take_check(chunk, audio_np, out_sr, path, language)
+        if status == "verified":
+            return audio_np, out_sr, None
+        if status == "unsure":
+            heard_plain = "".join(c for c in detail.casefold() if c.isalnum())
+            if best_unsure is None or score > best_unsure[0]:
+                best_unsure = (score, audio_np, out_sr, detail)
+            logger.warning(
+                "Clone take %d/%d unverified (ratio=%.2f, heard=%r)",
+                attempt,
+                _CLONE_ATTEMPTS,
+                score,
+                detail,
+            )
+            if prev_heard_plain is not None and heard_plain == prev_heard_plain:
+                break
+            prev_heard_plain = heard_plain
+            continue
+        last_reject = detail
+        logger.warning("Clone take %d/%d rejected: %s", attempt, _CLONE_ATTEMPTS, detail)
+    if best_unsure is not None:
+        _, audio_np, out_sr, heard = best_unsure
+        sf.write(str(path), audio_np, out_sr)
+        return audio_np, out_sr, heard
     return last_reject
 
 
@@ -632,9 +687,19 @@ def _voice_clone(
             with contextlib.suppress(OSError):
                 output_path.unlink()
             return {"error": f"Voice clone did not speak the requested sentence ({res})."}
-        return {"status": "success", "file_path": str(output_path), "backend": CLONE_MODEL}
+        _, _, heard = res
+        out: dict[str, Any] = {
+            "status": "success",
+            "file_path": str(output_path),
+            "backend": CLONE_MODEL,
+            "verified": heard is None,
+        }
+        if heard is not None:
+            out["heard"] = heard
+        return out
 
     parts: list[Any] = []
+    unverified_heard: list[str] = []
     out_sr = 24000
     tmp_path = output_path.with_suffix(".chunk.wav")
     try:
@@ -644,7 +709,9 @@ def _voice_clone(
                 with contextlib.suppress(OSError):
                     output_path.unlink()
                 return {"error": f"Voice clone failed on chunk {idx}/{len(chunks)} ({res})."}
-            audio_np, out_sr = res
+            audio_np, out_sr, heard = res
+            if heard is not None:
+                unverified_heard.append(heard)
             if parts:
                 parts.append(np.zeros(int(out_sr * _CLONE_CHUNK_PAUSE_S), dtype=np.float32))
             parts.append(audio_np)
@@ -652,7 +719,15 @@ def _voice_clone(
         with contextlib.suppress(OSError):
             tmp_path.unlink()
     sf.write(str(output_path), np.concatenate(parts), out_sr)
-    return {"status": "success", "file_path": str(output_path), "backend": CLONE_MODEL}
+    out = {
+        "status": "success",
+        "file_path": str(output_path),
+        "backend": CLONE_MODEL,
+        "verified": not unverified_heard,
+    }
+    if unverified_heard:
+        out["heard"] = " / ".join(unverified_heard)
+    return out
 
 
 def _resolve_host_ref(ref: str) -> Path | None:
@@ -834,10 +909,16 @@ async def openai_audio_speech(request: Request) -> Response:
     with contextlib.suppress(OSError):
         Path(audio_path).unlink()
 
+    headers = {"Content-Disposition": "attachment; filename=speech.wav"}
+    if "verified" in result:
+        headers["X-Clone-Verify"] = "verified" if result["verified"] else "unverified"
+        if not result["verified"] and result.get("heard"):
+            headers["X-Clone-Heard"] = _header_safe_text(str(result["heard"]))
+
     return Response(
         content=audio_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=speech.wav"},
+        headers=headers,
     )
 
 
