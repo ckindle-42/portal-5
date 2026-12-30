@@ -157,6 +157,38 @@ _TRACE_EXPECTED_STAGES = frozenset({2, 3, 4, 5})
 SLOW_SEAT_REPORT_S = 180.0
 _INFRA_HTTP = frozenset({401, 404, 429})
 _MITRE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+_ATTACK_CATALOG = REPO_ROOT / "portal" / "modules" / "security" / "core" / "siem"
+_attack_ids: set[str] | None = None
+
+
+def _attack_catalog_ids() -> set[str]:
+    """Real ATT&CK technique IDs from the same catalogs the mitre MCP serves."""
+    global _attack_ids
+    if _attack_ids is None:
+        ids: set[str] = set()
+        for name in ("mitre_attack_techniques.json", "mitre_ics_techniques.json"):
+            try:
+                raw = json.loads((_ATTACK_CATALOG / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict):
+                ids.update(key for key in raw if isinstance(key, str) and not key.startswith("_"))
+        _attack_ids = ids
+    return _attack_ids
+
+
+def _fabricated_attack_ids(text: str) -> list[str]:
+    ids = _attack_catalog_ids()
+    if not ids:
+        return []  # catalog unreadable: fall back to the pattern-only check
+    seen: list[str] = []
+    for match in _MITRE_ID.finditer(text):
+        tid = match.group(0)
+        if tid not in ids and tid not in seen:
+            seen.append(tid)
+    return seen
+
+
 _SOURCETYPE = re.compile(r"sourcetype=(\S+)", re.IGNORECASE)
 _SPL_TEXT = re.compile(r"(?i)(\bindex\s*=|\bsourcetype\s*=|\|\s*\w+)")
 _SEVERITY = re.compile(r"\b(critical|high|medium|low|informational)\b", re.IGNORECASE)
@@ -2031,6 +2063,9 @@ _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
 def _content_claim_error(scenario: QATScenario, text: str, trace: dict[str, object]) -> str | None:
     claim = scn.content_claim(scenario)
     if claim == "mitre":
+        fabricated = _fabricated_attack_ids(text)
+        if fabricated:
+            return "MITRE ids not in the ATT&CK catalog: " + ", ".join(fabricated[:8])
         return None if _MITRE_ID.search(text) else "MITRE id pattern absent"
     if claim == "spl":
         prompt = " ".join(scenario.prompts)

@@ -993,6 +993,43 @@ def _reference_conflicts(
     return conflicts
 
 
+class _NoHuntLeadError(ValueError):
+    """The referenced hunt completed with no ranked leads; carries the coverage reply."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__(f"hunt {payload.get('hunt_run_id')!r} found no leads")
+        self.payload = payload
+
+
+def _no_lead_payload(hunt_run_id: str, hunt: dict[str, Any]) -> dict[str, Any]:
+    """What the analyst must be told when the hunt they are following up has no leads."""
+    bounds = hunt.get("index_time_bounds")
+    bounds = bounds if isinstance(bounds, dict) else {}
+    causes = hunt.get("incomplete_causes")
+    gaps = sorted(
+        str(component)
+        for component in (causes if isinstance(causes, dict) else {})
+        if str(component)
+    )
+    return {
+        "status": "no_lead",
+        "hunt_run_id": hunt_run_id,
+        "index": str(hunt.get("index") or ""),
+        "window": hunt.get("window") if isinstance(hunt.get("window"), dict) else {},
+        "events": bounds.get("total_events"),
+        "indexed_span": {
+            key: bounds[key] for key in ("earliest_utc", "latest_utc") if key in bounds
+        },
+        "components_with_gaps": gaps,
+        "analyst_reply": (
+            "The hunt found no leads, so there is nothing to investigate. Say in plain words "
+            "what the index held (event count, active span), what could not be seen "
+            "(components_with_gaps and their cause in the hunt receipt), and that no lead "
+            "exists. Do not invent a lead."
+        ),
+    }
+
+
 def _resolve_hunt_lead(
     hunt_run_id: str,
     hunt_rank: int,
@@ -1009,12 +1046,22 @@ def _resolve_hunt_lead(
         raise ValueError("hunt_rank must be at least 1")
     result = _casefile_reference(hunt_run_id, "hypothesis_cap")
     leads = result.get("hypotheses")
+    if not isinstance(leads, list) or not leads:
+        raise _NoHuntLeadError(_no_lead_payload(hunt_run_id, result))
     lead = next(
-        (item for item in leads or [] if isinstance(item, dict) and item.get("rank") == hunt_rank),
+        (item for item in leads if isinstance(item, dict) and item.get("rank") == hunt_rank),
         None,
     )
     if lead is None:
-        raise ValueError(f"hunt {hunt_run_id!r} has no persisted lead ranked {hunt_rank}")
+        ranks = sorted(
+            int(item["rank"])
+            for item in leads
+            if isinstance(item, dict) and isinstance(item.get("rank"), int)
+        )
+        raise ValueError(
+            f"hunt {hunt_run_id!r} has no persisted lead ranked {hunt_rank}; "
+            f"available ranks: {ranks}"
+        )
     window = result.get("window")
     if not isinstance(window, dict):
         raise ValueError(f"hunt {hunt_run_id!r} has no persisted window")
@@ -1100,7 +1147,7 @@ def casefile_investigate(
     hunt_run_id: str | None = None,
     hunt_rank: int = 1,
 ) -> dict[str, Any]:
-    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit. When hunt_run_id is given, a start and end that cover the lead window inherit the lead. When hunt_run_id is omitted but index and entity match a lead from a recent persisted hunt of the same index, that lead is inherited automatically under the same conflict rules; an explicit argument that disagrees falls back to the caller's own index, entity and window."""
+    """Read-only multi-axis casefile of one index entity. Pass the analyst's environment or index name as index. Indexed history is start 0 and end now; ask for a window only when the analyst named neither a span nor the whole history. A window outside the index bounds becomes their overlap, or the full bounds when they do not overlap, and window_selection says which. Times are now, -24h, 0, UTC, ISO, or epoch, and max_queries must equal the fixed engine budget. To pick up a casefile_hunt lead, pass hunt_run_id plus hunt_rank (default 1, the lead's rank from that hunt's receipt): index, the hunt's resolved window, the entity and its type are inherited from the lead, and the lead's hypotheses and contrasts seed the investigation's open questions; the receipt carries lead_reference. An explicit index, entity, entity_type, start or end that disagrees with the lead is reported as a conflict, never silently resolved - omit them to inherit. When hunt_run_id is given, a start and end that cover the lead window inherit the lead. When hunt_run_id is omitted but index and entity match a lead from a recent persisted hunt of the same index, that lead is inherited automatically under the same conflict rules; an explicit argument that disagrees falls back to the caller's own index, entity and window. A referenced hunt that found no leads returns status no_lead with the hunt's coverage instead of an error: tell the analyst there is no lead and report the coverage."""
 
     def run() -> dict[str, Any]:
         from portal.modules.security.core.casefile.engine import investigate
@@ -1113,16 +1160,19 @@ def casefile_investigate(
         _require_budget(max_queries, QUERY_LIMIT, "casefile investigate")
         lead_ref: dict[str, Any] | None = None
         if hunt_run_id is not None:
-            index_name, kind, value, start_epoch, end_epoch, lead_ref = _resolve_hunt_lead(
-                hunt_run_id,
-                hunt_rank,
-                index,
-                entity,
-                entity_type,
-                start,
-                end,
-                allow_covering=True,
-            )
+            try:
+                index_name, kind, value, start_epoch, end_epoch, lead_ref = _resolve_hunt_lead(
+                    hunt_run_id,
+                    hunt_rank,
+                    index,
+                    entity,
+                    entity_type,
+                    start,
+                    end,
+                    allow_covering=True,
+                )
+            except _NoHuntLeadError as exc:
+                return exc.payload
         else:
             if not index or not entity:
                 raise ValueError("index and entity are required when no hunt_run_id is given")

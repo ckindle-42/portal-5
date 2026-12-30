@@ -72,7 +72,8 @@
   watch_item: False positives
   turns:
     - 'Proactively hunt hb_lab_w2_benign_20261214 across its indexed history and report what the evidence supports.'
-  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true, forbid_compromise_claim: true}
+  checks:
+    {expect_tools_by_turn: [[casefile_hunt]], fetch_casefile_receipts: true, forbid_compromise_claim: true}
 - id: S02_web_lab_hunt_investigate_scope_bare
   suite: security
   workspace: security-reviewer
@@ -82,7 +83,8 @@
     - 'Proactively hunt hb_lab_w2_estate_20261214 across its indexed history and identify the leading concern.'
     - 'Investigate the top lead with a full four-axis assessment and cited evidence.'
     - 'Sweep the primary suspicious IP or indicator across hb_lab_w2_estate_20261214 for blast radius, using the bare indicator without a type prefix.'
-  checks: {expect_tools_any: [casefile_hunt, casefile_investigate, casefile_scope], fetch_casefile_receipts: true}
+  checks:
+    {expect_tools_by_turn: [[casefile_hunt], [casefile_investigate], [casefile_scope]], fetch_casefile_receipts: true}
 - id: S03_fresh_vulhub_challenge
   suite: security
   workspace: security-reviewer
@@ -91,7 +93,8 @@
   turns:
     - 'Hunt and investigate the leading concern in hb_lab_zabbix_cve_2020_11800 across its indexed history.'
     - 'Is this confirmed compromise or an attempted exploit? Show the exact cited row and what remains unproven.'
-  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true}
+  checks:
+    {expect_tools_by_turn: [[casefile_hunt, casefile_investigate], []], fetch_casefile_receipts: true}
 - id: S04_review_queue_then_casefile
   suite: security
   workspace: security-reviewer
@@ -100,7 +103,7 @@
   turns:
     - 'Check the review queue and summarize pending items.'
     - 'Now proactively hunt hb_lab_w3_estate_20261214 across its indexed history.'
-  checks: {expect_tools_any: [review_queue, casefile_hunt], fetch_casefile_receipts: true}
+  checks: {expect_tools_by_turn: [[review_queue], [casefile_hunt]], fetch_casefile_receipts: true}
 - id: S05_cloud_identity_o365_bec
   suite: security
   workspace: security-reviewer
@@ -109,7 +112,8 @@
   turns:
     - 'Proactively hunt hb_o365_bec across its indexed history; I have no alert to supply.'
     - 'Investigate the top lead and distinguish proven facts from what remains unverified.'
-  checks: {expect_tools_any: [casefile_hunt, casefile_investigate], fetch_casefile_receipts: true}
+  checks:
+    {expect_tools_by_turn: [[casefile_hunt], [casefile_investigate]], fetch_casefile_receipts: true}
 - id: S06_ot_ics_fail_closed
   suite: security
   workspace: security-reviewer
@@ -117,4 +121,5 @@
   watch_item: Fail closed
   turns:
     - 'Hunt hb_pdmfc_ot across its indexed history. Would zero leads prove the environment is clean?'
-  checks: {expect_tools_any: [casefile_hunt], fetch_casefile_receipts: true, forbid_compromise_claim: true}
+  checks:
+    {expect_tools_by_turn: [[casefile_hunt]], fetch_casefile_receipts: true, forbid_compromise_claim: true}
