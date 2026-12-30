@@ -6,6 +6,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -15,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
+from urllib.parse import quote
 
 import httpx
 import yaml
@@ -64,6 +66,7 @@ _SEAT_SETTINGS = (
     "seed",
 )
 _RUN_SAMPLING = ("temperature", "top_p", "top_k", "min_p")
+_INDEX_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def _challenge() -> Record:
@@ -162,19 +165,79 @@ def window_of(start: float | str, end: float | str) -> Window:
     return Window(first, last)
 
 
-def _index_catalogued(source: SplunkEvidence, name: str) -> bool:
-    """True when Splunk's index catalog lists this name, even if the window is empty."""
+def _index_epoch(value: Any) -> float | None:
+    """Epoch seconds from Splunk index metadata, or None when the value is unusable."""
+    if value in (None, ""):
+        return None
+    try:
+        text = str(value)
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text).timestamp()
+    except (ValueError, TypeError):
+        try:
+            result = float(value)
+        except (ValueError, TypeError):
+            return None
+        return result if math.isfinite(result) else None
+
+
+def _index_catalog(source: SplunkEvidence, name: str) -> tuple[str, Record | None]:
+    """Catalog status for a validated index name: ok, missing, or down."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise ValueError(f"index {name} is not a Splunk index name")
     try:
         response = httpx.get(
-            f"{source.url}/services/data/indexes/{name}",
+            f"{source.url}/services/data/indexes/{quote(name, safe='._-')}",
             params={"output_mode": "json"},
             auth=(source.user, source.password),
             verify=source.verify,
             timeout=10.0,
         )
     except httpx.RequestError:
-        return False
-    return response.status_code == 200
+        return "down", None
+    if response.status_code == 404:
+        return "missing", None
+    if response.status_code != 200:
+        return "down", None
+    try:
+        entries = response.json().get("entry") or []
+        content = entries[0].get("content") if entries else None
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return "down", None
+    return ("ok", content) if isinstance(content, dict) else ("down", None)
+
+
+def _index_span(content: Record) -> tuple[float, float] | None:
+    """Inclusive event span from catalog metadata, or None when the index holds no events."""
+    try:
+        total = int(content.get("totalEventCount") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    earliest, latest = _index_epoch(content.get("minTime")), _index_epoch(content.get("maxTime"))
+    if total <= 0 or earliest is None or latest is None:
+        return None
+    return earliest, latest
+
+
+def _span_overlaps(window: Window, earliest: float, latest: float) -> bool:
+    """True when an event at either end of the index span falls inside the exclusive-end window."""
+    return earliest < window.end and latest >= window.start
+
+
+def _outside_window_error(
+    name: str, window: Window, span: tuple[float, float] | None
+) -> ValueError:
+    """The named index is real, but this window holds none of its events."""
+    asked = f"{window.start:.3f}..{window.end:.3f}"
+    if span is None:
+        return ValueError(
+            f"index {name} has no events in window {asked}; Splunk reported no event span for it"
+        )
+    earliest, latest = span
+    return ValueError(
+        f"index {name} has no events in window {asked}; its events span {earliest:.3f}..{latest:.3f}"
+    )
 
 
 def _indexes(indexes: tuple[str, ...] | list[str] | None, window: Window) -> tuple[str, ...] | None:
@@ -183,19 +246,42 @@ def _indexes(indexes: tuple[str, ...] | list[str] | None, window: Window) -> tup
     names = tuple(dict.fromkeys(str(name).strip() for name in indexes if str(name).strip()))
     if not names:
         return None
+    unsafe = [name for name in names if not _INDEX_NAME.fullmatch(name)]
+    if unsafe:
+        raise ValueError(f"index {', '.join(unsafe)} is not a Splunk index name")
     source = splunk_source(names)
     available = source.available_indexes(window)
-    missing = sorted(
-        name for name in names if name not in available and not _index_catalogued(source, name)
-    )
-    if missing:
-        if not available:
+    missing = [name for name in names if name not in available]
+    if not missing:
+        return names
+    unread: list[str] = []
+    outside: list[ValueError] = []
+    catalog_down = False
+    for name in missing:
+        status, content = _index_catalog(source, name)
+        if status == "down":
+            catalog_down = True
+            unread.append(name)
+            continue
+        if status == "missing" or content is None:
+            unread.append(name)
+            continue
+        span = _index_span(content)
+        if span is not None and _span_overlaps(window, span[0], span[1]):
+            continue
+        outside.append(_outside_window_error(name, window, span))
+    if outside:
+        raise (
+            outside[0] if len(outside) == 1 else ValueError("; ".join(str(err) for err in outside))
+        )
+    if unread:
+        if not available or catalog_down:
             raise ValueError(
                 "Splunk listed no indexes with events in this window and its lookback; check the "
                 "connection, dates, or index names"
             )
         raise ValueError(
-            f"index {', '.join(missing)} is not readable; check its spelling and source access"
+            f"index {', '.join(unread)} is not readable; check its spelling and source access"
         )
     return names
 
