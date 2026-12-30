@@ -19,7 +19,7 @@ Each model/workspace is tested with a category-mapped prompt (~200 tokens output
 | `vision` | ~200 tokens | Image analysis framework (structured + meta) |
 
 **Mapping (auto-* workspaces — see `WORKSPACE_PROMPT_MAP` in `bench/prompts.py`):**
-- `auto-coding`, `auto-spl`, `auto-documents`, `auto-bigfix`, `auto-cad` → coding
+- `auto-coding`, `auto-spl`, `auto-documents`, `auto-cad` → coding
 - `auto-security`, `auto-redteam`, `auto-redteam-deep`, `auto-blueteam`, `auto-pentest`,
   `auto-purpleteam-deep`, `auto-purpleteam-exec` → security
 - `auto-reasoning`, `auto-agentic`, `auto-data`, `auto-compliance`, `auto-mistral`, `auto-research` → reasoning

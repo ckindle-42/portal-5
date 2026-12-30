@@ -81,7 +81,7 @@ section boundary:
 | `S3` | `Qwen3.6-35B-A3B` *(Ollama)* | `auto-compliance::reading` (**Compliance UAT `C04, C07`** reading provenance & quotes), `auto-daily::fast`, `tools-specialist`, `auto-research::data`. |
 | `S4` | `Gemma 4` *(26B/31B/12B/E4B + oMLX)* | `auto-documents` (Office DOCX/XLSX/PPTX/PDF), `auto-daily::gemma-fast`, `hunt-reasoning`, `auto-council`, `auto-audio` (STT/TTS). |
 | `S5` | Daily / Research / Reasoning | `Nemotron-3.5-Lightning` (`auto-daily`, memory, Jarvis), `Nex-N2-mini` (`auto-research`, RAG), `K2-Horizon`, `glm-4.7-flash` (`auto-reasoning::math`). |
-| `S6` | Coding / CAD / BigFix | `qwen3-coder:30b-a3b` (`auto-coding::cad` with geometry checks, `::bigfix`) and coding specialist variants. |
+| `S6` | Coding / CAD | `qwen3-coder:30b-a3b` (`auto-coding::cad` with geometry checks) and coding specialist variants. |
 | `S7` | Security Fleet & Uncensored | `Inkling-2-Mini` (std + abliterated), `granite4.1`, `qwen3.5-abliterated`, `supergemma4`, `Foundation-Sec-8B`, `mistral-small3.2`, `LFM2.5`. |
 | `S8` | Vision & Heavy MLX Media *(isolated last)* | `qwen3-vl:32b` (`auto-vision`), `Qwen3.5-9B` + native MLX image/music/video (`:8918/:8933/:8935`) so media weights never fragment RAM for earlier LLM sections. |
 | `S9` | Cross-Model & Orchestration ARM Live | `auto` multi-lane routing checks + **live Orchestration ARM** coding-lane wiring (`s9-arm-live-wiring`). |

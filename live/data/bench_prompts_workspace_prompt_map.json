@@ -2,7 +2,6 @@
   "auto": "general",
   "auto-audio": "general",
   "auto-coding": "coding",
-  "auto-coding::bigfix": "coding",
   "auto-coding::cad": "coding",
   "auto-coding::devstral_coder": "coding",
   "auto-coding::gemma4-heretic-coder": "coding",

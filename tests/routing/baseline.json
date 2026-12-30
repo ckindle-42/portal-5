@@ -209,16 +209,6 @@
     "served_model": null,
     "variant": null
   },
-  "routing_examples[27]": {
-    "base": null,
-    "served_model": null,
-    "variant": null
-  },
-  "routing_examples[28]": {
-    "base": "auto-coding",
-    "served_model": "hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k",
-    "variant": null
-  },
   "routing_examples[29]": {
     "base": null,
     "served_model": null,

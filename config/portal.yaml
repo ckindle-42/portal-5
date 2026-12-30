@@ -763,10 +763,6 @@ aliases:
     to: auto-general-uncensored::creative
     remove_after: 2026-12-31
     reason: Uncensored family merge; retain live API callers during migration.
-  auto-bigfix:
-    to: auto-coding::bigfix
-    remove_after: 2026-12-31
-    reason: Coding family merge; retain live API callers during migration.
   auto-cad:
     to: auto-coding::cad
     remove_after: 2026-12-31
@@ -1695,37 +1691,6 @@ workspaces:
         min_p: null
         owui_system_prompt: null
 
-      bigfix:
-        module: general
-        name: 🩹 Portal BigFix Analyst
-        description: |-
-          HCL BigFix endpoint management and patch compliance workspace. Handles: BigFix REST API queries and response parsing, Relevance Language expressions for targeting endpoints, RQL fixlet applicability queries, patch deployment status reporting, computer property retrieval, and compliance gap analysis across managed endpoints. Model_hint pending D10 sec10-bigfix-parse probe results — will be set to the top D10 scorer from TASK_MODEL_EVAL_V9_CANDIDATES.
-        # 2026-09-25: card sampling (0.7/0.8/20) REVERTED same day — on oMLX it breaks tool calls (2-4 of 6 returned as text: the qwen3_coder parser misses a call preceded by text); prior values restored, 6/6. KNOWN_LIMITATIONS P5-OMLX-QWEN3CODER-TOOLTEXT-001 (resolved same day: the pipeline recovers text-written calls; the loss was prompt-shaped, so low temperature never covered it. Card A/B is unblocked.)
-        model_hint: qwen3-coder:30b-a3b-q4_K_M-ctx16k
-        context_limit: 16384
-        temperature: 0.7
-        top_p: 0.8
-        top_k: 20
-        min_p: 0.05
-        repeat_penalty: 1.05
-        # Not the base seat: keep the pre-a537c9d17 effective serving (think unset, no presence pin).
-        presence_penalty: null
-        think: null
-        tools:
-        - execute_python
-        - execute_bash
-        - web_search
-        expose_to_owui: true
-
-        enable_web_search: false
-        # Keep tools optional so general questions do not start a tool loop.
-        predict_limit: null
-        system_prompt_append: null
-        # Replaces the parent coder prompt this variant nulls; BigFix turns otherwise have no identity.
-        owui_system_prompt: |-
-          You are Portal BigFix Analyst. You review and write HCL BigFix Relevance, parse REST and RQL results, and report patch status and computer properties.
-          Answer the user's BigFix question in this reply. Do not narrate a plan to search and then stop. Call web_search only when you need a current inspector or API detail you do not already know; after the tool returns, write the review. Keep tools optional: a plain question is answered without a tool call.
-          When reviewing a Relevance clause, check that each inspector is used at the type it returns and that each comparison uses an operator valid for that type. Name each error, then give a short corrected clause. Do not repeat lines. Stop when the review is complete.
       devstral_coder:
         module: "coding"
         model_hint: "devstral-small-2:latest-ctx8k"

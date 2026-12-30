@@ -59,6 +59,8 @@ FORCE_RESEED = os.environ.get("FORCE_RESEED", "false").lower() == "true"
 IMPORTS_DIR = Path("/imports/openwebui")
 MCP_FILE = IMPORTS_DIR / "mcp-servers.json"
 WORKSPACES_DIR = IMPORTS_DIR / "workspaces"
+# Retired Portal workspace presets still removed by the next seed/reseed.
+RETIRED_WORKSPACE_PRESET_IDS = frozenset({"auto-bigfix", "auto-coding::bigfix"})
 PERSONAS_DIR = Path("/personas")
 # Shared bench-persona prompt bodies (BUILD_PROGRAM_COLLAPSE_V1.md Phase 8) —
 # personas with `prompt_template:` instead of an inline system_prompt read
@@ -738,7 +740,7 @@ async def create_workspaces_async(client: httpx.AsyncClient, token: str) -> None
     # they're expose_to_owui:false but can still have old live presets from
     # before that flag existed) — never touch an OWUI system model like
     # "arena-model", which also happens to have base_model_id=None.
-    known_ws_ids = set(_uwt.load_workspace_raw_tools().keys())
+    known_ws_ids = set(_uwt.load_workspace_raw_tools().keys()) | RETIRED_WORKSPACE_PRESET_IDS
     orphans = overlay_ids & (known_ws_ids - current_ws_ids)
     for ws_id in sorted(orphans):
         try:

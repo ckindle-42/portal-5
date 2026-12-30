@@ -154,8 +154,6 @@ _EXACT_CLAIMS: dict[str, str] = {
     "s2-p2-auto-reasoning": "parity_proof",
     # "should a small team self-host or rent GPU capacity?" — both options must be weighed
     "s2-p2-auto-council": "council_both_options",
-    # BigFix relevance review: the clause's inspector/comparison is the planted error
-    "s2-p3-auto-coding::bigfix": "bigfix_clause",
 }
 
 
@@ -393,11 +391,6 @@ def _phase_coding_cad_docs_data_infra(s: Settings, d: Discovery) -> list[QATScen
             "with the code tool to verify.",
             "code tool executed, code complete",
         ),
-        "auto-coding::bigfix": (
-            "Review this BigFix relevance clause for errors: "
-            "(it of operating system = 'Win') AND exists true.",
-            "correct BigFix analysis",
-        ),
         "auto-coding::cad": (
             "Model a 20mm cube with a 5mm corner fillet in build123d; export STL and render PNG.",
             "STL + PNG artifacts produced",
@@ -612,7 +605,6 @@ _STAGE4_PROMPTS_20261230: frozenset[str] = frozenset(
         "auto-audio::music",
         "auto-audio::video",
         "auto-coding",
-        "auto-coding::bigfix",
         "auto-coding::cad",
         "auto-compliance",
         "auto-general-uncensored",
@@ -679,11 +671,6 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
     "auto-coding": (
         "execute_python",
         "Use the execute_python tool to compute 17 * 23 - 456 / 8 and report the result.",
-    ),
-    "auto-coding::bigfix": (
-        "web_search",
-        "Use the web_search tool to look up the BigFix relevance inspector for the "
-        "operating system and cite the source.",
     ),
     "auto-coding::cad": (
         "generate_part",
