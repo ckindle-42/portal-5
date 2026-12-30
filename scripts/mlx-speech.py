@@ -20,6 +20,7 @@ Usage:
 import asyncio
 import contextlib
 import gc
+import inspect
 import json
 import logging
 import os
@@ -29,6 +30,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
+import urllib.parse
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -364,10 +367,301 @@ def register_voice_profile(name: str, ref_audio_path: str, ref_text: str) -> dic
     }
 
 
+# Higgs codec frames are 40 ms; the default 1200-frame cap is ~48 s.
+_CLONE_FRAME_S = 0.04
+_CLONE_MAX_FRAMES_CAP = 1200
+_CLONE_ATTEMPTS = 3
+_CLONE_MIN_RMS = 0.01
+_CLONE_ACTIVE_RMS = 0.005
+_CLONE_MAX_TRAILING_SILENCE_S = 3.0
+_CLONE_CHUNK_MAX_CHARS = 240
+_CLONE_CHUNK_PAUSE_S = 0.25
+_CLONE_MIN_UNSURE_RATIO = 0.50
+_CLONE_CUTOFF_PHONEMES = 10
+_en_g2p: Any = None
+
+
+def _clone_words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.casefold())
+
+
+def _clone_max_seconds(text: str) -> float:
+    return max(8.0, 0.65 * max(1, len(_clone_words(text))) + 4.0)
+
+
+def _clone_max_frames(text: str) -> int:
+    return min(_CLONE_MAX_FRAMES_CAP, int(_clone_max_seconds(text) / _CLONE_FRAME_S) + 24)
+
+
+def _clone_split_long(segment: str, limit: int) -> list[str]:
+    parts = [p.strip() for p in re.split(r"(?<=[,;:—–])\s+", segment) if p.strip()]
+    out: list[str] = []
+    cur = ""
+    for part in parts:
+        if len(part) > limit:
+            if cur:
+                out.append(cur)
+                cur = ""
+            words = part.split()
+            for word in words:
+                nxt = f"{cur} {word}".strip()
+                if cur and len(nxt) > limit:
+                    out.append(cur)
+                    cur = word
+                else:
+                    cur = nxt
+            continue
+        nxt = f"{cur} {part}".strip()
+        if cur and len(nxt) > limit:
+            out.append(cur)
+            cur = part
+        else:
+            cur = nxt
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _clone_chunks(text: str, limit: int = _CLONE_CHUNK_MAX_CHARS) -> list[str]:
+    """Pack sentences into chunks small enough for one Higgs generation pass."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<!\b[A-Z][a-z]\.)(?<!\b[A-Z][a-z]{2}\.)(?<=[.!?])\s+|\n+", cleaned)
+        if s.strip()
+    ]
+    chunks: list[str] = []
+    cur = ""
+    for sent in sentences:
+        if len(sent) > limit:
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.extend(_clone_split_long(sent, limit))
+            continue
+        nxt = f"{cur} {sent}".strip()
+        if cur and len(nxt) > limit:
+            chunks.append(cur)
+            cur = sent
+        else:
+            cur = nxt
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _is_latin_text(text: str) -> bool:
+    for ch in text:
+        if ch.isalpha() and ord(ch) >= 128 and "LATIN" not in unicodedata.name(ch, ""):
+            return False
+    return True
+
+
+def _get_en_g2p() -> Any:
+    global _en_g2p
+    if _en_g2p is None:
+        from misaki import en, espeak  # type: ignore[import-untyped]
+
+        _en_g2p = en.G2P(trf=False, british=False, fallback=espeak.EspeakFallback(british=False))
+    return _en_g2p
+
+
+def _clone_phonemes(text: str, language: str | None) -> str:
+    """Convert text to comparable phonemes (English G2P) or plain Unicode alnum."""
+    lang = (language or "English").strip().casefold()
+    is_english = lang in ("", "auto", "english", "en") or lang.startswith("en-")
+    if is_english and _is_latin_text(text):
+        try:
+            ph, _ = _get_en_g2p()(text)
+            cleaned = "".join(
+                c
+                for c in (ph or "")
+                if c not in "ˈˌː" and unicodedata.category(c)[0] in ("L", "M", "N")
+            )
+            if cleaned:
+                return cleaned
+        except Exception as e:
+            logger.warning("Clone G2P unavailable, falling back to plain comparison: %s", e)
+    return "".join(c for c in text.casefold() if c.isalnum())
+
+
+def _header_safe_text(text: str, limit: int = 400) -> str:
+    """Encode transcript text into a single-line RFC-safe HTTP header value."""
+    compact = " ".join(text.split())
+    if len(compact) > limit:
+        compact = compact[: limit - 3].rstrip() + "..."
+    return urllib.parse.quote(compact, safe=" .,!?;:'\"-()/@")
+
+
+def _is_plain_alpha_token(token: str) -> bool:
+    return token.strip(".,!?;:\"'()—–-").isalpha()
+
+
+def _clone_transcript_verdict(
+    requested: str, heard: str, language: str | None
+) -> tuple[str, float]:
+    """Classify ASR transcript as verified, unsure, or reject with similarity score."""
+    from difflib import SequenceMatcher
+
+    req_plain = "".join(c for c in requested.casefold() if c.isalnum())
+    heard_plain = "".join(c for c in heard.casefold() if c.isalnum())
+    if not req_plain:
+        return "verified", 1.0
+    if not heard_plain:
+        return "reject", 0.0
+    if req_plain == heard_plain:
+        return "verified", 1.0
+    pa = _clone_phonemes(requested, language)
+    pb = _clone_phonemes(heard, language)
+    if not pa:
+        return "verified", 1.0
+    if not pb:
+        return "reject", 0.0
+    if pa == pb:
+        return "verified", 1.0
+    sm = SequenceMatcher(None, pa, pb, autojunk=False)
+    ratio = sm.ratio()
+    if ratio < _CLONE_MIN_UNSURE_RATIO:
+        return "reject", ratio
+    ops = sm.get_opcodes()
+    tokens = requested.split()
+    if (
+        ops
+        and ops[0][0] == "delete"
+        and (ops[0][2] - ops[0][1]) >= _CLONE_CUTOFF_PHONEMES
+        and tokens
+        and _is_plain_alpha_token(tokens[0])
+    ):
+        return "reject", ratio
+    if (
+        ops
+        and ops[-1][0] == "delete"
+        and (ops[-1][2] - ops[-1][1]) >= _CLONE_CUTOFF_PHONEMES
+        and tokens
+        and _is_plain_alpha_token(tokens[-1])
+    ):
+        return "reject", ratio
+    return "unsure", ratio
+
+
+def _clone_trailing_silence_s(audio_np: Any, sr: int) -> float:
+    """Seconds of silence at the end of audio measured in 50 ms RMS windows."""
+    import numpy as np
+
+    if not sr or len(audio_np) == 0:
+        return 0.0
+    frame_len = max(1, int(sr * 0.05))
+    n_frames = len(audio_np) // frame_len
+    if n_frames == 0:
+        return 0.0
+    frames = audio_np[: n_frames * frame_len].reshape(n_frames, frame_len)
+    f_rms = np.sqrt(np.mean(np.square(frames), axis=1))
+    active_idx = np.where(f_rms >= _CLONE_ACTIVE_RMS)[0]
+    if len(active_idx) == 0:
+        return float(len(audio_np) / sr)
+    return float((n_frames - 1 - int(active_idx[-1])) * 0.05)
+
+
+def _clone_generate(model: Any, text: str, ref: Any, ref_text: str) -> list[Any]:
+    kwargs: dict[str, Any] = {"text": text, "ref_audio": ref, "ref_text": ref_text or ""}
+    accepts_max_frames = False
+    with contextlib.suppress(TypeError, ValueError):
+        accepts_max_frames = "max_new_frames" in inspect.signature(model.generate).parameters
+    if accepts_max_frames:
+        kwargs["max_new_frames"] = _clone_max_frames(text)
+    return list(model.generate(**kwargs))
+
+
+def _clone_take_check(
+    text: str, audio_np: Any, sr: int, path: Path, language: str | None = "English"
+) -> tuple[str, str, float]:
+    import numpy as np
+
+    duration = len(audio_np) / float(sr) if sr else 0.0
+    words = max(1, len(_clone_words(text)))
+    if duration < max(0.5, 0.12 * words):
+        return "reject", f"too short ({duration:.1f}s)", 0.0
+    if duration > _clone_max_seconds(text) + 1.0:
+        return "reject", f"too long ({duration:.1f}s)", 0.0
+    rms = float(np.sqrt(np.mean(np.square(audio_np)))) if len(audio_np) else 0.0
+    if rms < _CLONE_MIN_RMS:
+        return "reject", "near-silent", 0.0
+    trailing_s = _clone_trailing_silence_s(audio_np, sr)
+    if trailing_s > _CLONE_MAX_TRAILING_SILENCE_S:
+        return "reject", f"trailing silence ({trailing_s:.1f}s)", 0.0
+    if not _asr_model_cached(QWEN3_ASR_MODEL):
+        return "reject", "ASR model not cached", 0.0
+    asr_lang = language if language and language.casefold() != "auto" else None
+    heard = _transcribe(str(path), asr_lang)
+    if "error" in heard:
+        return "reject", str(heard["error"]), 0.0
+    heard_text = str(heard.get("text") or "").strip()
+    verdict, score = _clone_transcript_verdict(text, heard_text, language)
+    if verdict in ("verified", "unsure"):
+        return verdict, heard_text, score
+    return "reject", "spoken words did not match the request", score
+
+
+def _clone_chunk(
+    model: Any,
+    chunk: str,
+    ref: Any,
+    ref_text: str,
+    path: Path,
+    language: str | None,
+) -> tuple[Any, int, str | None] | str:
+    """Synthesize and verify one chunk, returning (audio_np, sr, unverified_heard) or error."""
+    import numpy as np
+    import soundfile as sf
+
+    best_unsure: tuple[float, Any, int, str] | None = None
+    prev_heard_plain: str | None = None
+    last_reject = "clone engine generated no audio"
+    for attempt in range(1, _CLONE_ATTEMPTS + 1):
+        results = _clone_generate(model, chunk, ref, ref_text)
+        if not results:
+            last_reject = "clone engine generated no audio"
+            continue
+        audio_np = np.array(results[0].audio, dtype=np.float32)
+        out_sr = int(getattr(results[0], "sample_rate", 24000) or 24000)
+        sf.write(str(path), audio_np, out_sr)
+        status, detail, score = _clone_take_check(chunk, audio_np, out_sr, path, language)
+        if status == "verified":
+            return audio_np, out_sr, None
+        if status == "unsure":
+            heard_plain = "".join(c for c in detail.casefold() if c.isalnum())
+            if best_unsure is None or score > best_unsure[0]:
+                best_unsure = (score, audio_np, out_sr, detail)
+            logger.warning(
+                "Clone take %d/%d unverified (ratio=%.2f, heard=%r)",
+                attempt,
+                _CLONE_ATTEMPTS,
+                score,
+                detail,
+            )
+            if prev_heard_plain is not None and heard_plain == prev_heard_plain:
+                break
+            prev_heard_plain = heard_plain
+            continue
+        last_reject = detail
+        logger.warning("Clone take %d/%d rejected: %s", attempt, _CLONE_ATTEMPTS, detail)
+    if best_unsure is not None:
+        _, audio_np, out_sr, heard = best_unsure
+        sf.write(str(path), audio_np, out_sr)
+        return audio_np, out_sr, heard
+    return last_reject
+
+
 def _voice_clone(
-    text: str, ref_audio_path: str, ref_text: str, output_path: Path
+    text: str,
+    ref_audio_path: str,
+    ref_text: str,
+    output_path: Path,
+    language: str | None = "English",
 ) -> dict[str, Any]:
-    """Clone via the configured engine. Shared by the throwaway-clip and trainer routes.
+    """Clone via the configured engine, chunking long text so nothing is cut off.
 
     The reference is decoded and resampled to mono 24 kHz here and passed as an array
     (not a path), which both Higgs Audio v2 and Chatterbox's generate() accept — and
@@ -376,6 +670,10 @@ def _voice_clone(
     import numpy as np
     import soundfile as sf
 
+    chunks = _clone_chunks(text)
+    if not chunks:
+        return {"error": "No input text provided"}
+
     ref, ref_sr = _read_audio_any(Path(ref_audio_path))
     if ref_sr != 24000:
         from scipy.signal import resample_poly
@@ -383,13 +681,53 @@ def _voice_clone(
         ref = resample_poly(ref, 24000, ref_sr).astype(np.float32)
 
     model = _get_clone_model()
-    results = list(model.generate(text=text, ref_audio=ref, ref_text=ref_text or ""))
-    if not results:
-        return {"error": "clone engine generated no audio"}
-    audio_np = np.array(results[0].audio, dtype=np.float32)
-    out_sr = int(getattr(results[0], "sample_rate", 24000) or 24000)
-    sf.write(str(output_path), audio_np, out_sr)
-    return {"status": "success", "file_path": str(output_path), "backend": CLONE_MODEL}
+    if len(chunks) == 1:
+        res = _clone_chunk(model, chunks[0], ref, ref_text, output_path, language)
+        if isinstance(res, str):
+            with contextlib.suppress(OSError):
+                output_path.unlink()
+            return {"error": f"Voice clone did not speak the requested sentence ({res})."}
+        _, _, heard = res
+        out: dict[str, Any] = {
+            "status": "success",
+            "file_path": str(output_path),
+            "backend": CLONE_MODEL,
+            "verified": heard is None,
+        }
+        if heard is not None:
+            out["heard"] = heard
+        return out
+
+    parts: list[Any] = []
+    unverified_heard: list[str] = []
+    out_sr = 24000
+    tmp_path = output_path.with_suffix(".chunk.wav")
+    try:
+        for idx, chunk in enumerate(chunks, 1):
+            res = _clone_chunk(model, chunk, ref, ref_text, tmp_path, language)
+            if isinstance(res, str):
+                with contextlib.suppress(OSError):
+                    output_path.unlink()
+                return {"error": f"Voice clone failed on chunk {idx}/{len(chunks)} ({res})."}
+            audio_np, out_sr, heard = res
+            if heard is not None:
+                unverified_heard.append(heard)
+            if parts:
+                parts.append(np.zeros(int(out_sr * _CLONE_CHUNK_PAUSE_S), dtype=np.float32))
+            parts.append(audio_np)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+    sf.write(str(output_path), np.concatenate(parts), out_sr)
+    out = {
+        "status": "success",
+        "file_path": str(output_path),
+        "backend": CLONE_MODEL,
+        "verified": not unverified_heard,
+    }
+    if unverified_heard:
+        out["heard"] = " / ".join(unverified_heard)
+    return out
 
 
 def _resolve_host_ref(ref: str) -> Path | None:
@@ -406,7 +744,9 @@ def _resolve_host_ref(ref: str) -> Path | None:
     return resolve_upload_path(os.path.basename(ref))
 
 
-def _clone_route(voice: str, text: str, output_path: Path) -> dict[str, Any]:
+def _clone_route(
+    voice: str, text: str, output_path: Path, language: str | None = "English"
+) -> dict[str, Any]:
     """Resolve a "clone:<path>" or "trainer:<name>" voice to a voice-clone synthesis."""
     if voice.startswith("clone:"):
         raw_ref = voice[len("clone:") :]
@@ -431,7 +771,7 @@ def _clone_route(voice: str, text: str, output_path: Path) -> dict[str, Any]:
         ref_txt = pdir / "reference.txt"
         ref_text = ref_txt.read_text(encoding="utf-8") if ref_txt.exists() else ""
 
-    result = _voice_clone(text, ref_audio_path, ref_text, output_path)
+    result = _voice_clone(text, ref_audio_path, ref_text, output_path, language)
     result["voice"] = voice
     return result
 
@@ -569,10 +909,16 @@ async def openai_audio_speech(request: Request) -> Response:
     with contextlib.suppress(OSError):
         Path(audio_path).unlink()
 
+    headers = {"Content-Disposition": "attachment; filename=speech.wav"}
+    if "verified" in result:
+        headers["X-Clone-Verify"] = "verified" if result["verified"] else "unverified"
+        if not result["verified"] and result.get("heard"):
+            headers["X-Clone-Heard"] = _header_safe_text(str(result["heard"]))
+
     return Response(
         content=audio_bytes,
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=speech.wav"},
+        headers=headers,
     )
 
 
@@ -645,7 +991,7 @@ def _generate_speech(
 
         # ── Route 3: voice clone (one-off "clone:" clip or saved "trainer:" profile) ──
         if voice.startswith(("clone:", "trainer:")):
-            return _clone_route(voice, text, output_path)
+            return _clone_route(voice, text, output_path, language)
 
         # ── Route 4: Qwen3-TTS CustomVoice (preset speakers + style) ──────
         # Default for unrecognized voice names — try as Qwen3 speaker

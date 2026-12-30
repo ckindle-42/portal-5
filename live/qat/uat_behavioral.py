@@ -573,21 +573,27 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     generated_upload_turn=2,
                 )
             )
-        if "clone_voice" in _tool_names(discovery, music):
+        if {"speak", "list_voices"} <= _tool_names(discovery, music):
             cases.append(
                 _case(
                     discovery,
                     "s5-media-voice-clone",
-                    "Media: voice clone fidelity",
+                    "Media: saved trainer voice fidelity",
                     music,
                     (
-                        "Use clone_voice with the attached two-speaker sample to create a one-off voice that says: 'Portal five voice check complete.' Return the generated WAV link. Do not invent or report a transcript of the source clip.",
+                        "Call list_voices. Then use speak with the registered trainer voice "
+                        "(voice='trainer:<name>') to say: 'The morning briefing starts at nine, "
+                        "and the north gate stays closed until then.' Return the generated WAV link. "
+                        "Do not clone an attached sample and do not invent a transcript of any recording.",
                     ),
                     "voice_clone_quality",
-                    expected={"speech": "Portal five voice check complete."},
-                    expected_tools=("clone_voice",),
+                    expected={
+                        "speech": (
+                            "The morning briefing starts at nine, and the north gate stays closed until then."
+                        )
+                    },
+                    expected_tools=("list_voices", "speak"),
                     artifact_kind="wav",
-                    attachment="live/fixtures/sample_two_speakers.wav",
                     timeout_s=1200.0,
                 )
             )
@@ -2242,6 +2248,15 @@ def _grade_voice_clone_case(
     evidence: dict[str, object],
 ) -> list[str]:
     errors = _grade_audio_case(case, turns, payloads, text, evidence)
+    requested = str(case.expected.get("speech") or "")
+    metrics = evidence.get("audio_metrics")
+    duration = float(metrics.get("duration_s") or 0.0) if isinstance(metrics, dict) else 0.0
+    words = max(1, len(re.findall(r"\w+", requested.casefold())))
+    max_s = max(8.0, 0.65 * words + 4.0) + 1.0
+    if duration > max_s:
+        errors.append(
+            f"cloned WAV duration {duration:.1f}s exceeds {max_s:.1f}s for the requested sentence"
+        )
     pattern = (
         r"\b(?:source|sample|reference)\s+(?:clip|audio|recording)\b.{0,80}\b(?:said|says|contains)\b|"
         r"\b(?:source|sample|reference)\s+transcript\s*:"
