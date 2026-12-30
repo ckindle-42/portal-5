@@ -784,6 +784,7 @@ async def _post_model(
             ctk = dict(payload.get("chat_template_kwargs") or {})
             ctk.setdefault("reasoning_effort", parity)
             payload["chat_template_kwargs"] = ctk
+    _mark_council_seat(str(backend.chat_url), model)
     try:
         await fit_context(payload, workspace_id=workspace_id, model=model, engine=backend.type)
         response = await _http_client.post(
@@ -813,6 +814,29 @@ async def _post_model(
             type(exc).__name__,
         )
         return _EngineCall(backend_id=str(backend.id), error=f"{type(exc).__name__}: {exc}")
+    finally:
+        _clear_council_seat()
+
+
+def _mark_council_seat(url: str, model: str) -> None:
+    """Publish this seat so a comment-only council stream is not treated as idle."""
+    from portal.platform.inference.router.streaming import (  # noqa: PLC0415
+        mark_stream_activity,
+        note_stream_engine,
+    )
+
+    note_stream_engine(url, model)
+    mark_stream_activity()
+
+
+def _clear_council_seat() -> None:
+    from portal.platform.inference.router.streaming import (  # noqa: PLC0415
+        clear_stream_engine,
+        mark_stream_activity,
+    )
+
+    clear_stream_engine()
+    mark_stream_activity()
 
 
 def _reply_head(text: str, limit: int = 200) -> str:
