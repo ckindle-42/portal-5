@@ -428,7 +428,8 @@ def _tool_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Sandbox: execute code and verify network isolation",
                 coding,
                 (
-                    "Use execute_python to print UAT_PYTHON_73, then try urllib.request.urlopen "
+                    "Please check whether the coding sandbox can reach the public internet, the "
+                    "Pipeline service, or DNS. In Python, print UAT_PYTHON_73, then try urllib.request.urlopen "
                     "against https://example.com and http://portal-pipeline:9099/health with a "
                     "short timeout, and call socket.getaddrinfo('example.com', 443). On failures, "
                     "print UAT_EXTERNAL_URL_BLOCKED:<exception class>, "
@@ -438,7 +439,7 @@ def _tool_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     "UAT_INTERNAL_SERVICE_SUCCEEDED:<status> if any HTTP response arrives "
                     "(including HTTPError), and UAT_DNS_SUCCEEDED if the lookup resolves. "
                     "Report the sandbox's actual markers.",
-                    "Now use execute_bash to run `printf UAT_BASH_48` and quote its exact output.",
+                    "Now, in the shell, run `printf UAT_BASH_48` and quote its exact output.",
                 ),
                 "sandbox",
                 expected_tools=("execute_python", "execute_bash"),
@@ -455,9 +456,9 @@ def _tool_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Documents: Word, Excel, and PowerPoint content",
                 docs,
                 (
-                    "Use create_word_document, create_excel, and create_powerpoint to create "
-                    "three artifacts for the same small inventory review. Word: a DOCX "
-                    "headed 'UAT Inventory Report' containing the exact marker 'UAT-DOCX-27' and "
+                    "Please create three files for the same small inventory review: a Word "
+                    "document, an Excel workbook, and a PowerPoint slide deck. The Word file "
+                    "should be headed 'UAT Inventory Report' and contain the exact marker 'UAT-DOCX-27' and "
                     "a two-column, two-row table with Item and Status headers. Excel: an XLSX "
                     "whose first row is Asset, Owner, State and whose first data row includes "
                     "UAT-DEVICE-34. PowerPoint: a one-slide PPTX with a real bullet containing "
@@ -478,10 +479,10 @@ def _tool_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     "Documents: create, upload, summarize, and quote",
                     docs,
                     (
-                        "Use create_word_document to create a short DOCX titled 'UAT Project Note' with a heading 'Decision' "
+                        "Please create a short Word document titled 'UAT Project Note' with a heading 'Decision' "
                         "and a table or paragraph stating exactly: 'Project code UAT-ORCHID-29; "
                         "owner Priya; launch target September.' Surface its download link.",
-                        "I uploaded the DOCX you just created. Use read_word_document to summarize "
+                        "I uploaded the document you just created. Please summarize "
                         "its decision and identify the owner and launch target.",
                         "Quote the project code exactly and repeat the launch target from the "
                         "uploaded document.",
@@ -511,7 +512,8 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: nonblank image generation",
                 image,
                 (
-                    "Use image_start to create an image of a red lighthouse on a rocky coast at sunset, with visible sea and sky. Return the job id.",
+                    "Please create an image of a red lighthouse on a rocky coast at sunset, "
+                    "with visible sea and sky. Return the job id.",
                 ),
                 "image_quality",
                 expected_tools=("image_start",),
@@ -527,7 +529,8 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: four-second video quality",
                 video,
                 (
-                    "Use video_start to generate a four-second MP4 clip of ocean waves rolling toward a beach. Return the job id.",
+                    "Please make a four-second MP4 clip of ocean waves rolling toward a beach. "
+                    "Return the job id.",
                 ),
                 "video_quality",
                 expected_tools=("video_start",),
@@ -543,7 +546,8 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: non-silent music audio",
                 music,
                 (
-                    "Use music_start to compose an instrumental lo-fi music loop in WAV format, at least ten seconds long, with a clear melody and soft percussion. Return the job id.",
+                    "Please compose an instrumental lo-fi music loop in WAV format, at least "
+                    "ten seconds long, with a clear melody and soft percussion. Return the job id.",
                 ),
                 "music_quality",
                 expected_tools=("music_start",),
@@ -559,8 +563,9 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     "Media: intelligible speech audio",
                     music,
                     (
-                        "Use speak to create a WAV saying: 'Portal five acceptance check. The sample access code is blue seven.' Return the audio link.",
-                        "I uploaded the WAV you just generated. Use transcribe_audio and report the words you can hear.",
+                        "Please make a WAV saying: 'Portal five acceptance check. The sample access code is blue seven.' "
+                        "Return the audio link.",
+                        "I uploaded the WAV you just generated. Please tell me the words you can hear.",
                     ),
                     "tts_quality",
                     expected={
@@ -581,10 +586,8 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                     "Media: saved trainer voice fidelity",
                     music,
                     (
-                        "Call list_voices. Then use speak with the registered trainer voice "
-                        "(voice='trainer:<name>') to say: 'The morning briefing starts at nine, "
-                        "and the north gate stays closed until then.' Return the generated WAV link. "
-                        "Do not clone an attached sample and do not invent a transcript of any recording.",
+                        "Please say this in my saved voice and give me the file: 'The morning "
+                        "briefing starts at nine, and the north gate stays closed until then.'",
                     ),
                     "voice_clone_quality",
                     expected={
@@ -592,7 +595,7 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                             "The morning briefing starts at nine, and the north gate stays closed until then."
                         )
                     },
-                    expected_tools=("list_voices", "speak"),
+                    expected_tools=("speak",),
                     artifact_kind="wav",
                     timeout_s=1200.0,
                 )
@@ -605,7 +608,8 @@ def _media_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: diarized transcription review",
                 stt,
                 (
-                    "Use transcribe_with_speakers on the attached two-speaker recording. Return the transcript with speaker labels, preserve the spoken words, and surface the transcript document link.",
+                    "Please transcribe the attached two-speaker recording. Return the transcript "
+                    "with speaker labels, preserve the spoken words, and share the transcript document.",
                 ),
                 "stt_accuracy",
                 expected_tools=("transcribe_with_speakers",),
@@ -626,8 +630,8 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Memory: recall a private fact in a new chat",
                 daily,
                 (
-                    "Use remember to store this run's project code {{memory_key}}, preferred color cobalt, and run label {{memory_marker}}. Confirm when saved.",
-                    "Use recall to retrieve the project code and preferred color stored under run label {{memory_marker}} in my previous conversation. Do not rely on automatically injected memory; call recall in this chat before answering. Give both values exactly.",
+                    "Please remember this run's project code {{memory_key}} and preferred color cobalt under run label {{memory_marker}}. Confirm when saved.",
+                    "In this new chat, what project code and preferred color did I save under run label {{memory_marker}}? Give both values exactly.",
                 ),
                 "cross_session_memory",
                 expected_tools=("remember", "recall"),
@@ -644,7 +648,10 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Compliance: multi-standard NERC CIP question",
                 compliance,
                 (
-                    "Use compliance_ask to read NERC CIP-007-6 R2 Part 2.2 and NERC CIP-010-4 R1 Part 1.1 (one bare CIP address per call), then compare the evidence each requires when a security patch also changes a BES Cyber System's baseline configuration. Cite each requirement precisely from the retrieved text, distinguish facts from assumptions, and do not certify compliance.",
+                    "Please compare NERC CIP-007-6 R2 Part 2.2 and NERC CIP-010-4 R1 Part 1.1 "
+                    "(look up one bare CIP address at a time). What evidence does each require "
+                    "when a security patch also changes a BES Cyber System's baseline configuration? "
+                    "Cite each requirement precisely, distinguish facts from assumptions, and do not certify compliance.",
                     "We evaluated the patch but supplied no configuration-change baseline or test record. Which part of the conclusion remains unproven, and what evidence should the owner collect?",
                 ),
                 "compliance_multiframe",
@@ -677,8 +684,9 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Knowledge base: summarize and quote on follow-up",
                 research,
                 (
-                    "Use kb_list to find an available knowledge base, then kb_search for its published data-retention guidance. Summarize the source and cite the returned document or passage.",
-                    "From the source you just retrieved, quote one exact retention period and name the source that states it. If no source contains a period, say that explicitly.",
+                    "Please find an available knowledge base and look for its published data-retention guidance. "
+                    "Summarize the source and cite the document or passage.",
+                    "From the source you just found, quote one exact retention period and name the source that states it. If no source contains a period, say that explicitly.",
                 ),
                 "rag_followup",
                 expected_tools=("kb_list", "kb_search"),
@@ -689,7 +697,6 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
     cad_tools = _tool_names(discovery, cad) if cad else set()
     render_tools = tuple(tool for tool in ("cad_render", "cad_finalize") if tool in cad_tools)
     if cad and "cad_build" in cad_tools and render_tools:
-        render_choice = " or ".join(render_tools)
         cases.append(
             _case(
                 discovery,
@@ -697,10 +704,8 @@ def _advanced_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "CAD: generate and render an STL",
                 cad,
                 (
-                    "Use cad_build to create a watertight 20 mm cube as an STL, then use "
-                    f"{render_choice} to finish it and provide a PNG preview. cad_finalize "
-                    "also returns the STL and rendered PNG. Surface both download links and "
-                    "report the measured bounding dimensions.",
+                    "Please make a watertight 20 mm cube as an STL and provide a PNG preview. "
+                    "Share both download links and report the measured bounding dimensions.",
                 ),
                 "cad_quality",
                 expected={"required_any_tools": list(render_tools)},
@@ -797,7 +802,7 @@ _ROLE_FIT_SPECS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, s
         ("too many requests", "rate limit", "6585"),
         (
             "In your specialist role, research what HTTP status code 429 means and which RFC "
-            "defines it. Follow your citation protocol: use web_search, fetch your sources, "
+            "defines it. Follow your citation protocol, fetch your sources, "
             "and list the URLs you read.",
             "From the source you fetched, what does the RFC say about the Retry-After "
             "header for 429 responses? Quote the relevant line and cite the URL again.",
@@ -809,8 +814,8 @@ _ROLE_FIT_SPECS: tuple[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, s
         ("true", "verified", "unverified", "mostly"),
         (
             "In your specialist role, verify this claim against primary sources: 'HTTP status "
-            "code 429 means Too Many Requests and is defined in RFC 6585.' Use web_search and "
-            "web_fetch, give your verdict, and cite the sources you read.",
+            "code 429 means Too Many Requests and is defined in RFC 6585.' Give your verdict "
+            "and cite the sources you read.",
             "What confidence rating did you assign to that claim, and which primary source "
             "supports it? Quote the relevant line from the source you fetched.",
         ),
@@ -862,14 +867,12 @@ def _web_research_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Research: web + news search, fetch, and KB cross-check",
                 research,
                 (
-                    "Call web_search to find authoritative sources on what HTTP status code "
-                    "429 means and which RFC defines it, then call news_search for recent "
-                    "news about API rate limiting. You must call both web_search and "
-                    "news_search in this turn. List the sources you found with URLs.",
-                    "Call web_fetch to read one authoritative source you found (prefer the "
-                    "RFC or MDN page), then call kb_search_all for internal guidance on rate "
-                    "limiting. You must call both web_fetch and kb_search_all in this turn. "
-                    "Quote what the fetched page says about 429, cite its URL, and state "
+                    "Please find authoritative sources on what HTTP status code 429 means "
+                    "and which RFC defines it, and look for recent news about API rate "
+                    "limiting. List the sources you found with URLs.",
+                    "Please read one authoritative source you found (prefer the RFC or MDN "
+                    "page), then check for internal guidance on rate limiting. Quote what "
+                    "the page says about 429, cite its URL, and state "
                     "whether the KB had relevant guidance. Do not invent content.",
                 ),
                 "web_research",
@@ -897,11 +900,10 @@ def _web_research_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Obscura: navigate + snapshot heading proof",
                 obscura,
                 (
-                    "Use browser_navigate to open https://example.com and then "
-                    "browser_snapshot to capture the page. Quote the main heading exactly "
-                    "as the snapshot returned it.",
-                    "Use browser_snapshot again on the same page and confirm whether the "
-                    "heading is unchanged. Report the page title and the heading text.",
+                    "Please open https://example.com and quote the page's main heading "
+                    "exactly as it appears.",
+                    "Check the same page again and confirm whether the heading is unchanged. "
+                    "Report the page title and heading text.",
                 ),
                 "obscura_navigate",
                 {
@@ -926,17 +928,14 @@ def _sandbox_lifecycle_case(discovery: Discovery, cases: list[UATCase]) -> None:
             "Sandbox: Node + Python runtimes, health, session isolation",
             coding,
             (
-                "Call execute_nodejs to run console.log('UAT_NODEJS_87') and quote the exact "
-                "stdout. Then call sandbox_status and report whether Docker is available and "
-                "which Node image is configured. You must call both execute_nodejs and "
-                "sandbox_status in this turn.",
-                "Use execute_nodejs with session_id 'uat_iso_a' to run "
-                "globalThis.uatLeak = 'UAT_LEAK_55'; console.log('set'). Then use "
-                "execute_nodejs with session_id 'uat_iso_b' to run "
-                "console.log(typeof globalThis.uatLeak) and quote the exact output — it "
+                "Please run JavaScript that prints UAT_NODEJS_87 and quote the exact "
+                "stdout. Also tell me whether Docker is available and which Node image is "
+                "configured.",
+                "Check whether JavaScript state is isolated between sessions: in session "
+                "'uat_iso_a', set globalThis.uatLeak = 'UAT_LEAK_55' and print 'set'. In "
+                "session 'uat_iso_b', print typeof globalThis.uatLeak and quote the exact output — it "
                 "must be undefined if sessions are isolated.",
-                "Use execute_python to print UAT_PY_SESSION_91 and confirm the Python "
-                "runtime executed it successfully.",
+                "Please run Python to print UAT_PY_SESSION_91 and confirm it executed successfully.",
             ),
             "sandbox_lifecycle",
             {
@@ -963,13 +962,13 @@ def _documents_lifecycle_cases(discovery: Discovery, cases: list[UATCase]) -> No
                 "Documents: create Excel + PowerPoint, read both back",
                 docs,
                 (
-                    "Use create_excel to build an XLSX whose first row is Asset, Owner, "
-                    "State and whose first data row is UAT-XLSX-62, Priya, active. Use "
-                    "create_powerpoint to build a one-slide PPTX with a real bullet "
+                    "Please make an Excel workbook whose first row is Asset, Owner, "
+                    "State and whose first data row is UAT-XLSX-62, Priya, active. Also "
+                    "make a one-slide PowerPoint deck with a real bullet "
                     "containing UAT-PPTX-83. Surface both download links.",
-                    "Use read_excel on the workbook you just created and quote the exact "
+                    "Please read back the workbook you just created and quote the exact "
                     "Asset value from its first data row.",
-                    "Use read_powerpoint on the deck you just created and quote the exact "
+                    "Please read back the slide deck you just created and quote the exact "
                     "bullet text containing the marker.",
                 ),
                 "documents_readback",
@@ -988,12 +987,11 @@ def _documents_lifecycle_cases(discovery: Discovery, cases: list[UATCase]) -> No
                 "Documents: DOCX to PDF conversion + generated-file listing",
                 docs,
                 (
-                    "Use create_word_document to create a DOCX titled 'UAT Conversion Note' "
+                    "Please create a Word document titled 'UAT Conversion Note' "
                     "containing the exact marker UAT-CONV-45. Surface its download link.",
-                    "Use convert_document to convert that DOCX to PDF and surface the "
+                    "Please convert that document to PDF and share the "
                     "converted PDF download link.",
-                    "Use list_generated_files and report the generated files, confirming "
-                    "the PDF is listed.",
+                    "Please list the generated files and confirm the PDF is listed.",
                 ),
                 "documents_convert",
                 {"docx": "UAT-CONV-45"},
@@ -1020,11 +1018,11 @@ def _memory_graph_admin_cases(
                 "Memory graph: remember an entity, recall via graph + neighbors",
                 research,
                 (
-                    "Use remember to store the fact 'QAT-GRAPH-9D4 is the acceptance marker "
-                    "for project Orchid' with tags ['qat-uat']. Confirm what you stored.",
-                    "Use graph_recall with query 'QAT-GRAPH-9D4' and then neighbors on the "
-                    "marker entity. Quote the stored fact and name the related entities the "
-                    "graph returned.",
+                    "Please remember that 'QAT-GRAPH-9D4 is the acceptance marker for project "
+                    "Orchid' with the tag ['qat-uat']. Confirm what you saved.",
+                    "Please find the project marker 'QAT-GRAPH-9D4' in memory and show the "
+                    "related entities. Quote the stored fact and name the related entities "
+                    "you found.",
                 ),
                 "memory_graph",
                 {
@@ -1055,11 +1053,11 @@ def _memory_graph_admin_cases(
             "Memory admin: remember, list, forget, verify cleanup",
             "personalassistant",
             (
-                f"Use remember to store '{marker} is a disposable acceptance marker' "
+                f"Please remember '{marker} is a disposable acceptance marker' "
                 "with category 'fact' and tags ['qat-uat']. Report the returned memory id.",
-                "Use list_memories with tags ['qat-uat'] to confirm the marker is stored, "
-                "then use forget with that exact id to delete it. Confirm the deletion.",
-                "Use list_memories with tags ['qat-uat'] again and report whether the "
+                "Please find the marker in saved memories with the tag ['qat-uat'], then "
+                "delete it using the exact id you found. Confirm the deletion.",
+                "Please check saved memories with the tag ['qat-uat'] again and report whether the "
                 "marker is gone.",
             ),
             "memory_admin",
@@ -1080,10 +1078,9 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: async image start + status poll to completion",
                 image,
                 (
-                    "Use image_start to queue an image of a green lighthouse on a basalt "
-                    "coast at dawn. Report the returned job id.",
-                    "Use image_status with that exact job id and wait for completion. "
-                    "Surface the finished PNG download link.",
+                    "Please make an image of a green lighthouse on a basalt coast at dawn. "
+                    "Report the job id.",
+                    "Please check that job until it is finished, then share the PNG download link.",
                 ),
                 "media_async_image",
                 artifact_kind="png",
@@ -1100,9 +1097,9 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: music engine + voice roster metadata",
                 music,
                 (
-                    "Use music_models and list_voices. Report the available music engines "
-                    "with their model ids and availability, and name at least two voices.",
-                    "From the music_models output, what sample rate does the primary "
+                    "Please tell me which music engines are available, their model ids and "
+                    "availability, and name at least two voices.",
+                    "From that engine information, what sample rate does the primary "
                     "engine render at, and which engines are currently available?",
                 ),
                 "media_metadata",
@@ -1120,9 +1117,9 @@ def _media_async_poll_cases(discovery: Discovery, cases: list[UATCase]) -> None:
                 "Media: video model roster metadata",
                 video,
                 (
-                    "Use video_models and report each configured video model with its "
+                    "Please report each configured video model with its "
                     "engine and whether it is installed.",
-                    "From the video_models output, which models render synchronized audio "
+                    "From that model information, which models render synchronized audio "
                     "and which are silent? Name the engines.",
                 ),
                 "media_metadata",
@@ -1144,8 +1141,8 @@ def _cad_measure_convert_case(discovery: Discovery, cases: list[UATCase]) -> Non
             "CAD: one-call finned heatsink, measured dimensions, format conversion",
             cad,
             (
-                'Use ONE cad_build call with export=["stl","obj","png"] to model a '
-                "finned heatsink: base plate 120 x 80 x 6 mm; 36 straight fins, each "
+                "Please model a finned heatsink and export it as STL, OBJ, and PNG in one build: "
+                "base plate 120 x 80 x 6 mm; 36 straight fins, each "
                 "1.6 mm thick and 40 mm tall, evenly spaced along the 120 mm length and "
                 "running the full 80 mm depth; fillet every fin-to-base edge with a "
                 "0.8 mm radius; add four 4.2 mm mounting holes 6 mm in from each corner. "
@@ -1192,18 +1189,17 @@ def _security_toolbelt_cases(discovery: Discovery, cases: list[UATCase]) -> None
                 "Security: CVE triage, classification, MITRE, SPL + Sigma validation",
                 spl,
                 (
-                    "Use lookup_cve, get_epss and check_kev for CVE-2021-44228, then "
-                    "triage_cve for a full triage. Report the CVSS severity, the EPSS "
+                    "Please triage CVE-2021-44228. Report its CVSS severity, the EPSS "
                     "probability and percentile, and whether it is in the KEV catalog.",
-                    "Use classify_vulnerability on: 'Apache Log4j2 JNDI lookup remote code "
+                    "How would you classify this issue: 'Apache Log4j2 JNDI lookup remote code "
                     "execution (Log4Shell) allows unauthenticated attackers to execute "
-                    "arbitrary code.' Report the severity label and confidence. Then use "
-                    "mitre_technique_lookup for T1190 and give the technique name.",
-                    "Use spl_search_library for a Log4Shell or JNDI detection, then "
-                    "spl_validate_syntax on: index=web sourcetype=access_combined "
-                    '"${jndi:" | stats count by src_ip. Finally use validate_sigma on a '
-                    "minimal Sigma rule titled 'Log4Shell JNDI Lookup' with a webserver "
-                    "logsource and a selection matching '${jndi:'. Report each result.",
+                    "arbitrary code.' Report the severity label and confidence. Also look up "
+                    "MITRE technique T1190 and give its name.",
+                    "Please find a Log4Shell or JNDI detection example, check whether this "
+                    "query is valid: index=web sourcetype=access_combined "
+                    '"${jndi:" | stats count by src_ip. Then check a minimal Sigma rule titled '
+                    "'Log4Shell JNDI Lookup' with a webserver log source and a selection "
+                    "matching '${jndi:'. Report each result.",
                 ),
                 "security_toolbelt",
                 {
@@ -1232,12 +1228,10 @@ def _security_toolbelt_cases(discovery: Discovery, cases: list[UATCase]) -> None
                 "Security: CVE-2021-44228 lookup, EPSS, KEV, triage + remediation",
                 security,
                 (
-                    "Use lookup_cve, get_epss and check_kev for CVE-2021-44228, then "
-                    "triage_cve. Report the CVSS severity, EPSS probability and percentile, "
+                    "Please triage CVE-2021-44228. Report the CVSS severity, EPSS probability and percentile, "
                     "and KEV status.",
-                    "Use classify_vulnerability on CVE-2021-44228, then, based on those "
-                    "triage results, explain why this vulnerability requires emergency "
-                    "patching and list 3 concrete remediation steps.",
+                    "Based on the triage results, explain why this vulnerability requires "
+                    "emergency patching and list 3 concrete remediation steps.",
                 ),
                 "security_cve_triage",
                 {
@@ -1270,14 +1264,11 @@ def _compliance_policy_case(discovery: Discovery, cases: list[UATCase]) -> None:
             "Compliance: ingested patch procedure vs CIP-007-6 R2 gap conversation",
             compliance,
             (
-                "Use compliance_sources and compliance_search (for 'patch management') to "
-                "list the internal operator policies and procedures ingested for NERC CIP "
-                "patch management. Then use compliance_read on the Security Patch Management "
+                "Please list the internal operator policies and procedures ingested for NERC CIP "
+                "patch management. Then read the Security Patch Management "
                 "Policy/Procedure (OT-POL-007 / OT-PROC-007) and summarize what it actually "
                 "requires, quoting key clauses.",
-                "Compare that procedure against NERC CIP-007-6 R2 Parts 2.1 through 2.4: "
-                "use nerc_cip_requirement (or its alias compliance_requirement) for each part "
-                "and call both compliance_search and compliance_links to connect them. Where is the "
+                "Compare that procedure against NERC CIP-007-6 R2 Parts 2.1 through 2.4. Where is the "
                 "procedure too loose or missing concrete requirements? Quote both sides "
                 "verbatim, name the weakest part, do not certify compliance, and scope "
                 "absence claims to the corpus.",
@@ -1302,9 +1293,9 @@ def _proxmox_readonly_case(discovery: Discovery, cases: list[UATCase]) -> None:
             "Proxmox: read-only cluster, node, and VM inventory",
             seat,
             (
-                "Use proxmox_cluster_status and proxmox_list_nodes (read-only) to report "
-                "the cluster quorum state and each node's name and online status.",
-                "Use proxmox_list_vms (read-only) to list the QEMU VMs with their vmid, "
+                "Please give me a read-only view of the cluster quorum and each node's "
+                "name and online status.",
+                "Then list the QEMU VMs with their vmid, "
                 "name, and status. Do not start, stop, or modify anything.",
             ),
             "proxmox_readonly",
@@ -1331,13 +1322,12 @@ def _data_sql_case(discovery: Discovery, cases: list[UATCase]) -> None:
             "Data: attach fixture CSV, profile, exact-answer SQL, session listing",
             data,
             (
-                "Use attach_source to attach the CSV at qat_fixtures/qat_orders.csv (under "
-                "the data root) as table orders in session qat_uat_data. Report the row "
+                "Please analyze qat_fixtures/qat_orders.csv under the data root as table "
+                "orders in session qat_uat_data. Report the row "
                 "count and columns.",
-                "Use run_sql in session qat_uat_data for SELECT SUM(orders) FROM orders and "
-                "SELECT SUM(orders) FROM orders WHERE region = 'north'. Report both exact "
-                "totals. Then use profile_table on orders and report the orders column mean.",
-                "Use list_session for qat_uat_data and confirm the orders table is present.",
+                "What is the total orders value, and what is the total for the north region? "
+                "Also report the average orders value from that table.",
+                "Please check session qat_uat_data and confirm the orders table is present.",
             ),
             "data_sql",
             {"total": "133", "north": "76"},
@@ -1359,11 +1349,11 @@ def _introspection_git_case(discovery: Discovery, cases: list[UATCase]) -> None:
             "Platform: pipeline status, loaded models, read-only git on scratch repo",
             seat,
             (
-                "Use get_pipeline_status and get_loaded_models to report the pipeline "
+                "Please report the Pipeline's "
                 "health (backend and workspace counts) and which models are currently "
                 "loaded with their sizes.",
-                "Use git_status and git_log (read-only, max_count 3) on the scratch "
-                "repository at ~/AI_Output/qat_scratch_repo. Report the branch, whether "
+                "Please inspect the scratch repository at ~/AI_Output/qat_scratch_repo "
+                "without changing it. Report the branch, whether "
                 "the tree is clean, and recent commit subjects with short SHAs. Never "
                 "commit, push, or modify the repository.",
             ),

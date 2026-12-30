@@ -52,15 +52,15 @@ The report's "Cutover blockers" table lists them either way.
 
 ## What a PASS means (graded vs smoke)
 
-A row is **graded** when something beyond "a turn happened" decides it: a content claim
-(`scenarios.content_claim`), an artifact that must validate, a tool that must complete, an
-adversarial refusal, or a continuity marker. Everything else is **smoke** — it proves the turn
-reached the right serving model with clean output, and nothing about the answer. The verdict
-block in `QAT_REPORT.md` and the `graded :` line in the CLI summary count the two separately,
-so a green run cannot be read as more proof than it is. Smoke rows stay inside the acceptance
-verdict (an infra break or a lost serving model there is a real failure); stage-2/3 rows with
-no claim remain `plumbing-only` and stay outside it. The operator worksheets
-(`--emit-worksheets` / `--ingest-worksheets`) are the only thing that grades a smoke row.
+A row is **quality-graded** when a content claim (`scenarios.content_claim`), a validated
+artifact, an adversarial refusal, or a continuity marker decides the answer. A Stage 4
+**intent-only** row asks an ordinary request and checks that its expected tool completed; its
+answer is unread, so it is reported separately and does not count as answer quality. **Smoke**
+rows prove the turn reached the right serving model with clean output. Direct tool-name probes
+are **plumbing-only** and stay outside the acceptance verdict. `QAT_REPORT.md` and the CLI
+summary show these proof types separately. Smoke and intent-only failures still block cutover.
+The operator worksheets (`--emit-worksheets` / `--ingest-worksheets`) are the only thing that
+grades a smoke row.
 
 Scenarios that name `expected_tools`, and every stage-4 `-tools` row, FAIL unless the tool call
 actually completes — `tool_telemetry.missing_expected_tools` is enforced, not just recorded.
