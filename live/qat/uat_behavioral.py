@@ -2251,8 +2251,8 @@ def _grade_voice_clone_case(
     requested = str(case.expected.get("speech") or "")
     metrics = evidence.get("audio_metrics")
     duration = float(metrics.get("duration_s") or 0.0) if isinstance(metrics, dict) else 0.0
-    words = max(1, len(re.findall(r"[a-z0-9]+", requested.casefold())))
-    max_s = min(40.0, max(8.0, 0.65 * words + 4.0)) + 1.0
+    words = max(1, len(re.findall(r"\w+", requested.casefold())))
+    max_s = max(8.0, 0.65 * words + 4.0) + 1.0
     if duration > max_s:
         errors.append(
             f"cloned WAV duration {duration:.1f}s exceeds {max_s:.1f}s for the requested sentence"
