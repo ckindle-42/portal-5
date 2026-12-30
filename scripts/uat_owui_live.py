@@ -299,6 +299,7 @@ def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str
     from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
     from portal.platform.inference.router.compliance_quotes import (
         ECHO_QUOTE_TAG,
+        SHORTENED_QUOTE_TAG,
         UNVERIFIED_QUOTE_TAG,
         is_asker_echo,
     )
@@ -314,7 +315,7 @@ def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str
             if (match.group(1) or match.group(2) or "").strip() == quote
         ]
         if any(
-            text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
+            text.startswith((UNVERIFIED_QUOTE_TAG, SHORTENED_QUOTE_TAG), match.end())
             for match in matches
         ):
             continue

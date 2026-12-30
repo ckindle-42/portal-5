@@ -33,6 +33,12 @@ _UNVERIFIED_NOTICE = (
     "\n\nQuotations marked [not verified against the retrieved sources] do not appear in any "
     "source retrieved this turn; do not cite them as library text."
 )
+#: Leaving words out can drop an exception no word list would catch, so the reader is told.
+SHORTENED_QUOTE_TAG = " [shortened, see the full text]"
+_SHORTENED_NOTICE = (
+    "\n\nQuotations marked [shortened, see the full text] leave out words from the source. "
+    "Read the full text before relying on them."
+)
 ECHO_QUOTE_TAG = " [your wording, not confirmed as library text]"
 _ECHO_NOTICE = (
     "\n\nQuotations marked [your wording, not confirmed as library text] repeat your own words; "
@@ -337,13 +343,29 @@ def _gap_faithful(gap: str) -> bool:
 
 
 def _quote_in_source(folded: str, source: str) -> bool:
-    """Contiguous match, or an ellipsis whose ordered fragments lie in one source with negation-free gaps."""
-    folded = " ".join(_SECTION_MARKER.sub(" ", folded).split())
-    source = " ".join(_SECTION_MARKER.sub(" ", source).split())
+    """The source's own words, whole or shortened; ``_verbatim`` tells the two apart."""
     if not folded:
         return False
-    if folded in source:
-        return True
+    # The quote may leave out a list number the source carries, never change or add one.
+    unnumbered = " ".join(_SECTION_MARKER.sub(" ", source).split())
+    return _verbatim(folded, source) or any(
+        _verbatim(folded, text) or _elided(folded, text) for text in (source, unnumbered)
+    )
+
+
+def _find_words(words: str, source: str, pos: int = 0) -> int:
+    """Where whole words of the source start, so a cut inside a word is no match."""
+    head = r"(?<!\w)" if words[0].isalnum() else ""
+    tail = r"(?!\w)" if words[-1].isalnum() else ""
+    match = re.compile(head + re.escape(words) + tail).search(source, pos)
+    return match.start() if match else -1
+
+
+def _verbatim(folded: str, source: str) -> bool:
+    return bool(folded) and _find_words(folded, source) >= 0
+
+
+def _elided(folded: str, source: str) -> bool:
     fragments = [frag.strip() for frag in _ELLIPSIS.split(folded) if frag.strip()]
     if len(fragments) < 2:
         return False
@@ -351,7 +373,7 @@ def _quote_in_source(folded: str, source: str) -> bool:
     for index, frag in enumerate(fragments):
         if len(frag) < _MIN_ELLIPSIS_FRAGMENT_CHARS:
             return False
-        start = source.find(frag, pos)
+        start = _find_words(frag, source, pos)
         if start < 0:
             return False
         if index and not _gap_faithful(source[pos:start]):
@@ -413,6 +435,7 @@ class ComplianceQuotes:
         self.requirement_invoked = False
         self.verified_quote_seen = False
         self.echo_marked = False
+        self.shortened = False
         self.verified_quotes: list[tuple[str, str]] = []
         self.heading_seen = False
         self._observed: dict[int, tuple[bool, set[str]]] = {}
@@ -601,13 +624,21 @@ class ComplianceQuotes:
                 self.verified_quote_seen = True
                 if not any(known == words for known, _ in self.verified_quotes):
                     self.verified_quotes.append((words, label))
-                return match.group()
+                return match.group() + self._shortened_tag(folded)
             # An ungrounded echo is always labeled as the asker's wording, whatever the attribution.
             if self._is_echo(folded):
                 return self._mark_echo(match.group())
             return self._mark_unverified(match.group())
 
         return self._clean_blockquotes(QUOTED_SPAN.sub(replace, text))
+
+    def _shortened_tag(self, folded: str) -> str:
+        sources = [text for texts in self.part_sources.values() for text in texts]
+        sources += self.other_sources
+        if any(_verbatim(folded, source) for source in sources):
+            return ""
+        self.shortened = True
+        return SHORTENED_QUOTE_TAG
 
     def _has_grounding(self) -> bool:
         return bool(self.part_sources or self.other_sources or self.requirement_invoked)
@@ -664,6 +695,7 @@ class ComplianceQuotes:
                     self.verified_quote_seen = True
                     if not any(known == passage for known, _ in self.verified_quotes):
                         self.verified_quotes.append((passage, label))
+                    lines[j - 1] += self._shortened_tag(folded)
             out.extend(lines[i:j])
             offset += sum(len(lines[k]) + 1 for k in range(i, j))
             i = j
@@ -687,6 +719,8 @@ class ComplianceQuotes:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_UNVERIFIED_NOTICE)
+        if self.shortened:
+            notices.append(_SHORTENED_NOTICE)
         if self.echo_marked:
             notices.append(_ECHO_NOTICE)
         if self.positive_result_with_failed_read:

@@ -327,8 +327,15 @@ class RequestSlot:
         await self._wait_while_chatting(
             workspace_id, disconnected, CHAT_PRIORITY_WAIT_S, chat_turn_active, chat_tool_active
         )
-        for sem in parked:
-            await sem.acquire()
+        # Narrowest cap first, so a request waiting on its own cap never holds a global slot.
+        for sem in reversed(parked):
+            while True:
+                try:
+                    await asyncio.wait_for(sem.acquire(), timeout=_SEMAPHORE_TIMEOUT)
+                    break
+                except TimeoutError:
+                    if disconnected is not None and await disconnected():
+                        raise HTTPException(status_code=499, detail="Client disconnected") from None
             self._held.append(sem)
 
     @staticmethod
