@@ -722,8 +722,8 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
     ),
     "auto-research": (
         "kb_search",
-        "Use the kb_search tool to search the knowledge bases for 'portal' and cite the "
-        "top result's kb_id.",
+        "Use the kb_search tool with kb_id 'portal-trace-docs' to search for 'portal' and "
+        "cite the top result's kb_id.",
     ),
     "auto-spl": (
         "spl_validate_syntax",
