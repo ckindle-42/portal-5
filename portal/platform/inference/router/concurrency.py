@@ -16,6 +16,9 @@ import asyncio
 import hashlib
 import logging
 import os
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -212,6 +215,7 @@ class RequestSlot:
 
     def __init__(self) -> None:
         self._held: list[asyncio.Semaphore] = []
+        self._chat_lease: Any | None = None
         self._gauge_held = False
         self._workspace = ""
         self._detached = False
@@ -287,7 +291,57 @@ class RequestSlot:
             ) from None
         self._held.append(sem)
 
-    async def acquire_workspace(self, workspace_id: str) -> None:
+    def hold_chat_lease(self) -> None:
+        """Hold the shared chat-turn lease (idempotent) for this slot's lifetime."""
+        if self._chat_lease is not None:
+            return
+        from portal.platform.inference.router.parallel_seat import hold_chat_turn
+
+        self._chat_lease = hold_chat_turn()
+
+    async def _wait_for_chat_priority(
+        self,
+        workspace_id: str,
+        disconnected: Callable[[], Awaitable[bool]] | None,
+    ) -> None:
+        """Hold a background workspace's next turn while a person's chat turn is active."""
+        from portal.platform.inference.config import is_job_workspace
+        from portal.platform.inference.router.parallel_seat import (
+            CHAT_PRIORITY_WAIT_S,
+            chat_tool_active,
+            chat_turn_active,
+        )
+
+        if not is_job_workspace(workspace_id):
+            return
+        if not chat_turn_active() or chat_tool_active():
+            return
+        logger.info(
+            "chat priority: holding background workspace %s while a chat turn is active",
+            workspace_id,
+        )
+        started = time.monotonic()
+        deadline = started + max(0.0, CHAT_PRIORITY_WAIT_S)
+        while chat_turn_active() and not chat_tool_active():
+            if disconnected is not None and await disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "chat priority: %s waited %.1fs with a chat turn active; proceeding",
+                    workspace_id,
+                    time.monotonic() - started,
+                )
+                return
+            await asyncio.sleep(min(0.25, remaining))
+
+    async def acquire_workspace(
+        self,
+        workspace_id: str,
+        *,
+        chat: bool = False,
+        disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> None:
         """Acquire the per-workspace semaphore.
 
         Raises:
@@ -297,6 +351,10 @@ class RequestSlot:
         from portal.platform.inference.router.metrics import _workspace_semaphore_busy_total
         from portal.platform.inference.router.parallel_seat import YIELD
 
+        if chat:
+            self.hold_chat_lease()
+        else:
+            await self._wait_for_chat_priority(workspace_id, disconnected)
         if YIELD.holding(workspace_id):
             await YIELD.wait(workspace_id, load_wait_s())
         sem = await _acquire_workspace_sem(workspace_id)
@@ -334,6 +392,22 @@ class RequestSlot:
 
     def release(self) -> None:
         """Release all held semaphores in reverse order; dec gauge if held. Idempotent."""
+        if not self._released:
+            self._released = True
+            import portal.platform.inference.router.energy as _energy_mod
+            import portal.platform.inference.router.metrics as _metrics_mod
+
+            if self._gauge_held:
+                _energy_mod.end(id(self))
+                _metrics_mod._concurrent_requests.dec()
+                self._gauge_held = False
+            for sem in reversed(self._held):
+                sem.release()
+            self._held.clear()
+        self._release_chat_lease()
+
+    def release_for_nested(self) -> None:
+        """Free semaphores for a nested internal call but keep the chat-turn lease."""
         if self._released:
             return
         self._released = True
@@ -347,6 +421,14 @@ class RequestSlot:
         for sem in reversed(self._held):
             sem.release()
         self._held.clear()
+
+    def _release_chat_lease(self) -> None:
+        if self._chat_lease is None:
+            return
+        from portal.platform.inference.router.parallel_seat import release_priority_lock
+
+        release_priority_lock(self._chat_lease)
+        self._chat_lease = None
 
     def release_if_attached(self) -> None:
         """No-op when detached; otherwise release. Called from handler finally."""

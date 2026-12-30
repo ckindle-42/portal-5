@@ -3805,8 +3805,15 @@ class LoadGuard:
         releasable = float(
             sum(size for _, size, reason in omlx_holding if reason in active_reasons)
         )
-        if not waiting or available + releasable < need:
+        foreign = float(
+            sum(size for _, size, reason in omlx_holding if reason == "foreign traffic")
+        )
+        if not waiting and foreign <= 0:
             return False
+        if available + releasable + foreign < need:
+            return False
+        if not waiting:
+            return await self._wait_for_omlx_foreign(client, deadline)
         if not yield_models and not _ADMIT_JOB_WORKSPACE.get():
             held = await self._arm_parallel_yield(client, need - available)
             if held:

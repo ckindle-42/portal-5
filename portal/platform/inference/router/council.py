@@ -131,6 +131,15 @@ meaningful dissent and missing evidence.
 The first line of your reply answers the original request directly, in the form
 it asked for. Do not start with a heading or a vote word.
 
+When the code-determined decision is ESCALATE because no vote reached the
+required threshold or a seat did not vote, the first line still answers the
+original request directly from the valid reviewers' findings whenever they
+support an answer; then say plainly, using the packet's exact counts, that the
+council did not reach its decision threshold and name which seats did not vote.
+Never reply only that the question is unanswered when valid findings answer it.
+Repeat the packet's participating/roster counts, votes, and required votes
+exactly; never invent how many advisors abstained or were invalid.
+
 Then return concise Markdown with exactly these headings:
 ## Recommendation
 ## Evidence and findings
