@@ -392,3 +392,49 @@ The orchestrator runs these. This lane did not.
 5. **Read radare2's version before r2mcp** `Dockerfile.binresearch` installs unpinned `radare2` from Kali rolling. `radareorg/radare2-mcp` requires 6.2.6. Run `radare2 -v` through the existing MCP. Do not add the MCP server in the same change.
 6. **Deny artifact execution inside re_exec** `portal/modules/binary_research/tools/binresearch_mcp.py` `re_exec` does not apply `portal/modules/binary_research/harness/policy.py`. An IDE POST can run a file under `artifacts/` even though the harness would refuse. Apply that denial in the MCP. Leave `expose_to_pipeline` false.
 7. **Do not add a decompilation model or SRE-Bench** LLM4Decompile's re-executability is about 21% on the authors' HumanEval average and collapses in a later 32-bit table. SRE-Bench's programs are private. No edit to `config/backends.yaml`. Ghidra and angr stay unbuilt until a memory measurement on the `4g` cap is scheduled on its own.
+
+## Shortlist item 5 outcome — 2026-12-29
+
+docs/research/IMPROVEMENT_20261225.md shortlist item 5: DONE — `re_exec` `radare2 -v` printed `radare2 6.0.5 0 @ linux-arm-64`; r2mcp requires 6.2.6; the MCP server was not added.
+
+The 2026-12-25 ranked line above stays as the proposal. This section is the measurement. A Kali or GitHub version is not the verdict.
+
+### Code walk
+
+Pipeline routing, load guard, engines, and fallback do not import binary research and do not name port 8930 (`portal/platform/inference/router/routing.py`, `portal/platform/inference/load_guard.py`). The fleet row is `expose_to_pipeline: false` (`config/portal.yaml:605-614`). This item changes none of that.
+
+The harness posts container bash to `http://127.0.0.1:8930` (`portal/modules/binary_research/harness/re_client.py:17-38`). `re_exec` applies `Policy.check_bash`, then `docker run --rm --network none` of `BINRESEARCH_IMAGE` (default `portal5-binresearch:latest`) through DinD (`portal/modules/binary_research/tools/binresearch_mcp.py:44,111-173`; `deploy/portal-5/docker-compose.yml:620-637`). `radare2` is a declared tool and a policy read command (`portal/modules/binary_research/tools/binresearch_mcp.py:54-55`; `portal/modules/binary_research/harness/policy.py:28`). `cmd_preflight` asks `re_tools` whether `radare2` is present; it does not print a version (`portal/modules/binary_research/harness/cli.py:333-344`; `portal/modules/binary_research/tools/binresearch_mcp.py:189-206`). The image build runs `radare2 -v >/dev/null` and discards the string (`Dockerfile.binresearch:96`). `Dockerfile.binresearch:10-16` still `FROM kalilinux/kali-rolling` and `apt-get install`s unpinned `radare2`. `./launch.sh build-binresearch` builds that image and loads it into DinD (`scripts/lib/lab.sh:62-74`).
+
+Keep the current interface: raw `bash -lc` against the Kali image, `re_exec` off the Pipeline, no r2mcp process. Change, replace, and remove: none in this item. Adding r2mcp would change `Dockerfile.binresearch` and `portal/modules/binary_research/tools/binresearch_mcp.py`; the version read is the gate that blocks that edit.
+
+Blast radius named `Dockerfile.binresearch`. Readers of that file include `scripts/lib/util.sh:569`, `scripts/lib/lab.sh:62-74`, `scripts/security_sweep.py:780`, and `docs/generated/REFERENCE.md:261`. The context list named no function or class. Call sites of `re_exec` used for the measurement: `portal/modules/binary_research/tools/binresearch_mcp.py:156-173` and `:209-220`.
+
+### Outward evidence
+
+`radareorg/radare2-mcp` README, fetched 2026-12-29 from `https://raw.githubusercontent.com/radareorg/radare2-mcp/main/README.md`: "Requires radare2 6.2.6 or newer." The same day's `src/r2mcp.h` has `#if R2_VERSION_NUMBER < 60206` / `#error radare2 6.2.6 or newer is required` (`https://raw.githubusercontent.com/radareorg/radare2-mcp/main/src/r2mcp.h`). Commit `c5cac2231337f395939f32ad84813b522ae1c2d5` (2026-11-23) raised that floor from 6.2.4. Upstream radare2 latest release read the same day is 6.2.6 (`https://github.com/radareorg/radare2/releases/latest`). Those are publisher numbers.
+
+Kali package tracker `https://pkg.kali.org/pkg/radare2` and the kali-rolling arm64 `Packages.gz` index fetched 2026-12-29 both list `radare2` `6.0.4+dfsg-1`. Kali upstream-watch, last updated 2026-12-29 05:34:50 UTC, marks `radare2` `6.0.4+dfsg-1` OUTDATED against upstream 6.2.6 (`https://repo.kali.org/upstream-watch/report.html`). Debian sid lists `6.2.6+ds-1` (`https://packages.debian.org/sid/radare2`). The Kali pool also holds `radare2_6.2.6+ds-1_arm64.deb` dated 2026-11-06 (`https://http.kali.org/pool/main/r/radare2/`); the rolling index does not offer that version. None of those rows is the image receipt.
+
+### Live receipt
+
+Read-only, this lane, HEAD `a4113ec77fac`:
+
+- `curl -sf --max-time 3 http://127.0.0.1:8930/health` → `{"status":"ok","service":"binresearch-mcp","image":"portal5-binresearch:latest"}`
+- `docker ps --filter name=binresearch` → `portal5-mcp-binresearch` `portal-5-mcp-binresearch` `Up 7 hours (healthy)` `127.0.0.1:8930->8930/tcp`
+- Host image `portal5-binresearch:latest` id `sha256:4d02a1df551f7e7d9c3e1fe9021074852067462705372b928ae58879bbe29c0f`, created `2026-12-26T23:39:01.432074378Z`, `arm64`. History shows the apt layer installing unpinned `radare2` and the discarded `radare2 -v >/dev/null` smoke line. Kali base label `org.opencontainers.image.version=2026.12.20`.
+- `uv run portal trace --section containers` → `PASS dind sandbox images 4/4 present: portal5-sandbox-data:latest, portal5-pwsh:latest, portal5-binresearch:latest, portal5-attack:latest`; `SUMMARY PASS=79 FAIL=0 WARN=0`.
+
+The brief's measurement, MCP tool `re_exec` on the live `:8930` service, command `radare2 -v`, timeout 60, no project, no rebuild:
+
+```text
+exit_code: 0
+stdout:
+radare2 6.0.5 0 @ linux-arm-64
+birth: git.6.0.5 2025-09-29__06:39:34
+options: gpl release -O1 cs:5 cl:2 meson
+stderr: (empty)
+```
+
+Live verification plan item 5: pass for a later r2mcp trial requires printed version `>= 6.2.6`. `6.0.5` fails that check. This check does not adopt r2mcp. The image was not rebuilt. Seats, models, routing, and effort were not edited.
+
+What would reopen an r2mcp trial: a later `re_exec` `radare2 -v` on `portal5-binresearch:latest` printing 6.2.6 or newer, after whatever image change produced that binary. That later trial is a separate brief.
