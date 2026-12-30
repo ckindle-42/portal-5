@@ -2858,9 +2858,14 @@ def _blend_traceability(
     }
 
 
-def _build_evidence_packet(repo: Any, question: str, ref: str) -> dict[str, Any]:
+def _build_evidence_packet(
+    repo: Any, question: str, ref: str, context: list[str] | None = None
+) -> dict[str, Any]:
     refs = _blend_refs(repo, question, ref)
     query, expansion = _blend_query(question, refs)
+    if context:
+        # A follow-up fragment carries no subject; ground the search in the turn it follows.
+        query = f"{context[-1]}\n{query}"
     sources: dict[str, dict[str, Any]] = {}
     retrieval = _blend_retrieval(repo, query, refs, sources)
     traceability = _blend_traceability(repo, refs, sources)
@@ -2922,19 +2927,22 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
     return "\n\n".join(lines)
 
 
-def _answer_evidence_packet(question: str, packet: dict[str, Any], model: str) -> dict[str, Any]:
+def _answer_evidence_packet(
+    question: str, packet: dict[str, Any], model: str, context: list[str] | None = None
+) -> dict[str, Any]:
     from portal.modules.compliance.core.reader import load_prompt
     from portal.modules.compliance.core.reading_transport import chat
 
     system, prompt_version, prompt_sha = load_prompt()
+    user_content = f"Question:\n{question}\n\nEvidence packet:\n{_render_evidence_packet(packet)}"
+    if context:
+        history = "\n".join(f"user: {turn}" for turn in context)
+        user_content = f"Conversation so far:\n{history}\n\n{user_content}"
     response = chat(
         model,
         messages=[
             {"role": "system", "content": system},
-            {
-                "role": "user",
-                "content": f"Question:\n{question}\n\nEvidence packet:\n{_render_evidence_packet(packet)}",
-            },
+            {"role": "user", "content": user_content},
         ],
         tools=[],
         answer_budget=3072,
@@ -3190,6 +3198,7 @@ def compliance_ask(
     store: bool = True,
     structured_judgment: bool = False,
     evidence_blend: bool = False,
+    conversation_context: list[str] | None = None,
     *,
     ctx: Context[Any, Any],
 ) -> dict[str, Any]:
@@ -3264,8 +3273,9 @@ def compliance_ask(
                 return named_part_result
         if not valid_at and (evidence_blend or store):
             # Blended packet for interactive reads; measured reader only for store=False calls.
-            packet = _build_evidence_packet(repo, question, ref)
-            return _answer_evidence_packet(question, packet, model or reading_seat())
+            context = conversation_context or []
+            packet = _build_evidence_packet(repo, question, ref, context)
+            return _answer_evidence_packet(question, packet, model or reading_seat(), context)
         if not valid_at:
             measured = requirement_reader.read_curated_requirement(
                 repo,

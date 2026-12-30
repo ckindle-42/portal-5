@@ -92,8 +92,20 @@ _ECHO_WINDOW_FACTOR = 2
 _SECTION_MARKER = re.compile(r"(?<![\d.])\d+(?:\.\d+){2,}(?![\d.])")
 #: An inline section-id citation is opaque to a reader; rewrite it to the retrieved source's label.
 _SECTION_CITE = re.compile(r"\b[ci]section-[0-9a-f]{16,}\b")
+#: The short cite token a tool puts on a section's text (addressing.cite_as) is equally opaque.
+_CITE_TOKEN = re.compile(r"\b([RO])-([0-9a-f]{6})\b", re.IGNORECASE)
+#: The bracketed form the tool header writes (``[cite O-…]``), with any section refs the model adds.
+_CITE_BRACKET = re.compile(r"\[cite\s+([RO]-[0-9a-f]{6})\b[^\]]*\]", re.IGNORECASE)
+_SECTION_OR_CITE = re.compile(
+    f"{_CITE_BRACKET.pattern}|{_SECTION_CITE.pattern}|{_CITE_TOKEN.pattern}", re.IGNORECASE
+)
 _SECTION_LABEL_DOC_FIELDS = ("document_title", "document", "logical_id")
 _SECTION_LABEL_PATH_FIELDS = ("path", "headings", "title", "section")
+
+
+def _cite_token_key(token: str) -> str:
+    letter, _, hex_part = token.strip().partition("-")
+    return f"{letter.upper()}-{hex_part.lower()}"
 
 
 def _section_hash(section_id: str) -> str:
@@ -451,6 +463,7 @@ class ComplianceQuotes:
         self.part_labels: dict[str, str] = {}
         self.other_sources: dict[str, str] = {}
         self.section_labels: dict[str, str] = {}
+        self.cite_labels: dict[str, str] = {}
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
@@ -562,6 +575,9 @@ class ComplianceQuotes:
             section_hash = _section_hash(str(source.get("section_id") or ""))
             if section_hash:
                 self.section_labels.setdefault(section_hash, label)
+            cite_token = str(source.get("cite_as") or "").strip()
+            if cite_token:
+                self.cite_labels.setdefault(_cite_token_key(cite_token), label)
         for identity in packet.get("requirement_ids", []):
             if isinstance(identity, str):
                 self.requirement_ids.update(
@@ -574,10 +590,14 @@ class ComplianceQuotes:
         def visit(value: Any) -> None:
             if isinstance(value, dict):
                 section_hash = _section_hash(str(value.get("section_id") or ""))
-                if section_hash and section_hash not in self.section_labels:
+                cite_token = str(value.get("cite_as") or "").strip()
+                if section_hash or cite_token:
                     label = _section_label(value)
                     if label:
-                        self.section_labels[section_hash] = label
+                        if section_hash:
+                            self.section_labels.setdefault(section_hash, label)
+                        if cite_token:
+                            self.cite_labels.setdefault(_cite_token_key(cite_token), label)
                 for child in value.values():
                     if isinstance(child, (dict, list)):
                         visit(child)
@@ -588,18 +608,26 @@ class ComplianceQuotes:
         visit(payload)
 
     def _rewrite_section_cites(self, text: str) -> str:
-        """Replace opaque inline section ids with the retrieved source's label, never inside a quote."""
-        if not self.section_labels:
+        """Replace opaque inline section ids and cite tokens with the source's label, never in a quote."""
+        if not self.section_labels and not self.cite_labels:
             return text
         quoted = [(span.start(), span.end()) for span in QUOTED_SPAN.finditer(text)]
 
         def replace(match: re.Match[str]) -> str:
             if any(start <= match.start() and match.end() <= end for start, end in quoted):
                 return match.group()
-            label = self.section_labels.get(_section_hash(match.group()))
-            return label if label else match.group()
+            token = match.group()
+            bracket = _CITE_BRACKET.fullmatch(token)
+            if bracket:
+                label = self.cite_labels.get(_cite_token_key(bracket.group(1)))
+                return f"({label})" if label else token
+            if _CITE_TOKEN.fullmatch(token):
+                label = self.cite_labels.get(_cite_token_key(token))
+            else:
+                label = self.section_labels.get(_section_hash(token))
+            return label if label else token
 
-        return _SECTION_CITE.sub(replace, text)
+        return _SECTION_OR_CITE.sub(replace, text)
 
     def _identifies_one_part(self, folded: str) -> str | None:
         """Unattributed: a Part's own words, enough of them, and not a dropped enumeration."""
