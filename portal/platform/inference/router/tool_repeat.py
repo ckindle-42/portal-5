@@ -13,11 +13,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from portal.platform.inference.router.trace import note
 from portal.platform.inference.router.trace import span as trace_span
+from portal.platform.inference.router.user_text import (
+    _last_user_content,
+    is_owui_task_prompt,
+    own_user_text,
+)
 from portal.platform.mcp_host.tool_support import (
     tool_result_byte_budget as _tool_result_byte_budget,
 )
@@ -58,15 +64,26 @@ CITED_SYNTHESIS_REQUEST = {
     ),
 }
 #: Sent once on a workspace that requires a tool before it answers (portal.yaml
-#: `require_tool_before_answer`) when a turn ended with an answer and no tool call.
+#: `require_tool_before_answer`) when a data turn ended with an answer and no tool call.
 GROUNDING_REQUEST = {
     "role": "user",
     "content": (
-        "If the conversation already answers the question, answer from it. Otherwise "
-        "answer only from a query result: call run_sql, profile_table, or execute_python "
+        "Answer only from a query result: call run_sql, profile_table, or execute_python "
         "first, then answer."
     ),
 }
+#: Gate for `require_tool_before_answer`: skip holding/retrying ordinary conversation turns.
+_QUERY_TURN_RE = re.compile(
+    r"(?:"
+    r"\b(?:attach_source|run_sql|profile_table|list_session|execute_python|create_excel|kb_search)\b"
+    r"|\b(?:sql|csv|parquet|xlsx|xls|tsv|json|xml|duckdb|pandas|numpy|matplotlib|python|excel|spreadsheet|dataset|database|db|query|queries|table|tables|column|columns|rows?|records?|entries|fields?|schema|file|files|sheet|sheets|session|report|chart|plot|graph|histogram|breakdown|stats|statistics)\b"
+    r"|\b(?:attach(?:ed)?|profile|analy[sz]e|analysis|average|avg|median|mean|mode|variance|stddev?|quartile|percentile|correlation|regression|forecast|trend|outlier|distribution|sum|total|count|number\s+of|how\s+many|how\s+much|how\s+often|percent(?:age)?|ratio|rate|rank(?:ing)?|compare|comparison|difference|gap|subtract|divide|multiply|calculate|compute|aggregate|group\s+by|filter|sort|join|merge|top\s+\d+|bottom\s+\d+|min(?:imum)?|max(?:imum)?|highest|lowest|largest|smallest|most|least|metric|kpi|revenue|sales|profit|cost|price|units?|growth|yoy|mom|q[1-4])\b"
+    r"|\b(?:data|tools?)\b"
+    r"|\.(?:csv|parquet|xlsx|xls|tsv|json)\b"
+    r")",
+    re.IGNORECASE,
+)
+_ATTACHED_FILE_RE = re.compile(r"\[Attached file\b", re.IGNORECASE)
 _QUERY_TOOLS = frozenset({"run_sql", "profile_table"})
 #: Sent once when the request said tool_choice="required" and the first completion
 #: answered with no tool call — Ollama cannot express "required" on /api/chat
@@ -384,18 +401,31 @@ def pin_owed_document(
         body["tools"] = pinned
 
 
+def needs_query_grounding(messages: list[dict[str, Any]] | None) -> bool:
+    """True when the latest user turn attaches a file or asks a data/computation question."""
+    msgs = list(messages or [])
+    if is_owui_task_prompt(msgs):
+        return False
+    raw = _last_user_content(msgs)
+    if _ATTACHED_FILE_RE.search(raw):
+        return True
+    text = own_user_text(msgs)
+    return bool(text) and _QUERY_TURN_RE.search(text) is not None
+
+
 def hold_ungrounded_answer(
     guard: ToolRepeatGuard,
     require_tool: bool,
     required_choice: bool,
     tools_offered: bool,
     pending_documents: tuple[str, ...] = (),
+    messages: list[dict[str, Any]] | None = None,
 ) -> bool:
     """True when this hop's answer should be held for one tool-call retry."""
     if not tools_offered or guard.grounding_retried or guard.required_retried:
         return False
     if require_tool and not guard.grounded:
-        return True
+        return needs_query_grounding(messages)
     if required_choice and not guard.dispatched:
         return True
     # Computed, then stopped before the requested file: hold that answer once.
@@ -411,13 +441,17 @@ def owed_document_retry(
     return no_tool_call_retry(guard, False)
 
 
-def no_tool_call_retry(guard: ToolRepeatGuard, require_tool: bool) -> dict[str, str] | None:
+def no_tool_call_retry(
+    guard: ToolRepeatGuard,
+    require_tool: bool,
+    messages: list[dict[str, Any]] | None = None,
+) -> dict[str, str] | None:
     """The one follow-up message for an answer given with no tool call, or ``None``
     when this turn's single retry is spent. A ``require_tool_before_answer`` workspace
     gets the grounding ask; any other request gets the call-first ask, which is how
     ``tool_choice="required"`` is enforced (Ollama cannot express it)."""
     if require_tool:
-        if guard.grounding_retried:
+        if guard.grounding_retried or not needs_query_grounding(messages):
             return None
         guard.grounding_retried = True
         return GROUNDING_REQUEST
