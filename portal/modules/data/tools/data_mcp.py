@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse, Response
 from portal.platform.mcp_host import eval_scope
 from portal.platform.mcp_host.build_info import build_info
 from portal.platform.mcp_host.eval_scope import bind_native_context
+from portal.platform.mcp_host.workspace import resolve_upload_path
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("DATA_MCP_PORT") or os.environ.get("MCP_PORT", "8939"))
@@ -147,6 +148,21 @@ def _with_headroom(con: Any, work: Callable[[Any], Any]) -> tuple[Any, int]:
                 con.execute(f"SET memory_limit='{_LIMITS['memory_limit']}'")
 
 
+def _under_root(path: Path, original: str) -> Path:
+    if path != _ROOT and _ROOT not in path.parents:
+        raise ValueError(f"path escapes data root {_ROOT}: {original}")
+    return path
+
+
+def _host_source(path: str) -> Path:
+    """Map the container workspace prefix onto the host data root."""
+    text = path.replace("\\", "/")
+    if text == "/workspace" or text.startswith("/workspace/"):
+        rel = text[len("/workspace") :].lstrip("/")
+        return (_ROOT / rel).resolve() if rel else _ROOT
+    return Path(path).resolve() if os.path.isabs(path) else (_ROOT / path).resolve()
+
+
 def _resolve(path: str) -> Path:
     scope = eval_scope.EVAL_SCOPE.get()
     if scope:  # a WFE row reads only its own fixtures
@@ -154,12 +170,13 @@ def _resolve(path: str) -> Path:
         if not p.exists():
             raise FileNotFoundError(f"not found in the evaluation namespace: {path}")
         return p
-    p = Path(path).resolve() if os.path.isabs(path) else (_ROOT / path).resolve()
-    if p != _ROOT and _ROOT not in p.parents:
-        raise ValueError(f"path escapes data root {_ROOT}: {path}")
-    if not p.exists():
-        raise FileNotFoundError(f"not found under data root: {path}")
-    return p
+    p = _under_root(_host_source(path), path)
+    if p.exists():
+        return p
+    found = resolve_upload_path(path)
+    if found is not None:
+        return _under_root(found.resolve(), path)
+    raise FileNotFoundError(f"not found under data root: {path}")
 
 
 def _db_path(session_id: str) -> str:
@@ -204,9 +221,9 @@ def attach_source(session_id: str, path: str, table: str) -> dict[str, Any]:
     """Attach a CSV/Parquet/JSON/xlsx file as a queryable table in a session.
 
     The source is read exactly once here, under a confined path, and materialised
-    into a session table. `run_sql` then runs against a connection that has
-    filesystem access permanently disabled, so it can never read the file (or any
-    other path) again.
+    into a session table. `/workspace/...` is the container view of that same root.
+    `run_sql` then runs against a connection that has filesystem access permanently
+    disabled, so it can never read the file (or any other path) again.
     """
     session_id = _owned_session(session_id)
     try:
