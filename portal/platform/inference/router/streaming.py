@@ -1505,6 +1505,28 @@ def _preamble_frames(turn: _StreamToolLoopState) -> list[bytes]:
     return frames
 
 
+_UNLOAD_SETTLE_POLL_S = 1.0
+_UNLOAD_SETTLE_MAX_S = 30.0
+
+
+async def _wait_out_unload(engine: str, model: str) -> None:
+    """Wait until a pending unload of ``model`` lands (residency clears) or the cap ends."""
+    from portal.platform.inference import load_guard
+
+    guard = load_guard.GUARD
+    if guard is None or not guard.enabled():
+        return
+    deadline = time.monotonic() + _UNLOAD_SETTLE_MAX_S
+    while time.monotonic() < deadline:
+        try:
+            state = await guard.refusal_state(engine, model)
+        except Exception:  # noqa: BLE001 — an unreadable state ends the wait, not the hop
+            return
+        if not state.get("resident"):
+            return
+        await asyncio.sleep(_UNLOAD_SETTLE_POLL_S)
+
+
 async def _handle_hop_http_error(
     status_code: int, err: bytes, turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> tuple[bool, list[bytes]]:
@@ -1531,6 +1553,10 @@ async def _handle_hop_http_error(
         if decision.kind == "transient_contention":
             hop_state.freed_for_hop = True
             hop_state.wait_for_idle = True
+            return True, []
+        if decision.kind == "unload_pending":
+            hop_state.freed_for_hop = True
+            await _wait_out_unload(engine, model)
             return True, []
         if decision.kind == "capacity_freeable":
             if freed := await free_idle_residents():
