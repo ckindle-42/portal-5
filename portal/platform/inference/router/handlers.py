@@ -2034,12 +2034,32 @@ async def _classify_compliance_judgment(
 
 _COMPLIANCE_READING_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
 Return one JSON object: {"intent":"reading"} or {"intent":"other"}.
-Use reading only when the user asks what the NERC CIP reliability standards require, or what
-evidence demonstrates compliance with them: obligations, deadlines, patch or evaluation
-intervals, mitigation rules, or what an auditor would request under CIP. Use other for CVE or
-vulnerability triage, questions about which documents are ingested (inventory), OSCAL export,
-producing a document, or any request not about CIP regulatory obligations. If uncertain,
-choose other."""
+Use reading when the user asks what a NERC CIP requirement obliges them to do, keep, or prove,
+or what evidence demonstrates compliance with one, on any subject. A follow-up that continues
+such a question is also reading; resolve it against the earlier conversation. Use other for CVE
+or vulnerability triage, questions about which documents are ingested (inventory), OSCAL export,
+producing or drafting a document, or any request not about CIP regulatory obligations. If
+uncertain, choose other."""
+
+
+def _prior_user_turns(body: dict[str, Any]) -> list[str]:
+    """The user turns before the current one, so a follow-up can be resolved in context."""
+    from portal.platform.inference.router.user_text import own_user_text
+    from portal.platform.mcp_host.eval_scope import MAX_CONVERSATION_TURNS, conversation_turns
+
+    messages = body.get("messages") or []
+    users = [
+        index
+        for index, message in enumerate(messages)
+        if isinstance(message, dict) and message.get("role") == "user"
+    ]
+    prior = users[:-1][-MAX_CONVERSATION_TURNS:]
+    turns = [text for text in (own_user_text(messages[: i + 1]) for i in prior) if text]
+    return list(conversation_turns(turns))
+
+
+def _reading_context_block(turns: list[str]) -> str:
+    return "\n".join(f"user: {turn}" for turn in turns)
 
 
 async def _classify_compliance_reading(
@@ -2053,11 +2073,15 @@ async def _classify_compliance_reading(
     """Whether an address-less turn is a CIP regulatory reading the reader can serve."""
     if not candidates:
         return False
+    turns = _prior_user_turns(body)
+    user_content = question
+    if turns:
+        user_content = f"Earlier conversation:\n{_reading_context_block(turns)}\n\nCurrent request:\n{question}"
     classify_body = {
         **body,
         "messages": [
             {"role": "system", "content": _COMPLIANCE_READING_INTENT_SYSTEM},
-            {"role": "user", "content": question},
+            {"role": "user", "content": user_content},
         ],
         "stream": False,
         "tools": [],
@@ -2174,7 +2198,7 @@ async def _dispatch_code_owned_compliance_judgment(
 
 
 async def _dispatch_code_owned_compliance_conversation(
-    question: str, ref: str, workspace_id: str
+    question: str, ref: str, workspace_id: str, context: list[str] | None = None
 ) -> str:
     """Fetch one assembled evidence packet and answer without a tool loop."""
     from portal.platform.inference.tool_registry import tool_registry
@@ -2191,6 +2215,8 @@ async def _dispatch_code_owned_compliance_conversation(
         "store": False,
         "evidence_blend": True,
     }
+    if context:
+        params["conversation_context"] = context
     if valid_at:
         params["valid_at"] = valid_at
     result = await tool_registry.dispatch(
@@ -2422,9 +2448,11 @@ async def _maybe_dispatch_compliance_judgment(
         answers = resolved
     else:
         ref = refs[0]
+        # An address-less reading may be a follow-up; ground it in the prior user turns.
+        context = _prior_user_turns(body) if not ref else None
         answer = await cancel_on_disconnect(
             request,
-            _dispatch_code_owned_compliance_conversation(question, ref, workspace_id),
+            _dispatch_code_owned_compliance_conversation(question, ref, workspace_id, context),
             "compliance_reading",
         )
         if isinstance(answer, Response):
