@@ -24,6 +24,7 @@ CHECKS = {
     "expect_quoted_sources",
     "forbid_binary_cert",
     "expect_tools_any",
+    "expect_tools_by_turn",
     "fetch_casefile_receipts",
     "forbid_compromise_claim",
     "expect_non_empty",
@@ -67,6 +68,26 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _invalid_check(key: str, value: Any) -> str | None:
+    """Reason a checks entry is malformed, or None when it is well-formed."""
+    if key in {"expect_conclusion_any", "expect_tools_any"}:
+        if (
+            not isinstance(value, list)
+            or not value
+            or any(not isinstance(v, str) or not v for v in value)
+        ):
+            return key
+    elif key == "expect_tools_by_turn":
+        if not isinstance(value, list) or any(
+            not isinstance(turn, list) or any(not isinstance(v, str) or not v for v in turn)
+            for turn in value
+        ):
+            return key
+    elif not isinstance(value, bool):
+        return key
+    return None
+
+
 def scenarios(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = yaml.safe_load(path.read_text())
     if not isinstance(rows, list) or not rows:
@@ -97,15 +118,9 @@ def scenarios(path: Path) -> list[dict[str, Any]]:
         if not isinstance(checks, dict) or set(checks) - CHECKS:
             raise ValueError("invalid checks: " + row["id"])
         for key, value in checks.items():
-            if key in {"expect_conclusion_any", "expect_tools_any"}:
-                if (
-                    not isinstance(value, list)
-                    or not value
-                    or any(not isinstance(v, str) or not v for v in value)
-                ):
-                    raise ValueError("invalid check: " + key)
-            elif not isinstance(value, bool):
-                raise ValueError("invalid check: " + key)
+            bad = _invalid_check(key, value)
+            if bad:
+                raise ValueError("invalid check: " + bad)
     return rows
 
 
@@ -266,6 +281,19 @@ def _call_completed(call: dict[str, Any]) -> bool:
     )
 
 
+def _missing_tools_by_turn(checks: dict[str, Any], completed_per_turn: list[set[str]]) -> list[str]:
+    """Notes for expect_tools_by_turn: each turn must complete every tool its group names."""
+    notes: list[str] = []
+    for index, group in enumerate(checks.get("expect_tools_by_turn") or []):
+        if not group:
+            continue  # a turn may legitimately be a plain answer
+        turn_tools = completed_per_turn[index] if index < len(completed_per_turn) else set()
+        missing = [tool for tool in group if tool not in turn_tools]
+        if missing:
+            notes.append(f"turn {index + 1} did not run {', '.join(missing)}")
+    return notes
+
+
 def checks_for(
     row: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -282,6 +310,14 @@ def checks_for(
     calls = [c for t in turns for c in t["calls"] if isinstance(c, dict)]
     names = [str(c.get("tool", "")) for c in calls]
     completed = {str(c.get("tool", "")) for c in calls if _call_completed(c)}
+    completed_per_turn = [
+        {
+            str(c.get("tool", ""))
+            for c in t.get("calls", [])
+            if isinstance(c, dict) and _call_completed(c)
+        }
+        for t in turns
+    ]
     if len(turns) != len(row["turns"]) or any(
         not t["done"] or t["error"] or not t["answer"].strip() for t in turns
     ):
@@ -304,6 +340,7 @@ def checks_for(
         notes.append("binary certification phrase")
     if checks.get("expect_tools_any") and not completed.intersection(checks["expect_tools_any"]):
         notes.append("expected tools not observed")
+    notes.extend(_missing_tools_by_turn(checks, completed_per_turn))
     if checks.get("verify_quotes"):
         try:
             from portal.modules.compliance.eval.grader_v3 import (
