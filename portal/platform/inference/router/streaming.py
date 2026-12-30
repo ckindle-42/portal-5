@@ -2421,21 +2421,6 @@ def _finish_stream_without_tools(
     return out
 
 
-def _hold_seat_for_tools(turn: _StreamToolLoopState) -> Callable[[], None] | None:
-    """Lease the seat while its tools run; the unleased gap let an admission evict it mid-loop."""
-    from portal.platform.inference import load_guard
-
-    guard = load_guard.GUARD
-    if guard is None:
-        return None
-    model = str(turn.current_body.get("model") or turn.model)
-    try:
-        return guard.begin(turn.engine, model)
-    except Exception as e:  # noqa: BLE001 — lease failure must not break the loop
-        logger.warning("load_guard: tool-loop seat lease unavailable for %s: %s", model, e)
-        return None
-
-
 async def _tool_loop_frames_impl(
     backend_url: str,
     body: dict[str, Any],
@@ -2486,13 +2471,8 @@ async def _tool_loop_frames_impl(
             for frame in _finish_stream_without_tools(turn, hop_state.finish_reason):
                 yield frame
             return
-        lease = _hold_seat_for_tools(turn)
-        try:
-            async for frame in _handle_hop_tool_calls(turn, hop_state):
-                yield frame
-        finally:
-            if lease is not None:
-                lease()
+        async for frame in _handle_hop_tool_calls(turn, hop_state):
+            yield frame
         if hop_state.terminated:
             return
 
