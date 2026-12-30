@@ -266,21 +266,22 @@ def _call_completed(call: dict[str, Any]) -> bool:
     )
 
 
-def _attributed_unverified(text: str, corpus: Any) -> list[str]:
-    """Unverified quotes presented as a named source's words; unattributed wording is the answer's own."""
+def _unmarked_unverified(text: str, corpus: Any) -> list[str]:
+    """Unverified quotes lacking the provenance tag, i.e. ones that could pass as library text."""
     from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
-    from portal.platform.inference.router.compliance_quotes import source_attributed
+    from portal.platform.inference.router.compliance_quotes import UNVERIFIED_QUOTE_TAG
     from portal.platform.verbatim import QUOTED_SPAN
 
     failures: list[str] = []
     for quote in extract_quotes(text):
         if _locate_quote(quote, corpus):
             continue
-        if any(
-            source_attributed(text, match)
+        marked = any(
+            text[match.end() : match.end() + len(UNVERIFIED_QUOTE_TAG)] == UNVERIFIED_QUOTE_TAG
             for match in QUOTED_SPAN.finditer(text)
             if (match.group(1) or match.group(2) or "").strip() == quote
-        ):
+        )
+        if not marked:
             failures.append(quote[:120])
     return failures
 
@@ -310,7 +311,7 @@ def _quote_checks(
     if checks.get("verify_quotes"):
         text = "\n".join(answers)
         result = verify_quotes(text, corpus)
-        failed = _attributed_unverified(text, corpus)
+        failed = _unmarked_unverified(text, corpus)
         details["quotes"] = {
             "quotes_total": result["total_quotes"],
             "quotes_verified": result["verified_count"],

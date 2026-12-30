@@ -28,7 +28,11 @@ _LABEL_FIELDS = ("document_title", "document", "logical_id", "title", "path", "h
 _SCOPE_NOTICE = (
     "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
 )
-_NOTICE = "\n\nQuotation marks were removed from wording that could not be verified against the retrieved text."
+UNVERIFIED_QUOTE_TAG = " [not verified against the retrieved sources]"
+_UNVERIFIED_NOTICE = (
+    "\n\nQuotations marked [not verified against the retrieved sources] do not appear in any "
+    "source retrieved this turn; do not cite them as library text."
+)
 _FAILED_READ_NOTICE = (
     "\n\nA source payload reported found/resolved=true, and a source read was cut or refused. "
     "Treat any no-results claim as unverified."
@@ -145,6 +149,22 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
+def _blockquote_content(line: str) -> str | None:
+    stripped = line.lstrip()
+    if not stripped.startswith(">"):
+        return None
+    return stripped[1:].lstrip()
+
+
+def _split_trailing_blockquote(lines: str) -> tuple[str, str]:
+    """Split off a trailing blockquote run so streaming keeps the whole passage together."""
+    parts = lines.split("\n")
+    i = len(parts)
+    while i > 0 and _blockquote_content(parts[i - 1]) is not None:
+        i -= 1
+    return "\n".join(parts[:i]), "\n".join(parts[i:])
+
+
 def _occurrences(needle: str, haystack: str) -> Iterator[int]:
     start = haystack.find(needle)
     while start >= 0:
@@ -246,11 +266,6 @@ def _attributed_part_ids(text: str, quote: re.Match[str]) -> set[str] | None:
     if cited is not None:
         return cited
     return _enclosing_citations(text, line_start, _indent(line))
-
-
-def source_attributed(text: str, quote: re.Match[str]) -> bool:
-    """Whether a quoted span is presented as a named source's words (line or enclosing label)."""
-    return _attributed_part_ids(text, quote) is not None
 
 
 def _enumeration_lead_in(folded: str, sources: Iterable[str]) -> bool:
@@ -436,9 +451,11 @@ class ComplianceQuotes:
         label = self._identifies_one_part(folded)
         if label is not None:
             return label
-        # A span that is some Part's own text but not the cited one is a misquotation, not prose.
+        # Real text held by some Part is a library quote even if the prose misattributes it.
         if self._part_bearing(folded):
-            return None
+            for part_id in sorted(self.part_sources):
+                if any(folded in source for source in self.part_sources[part_id]):
+                    return self.part_labels.get(part_id, part_id)
         return self._other_label(folded)
 
     def _outside_details(self, text: str) -> str:
@@ -483,13 +500,51 @@ class ComplianceQuotes:
                 if not any(known == words for known, _ in self.verified_quotes):
                     self.verified_quotes.append((words, label))
                 return match.group()
-            if cited is None:
-                # Unattributed wording is the answer's own (a draft or example), not a source quote.
-                return match.group()
-            self.changed = True
-            return words
+            return self._mark_unverified(match.group())
 
-        return QUOTED_SPAN.sub(replace, text)
+        return self._clean_blockquotes(QUOTED_SPAN.sub(replace, text))
+
+    def _mark_unverified(self, span: str) -> str:
+        # No retrieved source text means nothing to verify against (a correct abstention): no label.
+        if not (self.part_sources or self.other_sources):
+            return span
+        self.changed = True
+        return span + UNVERIFIED_QUOTE_TAG
+
+    def _clean_blockquotes(self, text: str) -> str:
+        if not (self.part_sources or self.other_sources):
+            return text
+        lines = text.split("\n")
+        out: list[str] = []
+        i = 0
+        while i < len(lines):
+            content = _blockquote_content(lines[i])
+            if content is None or QUOTED_SPAN.search(lines[i]):
+                out.append(lines[i])
+                i += 1
+                continue
+            run = [content]
+            j = i + 1
+            while j < len(lines):
+                nxt = _blockquote_content(lines[j])
+                if nxt is None or QUOTED_SPAN.search(lines[j]):
+                    break
+                run.append(nxt)
+                j += 1
+            passage = " ".join(part for part in run if part)
+            folded = normalize_verbatim(passage).rstrip(".,")
+            if len(folded) >= _MIN_VERIFIED_QUOTE_CHARS:
+                label = self._source_label(folded, None)
+                if label is None:
+                    self.changed = True
+                    lines[j - 1] += UNVERIFIED_QUOTE_TAG
+                else:
+                    self.verified_quote_seen = True
+                    if not any(known == passage for known, _ in self.verified_quotes):
+                        self.verified_quotes.append((passage, label))
+            out.extend(lines[i:j])
+            i = j
+        return "\n".join(out)
 
     def _sources_section(self) -> str:
         if not self.verified_quotes or self.heading_seen:
@@ -506,7 +561,7 @@ class ComplianceQuotes:
         if self.source_tools_seen or self.part_sources:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
-            notices.append(_NOTICE)
+            notices.append(_UNVERIFIED_NOTICE)
         if self.positive_result_with_failed_read:
             notices.append(_FAILED_READ_NOTICE)
         elif self.positive_result_seen and not abstained:
@@ -532,7 +587,13 @@ class ComplianceQuotes:
                     self.pending += content
                     lines, separator, self.pending = self.pending.rpartition("\n")
                     if separator:
-                        yield _content_frame(template, self.clean(lines) + separator)
+                        settled, held = _split_trailing_blockquote(lines)
+                        if held:
+                            self.pending = held + "\n" + self.pending
+                            if settled:
+                                yield _content_frame(template, self.clean(settled) + "\n")
+                        else:
+                            yield _content_frame(template, self.clean(settled) + separator)
                     if not (delta or choice.get("finish_reason") or event.get("usage")):
                         continue
                     frame = f"data: {json.dumps(event)}\n\n".encode()
