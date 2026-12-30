@@ -4,6 +4,8 @@ A workspace with ``max_concurrent`` > 1 (hunt-reasoning) is declared parallel:
 oMLX batches it, Ollama serves it one at a time. Hot-seat protection must not
 steer that seat onto the Ollama copy, and a chat load that cannot fit beside
 the busy seat holds new parallel work so the seat can drain and be unloaded.
+Internal (job) seats — ``expose_to_owui: false`` workspaces such as the
+security-investigator — yield the same way: chat-first at the turn boundary.
 """
 
 from __future__ import annotations
@@ -71,8 +73,46 @@ def seat_for_loaded_model(model_id: str) -> str | None:
     return _SEAT_MODELS.get(model_id)
 
 
+_JOB_SEATS: dict[str, tuple[str, ...]] | None = None
+
+
+def _job_seat_models() -> dict[str, tuple[str, ...]]:
+    from portal.platform.inference.config import is_job_workspace
+    from portal.platform.inference.router.workspaces import WORKSPACES
+
+    seats: dict[str, set[str]] = {}
+    for wid, ws in WORKSPACES.items():
+        hint = ws.get("model_hint") or ""
+        if hint and is_job_workspace(wid):
+            seats.setdefault(str(hint), set()).add(wid.split("::", 1)[0])
+    if not seats:
+        return {}
+    try:
+        from portal.platform.inference.cluster_backends import BackendRegistry
+
+        for backend in BackendRegistry().list_backends():
+            if backend.type != "omlx":
+                continue
+            for hint, native in backend.aliases.items():
+                if hint in seats and native:
+                    seats.setdefault(native, set()).update(seats[hint])
+    except Exception:
+        logger.debug("job seat model map: registry unavailable", exc_info=True)
+    return {model: tuple(sorted(ids)) for model, ids in seats.items()}
+
+
+def job_seats_for_model(model_id: str) -> tuple[str, ...]:
+    """Job workspaces (internal, never user-facing) the loaded ``model_id`` serves."""
+    global _JOB_SEATS
+    if not model_id:
+        return ()
+    if _JOB_SEATS is None:
+        _JOB_SEATS = _job_seat_models()
+    return _JOB_SEATS.get(model_id, ())
+
+
 class ParallelYield:
-    """Blocks new parallel-seat requests until every chat admission that armed one releases."""
+    """Blocks new parallel- and job-seat requests until every chat admission that armed one releases."""
 
     def __init__(self) -> None:
         self._held: set[str] = set()

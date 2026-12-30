@@ -2433,8 +2433,12 @@ class LoadGuard:
         return did_free, omlx_queued, ollama_requested, after, synchronous, unloads
 
     async def _arm_parallel_yield(self, client: httpx.AsyncClient, shortage: float) -> set[str]:
-        """Hold new work on busy parallel seats whose bytes cover ``shortage``."""
-        from portal.platform.inference.router.parallel_seat import YIELD, seat_for_loaded_model
+        """Hold new work on busy parallel or job seats whose bytes cover ``shortage``."""
+        from portal.platform.inference.router.parallel_seat import (
+            YIELD,
+            job_seats_for_model,
+            seat_for_loaded_model,
+        )
 
         status = _ADMIT_OMLX_STATUS.get()
         if status is None:
@@ -2448,15 +2452,24 @@ class LoadGuard:
             model_id = str(entry.get("id") or "")
             seat = seat_for_loaded_model(model_id)
             size = _omlx_resident_bytes(entry)
-            if seat is None or size < shortage:
+            kind = "parallel"
+            if seat is None:
+                job_seats = job_seats_for_model(model_id)
+                if not job_seats:
+                    continue
+                kind = "job"
+            if size < shortage:
                 continue
             if not self.busy(OMLX, model_id) and not self._active_elsewhere(OMLX, model_id):
                 continue
-            YIELD.hold(seat)
+            seats = (seat,) if seat else job_seats
+            for workspace in seats:
+                YIELD.hold(workspace)
             held.add(model_id)
             logger.info(
-                "load_guard: chat load yields parallel seat %s (%s, %.1f GiB)",
-                seat,
+                "load_guard: chat load yields %s seat %s (%s, %.1f GiB)",
+                kind,
+                ",".join(seats),
                 model_id,
                 size / _GIB,
             )
@@ -2499,9 +2512,10 @@ class LoadGuard:
         A chat load that does not fit beside a busy parallel seat (measured
         2026-11-12: 29.8 GiB needed, 18.6 available beside the hunt) must not be
         refused while that seat keeps accepting work. New parallel requests wait;
-        once the seat is idle the existing unload path frees it.
+        once the seat is idle the existing unload path frees it. Job seats yield
+        the same way (see ``_arm_parallel_yield``).
         """
-        if need > available and not carry.yield_models:
+        if need > available and not carry.yield_models and not _ADMIT_JOB_WORKSPACE.get():
             carry.yield_models = await self._arm_parallel_yield(client, need - available)
             if carry.yield_models and not _ADMIT_YIELD_PIN.get():
                 from portal.platform.inference.router.parallel_seat import YIELD
@@ -3748,17 +3762,25 @@ class LoadGuard:
             return holding + [(name, size, "foreign traffic") for name, size in unexplained]
         return holding + [(name, size, "pinned") for name, size in unexplained]
 
-    async def _wait_for_omlx_release(self, deadline: float, models: list[str]) -> bool:
-        """Wait while named oMLX residents are serving work that can free memory."""
+    async def _wait_for_omlx_release(
+        self, deadline: float, models: list[str], held_models: set[str] | None = None
+    ) -> bool:
+        """Wait while named oMLX residents serve work; only held blockers re-arm the budget."""
         if not models:
             return False
+        held_models = held_models or set()
         logger.info("load_guard: waiting for active oMLX model(s) to release: %s", models)
         while any(
             self.busy(OMLX, model) or self._active_elsewhere(OMLX, model) for model in models
         ):
-            wait = load_wait_s()
-            if wait > 0:
-                deadline = max(deadline, time.monotonic() + wait)
+            if any(
+                model in held_models
+                and (self.busy(OMLX, model) or self._active_elsewhere(OMLX, model))
+                for model in models
+            ):
+                wait = load_wait_s()
+                if wait > 0:
+                    deadline = max(deadline, time.monotonic() + wait)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
@@ -3777,7 +3799,7 @@ class LoadGuard:
         deadline: float,
         yield_models: set[str],
     ) -> bool:
-        """Yield declared parallel seats and wait while busy oMLX blockers cover the shortage."""
+        """Yield seats busy chat-blocking work runs on and wait while they cover the shortage."""
         active_reasons = ("busy", "active elsewhere")
         waiting = [name for name, _, reason in omlx_holding if reason in active_reasons]
         releasable = float(
@@ -3794,15 +3816,14 @@ class LoadGuard:
 
                     YIELD.pin()
                     _ADMIT_YIELD_PIN.set(True)
-        return await self._wait_for_omlx_release(deadline, waiting)
+        return await self._wait_for_omlx_release(
+            deadline, waiting, held_models=yield_models & set(waiting)
+        )
 
     async def _wait_for_omlx_foreign(self, client: httpx.AsyncClient, deadline: float) -> bool:
-        """Wait while oMLX serves work the pipeline did not send."""
+        """Wait while unheld foreign oMLX work serves; the caller's budget is final."""
         logger.info("load_guard: waiting for oMLX activity the pipeline did not send")
         while await self._omlx_foreign_active(client):
-            wait = load_wait_s()
-            if wait > 0:
-                deadline = max(deadline, time.monotonic() + wait)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
