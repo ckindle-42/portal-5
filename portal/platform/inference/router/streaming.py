@@ -88,6 +88,7 @@ from portal.platform.inference.router.metrics import (
     _stream_heartbeats_total,
     _tool_calls_recovered,
     _tool_loop_hops,
+    _toolless_synthesis_retried,
 )
 from portal.platform.inference.router.non_streaming import (
     _REQUEST_ERROR_STATUSES,
@@ -1365,6 +1366,7 @@ class _StreamToolLoopState:
     finalizer_pending: bool = False
     tool_result_bytes: int = 0
     calls_dispatched: int = 0
+    no_answer_retried: bool = False
 
 
 @dataclass
@@ -1383,6 +1385,7 @@ class _StreamHopState:
     cad_hop: bool = False
     terminated: bool = False
     retry_hop: bool = False
+    retry_final: bool = False
     hop_output: bool = False
     freed_for_hop: bool = False
     wait_for_idle: bool = False
@@ -2060,6 +2063,29 @@ async def _maybe_rescue_empty_hop(
     return []
 
 
+def _retry_no_answer_finalizer(
+    turn: _StreamToolLoopState, hop_state: _StreamHopState, reasoning_only: bool
+) -> bool:
+    """Ask once for a visible final answer when a post-tool hop produced none."""
+    if turn.no_answer_retried or not turn.calls_dispatched or hop_state.held_frames is not None:
+        return False
+    turn.no_answer_retried = True
+    hop_state.retry_final = True
+    turn.finalizer_pending = True
+    prepare_toolless_finalizer(turn.current_body, turn.repeat_guard)
+    _toolless_synthesis_retried.labels(workspace=turn.workspace_id).inc()
+    trace_note(toolless_synthesis_retried=True)
+    logger.warning(
+        "Tool loop hop %d/%d: workspace=%s produced no visible answer after a tool call "
+        "(reasoning_only=%s); asking once for the final answer",
+        turn.hop,
+        turn.hop_limit,
+        turn.workspace_id,
+        reasoning_only,
+    )
+    return True
+
+
 async def _finalize_hop_stream(
     turn: _StreamToolLoopState, hop_state: _StreamHopState
 ) -> list[bytes]:
@@ -2091,6 +2117,8 @@ async def _finalize_hop_stream(
                 hop_state.content_emitted = True
     if not hop_state.content_emitted and hop_state.finish_reason not in ("tool_calls", "length"):
         reasoning_only = hop_state.reasoning_seen or hop_state.think_filter.removed
+        if _retry_no_answer_finalizer(turn, hop_state, reasoning_only):
+            return out
         logger.warning(
             "Streaming hop %d/%d completed without answer content "
             "(workspace=%s, finish_reason=%s, backend=%s, model=%s, reasoning_only=%s).",
@@ -2404,6 +2432,8 @@ async def _tool_loop_frames_impl(
             return
         for frame in await _finalize_hop_stream(turn, hop_state):
             yield frame
+        if hop_state.retry_final:
+            continue
         should_retry, held_to_yield = _maybe_retry_ungrounded_answer(turn, hop_state)
         for frame in held_to_yield:
             yield frame
