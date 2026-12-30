@@ -54,6 +54,23 @@ def smoke_ids(scenarios: list[QATScenario]) -> set[str]:
     return {scenario.scenario_id for scenario in scenarios if "smoke-only" in scenario.tags}
 
 
+def tool_intent_ids(scenarios: list[QATScenario]) -> set[str]:
+    """Natural-language rows that require a tool call but do not grade the answer."""
+    return {scenario.scenario_id for scenario in scenarios if "tool-intent-only" in scenario.tags}
+
+
+def check_type(scenario: QATScenario) -> str:
+    if "plumbing-only" in scenario.tags:
+        if scenario.expected_tools or "any-tool" in scenario.tags:
+            return "direct tool wiring"
+        return "runtime / ungraded"
+    if "tool-intent-only" in scenario.tags:
+        return "ordinary ask; tool routing only"
+    if "smoke-only" in scenario.tags:
+        return "turn + serving model"
+    return "answer, artifact, or contract"
+
+
 def cutover_blockers(
     scenarios: list[QATScenario], results: list[QATResult]
 ) -> list[tuple[str, str, str]]:
@@ -142,21 +159,30 @@ def _counts_text(rows: list[QATResult]) -> str:
 
 
 def _verdict_lines(
-    acceptance: list[QATResult], plumbing_count: int, smoke: set[str] | None = None
+    acceptance: list[QATResult],
+    plumbing_count: int,
+    smoke: set[str] | None = None,
+    tool_intent: set[str] | None = None,
 ) -> list[str]:
     smoke = smoke or set()
-    graded = [row for row in acceptance if row.scenario_id not in smoke]
+    tool_intent = tool_intent or set()
+    graded = [row for row in acceptance if row.scenario_id not in (smoke | tool_intent)]
+    intent_rows = [row for row in acceptance if row.scenario_id in tool_intent]
     smoke_rows = [row for row in acceptance if row.scenario_id in smoke]
-    verdict = (
-        f"Verdict: **{_counts_text(acceptance)}** over {len(acceptance)} acceptance scenarios."
+    status_line = (
+        f"Acceptance status (all non-plumbing checks): **{_counts_text(acceptance)}** "
+        f"over {len(acceptance)} scenarios."
     )
-    if acceptance and _one_configuration(acceptance) is None:
+    verdict = f"Quality-graded verdict: **{_counts_text(graded)}** over {len(graded)} scenarios."
+    if graded and _one_configuration(graded) is None:
         verdict += " Rows do not share one git sha and one pair of config hashes."
     lines = [
+        status_line,
+        "",
         verdict,
         "",
-        f"Graded (an answer, artifact or tool call decides the row): {len(graded)} —"
-        f" {_counts_text(graded)}.",
+        f"Intent-only (ordinary request + required tool call; answer unread): {len(intent_rows)} —"
+        f" {_counts_text(intent_rows)}. These rows check tool routing, not answer quality.",
         "",
     ]
     if smoke_rows:
@@ -166,7 +192,10 @@ def _verdict_lines(
             " that grades these.",
             "",
         ]
-    lines += [f"Plumbing-only (excluded from the acceptance verdict): {plumbing_count}.", ""]
+    lines += [
+        f"Plumbing-only (runtime or direct tool checks; excluded from the verdict): {plumbing_count}.",
+        "",
+    ]
     return lines
 
 
@@ -266,8 +295,8 @@ def _matrix_lines(scenarios: list[QATScenario], by_id: dict[str, QATResult]) -> 
         "",
         "## Acceptance matrix (capability by capability)",
         "",
-        "| Capability | Scenario | Model | Status | Detail |",
-        "|---|---|---|---|---|",
+        "| Capability | Check type | Scenario | Model | Status | Detail |",
+        "|---|---|---|---|---|---|",
     ]
     for scenario in scenarios:
         row = by_id.get(scenario.scenario_id)
@@ -276,7 +305,7 @@ def _matrix_lines(scenarios: list[QATScenario], by_id: dict[str, QATResult]) -> 
         detail = row.detail.replace("|", "\\|")[:160]
         model = row.served_model or scenario.model_slug
         lines.append(
-            f"| {capability(scenario)} | {scenario.scenario_id} | {model} "
+            f"| {capability(scenario)} | {check_type(scenario)} | {scenario.scenario_id} | {model} "
             f"| {row.status.value} | {detail} |"
         )
     return lines
@@ -349,7 +378,12 @@ def write_markdown(
         "",
         f"Generated: {datetime.now(tz=UTC).isoformat(timespec='seconds')}",
         "",
-        *_verdict_lines(acceptance, plumbing_count, smoke_ids(scenarios)),
+        *_verdict_lines(
+            acceptance,
+            plumbing_count,
+            smoke_ids(scenarios),
+            tool_intent_ids(scenarios),
+        ),
         *_one_configuration_lines(acceptance),
     ]
     if provenance:
@@ -394,7 +428,8 @@ def write_review_html(
             continue
         rows.append(
             f"<tr class='{row.status.value.lower()}'><td>{html.escape(scenario.scenario_id)}"
-            f"</td><td>{html.escape(scenario.model_slug)}</td>"
+            f"</td><td>{html.escape(check_type(scenario))}</td>"
+            f"<td>{html.escape(scenario.model_slug)}</td>"
             f"<td>{row.status.value}</td><td>{html.escape(row.detail[:200])}</td>"
             f"<td><select data-sid='{html.escape(scenario.scenario_id)}'>"
             + "<option selected>PENDING</option>"
@@ -420,7 +455,7 @@ img{{max-width:320px;border:1px solid #999}}
 </style></head><body>
 <h1>QAT Release 1.0 — operator [GATE] sign-off packet</h1>
 <p>Set each verdict, then export. Exported verdicts JSON drops next to this file.</p>
-<table><thead><tr><th>Scenario</th><th>Model</th><th>Runner status</th>
+<table><thead><tr><th>Scenario</th><th>Check type</th><th>Model</th><th>Runner status</th>
 <th>Detail</th><th>Operator verdict</th></tr></thead><tbody>
 {"".join(rows)}
 </tbody></table>

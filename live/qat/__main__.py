@@ -130,17 +130,23 @@ def main(argv: list[str] | None = None) -> int:
     counts = {status.value: 0 for status in Status}
     for row in acceptance:
         counts[row.status.value] += 1
-    plumbing = len(state.results) - len(acceptance)
+    plumbing_ids = report.plumbing_ids(state.scenarios)
+    plumbing = sum(row.scenario_id in plumbing_ids for row in state.results)
     print(f"results   : {paths['jsonl']}")
     print(f"report    : {paths['markdown']}")
     print(f"sign-off  : {paths['html']}")
     print(
-        f"verdict   : {counts['PASS']}P / {counts['WARN']}W / {counts['FAIL']}F"
+        f"status    : {counts['PASS']}P / {counts['WARN']}W / {counts['FAIL']}F"
         f" / {counts['SKIP']}S / {counts['BLOCKED']}B"
     )
     smoke = report.smoke_ids(state.scenarios)
-    graded = [row for row in acceptance if row.scenario_id not in smoke]
-    print(f"graded    : {len(graded)} of {len(acceptance)} acceptance rows read the answer")
+    intent = report.tool_intent_ids(state.scenarios)
+    graded = [row for row in acceptance if row.scenario_id not in (smoke | intent)]
+    intent_rows = [row for row in acceptance if row.scenario_id in intent]
+    smoke_rows = [row for row in acceptance if row.scenario_id in smoke]
+    print(f"graded    : {len(graded)} quality-graded acceptance rows")
+    print(f"intent    : {len(intent_rows)} ordinary requests; tool routing only")
+    print(f"smoke     : {len(smoke_rows)} turn + serving-model checks")
     print(f"plumbing  : {plumbing} excluded from the acceptance verdict")
     blockers = report.cutover_blockers(state.scenarios, state.results)
     if blockers:
