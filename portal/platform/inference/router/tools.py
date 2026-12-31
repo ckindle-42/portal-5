@@ -47,6 +47,7 @@ from portal.platform.inference.router.trace import (
     span as trace_span,
 )
 from portal.platform.inference.router.user_text import own_user_text as _own_user_text
+from portal.platform.mcp_host.eval_scope import EVAL_SCOPE
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,8 @@ async def _known_kb_ids() -> frozenset[str]:
     """Knowledge-base ids from kb_list, TTL-cached; a failure keeps the last set and retries soon."""
     global _KB_LIST_CACHE
     now = time.monotonic()
-    if now - _KB_LIST_CACHE[0] < _KB_LIST_TTL_S:
+    scoped = EVAL_SCOPE.get() is not None  # an evaluation sees its own KBs; never share the two
+    if not scoped and now - _KB_LIST_CACHE[0] < _KB_LIST_TTL_S:
         return _KB_LIST_CACHE[1]
     from portal.platform.inference.tool_registry import tool_registry
 
@@ -93,9 +95,12 @@ async def _known_kb_ids() -> frozenset[str]:
             if isinstance(row, dict) and row.get("kb_id")
         )
     except Exception:  # noqa: BLE001 — a broken KB fleet must not break the offer
+        if scoped:
+            return frozenset()
         _KB_LIST_CACHE = (now - _KB_LIST_TTL_S + _KB_LIST_RETRY_S, _KB_LIST_CACHE[1])
         return _KB_LIST_CACHE[1]
-    _KB_LIST_CACHE = (now, ids)
+    if not scoped:
+        _KB_LIST_CACHE = (now, ids)
     return ids
 
 

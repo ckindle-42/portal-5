@@ -6,6 +6,7 @@ import base64
 import binascii
 import contextlib
 import hashlib
+import ipaddress
 import logging
 import os
 import re
@@ -27,6 +28,7 @@ from portal.platform.mcp_host.workspace import get_generated_dir
 logger = logging.getLogger(__name__)
 
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"})
+_MAX_DOWNLOAD_BYTES = 24 * 2**20
 _FILE_URL_ID_RE = re.compile(r"/files/([^/]+)/")
 _UUID_PREFIX_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_", re.IGNORECASE)
 
@@ -90,13 +92,31 @@ def _decode_data_image_url(url: str) -> bytes:
     return raw
 
 
+def _require_public_peer(resp: httpx.Response, url: str) -> None:
+    """The address really connected to; a name can resolve differently after the first check."""
+    stream = resp.extensions.get("network_stream")
+    peer = stream.get_extra_info("server_addr") if stream is not None else None
+    if not peer or not ipaddress.ip_address(str(peer[0]).split("%")[0]).is_global:
+        raise ValueError(f"Could not download image from {url!r}: not a public address")
+
+
 async def _fetch_http_image(url: str, category: str) -> Path:
     assert_public_http_url(url)
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url)
+        async with (
+            httpx.AsyncClient(timeout=30.0) as client,
+            client.stream("GET", url) as resp,
+        ):
+            _require_public_peer(resp, url)
             resp.raise_for_status()
-            data = resp.content
+            chunks = bytearray()
+            async for chunk in resp.aiter_bytes():
+                chunks += chunk
+                if len(chunks) > _MAX_DOWNLOAD_BYTES:
+                    raise ValueError(
+                        f"Image at {url!r} is larger than {_MAX_DOWNLOAD_BYTES // 2**20} MB"
+                    )
+            data = bytes(chunks)
     except httpx.HTTPStatusError as exc:
         reason = exc.response.reason_phrase or "HTTP error"
         raise ValueError(
