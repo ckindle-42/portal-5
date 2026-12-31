@@ -46,7 +46,7 @@ from portal.modules.media.tools._jobs import (
     MediaJobManager,
     start_reply,
 )
-from portal.platform.mcp_host import assert_public_http_url, resolve_upload_path
+from portal.modules.media.tools._source_image import fetch_source_image, unlink_quiet
 from portal.platform.mcp_host.eval_scope import bind_native_context
 from portal.platform.mcp_host.owui_files import publish_file
 from portal.platform.mcp_host.workspace import get_generated_dir
@@ -143,27 +143,8 @@ async def health_check(request: Request) -> JSONResponse:
 
 
 async def _fetch_source_image(image_url: str) -> Path:
-    """Fetch a reference image from a public http(s) URL or an already-uploaded
-    workspace file to a local path under the generated-images dir. Local paths
-    are never trusted verbatim (Rule 11) — only files already inside the shared
-    uploads dir, resolved by exact filename / UUID prefix."""
-    dst = get_generated_dir("images") / f"src_{uuid.uuid4().hex[:8]}.png"
-    if image_url.startswith(("http://", "https://")):
-        import httpx
-
-        assert_public_http_url(image_url)
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(image_url)
-            resp.raise_for_status()
-            dst.write_bytes(resp.content)
-        return dst
-    resolved = resolve_upload_path(image_url)
-    if resolved is None:
-        raise ValueError(
-            f"image_url must be an http(s) URL or an existing upload filename, not: {image_url!r}"
-        )
-    dst.write_bytes(resolved.read_bytes())
-    return dst
+    """Resolve a reference image to a temp path under generated/images/."""
+    return await fetch_source_image(image_url, "images")
 
 
 def _mflux_cmd(
@@ -305,8 +286,8 @@ async def generate_image(
 
 @mcp.tool(meta={"portal5/timeout_s": MFLUX_TIMEOUT})
 async def edit_image(
-    image_url: str,
     prompt: str,
+    image_url: str = "",
     model: str = "qwen-2.1",
     width: int = 1024,
     height: int = 1024,
@@ -315,28 +296,41 @@ async def edit_image(
 ) -> dict[str, Any]:
     """Edit an existing image by instruction (mflux 0.24 *-edit binaries).
 
-    `image_url` is a public http(s) URL or an already-uploaded workspace file name.
+    Omit `image_url` to edit the single image attached to this message, or pass a
+    public http(s) URL or an uploaded workspace file name/id.
     """
-    if not image_url or not prompt:
-        return {"success": False, "error": "image_url and prompt are required"}
-    refusal = await admit(_media_model_key(model))
-    if refusal:
-        return refusal
+    if not prompt:
+        return {"success": False, "retryable": False, "error": "prompt is required"}
+    if model not in MFLUX_EDIT_SUFFIX:
+        return {
+            "success": False,
+            "retryable": False,
+            "error": (
+                f"model {model!r} has no edit binary; edit_image supports "
+                f"{sorted(MFLUX_EDIT_SUFFIX)}"
+            ),
+        }
     try:
         src = await _fetch_source_image(image_url)
     except (ValueError, OSError) as e:
-        return {"success": False, "error": str(e)}
-    return await _JOBS.run_serialized(
-        lambda: _generate(
-            prompt,
-            model,
-            int(steps or MFLUX_DEFAULT_STEPS.get(model, 8)),
-            int(seed),
-            int(width),
-            int(height),
-            image_paths=[src],
+        return {"success": False, "retryable": False, "error": str(e)}
+    try:
+        refusal = await admit(_media_model_key(model))
+        if refusal:
+            return refusal
+        return await _JOBS.run_serialized(
+            lambda: _generate(
+                prompt,
+                model,
+                int(steps or MFLUX_DEFAULT_STEPS.get(model, 8)),
+                int(seed),
+                int(width),
+                int(height),
+                image_paths=[src],
+            )
         )
-    )
+    finally:
+        unlink_quiet(src)
 
 
 @mcp.tool()
@@ -351,41 +345,61 @@ async def image_start(
 ) -> dict[str, Any]:
     """Start an async MFLUX image generation or edit job; poll image_status(job_id)."""
     if not prompt:
-        return {"success": False, "error": "prompt is required"}
+        return {"success": False, "retryable": False, "error": "prompt is required"}
     model_key = _media_model_key(model)
-    if not _JOBS.is_busy:
-        refusal = await admit(model_key)
-        if refusal:
-            return refusal
     srcs: list[Path] = []
     if image_url:
+        if model not in MFLUX_EDIT_SUFFIX:
+            return {
+                "success": False,
+                "retryable": False,
+                "error": (
+                    f"model {model!r} has no edit binary; edit jobs support "
+                    f"{sorted(MFLUX_EDIT_SUFFIX)}"
+                ),
+            }
         try:
             srcs = [await _fetch_source_image(image_url)]
         except (ValueError, OSError) as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "retryable": False, "error": str(e)}
+    if not _JOBS.is_busy:
+        refusal = await admit(model_key)
+        if refusal:
+            for src in srcs:
+                unlink_quiet(src)
+            return refusal
     resolved_steps = int(steps or MFLUX_DEFAULT_STEPS.get(model, 8 if srcs else 4))
 
     async def _run(progress: Any) -> dict[str, Any]:
-        progress(1, "Checking memory before model load…")
-        late_refusal = await admit(model_key)
-        if late_refusal:
-            return late_refusal
-        progress(2, f"Generating image ({model}, {resolved_steps} steps)…")
-        return await _generate(
-            prompt,
-            model,
-            resolved_steps,
-            int(seed),
-            int(width),
-            int(height),
-            image_paths=srcs or None,
-        )
+        try:
+            progress(1, "Checking memory before model load…")
+            late_refusal = await admit(model_key)
+            if late_refusal:
+                return late_refusal
+            progress(2, f"Generating image ({model}, {resolved_steps} steps)…")
+            return await _generate(
+                prompt,
+                model,
+                resolved_steps,
+                int(seed),
+                int(width),
+                int(height),
+                image_paths=srcs or None,
+            )
+        finally:
+            for src in srcs:
+                unlink_quiet(src)
 
     eta_key = f"image:{model}"
     eta_s = _STATS.eta_s(eta_key, _ETA_DEFAULT_S)
-    job_id = _JOBS.start(
-        _run, extra_fields={"model": model, "seed": int(seed)}, eta_key=eta_key, eta_s=eta_s
-    )
+    try:
+        job_id = _JOBS.start(
+            _run, extra_fields={"model": model, "seed": int(seed)}, eta_key=eta_key, eta_s=eta_s
+        )
+    except Exception:
+        for src in srcs:
+            unlink_quiet(src)
+        raise
     return start_reply(
         job_id, "image_status", f"model={model}", model=model, seed=int(seed), eta_s=eta_s
     )

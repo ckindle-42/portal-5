@@ -40,6 +40,50 @@ def bind_attached_uploads(body: Mapping[str, Any]) -> None:
     eval_scope.ATTACHED_UPLOADS.set(eval_scope.upload_ids(ids))
 
 
+def _data_image_urls_in_content(content: Any) -> list[str]:
+    if not isinstance(content, list):
+        return []
+    urls: list[str] = []
+    for part in content:
+        if not isinstance(part, Mapping) or part.get("type") != "image_url":
+            continue
+        image_url = part.get("image_url")
+        raw = image_url.get("url") if isinstance(image_url, Mapping) else image_url
+        if isinstance(raw, str) and raw.strip().startswith("data:image/") and ";base64," in raw:
+            urls.append(raw.strip())
+    return urls
+
+
+def _file_data_image_urls(body: Mapping[str, Any]) -> list[str]:
+    urls: list[str] = []
+    for key in ("files", "portal_attached_files"):
+        items = body.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            raw = item.get("url") if isinstance(item, Mapping) else None
+            if isinstance(raw, str) and raw.strip().startswith("data:image/") and ";base64," in raw:
+                urls.append(raw.strip())
+    return urls
+
+
+def bind_attached_images(body: Mapping[str, Any]) -> None:
+    """Bind inline data:image URLs from the latest user turn that carries any (or body files)."""
+    messages = body.get("messages")
+    urls: list[str] = []
+    if isinstance(messages, list):
+        for message in reversed(messages):
+            if not isinstance(message, Mapping) or message.get("role") != "user":
+                continue
+            found = _data_image_urls_in_content(message.get("content"))
+            if found:
+                urls = found
+                break
+    if not urls:
+        urls = _file_data_image_urls(body)
+    eval_scope.ATTACHED_IMAGES.set(eval_scope.attached_images(urls))
+
+
 def bind_chat_id(body: Mapping[str, Any]) -> None:
     """Bind the originating Open WebUI chat from the inlet filter's ``portal_chat_id``."""
     raw = body.get("portal_chat_id")

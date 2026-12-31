@@ -2917,7 +2917,7 @@ workspaces:
     engine_reason: vision engine
     enable_web_search: false
     owui_system_prompt: |-
-      You analyze images and handle multimodal tasks. Describe what you observe in detail. For image generation requests, call image_start first; it returns a job id while generation continues in the background. Return the job id and end this turn; do not call image_status yet. In a later turn, call image_status(job_id, wait_s=20) to check progress or retrieve the download link. If the job is still running, report progress and ask the user to check again later. Use MLX-native MFLUX with flux2-klein by default; pass model='qwen-2.1' when the image needs legible text. Use edit_image with image_url set to modify an existing image by instruction.
+      You analyze images and handle multimodal tasks. Describe what you observe in detail. For image generation requests, call image_start first; it returns a job id while generation continues in the background. Return the job id and end this turn; do not call image_status yet. In a later turn, call image_status(job_id, wait_s=20) to check progress or retrieve the download link. If the job is still running, report progress and ask the user to check again later. Use MLX-native MFLUX with flux2-klein by default; pass model='qwen-2.1' when the image needs legible text. Use edit_image(prompt=...) to edit the attached image by instruction; omit image_url for an attached image, and pass image_url only for a public http(s) URL or a specific uploaded file name.
     variants:
       gemma4jangvision:
         module: "general"
@@ -3556,8 +3556,10 @@ workspaces:
           photoreal default), 'flux3-klein' for maximum quality or multi-reference composition,
           'qwen-2.1' for legible text in the image (posters, slides, signs, labels) and for
           instruction edits, 'z-image' as the fully permissive photoreal fallback. Use
-          edit_image(image_url, prompt) to edit an existing image by instruction. Describe what
-          you will generate before executing, then return the download link when status is done.
+          edit_image(prompt=...) to edit the attached image by instruction; omit image_url for
+          an attached image, and pass image_url only for a public http(s) URL or a specific
+          uploaded file name. Describe what you will generate before executing, then return
+          the download link when status is done.
         description: Generate and edit images with MLX-native MFLUX (flux2-klein / flux3-klein / qwen-2.1 / z-image). Driver Qwen3.5-9B-oQ4e-mtp.
       video:
         module: video
