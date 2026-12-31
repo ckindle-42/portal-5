@@ -2519,7 +2519,7 @@ def seat_primary(workspace: str, model: str, backend: str | None = None) -> str:
     healthy: the workspace's routing groups in order (then the fallback group),
     backends within a group by descending priority, first one that serves the
     tag — through an alias or directly. backends.yaml shadows several incumbent
-    tags onto priority-10 oMLX seats (auto-compliance -> Qwen3.8-27B-oQ4e-mtp),
+    tags onto priority-10 oMLX seats (auto-compliance -> Qwen3.8-27B-4bit),
     so that alias IS the seat. The raw tag on Ollama behind it is the failover,
     a different engine and build: V2 counted 17 failover rows as seat evidence."""
     return _serving_seat(workspace, model, backend)[1]
