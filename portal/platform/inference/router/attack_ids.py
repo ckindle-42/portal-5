@@ -32,6 +32,9 @@ _RETIRED: dict[str, list[str]] | None = None
 _CURRENT_NAMES: dict[str, str] = {}
 _RETIRED_NAMES: dict[str, str] = {}
 _NAME_TO_CURRENT: dict[str, str] = {}
+# Enterprise and ICS reuse names, so each matrix resolves its own: (is_ics, name) -> ID.
+_MATRIX_NAME_TO_CURRENT: dict[tuple[bool, str], str] = {}
+_ICS_PARENTS: set[str] = set()
 _PARENT_SUBS: dict[str, list[tuple[str, str]]] = {}
 _SPAN: tuple[int, int] | None = None
 
@@ -93,15 +96,25 @@ def _load_catalog() -> tuple[set[str], dict[str, list[str]]]:
     retired_names: dict[str, str] = {}
     name_hits: dict[str, list[str]] = {}
     parent_subs: dict[str, list[tuple[str, str]]] = {}
+    matrix_names: dict[tuple[bool, str], str] = {}
+    ics_parents: set[str] = set()
     for name in ("mitre_attack_techniques.json", "mitre_ics_techniques.json"):
         try:
             raw = json.loads((_SIEM / name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if isinstance(raw, dict):
+            hits: dict[str, list[str]] = {}
             _ingest_catalog_file(
-                raw, current, retired, current_names, retired_names, name_hits, parent_subs
+                raw, current, retired, current_names, retired_names, hits, parent_subs
             )
+            is_ics = "ics" in name
+            for norm, tids in hits.items():
+                name_hits.setdefault(norm, []).extend(tids)
+                if len(tids) == 1:
+                    matrix_names[(is_ics, norm)] = tids[0]
+            if is_ics:
+                ics_parents.update(k.split(".", 1)[0] for k in raw if not k.startswith("_"))
     nums = [num for tid in list(current) + list(retired) if (num := _tid_num(tid)) is not None]
     _CURRENT, _RETIRED = current, retired
     _CURRENT_NAMES.clear()
@@ -110,6 +123,10 @@ def _load_catalog() -> tuple[set[str], dict[str, list[str]]]:
     _RETIRED_NAMES.update(retired_names)
     _NAME_TO_CURRENT.clear()
     _NAME_TO_CURRENT.update({k: v[0] for k, v in name_hits.items() if len(v) == 1})
+    _MATRIX_NAME_TO_CURRENT.clear()
+    _MATRIX_NAME_TO_CURRENT.update(matrix_names)
+    _ICS_PARENTS.clear()
+    _ICS_PARENTS.update(ics_parents)
     _PARENT_SUBS.clear()
     _PARENT_SUBS.update(parent_subs)
     _SPAN = (min(nums), max(nums)) if nums else None
@@ -322,11 +339,12 @@ def _name_candidates(
 def _resolve_name_to_current(
     tid: str, candidates: list[str], *, allow_parent_sub: bool
 ) -> tuple[str, str] | None:
+    is_ics = tid.split(".", 1)[0] in _ICS_PARENTS
     for cand in candidates:
         norm = _norm_name(cand)
         if len(norm) < 3:
             continue
-        mapped = _NAME_TO_CURRENT.get(norm)
+        mapped = _NAME_TO_CURRENT.get(norm) or _MATRIX_NAME_TO_CURRENT.get((is_ics, norm))
         if mapped:
             return mapped, _CURRENT_NAMES.get(mapped, cand)
     if not allow_parent_sub or "." not in tid:
@@ -403,7 +421,12 @@ def _collect_edits(
             cands = _name_candidates(text, abs_start, abs_end, s, e)
             if tid in current:
                 resolved = _resolve_name_to_current(tid, cands, allow_parent_sub=False)
-                if resolved and resolved[0] != tid and resolved[0] not in seg_ids:
+                # "T1566.001 - Phishing: Spearphishing Attachment" names the parent first; that is right.
+                if (
+                    resolved
+                    and resolved[0] not in (tid, tid.split(".", 1)[0])
+                    and resolved[0] not in seg_ids
+                ):
                     mapped, mapped_name = resolved
                     seen_ids.add(tid)
                     cur_name = _CURRENT_NAMES.get(tid, "")
