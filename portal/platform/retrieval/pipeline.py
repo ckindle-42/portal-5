@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from portal.platform.retrieval import fusion as _fusion
-from portal.platform.retrieval.store import table_names
+from portal.platform.retrieval.store import table_names, vector_dim
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +199,7 @@ async def ingest_document(
 
     live_model, live_dim = await comp.vl_model_id()
     if not rebuild:
-        comp.assert_embedding_space(kb_id, live_model, comp.stage_set or None)
+        comp.assert_embedding_space(kb_id, live_model, comp.stage_set or None, live_dim=live_dim)
     if rebuild:
         db = comp.get_db()
         for name in (comp.tname(kb_id), comp.vname(kb_id)):
@@ -263,6 +263,23 @@ async def ingest_document(
     }
 
 
+def _assert_table_vector_space(
+    comp: Composition, kb_id: str, tables: list[Any], live_dim: int, live_model: str
+) -> None:
+    """Raise, naming the KB and the fix, when a stored table's vectors are not in the live embedder's space."""
+    mismatched = [
+        f"{kind} vectors are {dim}-dimensional"
+        for kind, tbl in tables
+        if tbl is not None and (dim := vector_dim(tbl)) is not None and dim != live_dim
+    ]
+    if mismatched:
+        raise comp.unavailable_error(
+            f"KB '{kb_id}' cannot be searched: {' and '.join(mismatched)} but the "
+            f"live embedder serves {live_dim}-d ('{live_model}'). Re-ingest this KB "
+            f"(kb_ingest kb_id='{kb_id}' with rebuild=true); nothing was deleted."
+        )
+
+
 # ── search ────────────────────────────────────────────────────────────────────
 async def search(
     comp: Composition, kb_id: str, query: str, top_k: int, *, where: str = ""
@@ -285,8 +302,11 @@ async def search(
     vtbl = comp.visual_table(kb_id)
     if ttbl is None and vtbl is None:
         raise UnknownKBError(kb_id)
-    live_model, _ = await comp.vl_model_id()
-    comp.assert_embedding_space(kb_id, live_model, comp.stage_set or None)
+    live_model, live_dim = await comp.vl_model_id()
+    comp.assert_embedding_space(kb_id, live_model, comp.stage_set or None, live_dim=live_dim)
+    _assert_table_vector_space(
+        comp, kb_id, [("text", ttbl), ("visual", vtbl)], live_dim, live_model
+    )
     qvec = await comp.vl_embed(text=query, is_query=True)
     fused = await _fusion.fuse(
         comp.fusion_mode, ttbl, vtbl, query, qvec, top_k, comp.vl_rerank, where
@@ -304,18 +324,24 @@ async def search(
 
 
 async def search_all(comp: Composition, query: str, top_k: int) -> dict[str, Any]:
+    """Merge every KB's results; each KB that cannot be searched is named in ``failed_kbs``."""
     merged: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
     for kb_id in comp.list_kbs():
         try:
             body = await search(comp, kb_id, query, max(top_k, 3))
-        except Exception:  # noqa: BLE001 — matches the old per-KB-swallow behaviour
+        except Exception as e:  # noqa: BLE001 — a per-KB failure names itself, search goes on
+            failed.append({"kb_id": kb_id, "error": str(e)})
             body = {"results": []}
         for r in body.get("results", []):
             r["kb_id"] = kb_id
             merged.append(r)
     merged.sort(key=lambda r: -r.get("fused_score", 0))
     merged = merged[:top_k]
-    return {"query": query, "num_results": len(merged), "results": merged}
+    out: dict[str, Any] = {"query": query, "num_results": len(merged), "results": merged}
+    if failed:
+        out["failed_kbs"] = failed
+    return out
 
 
 # ── reindex ───────────────────────────────────────────────────────────────────

@@ -83,6 +83,18 @@ async def _browser_fetch_markdown(url: str) -> str | None:
 # see Palisade Research / The Decoder 2026-10-28 (Qwen3.8 routing).
 BLOCKED_DOMAIN_SUFFIX = "aliyuncs.com"
 
+
+def _openable_result_url(url: str) -> bool:
+    """Only a result whose http(s) address with a real, non-private host can open is a source."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        return False
+    if host in BLOCKED_DOMAINS or host.startswith(PRIVATE_PREFIXES):
+        return False
+    return not (host == BLOCKED_DOMAIN_SUFFIX or host.endswith("." + BLOCKED_DOMAIN_SUFFIX))
+
+
 BLOCKED_DOMAINS = {
     "localhost",
     "127.0.0.1",
@@ -164,6 +176,7 @@ async def _searxng_search(
                     "published": x.get("publishedDate", "") or "",
                 }
                 for x in r.json().get("results", [])[:num_results]
+                if _openable_result_url(x.get("url", ""))
             ]
         except Exception as e:
             logger.error("SearXNG failed: %s", e)
@@ -209,6 +222,7 @@ async def _brave_search(
                     "published": x.get("age", "") or x.get("page_age", "") or "",
                 }
                 for x in items
+                if _openable_result_url(x.get("url", ""))
             ]
         except Exception as e:
             logger.error("Brave failed: %s", e)
@@ -350,7 +364,7 @@ async def _browser_search(query: str, num_results: int) -> list[dict[str, Any]]:
         return []
     out: list[dict[str, Any]] = []
     for row in rows[:num_results]:
-        if isinstance(row, dict) and row.get("url"):
+        if isinstance(row, dict) and row.get("url") and _openable_result_url(str(row["url"])):
             out.append(
                 {
                     "title": row.get("title", ""),

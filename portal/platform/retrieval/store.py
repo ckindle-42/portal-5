@@ -90,12 +90,24 @@ def assert_embedding_space(
     live_model: str,
     stage_set: dict[str, Any] | None = None,
     prefix: str = DEFAULT_PREFIX,
+    *,
+    live_dim: int | None = None,
 ) -> None:
     """Raise if the KB was stamped with a different embedding model or, when a
-    ``stage_set`` is supplied and the KB carries one, a different stage set."""
+    ``stage_set`` is supplied and the KB carries one, a different stage set.
+    With ``live_dim`` set, a stamp recorded at a different vector size raises
+    too — stored vectors and live queries would be in different spaces."""
     stamp = read_stamp(kb_id, prefix)
     if not stamp:
         return
+    stamped_dim = stamp.get("vl_dim")
+    if live_dim is not None and isinstance(stamped_dim, int) and stamped_dim != live_dim:
+        raise VLUnavailableError(
+            f"KB '{kb_id}' was embedded at {stamped_dim} dimensions but the VL "
+            f"server now serves {live_dim} ('{live_model}'). Stored vectors and "
+            f"live queries are in different spaces — re-ingest this KB "
+            f"(kb_ingest with rebuild=true); nothing was deleted."
+        )
     if stamp.get("embed_model") not in (None, "?", live_model):
         raise VLUnavailableError(
             f"KB '{kb_id}' was embedded with '{stamp['embed_model']}' but the VL "
@@ -192,3 +204,10 @@ def list_kbs(prefix: str = DEFAULT_PREFIX) -> list[str]:
     return sorted(
         t[n:] for t in table_names(get_db()) if t.startswith(prefix) and not t.endswith("_visual")
     )
+
+
+def vector_dim(table: Any) -> int | None:
+    """Size of a table's fixed-size ``vector`` column, or None when it has no fixed one."""
+    field = next((f for f in table.schema if f.name == "vector"), None)
+    size = getattr(getattr(field, "type", None), "list_size", None)
+    return size if isinstance(size, int) and size > 0 else None
