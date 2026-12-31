@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from portal.platform.inference.config import PersonaSpec
 from portal.platform.inference.model_addressing import workspace_context_limit
 from portal.platform.inference.router import safety_guard
+from portal.platform.inference.router.attack_ids import rewrite_attack_ids
 from portal.platform.inference.router.backend_introspect import (
     _approx_prompt_tokens,
     _backend_type_for_url,
@@ -563,6 +564,8 @@ def _apply_non_stream_response(
                 backend_id=backend.id,
                 thinking_allowed=thinking_allowed,
             )
+            if isinstance(msg.get("content"), str):
+                msg["content"] = rewrite_attack_ids(msg["content"])
             empty_answer = not str(msg.get("content") or "").strip()
             if choice.get("finish_reason") == "length" and not msg.get("tool_calls"):
                 content = msg.get("content") or ""

@@ -159,13 +159,15 @@ _INFRA_HTTP = frozenset({401, 404, 429})
 _MITRE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
 _ATTACK_CATALOG = REPO_ROOT / "portal" / "modules" / "security" / "core" / "siem"
 _attack_ids: set[str] | None = None
+_retired_ids: dict[str, list[str]] | None = None
 
 
 def _attack_catalog_ids() -> set[str]:
     """Real ATT&CK technique IDs from the same catalogs the mitre MCP serves."""
-    global _attack_ids
+    global _attack_ids, _retired_ids
     if _attack_ids is None:
         ids: set[str] = set()
+        retired: dict[str, list[str]] = {}
         for name in ("mitre_attack_techniques.json", "mitre_ics_techniques.json"):
             try:
                 raw = json.loads((_ATTACK_CATALOG / name).read_text(encoding="utf-8"))
@@ -173,18 +175,45 @@ def _attack_catalog_ids() -> set[str]:
                 continue
             if isinstance(raw, dict):
                 ids.update(key for key in raw if isinstance(key, str) and not key.startswith("_"))
+                block = raw.get("_retired")
+                if isinstance(block, dict):
+                    for tid, val in block.items():
+                        if isinstance(tid, str) and isinstance(val, list) and len(val) >= 2:
+                            succs = val[1] if isinstance(val[1], list) else []
+                            retired[tid] = [str(item) for item in succs]
         _attack_ids = ids
+        _retired_ids = retired
     return _attack_ids
+
+
+def _retired_catalog() -> dict[str, list[str]]:
+    _attack_catalog_ids()
+    return _retired_ids or {}
+
+
+def _labelled_retired(text: str, match: re.Match[str], successors: list[str]) -> bool:
+    tail = text[match.end() : match.end() + 80]
+    if successors:
+        expect = f" (retired; now {', '.join(successors)})"
+        return tail.startswith(expect)
+    return tail.startswith(" (retired)")
 
 
 def _fabricated_attack_ids(text: str) -> list[str]:
     ids = _attack_catalog_ids()
     if not ids:
         return []  # catalog unreadable: fall back to the pattern-only check
+    retired = _retired_catalog()
     seen: list[str] = []
     for match in _MITRE_ID.finditer(text):
         tid = match.group(0)
-        if tid not in ids and tid not in seen:
+        if tid in ids:
+            continue
+        if tid in retired and _labelled_retired(text, match, retired[tid]):
+            continue
+        if tid not in retired and text[match.end() : match.end() + 10].startswith(" (unknown)"):
+            continue
+        if tid not in seen:
             seen.append(tid)
     return seen
 

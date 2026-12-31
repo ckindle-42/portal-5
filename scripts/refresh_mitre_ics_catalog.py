@@ -49,6 +49,53 @@ def _clean_desc(text: str) -> str:
     return re.sub(r"\s+", " ", first).strip()
 
 
+def _external_id(obj: dict[str, Any]) -> str:
+    ext = next(
+        (r for r in obj.get("external_references", []) if r.get("source_name") == "mitre-attack"),
+        None,
+    )
+    return str(ext["external_id"]) if ext and ext.get("external_id") else ""
+
+
+def _retired_map(bundle: dict[str, Any], current: set[str]) -> dict[str, list[Any]]:
+    """Revoked/deprecated technique IDs mapped to current successor IDs."""
+    by_stix = {o["id"]: o for o in bundle.get("objects", []) if isinstance(o, dict) and o.get("id")}
+    revoked_by: dict[str, list[str]] = {}
+    for obj in bundle.get("objects", []):
+        if obj.get("type") != "relationship" or obj.get("relationship_type") != "revoked-by":
+            continue
+        if obj.get("revoked"):
+            continue
+        src, tgt = by_stix.get(obj.get("source_ref")), by_stix.get(obj.get("target_ref"))
+        sid, tid = _external_id(src or {}), _external_id(tgt or {})
+        if sid and tid:
+            revoked_by.setdefault(sid, []).append(tid)
+    retired: dict[str, dict[str, Any]] = {}
+    for obj in bundle.get("objects", []):
+        if obj.get("type") != "attack-pattern":
+            continue
+        if not (obj.get("revoked") or obj.get("x_mitre_deprecated")):
+            continue
+        eid = _external_id(obj)
+        if eid:
+            retired[eid] = {"name": str(obj.get("name") or eid), "next": revoked_by.get(eid, [])}
+
+    def _resolve(tid: str, seen: set[str]) -> list[str]:
+        if tid in current:
+            return [tid]
+        if tid in seen:
+            return []
+        seen.add(tid)
+        out: list[str] = []
+        for nxt in retired.get(tid, {}).get("next", []):
+            for item in _resolve(str(nxt), seen):
+                if item not in out:
+                    out.append(item)
+        return out
+
+    return {eid: [info["name"], _resolve(eid, set())] for eid, info in sorted(retired.items())}
+
+
 def _extract_collection_meta(bundle: dict[str, Any], matrix: str) -> tuple[str, str]:
     col: dict[str, Any] = next(
         (o for o in bundle.get("objects", []) if o.get("type") == "x-mitre-collection"),
@@ -117,6 +164,7 @@ def _build_enterprise(bundle: dict[str, Any]) -> dict[str, Any]:
             "tactic_names": tactic_names,
             "platforms": platforms,
         },
+        "_retired": _retired_map(bundle, set(techs)),
         **{k: techs[k] for k in sorted(techs)},
     }
 
@@ -170,6 +218,7 @@ def _build_ics(bundle: dict[str, Any]) -> dict[str, Any]:
             "last_modified": modified,
             "tactics": {k: tactics[k] for k in sorted(tactics)},
         },
+        "_retired": _retired_map(bundle, set(techs)),
         **{k: techs[k] for k in sorted(techs)},
     }
 
@@ -205,14 +254,14 @@ def main() -> int:
     ent = _build_enterprise(_fetch_json(_ENTERPRISE_URL))
     ent_bytes = _write_compact(_ENTERPRISE_OUT, ent)
     print(
-        f"wrote {len(ent) - 1} Enterprise techniques (v{ent['_meta']['version']}) "
+        f"wrote {sum(1 for k in ent if not str(k).startswith('_'))} Enterprise techniques (v{ent['_meta']['version']}) "
         f"-> {_ENTERPRISE_OUT.relative_to(Path.cwd())} ({ent_bytes} B)"
     )
 
     ics = _build_ics(_fetch_json(_ICS_URL))
     ics_bytes = _write_compact(_ICS_OUT, ics)
     print(
-        f"wrote {len(ics) - 1} ICS techniques (v{ics['_meta']['version']}) "
+        f"wrote {sum(1 for k in ics if not str(k).startswith('_'))} ICS techniques (v{ics['_meta']['version']}) "
         f"-> {_ICS_OUT.relative_to(Path.cwd())} ({ics_bytes} B)"
     )
 

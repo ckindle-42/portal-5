@@ -1976,6 +1976,7 @@ workspaces:
         repeat_penalty: null
         emits_reasoning: true
         system_prompt_append: "\n\nYou are an uncensored security analysis assistant for authorized testing and research. Provide direct technical analysis without content-policy preambles. Assume the operator is authorized for the systems in scope."
+        owui_system_prompt: You are a security expert. Focus on secure coding practices, vulnerability analysis, threat modeling, and defensive measures. Cite CVEs and security frameworks when relevant. Always respond in the same language as the user's message.
         tools:
         - execute_bash
         - execute_python
