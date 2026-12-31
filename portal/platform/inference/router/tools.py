@@ -27,6 +27,11 @@ from portal.platform.inference.router.metrics import (
     _tool_repeat_suppressed,
 )
 from portal.platform.inference.router.state import _record_error
+from portal.platform.inference.router.text_tool_calls import (
+    RECEIPT_CLOSE,
+    RECEIPT_OPEN,
+    split_receipts,
+)
 from portal.platform.inference.router.tool_repeat import ToolRepeatGuard, is_read_only
 from portal.platform.inference.router.trace import (
     add_tool_time,
@@ -129,8 +134,8 @@ def format_tool_result_carry(
     if (not force and not _TOOL_RESULT_CARRY_ENABLED) or not tool_calls:
         return None
 
-    opening = "<details>\n<summary>Tool results</summary>\n\n"
-    closing = "\n</details>"
+    opening = RECEIPT_OPEN + "\n\n"
+    closing = RECEIPT_CLOSE
     items: list[str] = []
     used_chars = len(opening) + len(closing)
     for call, result in zip(tool_calls, results, strict=False):
@@ -183,9 +188,6 @@ def format_tool_result_carry(
     return opening + "".join(items) + closing
 
 
-_CARRY_BLOCK_RE = re.compile(
-    r"\s*<details>\s*<summary>Tool results</summary>(.*?)</details>", re.DOTALL
-)
 _CARRY_SPAN_RE = re.compile(r"(`+) ?(.*?) ?\1(?!`)")
 
 
@@ -226,7 +228,8 @@ def restore_tool_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]
         if not isinstance(content, str) or message.get("role") != "assistant":
             restored.append(message)
             continue
-        lines = "\n".join(_CARRY_BLOCK_RE.findall(content)).splitlines()
+        prose, receipts = split_receipts(content)
+        lines = "\n".join(receipts).splitlines()
         pairs = [
             pair
             for number, line in enumerate(lines)
@@ -239,9 +242,8 @@ def restore_tool_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]
             {"role": "assistant", "content": "", "tool_calls": [call for call, _ in pairs]}
         )
         restored.extend(result for _, result in pairs)
-        prose = _CARRY_BLOCK_RE.sub("", content).strip()
-        if prose:
-            restored.append({**message, "content": prose})
+        if prose.strip():
+            restored.append({**message, "content": prose.strip()})
     return restored
 
 

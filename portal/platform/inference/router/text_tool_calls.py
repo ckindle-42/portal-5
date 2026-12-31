@@ -73,19 +73,19 @@ _XML_PARAMETER_RE = re.compile(r"<parameter=([^>\s]+)>(.*?)</parameter>", re.DOT
 _GEMMA_CALL_RE = re.compile(r"<\|tool_call>call:([^\s{}]+?)\s*\{")
 _GEMMA_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
-# Text the model must never put in an answer: a call closer whose opener never came, and the
-# router's own receipt (tools.format_tool_result_carry), which only the router may write.
+#: The router's own receipt (tools.format_tool_result_carry). One spelling for writing it, for
+#: removing a copy the model wrote, and for reading it back: a variant is only ever text.
+RECEIPT_OPEN = "<details>\n<summary>Tool results</summary>"
+RECEIPT_CLOSE = "\n</details>"
+# Text the model must never put in an answer: a call closer whose opener never came, or a receipt.
 _STRAY_MARKERS = (
     "</tool_call>",
     "</function>",
     "</parameter>",
     "<tool_call|>",
-    "<details>\n<summary>Tool results</summary>",
+    RECEIPT_OPEN,
 )
 _STRAY_CLOSER_RE = re.compile(r"</(?:tool_call|function|parameter)>|<tool_call\|>")
-_WRITTEN_RECEIPT_RE = re.compile(
-    r"<details>\s*<summary>Tool results</summary>.*?(?:</details>|\Z)", re.DOTALL
-)
 _CODE_RE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`", re.DOTALL)
 
 
@@ -337,11 +337,28 @@ def _inside_code(before: str) -> bool:
     return before.count("```") % 2 == 1 or before.rpartition("\n")[2].count("`") % 2 == 1
 
 
+def split_receipts(text: str, *, unclosed: bool = False) -> tuple[str, list[str]]:
+    """The text without its receipts, and each receipt's body. A receipt inside code is text."""
+    kept: list[str] = []
+    bodies: list[str] = []
+    cursor = search = 0
+    while (start := text.find(RECEIPT_OPEN, search)) >= 0:
+        if _inside_code(text[:start]):
+            search = start + len(RECEIPT_OPEN)
+            continue
+        end = text.find(RECEIPT_CLOSE, start)
+        if end < 0 and not unclosed:
+            break
+        kept.append(text[cursor:start])
+        bodies.append(text[start + len(RECEIPT_OPEN) : end if end >= 0 else len(text)])
+        cursor = search = end + len(RECEIPT_CLOSE) if end >= 0 else len(text)
+    kept.append(text[cursor:])
+    return "".join(kept), bodies
+
+
 def strip_stray_markup(text: str) -> str:
     """Remove a model-written receipt and stray call closers, except inside code."""
-    text = _WRITTEN_RECEIPT_RE.sub(
-        lambda found: found.group() if _inside_code(text[: found.start()]) else "", text
-    )
+    text = split_receipts(text, unclosed=True)[0]
     out: list[str] = []
     cursor = 0
     for code in _CODE_RE.finditer(text):
