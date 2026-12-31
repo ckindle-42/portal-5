@@ -2765,6 +2765,7 @@
       "list_ics_protocols",
       "lookup_cve",
       "lookup_ioc",
+      "mitre_technique_lookup",
       "scan_dependencies",
       "triage_cve",
       "web_fetch",
