@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any
 
 from portal.platform.inference.router import safety_guard
@@ -57,6 +58,70 @@ _TOOL_RESULT_CARRY_ENABLED = os.environ.get("PORTAL_TOOL_RESULT_CARRY", "true").
 _TOOL_RESULT_CARRY_MAX_CHARS = 2048
 _MIN_CALL_ID_LEN = 8
 _DEFAULT_HOP_CONCURRENCY = 4
+
+# A turn naming a live knowledge base must search it locally, not the web (31 Dec acceptance run).
+named_kb_turn: ContextVar[tuple[frozenset[str], str] | None] = ContextVar(
+    "portal_named_kb_turn", default=None
+)
+_KB_LIST_TTL_S = float(os.environ.get("PORTAL_NAMED_KB_TTL_S", "300"))
+_KB_LIST_TIMEOUT_S = 5.0
+_KB_LIST_RETRY_S = 30.0
+_KB_LIST_CACHE: tuple[float, frozenset[str]] = (0.0, frozenset())
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+# The search verbs of _WEB_SEARCH_RE itself — a KB ask must carry one near the name.
+_SEARCH_ASK_RE = re.compile(r"\b(?:search|look up|find)\b")
+_KB_ASK_WINDOW = 80
+
+
+def _spaced(text: str) -> str:
+    return _NON_ALNUM_RE.sub(" ", text.casefold()).strip()
+
+
+async def _known_kb_ids() -> frozenset[str]:
+    """Knowledge-base ids from kb_list, TTL-cached; a failure keeps the last set and retries soon."""
+    global _KB_LIST_CACHE
+    now = time.monotonic()
+    if now - _KB_LIST_CACHE[0] < _KB_LIST_TTL_S:
+        return _KB_LIST_CACHE[1]
+    from portal.platform.inference.tool_registry import tool_registry
+
+    try:
+        result = await asyncio.wait_for(tool_registry.dispatch("kb_list", {}), _KB_LIST_TIMEOUT_S)
+        ids = frozenset(
+            str(row["kb_id"])
+            for row in result["knowledge_bases"]  # dispatch reports failure as {"error": ...}
+            if isinstance(row, dict) and row.get("kb_id")
+        )
+    except Exception:  # noqa: BLE001 — a broken KB fleet must not break the offer
+        _KB_LIST_CACHE = (now - _KB_LIST_TTL_S + _KB_LIST_RETRY_S, _KB_LIST_CACHE[1])
+        return _KB_LIST_CACHE[1]
+    _KB_LIST_CACHE = (now, ids)
+    return ids
+
+
+def resolve_named_kb_turn(text: str, kb_ids: frozenset[str]) -> tuple[frozenset[str], str] | None:
+    """(named kb ids, text with those names removed) for a turn that asks to search a named KB."""
+    spaced = _spaced(text)
+    named: set[str] = set()
+    spans: list[tuple[int, int]] = []
+    for kb_id in sorted(kb_ids, key=len, reverse=True):
+        flat = _spaced(kb_id)
+        if not flat:
+            continue
+        for match in re.finditer(rf"(?<!\S){re.escape(flat)}(?!\S)", spaced):
+            named.add(kb_id)
+            spans.append(match.span())
+    if not named or not spans:
+        return None
+    if not any(
+        _SEARCH_ASK_RE.search(spaced[max(0, start - _KB_ASK_WINDOW) : end + _KB_ASK_WINDOW])
+        for start, end in spans
+    ):
+        return None
+    stripped = spaced
+    for kb_id in sorted(named, key=len, reverse=True):
+        stripped = re.sub(rf"(?<!\S){re.escape(_spaced(kb_id))}(?!\S)", " ", stripped)
+    return frozenset(named), " ".join(stripped.split())
 
 
 def _guard_tool_result(result: Any) -> str:
@@ -427,6 +492,12 @@ def _select_explicit_required_tool(
         return None
     if _NON_PRODUCE_RE.search(text) is not None:
         return None
+    named_turn = named_kb_turn.get()
+    if named_turn is not None:  # the KB's own name carried the web-ish word (e.g. "docs")
+        _named, web_text = named_turn
+        web_hit = _WEB_SEARCH_RE.search(web_text) is not None
+    else:
+        web_hit = _WEB_SEARCH_RE.search(text) is not None
 
     candidates: list[tuple[str, bool]] = [
         (
@@ -463,7 +534,8 @@ def _select_explicit_required_tool(
                 or re.search(r"(?m)^\s*(?:from\s+\S+\s+import|import\s+\S+)", text) is not None
             ),
         ),
-        ("web_search", _WEB_SEARCH_RE.search(text) is not None),
+        ("web_search", web_hit),
+        ("kb_search", named_turn is not None and "kb_search" in effective_tools),
     ]
     candidates.extend(_media_side_effect_candidates(text))
     if _READ_ACTION_RE.search(text) and _WEB_SEARCH_RE.search(text) is None:
@@ -1035,12 +1107,22 @@ async def attach_workspace_tools(
     """Resolve, filter, and merge workspace + client tool schemas onto ``req_body``."""
     from portal.platform.inference.tool_registry import tool_registry  # noqa: PLC0415
 
-    offer_tools, required_tools, keep_client_tools = explicit_required_offer(
-        req_body.get("messages", []),
-        effective_tools,
-        req_body.get("tool_choice"),
-        select_required_fn,
-    )
+    kb_turn: tuple[frozenset[str], str] | None = None
+    if "kb_search" in effective_tools:
+        kb_turn = resolve_named_kb_turn(
+            _own_user_text(req_body.get("messages") or []).lower(), await _known_kb_ids()
+        )
+    kb_token = named_kb_turn.set(kb_turn) if kb_turn is not None else None
+    try:
+        offer_tools, required_tools, keep_client_tools = explicit_required_offer(
+            req_body.get("messages", []),
+            effective_tools,
+            req_body.get("tool_choice"),
+            select_required_fn,
+        )
+    finally:
+        if kb_token is not None:
+            named_kb_turn.reset(kb_token)
     owed_cad = cad_pending_delivery(
         req_body.get("messages", []), set(effective_tools), workspace_id
     )

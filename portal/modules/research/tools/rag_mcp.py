@@ -31,6 +31,7 @@ from portal.platform.mcp_host.build_info import build_info
 from portal.platform.mcp_host.eval_scope import bind_native_context
 from portal.platform.mcp_host.logging_config import log_user_content
 from portal.platform.mcp_host.tool_support import align_native_tools
+from portal.platform.retrieval import embedding as _embedding
 from portal.platform.retrieval import store as _store
 
 logger = logging.getLogger(__name__)
@@ -286,19 +287,40 @@ async def kb_restore_impl(args: dict[str, Any], scoped: bool) -> tuple[dict[str,
 
 
 async def kb_list_impl(scope: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
+    # Searchability needs the live embedder's dim; bounded so a wedged embedder cannot hang this.
+    try:
+        live_model, live_dim = await asyncio.wait_for(_embedding.vl_model_id(), 4)
+    except Exception as e:  # noqa: BLE001 — report every KB unsearchable with the reason
+        live_model, live_dim = "", None
+        embedder_error = str(e) or type(e).__name__
     kbs = []
     for kb_id in [k for k in _list_kbs() if not scope or k == scope["run"]]:
         t = _kb_table(kb_id)
         if t is not None:
             stamp = rag_multimodal._read_stamp(kb_id) or {}
-            kbs.append(
-                {
-                    "kb_id": kb_id,
-                    "chunks": len(t),
-                    "embed_model": stamp.get("embed_model"),
-                    "vl_dim": stamp.get("vl_dim"),
-                }
-            )
+            stored = _store.vector_dim(t)
+            row = {
+                "kb_id": kb_id,
+                "chunks": len(t),
+                "embed_model": stamp.get("embed_model"),
+                "vl_dim": stamp.get("vl_dim"),
+                "searchable": True,
+            }
+            if live_dim is None:
+                row["searchable"] = False
+                row["reason"] = f"the retrieval embedder is unreachable: {embedder_error}"
+                row["remedy"] = "bring the VL retrieval server back (its /ready) and retry"
+            elif stored is not None and stored != live_dim:
+                row["searchable"] = False
+                row["reason"] = (
+                    f"stored vectors are {stored}-dimensional but the live embedder "
+                    f"serves {live_dim}-d ({live_model})"
+                )
+                row["remedy"] = (
+                    f"re-ingest it (kb_ingest kb_id='{kb_id}' with rebuild=true); "
+                    "nothing is deleted or rebuilt automatically"
+                )
+            kbs.append(row)
     return {"knowledge_bases": kbs}, 200
 
 

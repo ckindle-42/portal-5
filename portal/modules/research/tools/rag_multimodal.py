@@ -393,7 +393,14 @@ async def _search_impl(args: dict[str, Any]) -> tuple[dict[str, Any], int]:
         result = await _pipeline.search(_scoped_composition(), kb_id, query, top_k)
         return result, 200
     except _pipeline.UnknownKBError as e:
-        return {"error": str(e)}, 404
+        known = ", ".join(_scoped_composition().list_kbs()) or "none"
+        return (
+            {
+                "error": f"{e} — available knowledge bases: {known} "
+                "(kb_list shows them; retry kb_search with the exact kb_id)"
+            },
+            404,
+        )
     except Exception as e:  # noqa: BLE001
         return {"error": str(e)}, 503
 
