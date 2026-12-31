@@ -254,6 +254,43 @@ def primary_model_for(workspace_slug: str, portal_data: dict[str, Any] | None = 
     return str(workspace.get("model_hint") or "")
 
 
+def compliance_route_model_for(
+    workspace_slug: str,
+    route: str,
+    ref: str = "",
+    portal_data: dict[str, Any] | None = None,
+) -> str:
+    """Model hint configured to write a code-owned compliance answer for *route*."""
+    if route not in {"reading", "judgment"}:
+        return ""
+    portal = portal_data if portal_data is not None else _load_yaml(PORTAL_YAML)
+    workspaces = portal.get("workspaces") or {}
+    try:
+        from portal.platform.inference.config import effective_workspace
+    except (KeyError, TypeError):
+        return ""
+    base = workspace_slug.split("::", 1)[0]
+    try:
+        reading_hint = str(
+            effective_workspace(workspaces, f"{base}::reading").get("model_hint") or ""
+        )
+    except (KeyError, TypeError):
+        reading_hint = ""
+    if route == "judgment" or ref:
+        return reading_hint
+    try:
+        defaults = effective_workspace(workspaces, workspace_slug).get("tool_model_defaults") or {}
+    except (KeyError, TypeError):
+        return reading_hint
+    target = str(defaults.get("compliance_ask") or "")
+    if not target:
+        return reading_hint
+    try:
+        return str(effective_workspace(workspaces, target).get("model_hint") or reading_hint)
+    except (KeyError, TypeError):
+        return reading_hint
+
+
 def workspace_tools_for(
     workspace_slug: str, portal_data: dict[str, Any] | None = None
 ) -> tuple[str, ...]:
