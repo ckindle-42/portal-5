@@ -1965,7 +1965,9 @@ def compliance_search(
             max_chars=max_chars,
         )
         result["complete"] = False
-        result["incomplete_reason"] = "ranked top-k retrieval is not an exhaustive corpus census"
+        result["incomplete_reason"] = (
+            "ranked search, not the whole library: never call a source absent from this"
+        )
         if (
             include_dual_document
             and not requirement.strip()
@@ -2686,7 +2688,7 @@ def _blend_retrieval(
         "corpora_unavailable": unavailable,
         "errors": errors,
         "complete": False,
-        "incomplete_reason": "ranked top-k retrieval is not an exhaustive corpus census",
+        "incomplete_reason": "ranked search, not the whole library: never call a source absent from this",
     }
 
 
@@ -2913,41 +2915,8 @@ def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
     return sources
 
 
-def _budget_evidence_sources(
-    sources: list[dict[str, Any]], budget_tokens: int
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
-    from portal.modules.compliance.core.reading_assembly import CHARS_PER_TOKEN
-
-    budget_bytes = int(max(0, min(int(budget_tokens), 12_000)) * CHARS_PER_TOKEN)
-    kept = []
-    omitted = []
-    used_bytes = 0
-    for source in sources:
-        size = len(json.dumps(source, ensure_ascii=False).encode("utf-8"))
-        if used_bytes + size > budget_bytes:
-            omitted.append(
-                {
-                    "source": source.get("source_id")
-                    or source.get("section_id")
-                    or "unnamed source",
-                    "document": source.get("document", ""),
-                    "section": source.get("section", ""),
-                    "bytes": size,
-                    "reason": "exceeds the remaining evidence budget",
-                }
-            )
-            continue
-        kept.append(source)
-        used_bytes += size
-    return kept, omitted, budget_bytes, used_bytes
-
-
 def _build_evidence_packet(
-    repo: Any,
-    question: str,
-    ref: str,
-    context: list[str] | None = None,
-    budget_tokens: int = 12_000,
+    repo: Any, question: str, ref: str, context: list[str] | None = None
 ) -> dict[str, Any]:
     refs = _blend_refs(repo, question, ref)
     query, expansion = _blend_query(question, refs)
@@ -2957,25 +2926,16 @@ def _build_evidence_packet(
     sources: dict[str, dict[str, Any]] = {}
     retrieval = _blend_retrieval(repo, query, refs, sources)
     traceability = _blend_traceability(repo, refs, sources)
-    ordered_sources = [
-        *_blend_register_sources(expansion.get("requirement_ids", [])),
-        *sources.values(),
-    ]
-    included_sources, omitted_sources, source_budget, source_bytes = _budget_evidence_sources(
-        ordered_sources, budget_tokens
-    )
-    retrieval["source_count_included"] = sum(
-        1 for source in included_sources if source.get("retrieval")
-    )
     return {
         "references": [str(item) for item in refs],
         "requirement_ids": [str(item) for item in refs if item.requirement],
         "query_expansion": expansion,
         "retrieval": retrieval,
         "traceability": traceability,
-        "sources": included_sources,
-        "omitted_sources": omitted_sources,
-        "source_budget": {"budget_bytes": source_budget, "used_bytes": source_bytes},
+        "sources": [
+            *_blend_register_sources(expansion.get("requirement_ids", [])),
+            *sources.values(),
+        ],
     }
 
 
@@ -2987,8 +2947,7 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
         "Evidence packet status:",
         f"retrieval complete={retrieval.get('complete', False)}; "
         f"reason={retrieval.get('incomplete_reason', '')}; "
-        f"sources={retrieval.get('source_count', 0)}; "
-        f"included={retrieval.get('source_count_included', retrieval.get('source_count', 0))}",
+        f"sources={retrieval.get('source_count', 0)}",
         f"traceability applicable={traceability.get('applicable', False)}; "
         f"complete={traceability.get('complete', False)}; "
         f"sources={traceability.get('source_count', 0)}",
@@ -3023,12 +2982,6 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
             + "]"
         )
         lines.extend((labels, str(source.get("text") or "")))
-    for omitted in packet.get("omitted_sources", []):
-        lines.append(
-            f"Source omitted: {omitted.get('source')} | {omitted.get('document')} | "
-            f"{omitted.get('section')} | {omitted.get('bytes')} bytes; "
-            f"{omitted.get('reason')}"
-        )
     if not packet.get("sources"):
         lines.append("No source text was returned.")
     return "\n\n".join(lines)
@@ -3380,7 +3333,7 @@ def compliance_ask(
         if not valid_at and (evidence_blend or store):
             # Blended packet for interactive reads; measured reader only for store=False calls.
             context = conversation_context or []
-            packet = _build_evidence_packet(repo, question, ref, context, budget_tokens)
+            packet = _build_evidence_packet(repo, question, ref, context)
             return _answer_evidence_packet(question, packet, model or reading_seat(), context)
         if not valid_at:
             measured = requirement_reader.read_curated_requirement(

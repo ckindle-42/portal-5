@@ -57,10 +57,6 @@ _QUOTE_REQUIRED_NOTICE = (
     "\n\nCitation missing: this answer names a requirement but has no quoted span verified "
     "against this turn's tool text."
 )
-_RANKED_SEARCH_NOTICE = (
-    "\n\nA ranked compliance search is not exhaustive and cannot establish that a source is "
-    "absent from the library."
-)
 _REQUIREMENT_ID = re.compile(r"\b(CIP-\d{3}-[\w.]+\s+R\d+)\b", re.IGNORECASE)
 _PART_ID = re.compile(
     r"\b(?P<part_id>CIP-\d{3}-[\w.]+\s+R\d+\s+Part\s+\d+(?:\.\d+)*)\b",
@@ -90,7 +86,6 @@ _IDENTITY_FIELDS = frozenset(
 _ELLIPSIS = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: An ellipsis may shorten a quote but not flip it: a gap carrying a negation is never faithful.
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|none|nothing|without)\b", re.IGNORECASE)
-_CLAUSE_BOUNDARY = re.compile(r"[.!?;:]")
 _MIN_ELLIPSIS_FRAGMENT_CHARS = 16
 #: An echo may omit words but keeps at least half of a contiguous span of the asker's text.
 _ECHO_WINDOW_FACTOR = 2
@@ -398,7 +393,7 @@ def _strings(value: Any) -> Iterator[str]:
 
 
 def _gap_faithful(gap: str) -> bool:
-    return _NEGATION.search(gap) is None and _CLAUSE_BOUNDARY.search(gap) is None
+    return _NEGATION.search(gap) is None
 
 
 def _quote_in_source(folded: str, source: str) -> bool:
@@ -490,7 +485,6 @@ class ComplianceQuotes:
         self.changed = False
         self.pending = ""
         self.source_tools_seen = False
-        self.ranked_search_seen = False
         self.positive_result_seen = False
         self.positive_result_with_failed_read = False
         self.requirement_named = False
@@ -537,7 +531,6 @@ class ComplianceQuotes:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
             self.source_tools_seen = True
-            self.ranked_search_seen |= result.get("name") == "compliance_search"
             try:
                 payload = json.loads(result.get("content") or "{}")
             except (TypeError, ValueError, RecursionError):
@@ -621,7 +614,6 @@ class ComplianceQuotes:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
             self.source_tools_seen = True
-            self.ranked_search_seen |= result.get("name") == "compliance_search"
             observed = self._observed.pop(id(result), None)
             observed_payload = None
             if observed is not None:
@@ -909,8 +901,6 @@ class ComplianceQuotes:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_UNVERIFIED_NOTICE)
-        if self.ranked_search_seen:
-            notices.append(_RANKED_SEARCH_NOTICE)
         if self.omitted_source_labels:
             labels = "; ".join(sorted(self.omitted_source_labels))
             notices.append(
