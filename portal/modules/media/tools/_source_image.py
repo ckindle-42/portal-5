@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import hashlib
 import logging
 import os
 import re
 import uuid
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -34,6 +36,15 @@ def unlink_quiet(path: Path | None) -> None:
     if path is not None:
         with contextlib.suppress(OSError):
             path.unlink()
+
+
+def pixel_sha256(source: Any) -> str:
+    """Fingerprint of a picture's size and pixels, the same however the file is encoded."""
+    from PIL import Image
+
+    with Image.open(source) as image:
+        rgb = image.convert("RGB")
+        return hashlib.sha256(f"{rgb.width}x{rgb.height}:".encode() + rgb.tobytes()).hexdigest()
 
 
 def _is_image_file(path: Path) -> bool:

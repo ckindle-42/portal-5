@@ -2879,12 +2879,19 @@ def _blend_traceability(
     }
 
 
-def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
+#: Official text one packet carries: about 40 Parts' worth; a question naming more is told so.
+_REGISTER_SOURCES_MAX_BYTES = 25_000
+
+
+def _blend_register_sources(requirement_ids: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Official text and Measures for the named Parts, and the Parts there was no room for."""
     from portal.modules.compliance.core.cip_register import node_index
     from portal.modules.compliance.core.curated_corpus import requirement_text
 
     nodes = node_index()
-    sources = []
+    sources: list[dict[str, Any]] = []
+    left_out: list[str] = []
+    used = 0
     for identity in requirement_ids:
         node = nodes.get(identity)
         if node is None:
@@ -2899,6 +2906,10 @@ def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
         ):
             if not text:
                 continue
+            used += len(text.encode("utf-8"))
+            if used > _REGISTER_SOURCES_MAX_BYTES:
+                left_out.append(f"{node.id} {suffix}")
+                continue
             sources.append(
                 {
                     "source_id": f"{node.id}::{suffix}",
@@ -2912,7 +2923,7 @@ def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
                     "text": text,
                 }
             )
-    return sources
+    return sources, left_out
 
 
 def _build_evidence_packet(
@@ -2926,6 +2937,7 @@ def _build_evidence_packet(
     sources: dict[str, dict[str, Any]] = {}
     retrieval = _blend_retrieval(repo, query, refs, sources)
     traceability = _blend_traceability(repo, refs, sources)
+    official, official_left_out = _blend_register_sources(expansion.get("requirement_ids", []))
     return {
         "references": [str(item) for item in refs],
         "requirement_ids": [str(item) for item in refs if item.requirement],
@@ -2933,9 +2945,10 @@ def _build_evidence_packet(
         "retrieval": retrieval,
         "traceability": traceability,
         "sources": [
-            *_blend_register_sources(expansion.get("requirement_ids", [])),
+            *official,
             *sources.values(),
         ],
+        "official_left_out": official_left_out,
     }
 
 
@@ -2982,6 +2995,11 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
             + "]"
         )
         lines.extend((labels, str(source.get("text") or "")))
+    if packet.get("official_left_out"):
+        lines.append(
+            "Official text not included for lack of room; say so, and do not quote it: "
+            + ", ".join(packet["official_left_out"])
+        )
     if not packet.get("sources"):
         lines.append("No source text was returned.")
     return "\n\n".join(lines)

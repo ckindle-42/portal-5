@@ -3808,43 +3808,11 @@ def _picture_subject_mask(array: Any) -> Any:
     return distance > 45.0
 
 
-def _same_image_bytes(left: bytes, right: bytes) -> bool:
-    if left == right:
-        return True
-    try:
-        from PIL import Image
+def picture_fingerprint(data: bytes) -> str:
+    """The picture tool's own fingerprint of a source picture, computed on these bytes."""
+    from portal.modules.media.tools._source_image import pixel_sha256
 
-        a = Image.open(io.BytesIO(left)).convert("RGB")
-        b = Image.open(io.BytesIO(right)).convert("RGB")
-    except Exception:  # noqa: BLE001
-        return False
-    if a.size != b.size:
-        return False
-    return a.tobytes() == b.tobytes()
-
-
-def _source_copy_match(
-    attachment: bytes, workspace_dir: Path, started_at: float, ended_at: float
-) -> str:
-    images_dir = workspace_dir / "generated" / "images"
-    if not images_dir.is_dir():
-        return ""
-    for path in sorted(images_dir.glob("src_*.png")):
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            continue
-        if started_at > 0 and mtime < started_at - 5.0:
-            continue
-        if ended_at > 0 and mtime > ended_at + 5.0:
-            continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if _same_image_bytes(data, attachment):
-            return path.name
-    return ""
+    return pixel_sha256(io.BytesIO(data))
 
 
 def _picture_shape_errors(
@@ -3898,9 +3866,7 @@ def validate_picture_delivery(
     delivered: bytes,
     attachment: bytes,
     *,
-    workspace_dir: Path,
-    started_at: float = 0.0,
-    ended_at: float = 0.0,
+    source_fingerprint: str,
 ) -> tuple[list[str], dict[str, object]]:
     """The delivered PNG opens, is green, keeps the attachment's shape and came from it."""
     errors: list[str] = []
@@ -3949,11 +3915,9 @@ def validate_picture_delivery(
         )
         errors.extend(shape_errors)
         metrics.update(shape_metrics)
-    source_copy = _source_copy_match(attachment, workspace_dir, started_at, ended_at)
-    metrics["source_copy_match"] = bool(source_copy)
-    if source_copy:
-        metrics["source_copy_file"] = source_copy
-    else:
+    from_attachment = source_fingerprint == picture_fingerprint(attachment)
+    metrics["made_from_attachment"] = from_attachment
+    if not from_attachment:
         errors.append("delivered picture did not come from the attached picture")
     return errors, metrics
 

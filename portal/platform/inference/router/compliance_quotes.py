@@ -86,6 +86,8 @@ _IDENTITY_FIELDS = frozenset(
 _ELLIPSIS = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: An ellipsis may shorten a quote but not flip it: a gap carrying a negation is never faithful.
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|none|nothing|without)\b", re.IGNORECASE)
+#: A cut that drops one of these drops a condition, so the shortened quote changes the duty.
+_CONDITION = re.compile(r"\b(?:except|excepting|excluding|unless|only|other than)\b", re.IGNORECASE)
 _MIN_ELLIPSIS_FRAGMENT_CHARS = 16
 #: An echo may omit words but keeps at least half of a contiguous span of the asker's text.
 _ECHO_WINDOW_FACTOR = 2
@@ -393,7 +395,7 @@ def _strings(value: Any) -> Iterator[str]:
 
 
 def _gap_faithful(gap: str) -> bool:
-    return _NEGATION.search(gap) is None
+    return _NEGATION.search(gap) is None and _CONDITION.search(gap) is None
 
 
 def _quote_in_source(folded: str, source: str) -> bool:

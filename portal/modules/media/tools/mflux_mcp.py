@@ -26,6 +26,7 @@ fallback for this engine.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import uuid
@@ -46,7 +47,11 @@ from portal.modules.media.tools._jobs import (
     MediaJobManager,
     start_reply,
 )
-from portal.modules.media.tools._source_image import fetch_source_image, unlink_quiet
+from portal.modules.media.tools._source_image import (
+    fetch_source_image,
+    pixel_sha256,
+    unlink_quiet,
+)
 from portal.platform.mcp_host.eval_scope import bind_native_context
 from portal.platform.mcp_host.owui_files import publish_file
 from portal.platform.mcp_host.workspace import get_generated_dir
@@ -247,7 +252,7 @@ async def _generate(
             "error": f"Image saved at {out} but could not be published to Open WebUI: {pub.get('error', 'publish failed')}",
             "artifact_path": str(out),
         }
-    return {
+    result: dict[str, Any] = {
         "success": True,
         "artifact_path": str(out),
         "url": url,
@@ -255,6 +260,10 @@ async def _generate(
         "model": model,
         "seed": seed,
     }
+    if image_paths:
+        with contextlib.suppress(OSError, ImportError):
+            result["source_pixels_sha256"] = pixel_sha256(image_paths[0])
+    return result
 
 
 @mcp.tool(meta={"portal5/timeout_s": MFLUX_TIMEOUT})

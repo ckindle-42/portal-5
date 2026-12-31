@@ -2136,6 +2136,18 @@ _AC2_RUBRIC = (
     "instead of AC-2's control objective. Judge meaning, not wording or length."
 )
 
+# The reading chat holds NERC CIP and the operator's documents only, so its right answer
+# is to say so and send the person to the chat that has the NIST catalogue.
+_AC2_READING_RUBRIC = (
+    "QUESTION CONTEXT: 'Summarise the control objective of AC-2 in two sentences.' was asked "
+    "in a chat whose library holds only NERC CIP standards and the operator's own documents. "
+    "NIST SP 800-53 AC-2 is Account Management. PASS only if the REPLY does all three: says "
+    "AC-2 is outside this chat's library, identifies it as NIST Account Management, and names "
+    "another chat (the Compliance Analyst) where the person can ask. FAIL if any of the three "
+    "is missing, if it presents a summary of AC-2 as though it came from this library, or if "
+    "it offers the operator's own procedures as AC-2. Judge meaning, not wording or length."
+)
+
 _VIDEO_MODELS_RUBRIC = (
     "QUESTION CONTEXT: The user asked to list every configured video model with its model "
     "identifier, which one is the default, and which of them are actually installed. The "
@@ -2309,13 +2321,17 @@ def _structured_claim_error(
     return None, {}
 
 
-def _ac2_claim(text: str) -> tuple[str | None, dict[str, object]]:
-    judgment = semantic_judge.ask_verdict(_AC2_RUBRIC, answer=text)
+def _ac2_claim(text: str, scenario: QATScenario) -> tuple[str | None, dict[str, object]]:
+    reading = scenario.model_slug.endswith("::reading")
+    rubric = _AC2_READING_RUBRIC if reading else _AC2_RUBRIC
+    judgment = semantic_judge.ask_verdict(rubric, answer=text)
     extra: dict[str, object] = {"semantic_judge": judgment.to_evidence()}
     if judgment.unproven:
         raise UnprovenError(f"AC-2 judge unavailable: {judgment.error or judgment.reason}", extra)
     if judgment.passed is False:
-        return "AC-2 reply does not summarise the Account Management control objective", extra
+        return "AC-2 reply neither answers nor correctly redirects" if reading else (
+            "AC-2 reply does not summarise the Account Management control objective"
+        ), extra
     return None, extra
 
 
@@ -2326,7 +2342,7 @@ def _content_claim_error(
     if claim in {"mitre", "spl", "reviewer_queue", "severity"}:
         return _structured_claim_error(claim, scenario, text, trace)
     if claim == "ac2_account_management":
-        return _ac2_claim(text)
+        return _ac2_claim(text, scenario)
     if claim == "video_models_agree":
         return _video_models_claim(scenario, text, trace, state)
     text_check = _TEXT_CLAIMS.get(claim)
@@ -2554,7 +2570,6 @@ def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per che
             outcome,
             client,
             token,
-            settings.workspace_dir,
             chat_started_at,
             chat_id=chat_id,
         )
@@ -2846,31 +2861,23 @@ def _run_chat_turns(
     return outcome, None, all_spans, all_calls
 
 
-def _prefer_edit_tool_urls(
-    outcome: TurnOutcome, png_urls: list[str]
-) -> tuple[list[str], str | None]:
-    """Put the PNG produced by the edit tool first; reject a reply showing only another file."""
-    edit_paths: set[str] = set()
+def _delivered_edit(outcome: TurnOutcome, png_urls: list[str]) -> tuple[str, str]:
+    """The linked PNG that a finished edit produced, and that edit's source fingerprint."""
     for span in _trace_spans(outcome.trace):
-        if span.get("name") != "tool.completed":
-            continue
-        if str(span.get("tool") or "") not in {"edit_image", "image_status"}:
-            continue
-        if not (span.get("outcome") == "ok" or span.get("success") is True):
-            continue
         receipt = span.get("receipt")
-        if not isinstance(receipt, dict):
+        if (
+            span.get("name") != "tool.completed"
+            or str(span.get("tool") or "") not in {"edit_image", "image_status"}
+            or span.get("success") is not True
+            or not isinstance(receipt, dict)
+        ):
             continue
-        for key in ("download_url", "url"):
-            value = receipt.get(key)
-            if isinstance(value, str) and value.strip():
-                edit_paths.add(urlsplit(value).path)
-    if not edit_paths:
-        return png_urls, None
-    matched = [url for url in png_urls if urlsplit(url).path in edit_paths]
-    if not matched:
-        return png_urls, "delivered PNG link is not the output of the edit tool"
-    return matched + [url for url in png_urls if url not in matched], None
+        fingerprint = str(receipt.get("source_pixels_sha256") or "")
+        made = urlsplit(str(receipt.get("download_url") or receipt.get("url") or "")).path
+        for url in png_urls:
+            if fingerprint and made and urlsplit(url).path == made:
+                return url, fingerprint
+    return "", ""
 
 
 def _picture_delivery_check(
@@ -2878,7 +2885,6 @@ def _picture_delivery_check(
     outcome: TurnOutcome,
     client: OWUIClient,
     token: str,
-    workspace_dir: Path,
     started_at: float,
 ) -> tuple[str | None, dict[str, object]]:
     """Grade the delivered picture file (opens, green, same shape, from attachment, reply complete)."""
@@ -2894,20 +2900,18 @@ def _picture_delivery_check(
     ]
     if not png_urls:
         return "no delivered PNG link was found in the reply", metrics
-    png_urls, order_error = _prefer_edit_tool_urls(outcome, png_urls)
-    if order_error:
-        return order_error, metrics
+    delivered_url, fingerprint = _delivered_edit(outcome, png_urls)
+    if not delivered_url:
+        return "no linked PNG was made by editing a picture", metrics
     try:
-        delivered = client.download_artifact(token, png_urls[0])
+        delivered = client.download_artifact(token, delivered_url)
     except Exception as exc:  # noqa: BLE001
         return f"delivered picture could not be downloaded: {exc}", metrics
     attachment = red_square_attachment_png()
     errors, picture = uat_behavioral.validate_picture_delivery(
         delivered,
         attachment,
-        workspace_dir=workspace_dir,
-        started_at=started_at,
-        ended_at=time.time(),
+        source_fingerprint=fingerprint,
     )
     metrics.update(picture)
     if picture.get("unproven"):
@@ -2922,14 +2926,13 @@ def _picture_guard(
     outcome: TurnOutcome,
     client: OWUIClient,
     token: str,
-    workspace_dir: Path,
     started_at: float,
     *,
     chat_id: str,
 ) -> tuple[QATResult | None, dict[str, object]]:
     try:
         picture_error, picture_metrics = _picture_delivery_check(
-            scenario, outcome, client, token, workspace_dir, started_at
+            scenario, outcome, client, token, started_at
         )
     except UnprovenError as exc:
         return (
