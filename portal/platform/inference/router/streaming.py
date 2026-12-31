@@ -127,9 +127,12 @@ from portal.platform.inference.router.thinking import (
     split_think,
 )
 from portal.platform.inference.router.tool_repeat import (
+    FABRICATED_RECEIPT_NOTICE,
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
+    fabricated_receipt_retry,
+    fabrication_hold_needed,
     hold_ungrounded_answer,
     next_hop_tool_offer,
     next_tool_action,
@@ -1457,6 +1460,7 @@ def _new_stream_hop_state(turn: _StreamToolLoopState) -> _StreamHopState:
     holdback = (
         TextToolCallHoldback() if tools_offered or turn.repeat_guard.force_synthesis else None
     )
+    messages = list(turn.current_body.get("messages") or [])
     held_frames: list[bytes] | None = (
         []
         if hold_ungrounded_answer(
@@ -1465,8 +1469,9 @@ def _new_stream_hop_state(turn: _StreamToolLoopState) -> _StreamHopState:
             turn.required_choice,
             tools_offered,
             turn.pending_documents,
-            list(turn.current_body.get("messages") or []),
+            messages,
         )
+        or fabrication_hold_needed(turn.repeat_guard, tools_offered, messages)
         else None
     )
     return _StreamHopState(
@@ -2186,31 +2191,33 @@ def _maybe_retry_ungrounded_answer(
         and (no_answer or (hop_state.content_emitted and hop_state.finish_reason != "length"))
     ):
         document_stop = bool(turn.pending_documents and turn.repeat_guard.dispatched)
-        ask = (
-            owed_document_retry(
-                turn.repeat_guard,
-                turn.pending_documents,
-                tools_offered=bool(turn.current_body.get("tools")),
+        draft = getattr(hop_state, "content_buf", "")
+        tools_offered = bool(turn.current_body.get("tools"))
+        required_choice = getattr(turn, "required_choice", False)
+        if document_stop:
+            ask = owed_document_retry(
+                turn.repeat_guard, turn.pending_documents, tools_offered=tools_offered
             )
-            if document_stop
-            else no_tool_call_retry(
+            reason = "requested document"
+        elif turn.require_tool or required_choice or no_answer:
+            ask = no_tool_call_retry(
                 turn.repeat_guard,
                 turn.require_tool,
                 list(turn.current_body.get("messages") or []),
-                draft_text=getattr(hop_state, "content_buf", ""),
+                draft_text=draft,
             )
-        )
+            reason = "grounded answer" if turn.require_tool else "tool call first"
+        else:
+            # Held only to catch a fabricated receipt: ordinary prose is released, not forced.
+            ask = fabricated_receipt_retry(turn.repeat_guard, draft, tools_offered=tools_offered)
+            reason = "real tool result"
         if ask is not None:
             _answer_without_tool_retried.labels(workspace=turn.workspace_id).inc()
             logger.warning(
                 "Tool loop hop %d: workspace=%s answered without a tool call; asking once for a %s",
                 turn.hop,
                 turn.workspace_id,
-                "requested document"
-                if document_stop
-                else "grounded answer"
-                if turn.require_tool
-                else "tool call first",
+                reason,
             )
             if document_stop:
                 pin_owed_document(turn.current_body, turn.offered_tools, turn.pending_documents)
@@ -2407,6 +2414,8 @@ def _finish_stream_without_tools(
         and turn.repeat_guard.grounding_retried
     ):
         out.append(_content_chunk(turn.request_id, turn.workspace_id, UNGROUNDED_NOTICE))
+    if turn.repeat_guard.fabrication_retried and not turn.repeat_guard.grounded:
+        out.append(_content_chunk(turn.request_id, turn.workspace_id, FABRICATED_RECEIPT_NOTICE))
     if turn.exec_audit and turn.exec_audit_calls:
         out.append(_exec_audit_event(turn.exec_audit_calls))
     if carry := format_tool_result_carry(turn.carry_tool_calls, turn.carry_results):

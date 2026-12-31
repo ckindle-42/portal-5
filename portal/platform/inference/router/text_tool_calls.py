@@ -73,6 +73,34 @@ _XML_PARAMETER_RE = re.compile(r"<parameter=([^>\s]+)>(.*?)</parameter>", re.DOT
 _GEMMA_CALL_RE = re.compile(r"<\|tool_call>call:([^\s{}]+?)\s*\{")
 _GEMMA_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
+# A closing call tag with no opener is leaked syntax, never an answer (live 2026-12-30).
+_ORPHAN_CALL_CLOSE = re.compile(
+    r"</(?:tool_call|function|parameter)>"
+    r"|<tool_call\|>"
+    r"|</ifm\|tool_calls?>"
+    r"|</ifm\|arg_(?:key|type|value)>"
+)
+# The router's own receipt (tools.format_tool_result_carry); the model must never write it.
+_MODEL_CARRY_BLOCK = re.compile(
+    r"<details\b[^>]*>\s*<summary>Tool results</summary>.*?</details>",
+    re.DOTALL | re.IGNORECASE,
+)
+_FENCED_CODE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
+_CODE_REGION = re.compile(r"```.*?```|~~~.*?~~~|`[^`]*`", re.DOTALL)
+_ORPHAN_CLOSE_MARKERS = (
+    "</tool_call>",
+    "</function>",
+    "</parameter>",
+    "<tool_call|>",
+    "</ifm|tool_call>",
+    "</ifm|tool_calls>",
+    "</ifm|arg_key>",
+    "</ifm|arg_type>",
+    "</ifm|arg_value>",
+)
+# Hold the receipt opener too: a model-written carry is stripped at the flush, a real one survives.
+_HOLDBACK_MARKERS = TEXT_TOOL_CALL_MARKERS + _ORPHAN_CLOSE_MARKERS + ("<details>",)
+
 
 def _xml_param_value(raw: str, schema: dict[str, Any]) -> Any:
     """Convert one ``<parameter>`` body using the tool schema's declared type."""
@@ -317,6 +345,24 @@ def salvage_text_tool_calls(
     return prefix, calls
 
 
+def _strip_outside_code(text: str, pattern: re.Pattern[str], protect: re.Pattern[str]) -> str:
+    """Remove *pattern* matches that sit outside the *protect* code regions, leaving them intact."""
+    out: list[str] = []
+    cursor = 0
+    for region in protect.finditer(text):
+        out.append(pattern.sub("", text[cursor : region.start()]))
+        out.append(region.group())
+        cursor = region.end()
+    out.append(pattern.sub("", text[cursor:]))
+    return "".join(out)
+
+
+def strip_internal_tool_markup(text: str) -> str:
+    """Drop leaked call closers and a model-written tool-result receipt, preserving code spans."""
+    text = _strip_outside_code(text, _MODEL_CARRY_BLOCK, _FENCED_CODE)
+    return _strip_outside_code(text, _ORPHAN_CALL_CLOSE, _CODE_REGION)
+
+
 def drop_unparsed_markup(text: str) -> str:
     """*text* cut at its first unsalvageable call opener (``<tool_call>``,
     ``<|tool_call>``, ``<ifm|tool_call(s)>``): call syntax is never an answer,
@@ -333,7 +379,55 @@ def drop_unparsed_markup(text: str) -> str:
         if c >= 0
     ]
 
-    return text[: min(cuts)].rstrip() if cuts else text
+    text = text[: min(cuts)].rstrip() if cuts else text
+    return strip_internal_tool_markup(text).rstrip()
+
+
+def _step_code(
+    buf: str, i: int, state: tuple[bool, str, bool], line_start: bool
+) -> tuple[int, tuple[bool, str, bool], bool]:
+    """Advance one character through fenced/inline code, returning (next_i, state, line_start)."""
+    in_fence, fence_ch, in_inline = state
+    n = len(buf)
+    ch = buf[i]
+    if ch == "\n":
+        return i + 1, state, True
+    if in_inline:
+        if ch == "`":
+            j = i
+            while j < n and buf[j] == "`":
+                j += 1
+            return j, (False, fence_ch, False), False
+        return i + 1, state, False
+    if in_fence:
+        if line_start and fence_ch and buf.startswith(fence_ch, i):
+            return i + len(fence_ch), (False, "", False), False
+        return i + 1, state, False
+    if ch in "`~":
+        run = 1
+        while i + run < n and buf[i + run] == ch:
+            run += 1
+        if run >= 3 and line_start:
+            return i + run, (True, ch * run, False), False
+        if ch == "`":
+            return i + run, (False, "", True), False
+        return i + run, state, False
+    return i + 1, state, False
+
+
+def _scan_code(
+    buf: str, start: tuple[bool, str, bool], markers: tuple[str, ...]
+) -> tuple[int, tuple[bool, str, bool]]:
+    """First index where a *markers* entry starts outside code (no markers: the final state)."""
+    state = start
+    i, n, line_start = 0, len(buf), True
+    while i < n:
+        if not state[0] and not state[2]:
+            for marker in markers:
+                if buf.startswith(marker, i):
+                    return i, state
+        i, state, line_start = _step_code(buf, i, state, line_start)
+    return n, state
 
 
 class TextToolCallHoldback:
@@ -343,32 +437,37 @@ class TextToolCallHoldback:
     that could still become a marker (``"<func"``) is kept back until the next
     chunk decides it. Once a marker is seen everything after it is held for
     :func:`salvage_text_tool_calls`; ``take`` returns whatever is still held.
+    Markers inside fenced or inline code are left alone, so code about the markup reads.
     """
 
     def __init__(self) -> None:
         self._pending = ""
         self.holding = False
+        self._state: tuple[bool, str, bool] = (False, "", False)
 
     def feed(self, text: str) -> str:
         if self.holding:
             self._pending += text
             return ""
         buf = self._pending + text
-        hits = [i for i in (buf.find(m) for m in TEXT_TOOL_CALL_MARKERS) if i >= 0]
-        if hits:
+        cut, state_at_cut = _scan_code(buf, self._state, _HOLDBACK_MARKERS)
+        if cut < len(buf):
             self.holding = True
-            self._pending = buf[min(hits) :]
-            return buf[: min(hits)]
+            self._pending = buf[cut:]
+            self._state = state_at_cut
+            return buf[:cut]
         keep = next(
             (
                 k
-                for k in range(min(len(buf), max(map(len, TEXT_TOOL_CALL_MARKERS)) - 1), 0, -1)
-                if any(m.startswith(buf[-k:]) for m in TEXT_TOOL_CALL_MARKERS)
+                for k in range(min(len(buf), max(map(len, _HOLDBACK_MARKERS)) - 1), 0, -1)
+                if any(m.startswith(buf[-k:]) for m in _HOLDBACK_MARKERS)
             ),
             0,
         )
-        self._pending = buf[len(buf) - keep :]
-        return buf[: len(buf) - keep]
+        emit = len(buf) - keep
+        self._pending = buf[emit:]
+        self._state = _scan_code(buf[:emit], self._state, ())[1]
+        return buf[:emit]
 
     def take(self) -> str:
         text, self._pending = self._pending, ""
