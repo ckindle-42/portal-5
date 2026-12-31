@@ -65,6 +65,7 @@ named_kb_turn: ContextVar[tuple[frozenset[str], str] | None] = ContextVar(
 )
 _KB_LIST_TTL_S = float(os.environ.get("PORTAL_NAMED_KB_TTL_S", "300"))
 _KB_LIST_TIMEOUT_S = 5.0
+_KB_LIST_RETRY_S = 30.0
 _KB_LIST_CACHE: tuple[float, frozenset[str]] = (0.0, frozenset())
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 # The search verbs of _WEB_SEARCH_RE itself — a KB ask must carry one near the name.
@@ -77,7 +78,7 @@ def _spaced(text: str) -> str:
 
 
 async def _known_kb_ids() -> frozenset[str]:
-    """Knowledge-base ids from the rag MCP's kb_list, TTL-cached; failure keeps the last set."""
+    """Knowledge-base ids from kb_list, TTL-cached; a failure keeps the last set and retries soon."""
     global _KB_LIST_CACHE
     now = time.monotonic()
     if now - _KB_LIST_CACHE[0] < _KB_LIST_TTL_S:
@@ -88,10 +89,11 @@ async def _known_kb_ids() -> frozenset[str]:
         result = await asyncio.wait_for(tool_registry.dispatch("kb_list", {}), _KB_LIST_TIMEOUT_S)
         ids = frozenset(
             str(row["kb_id"])
-            for row in (result or {}).get("knowledge_bases", [])
+            for row in result["knowledge_bases"]  # dispatch reports failure as {"error": ...}
             if isinstance(row, dict) and row.get("kb_id")
         )
     except Exception:  # noqa: BLE001 — a broken KB fleet must not break the offer
+        _KB_LIST_CACHE = (now - _KB_LIST_TTL_S + _KB_LIST_RETRY_S, _KB_LIST_CACHE[1])
         return _KB_LIST_CACHE[1]
     _KB_LIST_CACHE = (now, ids)
     return ids

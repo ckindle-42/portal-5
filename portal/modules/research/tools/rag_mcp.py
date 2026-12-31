@@ -289,10 +289,10 @@ async def kb_restore_impl(args: dict[str, Any], scoped: bool) -> tuple[dict[str,
 async def kb_list_impl(scope: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
     # Searchability needs the live embedder's dim; bounded so a wedged embedder cannot hang this.
     try:
-        live_model, live_dim = await asyncio.wait_for(_embedding.vl_model_id(), 10)
+        live_model, live_dim = await asyncio.wait_for(_embedding.vl_model_id(), 4)
     except Exception as e:  # noqa: BLE001 — report every KB unsearchable with the reason
         live_model, live_dim = "", None
-        embedder_error = str(e)
+        embedder_error = str(e) or type(e).__name__
     kbs = []
     for kb_id in [k for k in _list_kbs() if not scope or k == scope["run"]]:
         t = _kb_table(kb_id)
