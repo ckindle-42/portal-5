@@ -8,6 +8,8 @@ from pathlib import Path
 
 NOTE_HEADER = "ATT&CK ID note:"
 _ID = re.compile(r"(?<![A-Za-z0-9_])T\d{4}(?:\.\d{3})?(?![A-Za-z0-9_])")
+# "T1562/T1077" is a pair of IDs; "techniques/T1562" is a path.
+_ID_THEN_SLASH = re.compile(r"(?<![A-Za-z0-9_])T\d{4}(?:\.\d{3})?[*`_ ]*[/\\]$")
 _PURE_IDS = re.compile(r"^T\d{4}(?:\.\d{3})?(?:[ \t,;]+T\d{4}(?:\.\d{3})?)*$")
 _FRAMEWORK = re.compile(r"\b(?:MITRE|ATT&CK)\b", re.IGNORECASE)
 _RETIRED_WORD = re.compile(r"\b(?:retired|revoked|deprecated)\b", re.IGNORECASE)
@@ -138,7 +140,7 @@ def _iter_standalone_ids(prose: str) -> list[str]:
     for match in _ID.finditer(prose):
         start = match.start()
         before = prose[start - 1] if start else ""
-        if before in ("/", "\\"):
+        if before in ("/", "\\") and not _ID_THEN_SLASH.search(prose, max(0, start - 24), start):
             continue
         if before == "-" and start >= 2 and prose[start - 2].isalnum():
             continue
