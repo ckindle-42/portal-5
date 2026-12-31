@@ -294,10 +294,10 @@ class TestAutoCodingOmlxShadowRouting:
         assert fallback.resolve_model(base_hint) == base_hint
         assert _first(
             "auto-daily::deep", workspaces["auto-daily"]["variants"]["deep"]["model_hint"]
-        ) == ("omlx-general", "Qwen3.8-27B-oQ4e-mtp")
+        ) == ("omlx-general", "Qwen3.8-27B-4bit")
         assert _first("auto-compliance", workspaces["auto-compliance"]["model_hint"]) == (
             "omlx-reasoning",
-            "Qwen3.8-27B-oQ4e-mtp",
+            "Qwen3.8-27B-4bit",
         )
         assert _first(
             "auto-coding::heavy", workspaces["auto-coding"]["variants"]["heavy"]["model_hint"]

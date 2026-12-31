@@ -240,8 +240,8 @@ Package version: **8.0.0**
 | `ollama-creative` | ollama | creative | 6 |
 | `omlx-local` | omlx | omlx | 2 |
 | `omlx-coding` | omlx | coding | 6 |
-| `omlx-general` | omlx | general | 15 |
-| `omlx-reasoning` | omlx | reasoning | 5 |
+| `omlx-general` | omlx | general | 16 |
+| `omlx-reasoning` | omlx | reasoning | 6 |
 | `omlx-security` | omlx | security | 6 |
 | `omlx-creative` | omlx | creative | 1 |
 

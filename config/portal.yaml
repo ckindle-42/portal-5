@@ -2530,7 +2530,7 @@ workspaces:
           both A3B MoEs on scientific reasoning and frontier knowledge by wide
           margins). Slow by design (~18 t/s on oMLX with MTP, ~12 on the Ollama
           GGUF); invoke deliberately with ?variant=deep, not for throughput work.
-          oMLX serves Qwen3.8-27B-oQ4e-mtp; Ollama GGUF is the fallback.
+          oMLX serves Qwen3.8-27B-4bit; Ollama GGUF is the fallback.
         # 2026-09-25: sampling set to the qwen3.8 card (by purpose); prior values + A/B: docs/TASK_SEAT_SAMPLING_AB_V1.md
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
         model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
@@ -3074,7 +3074,7 @@ workspaces:
     description: |-
       CVE triage, security advisories, framework catalog lookups, and compliance document production. The ingested store holds ONE framework — the NERC CIP register and the CIP-007-6 operator corpus — and requirement reading lives in compliance-reading, in conversation. The retired coverage engine (gaps/scenario/analyze/impact/prospective/change_impact) was removed from this workspace per WINDOW_AND_SEAT_V1 §P8.5: it returned UNRESOLVED on undeclared scope and its lexical surface competed with the operator's real question. Other frameworks are catalog lookups only; they have no local corpus.
     # ctx96k baked tag (2026-11-24, was ctx32k); the omlx-reasoning alias serves
-    # Qwen3.8-27B-oQ4e-mtp. context_limit 65536 (not the full 96k) doubles
+    # Qwen3.8-27B-4bit. context_limit 65536 (not the full 96k) doubles
     # tool_result_byte_budget from 32 KB to 64 KB, removing mid-turn truncation
     # on 4-part NERC CIP gap analysis; every other setting — think:false,
     # max_tool_hops 5, max_tool_calls 8, all sampling — is UNCHANGED.
@@ -3399,7 +3399,7 @@ workspaces:
       qwen38:
         module: compliance
         name: ⚖️ Compliance Mapping · Qwen3.8 (machine seat)
-        description: Resident Qwen3.8-27B machine seat for nested compliance_ask calls from auto-compliance — shares oMLX Qwen3.8-27B-oQ4e-mtp weights without compliance-council-*'s Ollama-first override.
+        description: Resident Qwen3.8-27B machine seat for nested compliance_ask calls from auto-compliance — shares oMLX Qwen3.8-27B-4bit weights without compliance-council-*'s Ollama-first override.
         # 2026-12-17 re-seat: UD-Q4_K_M artifact (old Q4_K_M digest gone).
         model_hint: hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k
         context_limit: 32768
@@ -3679,7 +3679,7 @@ workspaces:
     enable_web_search: false
 working_sets:
   compliance-interactive:
-    # Both members resolve to one Qwen3.8-27B-oQ4e-mtp checkpoint (16.60 GiB): serialize, not co-reside.
+    # Both members resolve to one Qwen3.8-27B-4bit checkpoint (15.70 GiB): serialize, not co-reside.
     mode: yield
     workspaces:
       - auto-compliance

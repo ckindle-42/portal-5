@@ -80,7 +80,7 @@ DIRECT_MODELS = {
         "auto-research": "Qwen4-35B-A3B-oQ4e-mtp",
         "auto-reasoning": "DeepSeek-R1-0528-Qwen3-8B-4bit",
         "auto-spl": "Qwen3-Coder-30B-A3B-Instruct-4bit",
-        "auto-compliance": "Qwen3.8-27B-oQ4e-mtp",
+        "auto-compliance": "Qwen3.8-27B-4bit",
         "auto-research::data": "granite-4.1-30b-4bit",
         "auto-general-uncensored::creative": "Qwen3.6-35B-A3B-HauhauCS-Aggressive-4bit",
     },

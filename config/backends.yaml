@@ -861,6 +861,10 @@ backends:
     supports_tools: true
     # Same base template as oQ4e-mtp → same parity default (P5-OMLX-QWEN38-MTP-001).
     reasoning_effort_default: medium
+    omlx_settings:
+      mtp_enabled: false
+      dflash_enabled: true
+      dflash_draft_model: /Volumes/data01/omlx-models/Qwen3.8-27B-DFlash2
     keep_reason: "DFlash2 speculative-decoding seat (qwen38coder-dflash) — oMLX-only by measurement, no GGUF fallback exists for this combo"
   # Optional auto-coding::cascade3 variant (2026-12-22 eval); laguna stays the default.
   - id: Nemotron-Labs-Cascade-3-30B-A3B-oQ4e
@@ -965,6 +969,9 @@ backends:
   # shadow path and the oMLX roster can bench it.
   - id: Qwen3.6-35B-A3B-HauhauCS-Aggressive-4bit
     supports_tools: true
+  - id: Qwen3.8-27B-4bit
+    supports_tools: true
+    reasoning_effort_default: medium
   - id: Qwen3.8-27B-oQ4e-mtp
     supports_tools: true
     # Chat-template parity tier (P5-OMLX-QWEN38-MTP-001) — see omlx-coding.
@@ -1112,9 +1119,11 @@ backends:
     gemma4:26b-a4b-it-q4_K_M-t0p0-ctx128k: mlx-community--gemma-4-26b-a4b-it-4bit
     # 2026-12-17: restored to the original Unsloth UD-Q4_K_M digest 322e194f
     # (HF revision 4ca72078, scripts/recover_models_20261217.sh).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
+    # 2026-12-30: with a long tool list and thinking off, the oQ4e-mtp build ends short answers
+    # with a stray </think> and repeats them (DFlash, MTP and plain decoding alike); this one does not.
+    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-4bit
     # general-fast / general-deep (matched 96k; oMLX serves the native window)
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-4bit
     hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx96k: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     # 2026-11-28: auto-compliance::reading moved to the 128k tag (the seat's own
     # window); same oMLX checkpoint serves it, so the seat still batches on oMLX.
@@ -1156,6 +1165,9 @@ backends:
     mtp: none
     mtp_reason: "the upstream release has no MTP head (0 of 578 tensors) and no twin is published (checked 2026-12-26)"
     supports_tools: true
+  - id: Qwen3.8-27B-4bit
+    supports_tools: true
+    reasoning_effort_default: medium
   - id: Qwen3.8-27B-oQ4e-mtp
     supports_tools: true
     # Chat-template parity tier (P5-OMLX-QWEN38-MTP-001) — see omlx-coding.
@@ -1212,14 +1224,15 @@ backends:
     granite4.1:30b-ctx64k: granite-4.1-30b-4bit
     # granite4.1:8b-ctx16k: not aliased (see omlx-general: the mxfp8 conversion garbles with tools).
     hf.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF:Q4_K_XL-ctx64k: DeepSeek-R1-0528-Qwen3-8B-4bit
-    # Tier-2 deep lane — auto-reasoning?variant=deep. Same MTP checkpoint the
-    # omlx-coding group serves; aliased here so the reasoning group resolves it.
+    # Tier-2 deep lane — auto-reasoning?variant=deep. Aliased here so the reasoning group resolves it.
     # 2026-12-17: re-seated onto the published UD-Q4_K_M (old Q4_K_M digest gone).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-oQ4e-mtp
-    # 2026-11-24: auto-compliance moved to the ctx96k tag; the same MTP checkpoint
+    # 2026-12-30: with a long tool list and thinking off, the oQ4e-mtp build ends short answers
+    # with a stray </think> and repeats them (DFlash, MTP and plain decoding alike); this one does not.
+    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx32k: Qwen3.8-27B-4bit
+    # 2026-11-24: auto-compliance moved to the ctx96k tag; the same checkpoint
     # serves it, so the reasoning group resolves the hint on oMLX (it already
     # resolves via the omlx-general alias block).
-    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-oQ4e-mtp
+    hf.co/unsloth/Qwen3.8-27B-GGUF:Q4_K_M-ctx96k: Qwen3.8-27B-4bit
     hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL-ctx32k: unsloth--Qwen3.6-35B-A3B-UD-MLX-4bit
     # 2026-11-28: auto-compliance::reading's 128k fallback — the reasoning group
     # resolves the seat's hint on oMLX (it already resolves via omlx-general).
