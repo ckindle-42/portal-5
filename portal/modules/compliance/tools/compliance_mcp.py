@@ -2967,8 +2967,7 @@ def _answer_evidence_packet(
 def compliance_note(
     subject_ref: str, body: str, kind: str = "note", author: str = ""
 ) -> dict[str, Any]:
-    """Record an operator decision, intent or rationale as a dated, attributed,
-    immutable source — citeable and retrievable from the next question onward."""
+    """Record a decision or rationale the user explicitly asked to record, as a dated, attributed, citeable note."""
     from portal.modules.compliance.core.notes import write_note
 
     repo = _repo()

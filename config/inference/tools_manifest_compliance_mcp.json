@@ -333,7 +333,7 @@
   "type": "function",
   "function": {
    "name": "compliance_note",
-   "description": "Record an operator decision, intent or rationale as a dated, attributed, citeable note.",
+   "description": "Record a decision, intent or rationale that the user explicitly asked you to record, as a dated, attributed, immutable source — citeable and retrievable from the next question onward. Call this ONLY when the user's current message explicitly asks you to record, save or note a decision or rationale. Never call it on your own initiative, never to log your own answer or an out-of-scope question, and never to acknowledge a project name. The author is the user who asked, not you.",
    "parameters": {
     "type": "object",
     "properties": {
