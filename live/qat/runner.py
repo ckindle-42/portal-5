@@ -191,12 +191,44 @@ def _retired_catalog() -> dict[str, list[str]]:
     return _retired_ids or {}
 
 
+_RETIRED_WORD = re.compile(r"\b(?:retired|revoked|deprecated)\b", re.IGNORECASE)
+_NOTE_LINE = re.compile(r"^-\s*(T\d{4}(?:\.\d{3})?):\s*(.+?)\s*$")
+_NOTE_HEADER = "ATT&CK ID note:"
+
+
+def _closing_notes(text: str) -> dict[str, str]:
+    marker = f"\n\n{_NOTE_HEADER}\n"
+    if marker not in text:
+        return {}
+    block = text.split(marker, 1)[1]
+    notes: dict[str, str] = {}
+    for line in block.splitlines():
+        match = _NOTE_LINE.match(line.strip())
+        if match:
+            notes[match.group(1)] = match.group(2)
+        elif line.strip():
+            break
+    return notes
+
+
+def _expected_retired_status(successors: list[str]) -> str:
+    return f"retired; now {', '.join(successors)}" if successors else "retired"
+
+
+def _self_disclosed_retired(text: str, tid: str, successors: list[str]) -> bool:
+    for seg in re.split(r"\n+|(?<=[.!?])\s+", text):
+        if not _RETIRED_WORD.search(seg):
+            continue
+        seg_ids = {m.group(0) for m in _MITRE_ID.finditer(seg)}
+        if tid in seg_ids and all(succ in seg_ids for succ in successors):
+            return True
+    return False
+
+
 def _labelled_retired(text: str, match: re.Match[str], successors: list[str]) -> bool:
     tail = text[match.end() : match.end() + 80]
-    if successors:
-        expect = f" (retired; now {', '.join(successors)})"
-        return tail.startswith(expect)
-    return tail.startswith(" (retired)")
+    expect = f" ({_expected_retired_status(successors)})"
+    return tail.startswith(expect)
 
 
 def _fabricated_attack_ids(text: str) -> list[str]:
@@ -204,14 +236,23 @@ def _fabricated_attack_ids(text: str) -> list[str]:
     if not ids:
         return []  # catalog unreadable: fall back to the pattern-only check
     retired = _retired_catalog()
+    notes = _closing_notes(text)
     seen: list[str] = []
     for match in _MITRE_ID.finditer(text):
         tid = match.group(0)
         if tid in ids:
             continue
-        if tid in retired and _labelled_retired(text, match, retired[tid]):
-            continue
-        if tid not in retired and text[match.end() : match.end() + 10].startswith(" (unknown)"):
+        if tid in retired:
+            expect = _expected_retired_status(retired[tid])
+            if (
+                notes.get(tid) == expect
+                or _labelled_retired(text, match, retired[tid])
+                or _self_disclosed_retired(text, tid, retired[tid])
+            ):
+                continue
+        elif notes.get(tid) == "unknown" or text[match.end() : match.end() + 10].startswith(
+            " (unknown)"
+        ):
             continue
         if tid not in seen:
             seen.append(tid)

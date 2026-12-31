@@ -1,4 +1,4 @@
-"""Label retired or unknown ATT&CK IDs in assistant answer text."""
+"""Append a closing note for retired or unknown ATT&CK IDs in ATT&CK replies."""
 
 from __future__ import annotations
 
@@ -6,9 +6,15 @@ import json
 import re
 from pathlib import Path
 
-_ID = re.compile(r"T\d{4}(?:\.\d{3})?\b")
-_INCOMPLETE = re.compile(r"(?<![A-Za-z0-9])T(?:\d{0,3}|\d{4}\.?|\d{4}\.\d{1,2})?$")
+NOTE_HEADER = "ATT&CK ID note:"
+_ID = re.compile(r"(?<![A-Za-z0-9_])T\d{4}(?:\.\d{3})?(?![A-Za-z0-9_])")
+_PURE_IDS = re.compile(r"^T\d{4}(?:\.\d{3})?(?:[ \t,;]+T\d{4}(?:\.\d{3})?)*$")
+_FRAMEWORK = re.compile(r"\b(?:MITRE|ATT&CK)\b", re.IGNORECASE)
+_RETIRED_WORD = re.compile(r"\b(?:retired|revoked|deprecated)\b", re.IGNORECASE)
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+_URL = re.compile(r"https?://\S+|ftp://\S+", re.IGNORECASE)
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]+\)")
+_SEGMENT = re.compile(r"\n+|(?<=[.!?])\s+")
 _SIEM = Path(__file__).resolve().parents[3] / "modules" / "security" / "core" / "siem"
 _CURRENT: set[str] | None = None
 _RETIRED: dict[str, list[str]] | None = None
@@ -42,10 +48,10 @@ def _load_catalog() -> tuple[set[str], dict[str, list[str]]]:
                 if isinstance(tid, str) and isinstance(val, list) and len(val) >= 2:
                     succs = val[1] if isinstance(val[1], list) else []
                     retired[tid] = [str(item) for item in succs]
-        for tid in list(current) + list(retired):
-            num = _tid_num(tid)
-            if num is not None:
-                nums.append(num)
+    for tid in list(current) + list(retired):
+        num = _tid_num(tid)
+        if num is not None:
+            nums.append(num)
     _CURRENT, _RETIRED = current, retired
     _SPAN = (min(nums), max(nums)) if nums else None
     return current, retired
@@ -65,185 +71,153 @@ def label_for(tid: str) -> str | None:
     return None
 
 
-def _rewrite_plain(text: str, prev: str = "") -> str:
-    def repl(match: re.Match[str]) -> str:
-        tid = match.group(0)
-        start = match.start()
-        before = text[start - 1] if start else prev
-        if before in ("/", "\\"):
-            return tid
-        after = text[match.end() : match.end() + 12]
-        if after.startswith(" (retired") or after.startswith(" (unknown)"):
-            return tid
-        return label_for(tid) or tid
-
-    return _ID.sub(repl, text)
+def _note_status(tid: str, current: set[str], retired: dict[str, list[str]]) -> str | None:
+    if tid in current:
+        return None
+    if tid in retired:
+        succs = retired[tid]
+        return f"retired; now {', '.join(succs)}" if succs else "retired"
+    num = _tid_num(tid)
+    in_span = _SPAN is not None and num is not None and _SPAN[0] <= num <= _SPAN[1]
+    if in_span or "." in tid:
+        return "unknown"
+    return None
 
 
-def _split_code(text: str) -> list[tuple[bool, str]]:
-    """Split text into (is_code, chunk) runs for fences and inline backticks."""
-    parts: list[tuple[bool, str]] = []
+def _scannable_text(text: str) -> str:
+    """Keep prose and ID-only inline code; drop fences, code commands, and URLs."""
+    marker = f"\n\n{NOTE_HEADER}\n"
+    if marker in text:
+        text = text.split(marker, 1)[0]
+    out: list[str] = []
     fence = ""
-    buf: list[str] = []
-    code = False
     inline = 0
     i = 0
     n = len(text)
-
-    def flush(is_code: bool) -> None:
-        if buf:
-            parts.append((is_code, "".join(buf)))
-            buf.clear()
-
     while i < n:
         if not inline and (i == 0 or text[i - 1] == "\n"):
             fence_match = _FENCE.match(text[i:])
             if fence_match:
-                marker = fence_match.group(1)
-                flush(code)
+                tok = fence_match.group(1)
                 line_end = text.find("\n", i)
-                line = text[i:] if line_end < 0 else text[i : line_end + 1]
-                parts.append((True, line))
+                i = n if line_end < 0 else line_end + 1
                 if fence:
-                    if marker[0] == fence[0] and len(marker) >= len(fence):
+                    if tok[0] == fence[0] and len(tok) >= len(fence):
                         fence = ""
-                        code = False
                 else:
-                    fence = marker
-                    code = True
-                i += len(line)
+                    fence = tok
+                out.append("\n")
                 continue
-        ch = text[i]
-        if not code and ch == "`":
+        if fence:
+            line_end = text.find("\n", i)
+            i = n if line_end < 0 else line_end + 1
+            out.append("\n")
+            continue
+        if text[i] == "`":
             ticks = 1
             while i + ticks < n and text[i + ticks] == "`":
                 ticks += 1
-            flush(bool(inline))
-            if inline:
-                if ticks == inline:
-                    parts.append((True, "`" * ticks))
-                    inline = 0
-                else:
-                    buf.append("`" * ticks)
-            else:
-                inline = ticks
-                parts.append((True, "`" * ticks))
-            i += ticks
+            close = text.find("`" * ticks, i + ticks)
+            if close < 0:
+                out.append(" ")
+                i += ticks
+                continue
+            span = text[i + ticks : close].strip()
+            out.append(f" {span} " if ticks == 1 and _PURE_IDS.match(span) else " ")
+            i = close + ticks
             continue
-        buf.append(ch)
+        out.append(text[i])
         i += 1
-    flush(bool(code or inline))
-    return parts
+    prose = "".join(out)
+    prose = _MD_LINK.sub(r"\1", prose)
+    return _URL.sub(" ", prose)
+
+
+def _iter_standalone_ids(prose: str) -> list[str]:
+    found: list[str] = []
+    for match in _ID.finditer(prose):
+        start = match.start()
+        before = prose[start - 1] if start else ""
+        if before in ("/", "\\"):
+            continue
+        if before == "-" and start >= 2 and prose[start - 2].isalnum():
+            continue
+        found.append(match.group(0))
+    return found
+
+
+def _is_attack_context(
+    prose: str, ids: list[str], current: set[str], retired: dict[str, list[str]]
+) -> bool:
+    if _FRAMEWORK.search(prose):
+        return True
+    known = current | retired.keys()
+    catalog_hits: set[str] = set()
+    for tid in ids:
+        if "." in tid and tid.split(".", 1)[0] in known:
+            return True
+        if tid in known:
+            catalog_hits.add(tid)
+    return len(catalog_hits) >= 2
+
+
+def _already_disclosed(segments: list[str], tid: str, successors: list[str]) -> bool:
+    for seg in segments:
+        if not _RETIRED_WORD.search(seg):
+            continue
+        seg_ids = set(_iter_standalone_ids(seg))
+        if tid in seg_ids and all(succ in seg_ids for succ in successors):
+            return True
+    return False
+
+
+def attack_id_note(text: str) -> str:
+    """Return a closing note for undisclosed retired/unknown IDs in ATT&CK replies."""
+    if not text or "T" not in text:
+        return ""
+    if f"\n\n{NOTE_HEADER}\n" in text:
+        return ""
+    prose = _scannable_text(text)
+    ids = _iter_standalone_ids(prose)
+    if not ids:
+        return ""
+    current, retired = _load_catalog()
+    if not _is_attack_context(prose, ids, current, retired):
+        return ""
+    segments = [seg for seg in _SEGMENT.split(prose) if seg.strip()]
+    lines: list[str] = []
+    seen: set[str] = set()
+    for tid in ids:
+        if tid in seen:
+            continue
+        seen.add(tid)
+        status = _note_status(tid, current, retired)
+        if status is None:
+            continue
+        if tid in retired and _already_disclosed(segments, tid, retired[tid]):
+            continue
+        lines.append(f"- {tid}: {status}")
+    if not lines:
+        return ""
+    return f"\n\n{NOTE_HEADER}\n" + "\n".join(lines)
 
 
 def rewrite_attack_ids(text: str) -> str:
-    """Rewrite complete answer text. Code spans and URL path IDs stay unchanged."""
-    if not text or "T" not in text:
-        return text
-    out: list[str] = []
-    prev = ""
-    for is_code, chunk in _split_code(text):
-        piece = chunk if is_code else _rewrite_plain(chunk, prev)
-        out.append(piece)
-        if piece:
-            prev = piece[-1]
-    return "".join(out)
+    """Keep the reply byte-for-byte; append a closing ATT&CK ID note when needed."""
+    note = attack_id_note(text)
+    return text + note if note else text
 
 
 class AttackIdFilter:
-    """Hold an incomplete ID suffix so streamed chunks rewrite like a full reply."""
+    """Stream tokens immediately without holdback; emit the closing note at EOF."""
 
     def __init__(self) -> None:
-        self._pending = ""
-        self._fence = ""
-        self._inline = 0
-        self._prev = ""
-        self._line_start = True
+        self._buf: list[str] = []
 
     def feed(self, text: str, final: bool = False) -> str:
-        data = self._pending + (text or "")
-        self._pending = ""
-        if not data:
-            return ""
+        chunk = text or ""
+        if chunk:
+            self._buf.append(chunk)
         if not final:
-            hold = ""
-            match = _INCOMPLETE.search(data)
-            if match:
-                hold = data[match.start() :]
-                data = data[: match.start()]
-            else:
-                tail_id = None
-                for found in _ID.finditer(data):
-                    tail_id = found
-                if tail_id is not None:
-                    after = data[tail_id.end() :]
-                    if (
-                        len(after) < 12
-                        or after.startswith(" (retired")
-                        or after.startswith(" (unknown)")
-                    ):
-                        hold = data[tail_id.start() :]
-                        data = data[: tail_id.start()]
-            nl = data.rfind("\n")
-            tail = data[nl + 1 :]
-            if tail and _FENCE.match(tail + "```"):
-                hold = tail + hold
-                data = data[: nl + 1]
-            self._pending = hold
-        rewritten = self._rewrite_stream(data) if data else ""
-        if rewritten:
-            self._prev = rewritten[-1]
-            self._line_start = rewritten.endswith("\n")
-        return rewritten
-
-    def _toggle_fence(self, marker: str) -> None:
-        if self._fence:
-            if marker[0] == self._fence[0] and len(marker) >= len(self._fence):
-                self._fence = ""
-            return
-        self._fence = marker
-
-    def _rewrite_stream(self, text: str) -> str:
-        out: list[str] = []
-        i = 0
-        n = len(text)
-        plain: list[str] = []
-
-        def flush_plain() -> None:
-            if plain:
-                chunk = _rewrite_plain("".join(plain), self._prev)
-                out.append(chunk)
-                if chunk:
-                    self._prev = chunk[-1]
-                plain.clear()
-
-        while i < n:
-            at_line = (i == 0 and self._line_start) or (i > 0 and text[i - 1] == "\n")
-            fence_match = _FENCE.match(text[i:]) if (not self._inline and at_line) else None
-            if fence_match:
-                flush_plain()
-                line_end = text.find("\n", i)
-                line = text[i:] if line_end < 0 else text[i : line_end + 1]
-                out.append(line)
-                self._toggle_fence(fence_match.group(1))
-                i += len(line)
-                continue
-            ch = text[i]
-            if not self._fence and ch == "`":
-                ticks = 1
-                while i + ticks < n and text[i + ticks] == "`":
-                    ticks += 1
-                flush_plain()
-                out.append("`" * ticks)
-                self._inline = 0 if self._inline == ticks else (self._inline or ticks)
-                i += ticks
-                continue
-            if self._fence or self._inline:
-                flush_plain()
-                out.append(ch)
-                self._prev = ch
-            else:
-                plain.append(ch)
-            i += 1
-        flush_plain()
-        return "".join(out)
+            return chunk
+        return chunk + attack_id_note("".join(self._buf))
