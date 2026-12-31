@@ -489,7 +489,7 @@ async def _run_non_streaming_chain(
                 type(exc).__name__,
                 exc,
             )
-        hop_text = "".join(hop_parts)
+        hop_text = rewrite_attack_ids("".join(hop_parts))
         if hop_served:
             _record_engine_call(str(hop_body.get("model") or hop_model), workspace_id, hop_usage)
 

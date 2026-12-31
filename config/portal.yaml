@@ -1947,6 +1947,7 @@ workspaces:
     - dissect_pcap
     - asset_inventory
     - correlate_advisories
+    - mitre_technique_lookup
     role: purple
     expose_to_owui: true
     # C3 growth guard: declared user-facing engine — security engine (merge scope excludes security; unchanged)
@@ -1982,6 +1983,7 @@ workspaces:
         - execute_python
         - remember
         - recall
+        - mitre_technique_lookup
         depth: default
         guardrail: uncensored
         role: purple
@@ -2020,6 +2022,7 @@ workspaces:
         - extract_fields
         - conversations
         - recon_scan
+        - mitre_technique_lookup
         depth: default
         guardrail: default
         role: pentest
@@ -2050,6 +2053,7 @@ workspaces:
         - protocol_hierarchy
         - extract_fields
         - conversations
+        - mitre_technique_lookup
         depth: default
         guardrail: default
         role: blue
@@ -3002,6 +3006,7 @@ workspaces:
     - casefile_hunt
     - casefile_investigate
     - casefile_scope
+    - mitre_technique_lookup
     expose_to_owui: true
     # C3 growth guard: declared user-facing engine — security engine (merge scope excludes security; unchanged)
     engine: true
