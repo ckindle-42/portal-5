@@ -73,6 +73,21 @@ _XML_PARAMETER_RE = re.compile(r"<parameter=([^>\s]+)>(.*?)</parameter>", re.DOT
 _GEMMA_CALL_RE = re.compile(r"<\|tool_call>call:([^\s{}]+?)\s*\{")
 _GEMMA_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
+# Text the model must never put in an answer: a call closer whose opener never came, and the
+# router's own receipt (tools.format_tool_result_carry), which only the router may write.
+_STRAY_MARKERS = (
+    "</tool_call>",
+    "</function>",
+    "</parameter>",
+    "<tool_call|>",
+    "<details>\n<summary>Tool results</summary>",
+)
+_STRAY_CLOSER_RE = re.compile(r"</(?:tool_call|function|parameter)>|<tool_call\|>")
+_WRITTEN_RECEIPT_RE = re.compile(
+    r"<details>\s*<summary>Tool results</summary>.*?(?:</details>|\Z)", re.DOTALL
+)
+_CODE_RE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`", re.DOTALL)
+
 
 def _xml_param_value(raw: str, schema: dict[str, Any]) -> Any:
     """Convert one ``<parameter>`` body using the tool schema's declared type."""
@@ -317,6 +332,25 @@ def salvage_text_tool_calls(
     return prefix, calls
 
 
+def _inside_code(before: str) -> bool:
+    """True when the text so far ends inside a fence or an inline code span."""
+    return before.count("```") % 2 == 1 or before.rpartition("\n")[2].count("`") % 2 == 1
+
+
+def strip_stray_markup(text: str) -> str:
+    """Remove a model-written receipt and stray call closers, except inside code."""
+    text = _WRITTEN_RECEIPT_RE.sub(
+        lambda found: found.group() if _inside_code(text[: found.start()]) else "", text
+    )
+    out: list[str] = []
+    cursor = 0
+    for code in _CODE_RE.finditer(text):
+        out += [_STRAY_CLOSER_RE.sub("", text[cursor : code.start()]), code.group()]
+        cursor = code.end()
+    out.append(_STRAY_CLOSER_RE.sub("", text[cursor:]))
+    return "".join(out)
+
+
 def drop_unparsed_markup(text: str) -> str:
     """*text* cut at its first unsalvageable call opener (``<tool_call>``,
     ``<|tool_call>``, ``<ifm|tool_call(s)>``): call syntax is never an answer,
@@ -333,7 +367,10 @@ def drop_unparsed_markup(text: str) -> str:
         if c >= 0
     ]
 
-    return text[: min(cuts)].rstrip() if cuts else text
+    if cuts:
+        text = text[: min(cuts)].rstrip()
+    stripped = strip_stray_markup(text)
+    return text if stripped == text else stripped.rstrip()
 
 
 class TextToolCallHoldback:
@@ -347,6 +384,7 @@ class TextToolCallHoldback:
 
     def __init__(self) -> None:
         self._pending = ""
+        self._sent = ""
         self.holding = False
 
     def feed(self, text: str) -> str:
@@ -355,19 +393,27 @@ class TextToolCallHoldback:
             return ""
         buf = self._pending + text
         hits = [i for i in (buf.find(m) for m in TEXT_TOOL_CALL_MARKERS) if i >= 0]
+        for marker in _STRAY_MARKERS:
+            at = buf.find(marker)
+            while at >= 0 and _inside_code(self._sent + buf[:at]):
+                at = buf.find(marker, at + 1)
+            if at >= 0:
+                hits.append(at)
         if hits:
             self.holding = True
             self._pending = buf[min(hits) :]
             return buf[: min(hits)]
+        markers = TEXT_TOOL_CALL_MARKERS + _STRAY_MARKERS
         keep = next(
             (
                 k
-                for k in range(min(len(buf), max(map(len, TEXT_TOOL_CALL_MARKERS)) - 1), 0, -1)
-                if any(m.startswith(buf[-k:]) for m in TEXT_TOOL_CALL_MARKERS)
+                for k in range(min(len(buf), max(map(len, markers)) - 1), 0, -1)
+                if any(m.startswith(buf[-k:]) for m in markers)
             ),
             0,
         )
         self._pending = buf[len(buf) - keep :]
+        self._sent += buf[: len(buf) - keep]
         return buf[: len(buf) - keep]
 
     def take(self) -> str:

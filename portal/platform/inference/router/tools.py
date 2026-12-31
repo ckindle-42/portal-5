@@ -183,6 +183,68 @@ def format_tool_result_carry(
     return opening + "".join(items) + closing
 
 
+_CARRY_BLOCK_RE = re.compile(
+    r"\s*<details>\s*<summary>Tool results</summary>(.*?)</details>", re.DOTALL
+)
+_CARRY_SPAN_RE = re.compile(r"(`+) ?(.*?) ?\1(?!`)")
+
+
+def _restore_carried_call(line: str, call_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """One receipt line as the tool call and tool message it was written from."""
+    spans = [html.unescape(match.group(2)) for match in _CARRY_SPAN_RE.finditer(line)]
+    if not line.startswith("- `") or not spans:
+        return None
+    name, *rest = spans
+    arguments = "{}"
+    if rest:
+        try:
+            if isinstance(json.loads(rest[0]), dict):
+                arguments = rest.pop(0)
+        except json.JSONDecodeError:
+            pass
+    return (
+        {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}},
+        {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": name,
+            "content": "Earlier result, shortened: " + "\n".join(rest),
+        },
+    )
+
+
+def restore_tool_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give earlier turns' receipts back to the model as real tool calls and results.
+
+    Open WebUI returns only the text of an earlier answer, so a past call reaches the model as
+    prose ending in a receipt. Reading that, it answers the next request with prose too: on six
+    live conversations asked for a hunt, it ran one in 2 with the text and in 6 with real calls.
+    """
+    restored: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or message.get("role") != "assistant":
+            restored.append(message)
+            continue
+        lines = "\n".join(_CARRY_BLOCK_RE.findall(content)).splitlines()
+        pairs = [
+            pair
+            for number, line in enumerate(lines)
+            if (pair := _restore_carried_call(line.strip(), f"call_{index}_{number}"))
+        ]
+        if not pairs:
+            restored.append(message)
+            continue
+        restored.append(
+            {"role": "assistant", "content": "", "tool_calls": [call for call, _ in pairs]}
+        )
+        restored.extend(result for _, result in pairs)
+        prose = _CARRY_BLOCK_RE.sub("", content).strip()
+        if prose:
+            restored.append({**message, "content": prose})
+    return restored
+
+
 def partition_tool_calls(
     tool_calls: list[dict[str, Any]], owned_names: set[str]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1011,6 +1073,7 @@ async def attach_workspace_tools(
             drop_portal_mirrors=bite_allowlist is None,
         )
     req_body["tools"] = tools_array
+    req_body["messages"] = restore_tool_history(req_body.get("messages") or [])
     req_body["tool_choice"] = req_body.get("tool_choice") or default_tool_choice or "auto"
     choice = req_body["tool_choice"]
     if isinstance(choice, dict):
