@@ -2458,6 +2458,11 @@ async def _code_owned_judgment_answers(
     return answers, seat
 
 
+def _compares_requirements(text: str) -> bool:
+    """Two or more named Parts: the tool loop reads each in full; the one-pass reader does not."""
+    return len(set(_named_part_addresses(text))) > 1
+
+
 async def _compliance_code_owned_route(
     request: Request,
     slot: RequestSlot,
@@ -2486,6 +2491,9 @@ async def _compliance_code_owned_route(
             return None
         if verdict == "CONVERSATION":
             return [], "conversation"
+        if any(_compares_requirements(turn) for turn in _prior_user_turns(body)):
+            trace_note(compliance_judgment_route="comparison")
+            return None
         trace_note(compliance_judgment_route="conversation")
         return [""], "reading"
     classification = await cancel_on_disconnect(
@@ -2499,6 +2507,9 @@ async def _compliance_code_owned_route(
         slot.release()
         return classification
     if not classification:
+        if _compares_requirements(question):
+            trace_note(compliance_judgment_route="comparison")
+            return None
         trace_note(compliance_judgment_route="conversation")
         return refs, "reading"
     return refs, "judgment"
