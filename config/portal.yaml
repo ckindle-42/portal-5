@@ -3106,8 +3106,6 @@ workspaces:
     tools:
     - create_word_document
     - read_pdf
-    - kb_search
-    - kb_list
     - web_search
     - lookup_cve
     - get_epss
@@ -3176,7 +3174,8 @@ workspaces:
       REQUIREMENT TEXT: unless the user is asking for an inventory, if the message names or
       asks what a specific CIP-XXX-Y standard, requirement, or Part requires, call
       nerc_cip_requirement first. It reads the bitemporal register and resolves the correct
-      current, historical, or future revision. Do not fetch NERC PDFs directly. Use web_search
+      current, historical, or future revision, including the official Part text and its
+      Measures. Quote those fields directly. Do not fetch NERC PDFs directly. Use web_search
       only if the register has no matching text or to independently verify a currency claim.
 
       CONVERSATION: for multi-turn questions about internal policies or procedures, what they
@@ -3310,7 +3309,7 @@ workspaces:
 
           The tools, and what they are for:
           - compliance_context — THE MATERIAL TOOL, in two shapes of one scope. mode="index" returns the whole neighbourhood as ROWS and no text at all: one entry per section, with its id, side, document, section path, page and link status, plus the operator notes' metadata — about a tenth of what the same ref costs as text, and what a turn spends to decide what to read. mode="material" returns governing text plus anchored Measures and Guidelines and Technical Basis / Technical Rationale for the addressed requirement or Part, each labelled with its source, then the operator's documents whole. Standard spans that do not fit are named in standard_sections_deferred; operator documents that do not fit whole are named in documents_deferred. Neither is clipped. Answer from what either shape returns; support every claim that rests on the material by quoting, in double quotes, the exact words it rests on — the quoted words ARE the citation, whichever tool carried them. The full material can be large. For bounded rollups, use mode="packet", profile="conformance", budget_tokens=12000; the packet names omitted components.
-          - compliance_requirement / nerc_cip_requirement — register Parts, VRF, time horizon, applicable systems, and temporal metadata. These tools do not return Measures or Guidelines and Technical Basis; use the index with compliance_read for one-Part sources, or the bounded conformance packet for rollups. Honor its omitted list.
+          - compliance_requirement / nerc_cip_requirement — register Part text, Measures, VRF, time horizon, applicable systems, and temporal metadata. Use the index with compliance_read for Guidelines and Technical Basis or other indexed sources, or the bounded conformance packet for rollups. Honor its omitted list.
           - compliance_read — verbatim text of ONE thing: a section id the index named, or a regulatory address (CIP-007-6 R2 Part 2.3 returns that Part's own row). Per-call capped at 6,000 characters, every clip stated, remaining sections named. Use it for the index's Measures and GTB rows or an id listed in standard_sections_deferred. In a bounded turn this is how the text arrives — it is not a fallback for a material call that failed.
           - compliance_links — returns REFERENCES, not text. What it names is unread until you read it.
           - compliance_notes — the operator's own recorded decisions. They outrank the procedure when the two conflict, and say so when they do.
