@@ -116,6 +116,7 @@ class QATScenario:
     enabled: bool = True
     requires: tuple[str, ...] = ()
     expected_tools: tuple[str, ...] = ()
+    expected_any_tools: tuple[str, ...] = ()
     timeout_s: float = 180.0
     attachment: str = ""
     artifact_min_duration_s: float | None = None
