@@ -69,7 +69,6 @@ from portal.platform.inference.router.state import _record_error
 from portal.platform.inference.router.text_tool_calls import (
     drop_unparsed_markup,
     salvage_text_tool_calls,
-    strip_internal_tool_markup,
 )
 from portal.platform.inference.router.thinking import (
     NO_ANSWER_MESSAGE,
@@ -80,13 +79,11 @@ from portal.platform.inference.router.thinking import (
     strip_think,
 )
 from portal.platform.inference.router.tool_repeat import (
-    FABRICATED_RECEIPT_NOTICE,
     FINAL_ANSWER_REQUEST,
     UNGROUNDED_NOTICE,
     ToolRepeatGuard,
     apply_tool_byte_budget,
     clip_fresh_calls,
-    fabricated_receipt_retry,
     next_hop_tool_offer,
     no_tool_call_retry,
     owed_document_retry,
@@ -588,11 +585,6 @@ def _apply_non_stream_response(
 
     except Exception:
         pass  # Never let normalisation break a valid response
-
-    for choice in data.get("choices") or []:
-        msg = choice.get("message") or {}
-        if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
-            msg["content"] = strip_internal_tool_markup(msg["content"])
 
     if is_compliance_workspace(workspace_id):
         quotes = quote_filter or ComplianceQuotes()
@@ -1606,9 +1598,10 @@ async def _maybe_retry_ungrounded_ns(
     ns_tools: list[str],
     attempt: _NonStreamAttemptResult,
 ) -> tuple[dict[str, Any], float]:
-    """Retry once when an answer bypassed required tools, a require-tool workspace, or a receipt."""
+    """Retry once when an answer bypassed required tools or a require-tool workspace."""
     if (
-        not req_body.get("tools")
+        not (loop.require_tool or req_body.get("tool_choice") == "required")
+        or not req_body.get("tools")
         or loop.tool_calls
         or not any((c.get("message") or {}).get("content") for c in data.get("choices") or [])
     ):
@@ -1621,24 +1614,19 @@ async def _maybe_retry_ungrounded_ns(
         ),
         "",
     )
-    if loop.require_tool or req_body.get("tool_choice") == "required":
-        ask = no_tool_call_retry(
-            loop.guard,
-            loop.require_tool,
-            list(loop.messages or []),
-            draft_text=draft_text,
-        )
-        reason = "grounded answer" if loop.require_tool else "tool call first"
-    else:
-        ask = fabricated_receipt_retry(loop.guard, draft_text, tools_offered=True)
-        reason = "real tool result"
+    ask = no_tool_call_retry(
+        loop.guard,
+        loop.require_tool,
+        list(loop.messages or []),
+        draft_text=draft_text,
+    )
     if ask is None:
         return data, model_started
     _answer_without_tool_retried.labels(workspace=workspace_id).inc()
     logger.warning(
         "Non-stream: workspace=%s answered without a tool call; asking once for a %s",
         workspace_id,
-        reason,
+        "grounded answer" if loop.require_tool else "tool call first",
     )
     loop.messages = [*loop.messages, ask]
     _record_intermediate_model(data, target_model, workspace_id, model_started)
@@ -1878,10 +1866,6 @@ async def _finalize_ns_response(
         for choice in data.get("choices") or []:
             msg = choice.get("message") or {}
             msg["content"] = (msg.get("content") or "") + UNGROUNDED_NOTICE
-    if loop.guard.fabrication_retried and not loop.guard.grounded:
-        for choice in data.get("choices") or []:
-            msg = choice.get("message") or {}
-            msg["content"] = (msg.get("content") or "") + FABRICATED_RECEIPT_NOTICE
     from portal.platform.inference.router.context_inject import schedule_writeback
 
     schedule_writeback(workspace_id, body.get("messages", []), get_correlation_id())

@@ -85,17 +85,6 @@ REQUIRED_TOOL_REQUEST = {
 UNGROUNDED_NOTICE = (
     "\n\n*Note: this answer is not grounded in a query — the model answered without running one.*"
 )
-#: Sent once when the model wrote a tool-result receipt but ran no tool: ask for the real call.
-FABRICATED_RECEIPT_REQUEST = {
-    "role": "user",
-    "content": (
-        "Your reply included a tool-result receipt, but no tool ran this turn. Do not report a "
-        "result you did not obtain: call the offered tool now, then answer from its real result."
-    ),
-}
-FABRICATED_RECEIPT_NOTICE = (
-    "\n\n*Note: no tool ran this turn — the reported result was not obtained from the index.*"
-)
 #: The request count at which the turn stops offering tools (1 = executed, 2 = first repeat).
 FORCE_SYNTHESIS_AT = 3
 
@@ -181,7 +170,6 @@ class ToolRepeatGuard:
         self.suppressed = 0
         self.grounding_retried = False
         self.required_retried = False
-        self.fabrication_retried = False
         self.dispatched = False
         self._query_grounded = False
 
@@ -505,35 +493,6 @@ def no_tool_call_retry(
     guard.required_retried = True
     note(required_tool_retried=True)
     return REQUIRED_TOOL_REQUEST
-
-
-def claims_tool_receipt(text: str | None) -> bool:
-    """True when the draft carries the router's receipt marker, which only the Pipeline appends."""
-    return text is not None and _TOOL_CARRY_MARK in text
-
-
-def fabrication_hold_needed(
-    guard: ToolRepeatGuard,
-    tools_offered: bool,
-    messages: list[dict[str, Any]] | None = None,
-) -> bool:
-    """Arm the hold on a tool-work conversation so a fabricated receipt can be caught."""
-    if not tools_offered or guard.fabrication_retried or guard.dispatched:
-        return False
-    return _conversation_has_data(list(messages or []))
-
-
-def fabricated_receipt_retry(
-    guard: ToolRepeatGuard, draft_text: str | None, *, tools_offered: bool
-) -> dict[str, str] | None:
-    """The one ask when the draft reports a tool receipt but no tool ran this turn."""
-    if not tools_offered or guard.fabrication_retried or guard.dispatched:
-        return None
-    if not claims_tool_receipt(draft_text):
-        return None
-    guard.fabrication_retried = True
-    note(fabricated_receipt_retried=True)
-    return FABRICATED_RECEIPT_REQUEST
 
 
 def _content_bytes(content: Any) -> int:
