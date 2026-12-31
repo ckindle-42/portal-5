@@ -744,6 +744,54 @@ def _resolve_host_ref(ref: str) -> Path | None:
     return resolve_upload_path(os.path.basename(ref))
 
 
+def _resolve_saved_voice() -> tuple[str | None, dict[str, Any] | None]:
+    """Resolve bare 'trainer' to the sole saved voice, or return an error dict."""
+    profiles = list_voice_profiles()
+    if len(profiles) == 1:
+        return f"trainer:{profiles[0]}", None
+    if not profiles:
+        return None, {
+            "error": (
+                "No saved voice is registered yet. Register one with register_voice "
+                "(10-15s of clean continuous speech), then ask again."
+            ),
+            "available_voices": [],
+            "status_code": 404,
+        }
+    return None, {
+        "error": (
+            f"Multiple saved voices are registered: {', '.join(profiles)}. "
+            "Ask which one to use by name, then call speak with voice='trainer:<name>'."
+        ),
+        "available_voices": profiles,
+        "status_code": 400,
+    }
+
+
+def _unknown_voice_error(voice: str) -> dict[str, Any]:
+    """Return an error listing valid voice choices without substituting another voice."""
+    saved = list_voice_profiles()
+    saved_hint = (
+        f"saved voices: {', '.join(f'trainer:{p}' for p in saved)} (or 'trainer' if only one)"
+        if saved
+        else "no saved voices registered yet (use register_voice to add one)"
+    )
+    return {
+        "error": (
+            f"Unknown voice '{voice}'. No audio was generated. "
+            "Choose a Kokoro voice (af_heart, am_adam, bf_emma, bm_george, ...), "
+            f"a Qwen3 speaker ({', '.join(QWEN3_SPEAKERS)}), "
+            f"{saved_hint}, 'design:<description>', or 'clone:<path>'."
+        ),
+        "available_voices": {
+            "kokoro": ["af_heart", "am_adam", "bf_emma", "bm_george"],
+            "qwen3_speakers": QWEN3_SPEAKERS,
+            "saved": saved,
+        },
+        "status_code": 404,
+    }
+
+
 def _clone_route(
     voice: str, text: str, output_path: Path, language: str | None = "English"
 ) -> dict[str, Any]:
@@ -760,12 +808,19 @@ def _clone_route(
         try:
             pdir = _profile_dir(name)
         except ValueError as e:
-            return {"error": str(e)}
+            return {"error": str(e), "status_code": 400}
         ref_wav = pdir / "reference.wav"
         if not ref_wav.exists():
+            saved = list_voice_profiles()
+            detail = (
+                f"Available saved voices: {', '.join(saved)}."
+                if saved
+                else "No saved voices are registered yet; add one with register_voice."
+            )
             return {
-                "error": f"No trainer voice '{name}'. Register it first with register_voice. "
-                f"Available: {list_voice_profiles()}"
+                "error": f"No saved voice named '{name}'. {detail}",
+                "available_voices": saved,
+                "status_code": 404,
             }
         ref_audio_path = str(ref_wav)
         ref_txt = pdir / "reference.txt"
@@ -874,7 +929,10 @@ async def openai_audio_speech(request: Request) -> Response:
         body = {}
 
     text = body.get("input", body.get("text", ""))
-    voice = body.get("voice", DEFAULT_TTS_VOICE)
+    raw_voice = body.get("voice")
+    voice = DEFAULT_TTS_VOICE if raw_voice is None else raw_voice
+    if not isinstance(voice, str):
+        return JSONResponse({"error": "voice must be a string"}, status_code=400)
     speed = float(body.get("speed", DEFAULT_TTS_SPEED))
     # Qwen3-TTS style instruction (optional, for CustomVoice)
     instruct = body.get("instruct", "")
@@ -894,7 +952,8 @@ async def openai_audio_speech(request: Request) -> Response:
         return JSONResponse({"error": str(e)}, status_code=500)
 
     if "error" in result:
-        return JSONResponse(result, status_code=503)
+        status_code = int(result.pop("status_code", 503))
+        return JSONResponse(result, status_code=status_code)
 
     audio_path = result.get("file_path", "")
     if not audio_path or not Path(audio_path).exists():
@@ -910,6 +969,8 @@ async def openai_audio_speech(request: Request) -> Response:
         Path(audio_path).unlink()
 
     headers = {"Content-Disposition": "attachment; filename=speech.wav"}
+    if voice == "trainer" and result.get("voice"):
+        headers["X-Resolved-Voice"] = _header_safe_text(str(result["voice"]))
     if "verified" in result:
         headers["X-Clone-Verify"] = "verified" if result["verified"] else "unverified"
         if not result["verified"] and result.get("heard"):
@@ -947,7 +1008,7 @@ def _generate_speech(
         if _is_kokoro_voice(voice):
             model = _get_tts_model(KOKORO_MODEL)
             # Kokoro uses lang_code prefix: a=American, b=British, j=Japanese, z=Chinese
-            lang_code = voice[0] if len(voice) >= 2 and voice[1] == "f" or voice[1] == "m" else "a"
+            lang_code = voice[0] if len(voice) >= 2 and voice[1] in ("f", "m") else "a"
             audio_data = None
             for result in model.generate(text=text, voice=voice, speed=speed, lang_code=lang_code):
                 audio_data = result.audio
@@ -989,17 +1050,19 @@ def _generate_speech(
                 "voice": voice,
             }
 
-        # ── Route 3: voice clone (one-off "clone:" clip or saved "trainer:" profile) ──
+        # ── Route 3: voice clone ("clone:", "trainer:<name>", or bare "trainer") ──
+        if voice == "trainer":
+            resolved_voice, err = _resolve_saved_voice()
+            if err is not None:
+                return err
+            return _clone_route(resolved_voice or "", text, output_path, language)
         if voice.startswith(("clone:", "trainer:")):
             return _clone_route(voice, text, output_path, language)
 
         # ── Route 4: Qwen3-TTS CustomVoice (preset speakers + style) ──────
-        # Default for unrecognized voice names — try as Qwen3 speaker
-        speaker = voice.capitalize() if not _is_qwen3_speaker(voice) else voice.capitalize()
-        if speaker not in QWEN3_SPEAKERS:
-            # Fall back to first available Qwen3 speaker
-            speaker = QWEN3_SPEAKERS[0]
-            logger.warning("Unknown voice '%s', falling back to %s", voice, speaker)
+        if not _is_qwen3_speaker(voice):
+            return _unknown_voice_error(voice)
+        speaker = voice.capitalize()
 
         model = _get_tts_model(QWEN3_TTS_CUSTOM_MODEL)
         results = list(

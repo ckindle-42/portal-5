@@ -172,7 +172,8 @@ async def _speech_speak(text: str, voice: str) -> dict[str, Any]:
     if r.status_code == 200 and not r.headers.get("content-type", "").startswith(
         "application/json"
     ):
-        published = await _save_speech(r.content, voice)
+        resolved_voice = urllib.parse.unquote(r.headers.get("x-resolved-voice", "")) or voice
+        published = await _save_speech(r.content, resolved_voice)
         if "error" in published:
             return published
         url = published["url"]
@@ -183,23 +184,23 @@ async def _speech_speak(text: str, voice: str) -> dict[str, Any]:
             return {
                 "status": "unverified",
                 "verified": False,
-                "voice": voice,
+                "voice": resolved_voice,
                 "filename": published["filename"],
                 "download_url": url,
                 "audio_bytes": len(r.content),
                 "heard": heard,
                 "message": (
-                    f"Spoke {len(text)} chars with '{voice}', but verification was unsure"
+                    f"Spoke {len(text)} chars with '{resolved_voice}', but verification was unsure"
                     f"{detail}. Listen before using. [Download audio]({url})"
                 ),
             }
         return {
             "status": "success",
-            "voice": voice,
+            "voice": resolved_voice,
             "filename": published["filename"],
             "download_url": url,
             "audio_bytes": len(r.content),
-            "message": f"Spoke {len(text)} chars with '{voice}'. [Download audio]({url})",
+            "message": f"Spoke {len(text)} chars with '{resolved_voice}'. [Download audio]({url})",
         }
     if r.headers.get("content-type", "").startswith("application/json"):
         return cast(dict[str, Any], r.json())
@@ -251,7 +252,7 @@ async def openai_audio_speech(request: Request) -> Response:
         "application/json"
     ):
         headers = {"Content-Disposition": "attachment; filename=speech.wav"}
-        for key in ("x-clone-verify", "x-clone-heard"):
+        for key in ("x-clone-verify", "x-clone-heard", "x-resolved-voice"):
             if key in r.headers:
                 headers[key] = r.headers[key]
         return Response(
@@ -288,8 +289,10 @@ async def speak(text: str, voice: str = "af_heart") -> dict[str, Any]:
 
     Args:
         text: The text to speak.
-        voice: A Kokoro voice (af_heart, am_adam, ...), a saved trainer voice as
-               "trainer:<name>", or a one-off clone as "clone:/path/to/ref.wav".
+        voice: A Kokoro voice (af_heart, am_adam, ...), a Qwen3 speaker (Chelsie, Ryan, ...),
+               "trainer" (no name) for the user's saved voice when they did not name one,
+               "trainer:<name>" for a named saved voice, "design:<description>", or
+               "clone:/path/to/ref.wav". Never invent a profile name the user did not give.
     """
     if not text.strip():
         return {"error": "text is required"}
