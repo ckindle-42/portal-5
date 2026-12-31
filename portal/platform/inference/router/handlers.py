@@ -2149,7 +2149,7 @@ async def _classify_compliance_reading(
 
 async def _dispatch_code_owned_compliance_judgment(
     question: str, ref: str, workspace_id: str
-) -> tuple[str | None, tuple[str, str]]:
+) -> tuple[str | None, tuple[str, str], str]:
     """Call the structured compliance reader for a code-owned named-Part turn."""
     from portal.platform.inference.tool_registry import tool_registry
 
@@ -2185,7 +2185,7 @@ async def _dispatch_code_owned_compliance_judgment(
                 verdict="NOT_IN_FORCE",
             )
             trace_note(compliance_judgment="NOT_IN_FORCE", compliance_judgment_ref=ref)
-            return reason, ("", "")
+            return reason, ("", ""), ""
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
         trace_span(
             "tool.completed",
@@ -2197,16 +2197,24 @@ async def _dispatch_code_owned_compliance_judgment(
             duration_ms=elapsed_ms,
         )
         trace_note(compliance_judgment="unavailable", compliance_judgment_ref=ref)
-        return None, ("", "")
+        return None, ("", ""), failure
     answer = str(result.get("answer") or "").strip()
     verdict = str(result.get("verdict") or "UNRESOLVED")
+    insufficient = bool(result.get("insufficient_evidence"))
     if result.get("read_mode") in {"direct", "extract"} and answer and not result.get("failed"):
         conclusion = re.search(r"CONCLUSION:\s*([A-Z0-9_/-]+)", answer)
         verdict = str(
             result.get("verdict") or (conclusion.group(1) if conclusion else "CURATED_READ")
         )
     _trace_compliance_guidance(ref, result.get("guidance_trace"), result.get("window_fit"))
-    if not answer or result.get("failed") or verdict == "UNRESOLVED":
+    if not answer or result.get("failed") or (verdict == "UNRESOLVED" and not insufficient):
+        reason = str(result.get("failure") or "").strip()
+        if not reason:
+            reason = (
+                "the judgment was unresolved"
+                if verdict == "UNRESOLVED"
+                else "the structured judgment returned no answer"
+            )
         trace_span(
             "tool.completed",
             tool="compliance_ask",
@@ -2216,7 +2224,7 @@ async def _dispatch_code_owned_compliance_judgment(
             verdict=verdict,
         )
         trace_note(compliance_judgment="unresolved", compliance_judgment_ref=ref)
-        return None, ("", "")
+        return None, ("", ""), reason
     trace_span(
         "tool.completed",
         tool="compliance_ask",
@@ -2226,7 +2234,7 @@ async def _dispatch_code_owned_compliance_judgment(
         verdict=verdict,
     )
     trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
-    return dated_answer(answer, valid_at), _result_seat(result)
+    return dated_answer(answer, valid_at), _result_seat(result), ""
 
 
 async def _dispatch_code_owned_compliance_conversation(
@@ -2408,6 +2416,7 @@ async def _code_owned_judgment_answers(
     """Judge each named Part; fall back to a grounded reading where a verdict cannot be made."""
     answers: list[str] = []
     failed: list[str] = []
+    failures: dict[str, str] = {}
     seat = ("", "")
     for ref in refs:
         result = await cancel_on_disconnect(
@@ -2417,11 +2426,13 @@ async def _code_owned_judgment_answers(
         )
         if isinstance(result, Response):
             return result
-        answer, answer_seat = result
+        answer, answer_seat, failure = result
         if answer_seat[1]:
             seat = answer_seat
         if answer is None:
             failed.append(ref)
+            if failure:
+                failures[ref] = failure
         else:
             answers.append(answer)
     if not failed:
@@ -2436,9 +2447,11 @@ async def _code_owned_judgment_answers(
     fallback_answer, fallback_seat = fallback
     if fallback_seat[1]:
         seat = fallback_seat
+    detail = "; ".join(dict.fromkeys(failures[ref] for ref in failed if failures.get(ref)))
     note = (
         "A structured judgment could not be produced for "
         + ", ".join(failed)
+        + (f": {detail}" if detail else "")
         + "; here is the grounded reading instead."
     )
     answers.append(f"{note}\n\n{fallback_answer}" if fallback_answer else note)

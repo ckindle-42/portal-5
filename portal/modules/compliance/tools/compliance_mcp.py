@@ -3558,14 +3558,16 @@ def _named_part_result(
 
     answer = render_obligation_answer(judgment, request, atoms)
     verdict = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
+    failure = str(judgment.failure or "")
     return {
         "ref": ref,
         "question": question,
         "model": model,
         "answer": answer,
         "verdict": verdict,
-        "failed": verdict == "UNRESOLVED",
-        "failure": judgment.failure,
+        "failed": bool(failure),
+        "insufficient_evidence": verdict == "UNRESOLVED" and not failure,
+        "failure": failure,
         "expression": expression,
         "atoms": [
             {
