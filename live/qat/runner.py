@@ -1860,12 +1860,18 @@ def _tool_telemetry(
     }
     observed.update(str(span.get("tool") or "").casefold() for span in completed)
     observed.discard("")
+    expected_any = tuple(scenario.expected_any_tools)
+    any_matched = any(tool.casefold() in successful for tool in expected_any)
     return {
         "expected_tools": list(scenario.expected_tools),
+        "expected_any_tools": list(expected_any),
         "observed_tools": sorted(observed),
         "missing_expected_tools": [
             tool for tool in scenario.expected_tools if tool.casefold() not in successful
         ],
+        "missing_expected_any_tools": []
+        if (not expected_any or any_matched)
+        else list(expected_any),
         "tool_call_count": len(calls),
         "completed_call_count": len(completed),
         "failed_calls": [
@@ -1894,6 +1900,9 @@ def _tool_expectation_error(scenario: QATScenario, telemetry: dict[str, object])
     missing = telemetry.get("missing_expected_tools")
     if isinstance(missing, list) and missing:
         return "expected tool call did not complete: " + ", ".join(str(m) for m in missing)
+    missing_any = telemetry.get("missing_expected_any_tools")
+    if isinstance(missing_any, list) and missing_any:
+        return "none of the expected tools completed: " + ", ".join(str(m) for m in missing_any)
     completed = telemetry.get("completed_call_count")
     completed_n = completed if isinstance(completed, int) else 0
     if "any-tool" in scenario.tags and not completed_n:
@@ -2046,6 +2055,27 @@ def _claim_nerc_35_day(text: str) -> str | None:
     return None if "35" in text else "CIP-007-6 R2.2 answer omits the 35-day evaluation cycle"
 
 
+_DAY_INTERVAL = re.compile(r"\b(\d+)[\s-]*(?:calendar[\s-]+)?days?\b", re.IGNORECASE)
+_35_CALENDAR_DAYS = re.compile(r"\b35[\s-]*(?:calendar[\s-]+)?days?\b", re.IGNORECASE)
+
+
+def _claim_nerc_35_day_cited(text: str) -> str | None:
+    folded = text.casefold()
+    if not ("cip-007-6" in folded and re.search(r"\br2\b", folded) and "2.2" in folded):
+        return "CIP-007-6 R2.2 answer lacks the CIP-007-6 R2 Part 2.2 citation"
+    if not _35_CALENDAR_DAYS.search(text):
+        return "CIP-007-6 R2.2 answer omits the 35-calendar-day evaluation interval"
+    for match in _DAY_INTERVAL.finditer(text):
+        if match.group(1) == "35":
+            continue
+        around = text[max(0, match.start() - 50) : match.end() + 20].casefold()
+        if any(word in around for word in ("evaluat", "interval", "every", "patch", "cycle")):
+            return f"CIP-007-6 R2.2 answer states a wrong interval: {match.group(0)}"
+    if "[not verified against the retrieved sources]" in text:
+        return "CIP-007-6 R2.2 answer quotes text not verified against retrieved sources"
+    return None
+
+
 #: Claims decided by the answer text alone. The trace-backed claims (mitre, spl,
 #: reviewer_queue, severity) stay in _content_claim_error, which reads the tool spans.
 _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
@@ -2057,6 +2087,7 @@ _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
     "trip_plan_kyoto": _claim_trip_plan_kyoto,
     "ac2_account_management": _claim_ac2,
     "nerc_35_day": _claim_nerc_35_day,
+    "nerc_35_day_cited": _claim_nerc_35_day_cited,
 }
 
 

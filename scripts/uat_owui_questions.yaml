@@ -80,9 +80,9 @@
   title: Hunt investigate scope
   watch_item: Bare indicator inference
   turns:
-    - 'Proactively hunt hb_lab_w2_estate_20261214 across its indexed history and identify the leading concern.'
+    - 'Proactively hunt hb_lab_gitea_1_4_rce across its indexed history and identify the leading concern.'
     - 'Investigate the top lead with a full four-axis assessment and cited evidence.'
-    - 'Sweep the primary suspicious IP or indicator across hb_lab_w2_estate_20261214 for blast radius, using the bare indicator without a type prefix.'
+    - 'Sweep the primary suspicious IP or indicator across hb_lab_gitea_1_4_rce for blast radius, using the bare indicator without a type prefix.'
   checks:
     {expect_tools_by_turn: [[casefile_hunt], [casefile_investigate], [casefile_scope]], fetch_casefile_receipts: true}
 - id: S03_fresh_vulhub_challenge
