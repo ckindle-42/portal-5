@@ -21,6 +21,10 @@ _SEGMENT = re.compile(r"\n+|(?<=[.!?])\s+")
 _ADJ_NAME = re.compile(
     r"^(?:\*\*|\*|__|_)?[ \t]*(?:\(([^)\n]{2,90})\)|[:\u2014\u2013-][ \t]+([^\n.;,():]{2,90}))"
 )
+_OPEN_PAREN_TAIL = re.compile(r"^[ \t]*\(([^)\n]{2,90})\)")
+_BEFORE_PAREN = re.compile(r"(?:\*\*|\*|__|_)?[ \t]*\((?:\*\*|\*|__|_)?[ \t]*$")
+_BEFORE_SEP = re.compile(r"(?:\*\*|\*|__|_)?[ \t]*[:\u2014\u2013-][ \t]*(?:\*\*|\*|__|_)?$")
+_CLAUSE_SPLIT = re.compile(r"[|;.\n!?,\u2014\u2013]|(?<!\w)-(?!\w)|:(?=\s)")
 _MAYBE_ID_OR_TAIL = re.compile(r"T(?:\d{1,4}(?:\.\d{0,3})?)?(?!\w)")
 _SIEM = Path(__file__).resolve().parents[3] / "modules" / "security" / "core" / "siem"
 _CURRENT: set[str] | None = None
@@ -28,6 +32,7 @@ _RETIRED: dict[str, list[str]] | None = None
 _CURRENT_NAMES: dict[str, str] = {}
 _RETIRED_NAMES: dict[str, str] = {}
 _NAME_TO_CURRENT: dict[str, str] = {}
+_PARENT_SUBS: dict[str, list[tuple[str, str]]] = {}
 _SPAN: tuple[int, int] | None = None
 
 
@@ -48,6 +53,7 @@ def _ingest_catalog_file(
     current_names: dict[str, str],
     retired_names: dict[str, str],
     name_hits: dict[str, list[str]],
+    parent_subs: dict[str, list[tuple[str, str]]],
 ) -> None:
     for k, val in raw.items():
         if not isinstance(k, str) or k.startswith("_"):
@@ -64,6 +70,8 @@ def _ingest_catalog_file(
             norm = _norm_name(tname)
             if norm:
                 name_hits.setdefault(norm, []).append(k)
+            if "." in k:
+                parent_subs.setdefault(k.split(".", 1)[0], []).append((k, tname))
     block = raw.get("_retired")
     if not isinstance(block, dict):
         return
@@ -84,13 +92,16 @@ def _load_catalog() -> tuple[set[str], dict[str, list[str]]]:
     current_names: dict[str, str] = {}
     retired_names: dict[str, str] = {}
     name_hits: dict[str, list[str]] = {}
+    parent_subs: dict[str, list[tuple[str, str]]] = {}
     for name in ("mitre_attack_techniques.json", "mitre_ics_techniques.json"):
         try:
             raw = json.loads((_SIEM / name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if isinstance(raw, dict):
-            _ingest_catalog_file(raw, current, retired, current_names, retired_names, name_hits)
+            _ingest_catalog_file(
+                raw, current, retired, current_names, retired_names, name_hits, parent_subs
+            )
     nums = [num for tid in list(current) + list(retired) if (num := _tid_num(tid)) is not None]
     _CURRENT, _RETIRED = current, retired
     _CURRENT_NAMES.clear()
@@ -99,6 +110,8 @@ def _load_catalog() -> tuple[set[str], dict[str, list[str]]]:
     _RETIRED_NAMES.update(retired_names)
     _NAME_TO_CURRENT.clear()
     _NAME_TO_CURRENT.update({k: v[0] for k, v in name_hits.items() if len(v) == 1})
+    _PARENT_SUBS.clear()
+    _PARENT_SUBS.update(parent_subs)
     _SPAN = (min(nums), max(nums)) if nums else None
     return current, retired
 
@@ -257,12 +270,109 @@ def _adjacent_name_span(text: str, id_end: int, span_end: int) -> tuple[int, int
     return abs_start, abs_start + len(stripped), stripped
 
 
+def _adjacent_name_before(text: str, id_start: int, span_start: int) -> str | None:
+    """Return a technique name immediately preceding an ID on the same line."""
+    line_start = max(span_start, text.rfind("\n", span_start, id_start) + 1)
+    prefix = text[line_start:id_start]
+    m = _BEFORE_PAREN.search(prefix) or _BEFORE_SEP.search(prefix)
+    if not m:
+        return None
+    head = prefix[: m.start()]
+    parts = _CLAUSE_SPLIT.split(head)
+    cand = parts[-1].strip(" \t*_`") if parts else ""
+    return cand or None
+
+
+def _adjacent_table_cells(text: str, id_start: int, id_end: int) -> list[str]:
+    """Return adjacent Markdown table cell strings on the same row as the ID."""
+    line_s = text.rfind("\n", 0, id_start) + 1
+    line_e = text.find("\n", id_end)
+    if line_e < 0:
+        line_e = len(text)
+    if "|" not in text[line_s:line_e]:
+        return []
+    cells: list[str] = []
+    left_pipe = text.rfind("|", line_s, id_start)
+    if left_pipe >= line_s:
+        prev_pipe = text.rfind("|", line_s, left_pipe)
+        cell = text[(prev_pipe + 1 if prev_pipe >= line_s else line_s) : left_pipe].strip(" \t*_`")
+        if cell:
+            cells.append(cell)
+    right_pipe = text.find("|", id_end, line_e)
+    if right_pipe >= 0:
+        next_pipe = text.find("|", right_pipe + 1, line_e)
+        cell = text[right_pipe + 1 : (next_pipe if next_pipe >= 0 else line_e)].strip(" \t*_`")
+        if cell:
+            cells.append(cell)
+    return cells
+
+
+def _name_candidates(
+    text: str, id_start: int, id_end: int, span_start: int, span_end: int
+) -> list[str]:
+    cands: list[str] = []
+    if adj := _adjacent_name_span(text, id_end, span_end):
+        cands.append(adj[2])
+    if before := _adjacent_name_before(text, id_start, span_start):
+        cands.append(before)
+    cands.extend(_adjacent_table_cells(text, id_start, id_end))
+    return cands
+
+
+def _resolve_name_to_current(
+    tid: str, candidates: list[str], *, allow_parent_sub: bool
+) -> tuple[str, str] | None:
+    for cand in candidates:
+        norm = _norm_name(cand)
+        if len(norm) < 3:
+            continue
+        mapped = _NAME_TO_CURRENT.get(norm)
+        if mapped:
+            return mapped, _CURRENT_NAMES.get(mapped, cand)
+    if not allow_parent_sub or "." not in tid:
+        return None
+    subs = _PARENT_SUBS.get(tid.split(".", 1)[0], [])
+    if not subs:
+        return None
+    for cand in candidates:
+        cand_norm = _norm_name(cand)
+        hits = [
+            (sid, sname)
+            for sid, sname in subs
+            if (sn := _norm_name(sname)) and re.search(rf"(?<!\w){re.escape(sn)}(?!\w)", cand_norm)
+        ]
+        if len(hits) == 1:
+            return hits[0]
+    return None
+
+
+def _insertion_edit(text: str, id_start: int, id_end: int, note: str) -> tuple[int, int, str]:
+    if id_start > 0 and text[id_start - 1] == "(" and id_end < len(text) and text[id_end] == ")":
+        return id_end, id_end, f"; {note}"
+    if id_end < len(text) and text[id_end] == "`":
+        return id_end + 1, id_end + 1, f" ({note})"
+    if m := _OPEN_PAREN_TAIL.match(text[id_end:]):
+        close_pos = id_end + m.end() - 1
+        return close_pos, close_pos, f"; {note}"
+    return id_end, id_end, f" ({note})"
+
+
+def _segment_for_pos(text: str, pos: int) -> set[str]:
+    start = 0
+    for m in _SEGMENT.finditer(text):
+        if m.start() > pos:
+            return set(_iter_standalone_ids(text[start : m.start()]))
+        start = m.end()
+    return set(_iter_standalone_ids(text[start:]))
+
+
 def _collect_edits(
     text: str,
     spans: list[tuple[int, int]],
     segments: list[str],
     current: set[str],
     retired: dict[str, list[str]],
+    seen_ids: set[str],
 ) -> list[tuple[int, int, str]]:
     edits: list[tuple[int, int, str]] = []
     for s, e in spans:
@@ -271,31 +381,49 @@ def _collect_edits(
             if not _is_standalone(chunk, match.start()):
                 continue
             tid = match.group(0)
+            if tid in seen_ids:
+                continue
             abs_start = s + match.start()
             abs_end = s + match.end()
-            if tid in current:
-                continue
+            seg_ids = _segment_for_pos(text, abs_start)
             if tid in retired:
                 succs = retired[tid]
-                if len(succs) != 1 or succs[0] not in current:
+                if len(succs) != 1 or succs[0] not in current or succs[0] in seg_ids:
                     continue
                 if _already_disclosed(segments, tid, succs):
                     continue
+                seen_ids.add(tid)
                 new_id = succs[0]
-                edits.append((abs_start, abs_end, new_id))
-                old_name = _RETIRED_NAMES.get(tid, "")
                 new_name = _CURRENT_NAMES.get(new_id, "")
-                if old_name and new_name and old_name.casefold() != new_name.casefold():
-                    adj = _adjacent_name_span(text, abs_end, e)
-                    if adj and _norm_name(adj[2]) == _norm_name(old_name):
-                        edits.append((adj[0], adj[1], new_name))
+                note = (
+                    f"retired, now {new_id}: {new_name}" if new_name else f"retired, now {new_id}"
+                )
+                edits.append(_insertion_edit(text, abs_start, abs_end, note))
+                continue
+            cands = _name_candidates(text, abs_start, abs_end, s, e)
+            if tid in current:
+                resolved = _resolve_name_to_current(tid, cands, allow_parent_sub=False)
+                if resolved and resolved[0] != tid and resolved[0] not in seg_ids:
+                    mapped, mapped_name = resolved
+                    seen_ids.add(tid)
+                    cur_name = _CURRENT_NAMES.get(tid, "")
+                    note = (
+                        f"{tid} is {cur_name}, {mapped_name} is {mapped}"
+                        if cur_name
+                        else f"{mapped_name} is {mapped}"
+                    )
+                    edits.append(_insertion_edit(text, abs_start, abs_end, note))
                 continue
             if _note_status(tid, current, retired) == "unknown":
-                adj = _adjacent_name_span(text, abs_end, e)
-                if adj:
-                    mapped = _NAME_TO_CURRENT.get(_norm_name(adj[2]))
-                    if mapped:
-                        edits.append((abs_start, abs_end, mapped))
+                resolved = _resolve_name_to_current(tid, cands, allow_parent_sub=True)
+                if resolved and resolved[0] not in seg_ids:
+                    mapped, mapped_name = resolved
+                    seen_ids.add(tid)
+                    edits.append(
+                        _insertion_edit(
+                            text, abs_start, abs_end, f"unknown, {mapped_name} is {mapped}"
+                        )
+                    )
     return edits
 
 
@@ -315,8 +443,10 @@ def _apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
     return "".join(out)
 
 
-def _rewrite_body(text: str, *, force_context: bool = False) -> str:
-    """Rewrite resolvable retired/unknown ATT&CK IDs in prose; leave code/URLs untouched."""
+def _rewrite_body(
+    text: str, *, force_context: bool = False, seen_ids: set[str] | None = None
+) -> str:
+    """Annotate resolvable retired/unknown/mismatched ATT&CK IDs inline; leave code/URLs untouched."""
     if not text or "T" not in text:
         return text
     spans = _mask_non_prose_spans(text)
@@ -330,7 +460,8 @@ def _rewrite_body(text: str, *, force_context: bool = False) -> str:
     if not force_context and not _is_attack_context(prose, ids, current, retired):
         return text
     segments = [seg for seg in _SEGMENT.split(prose) if seg.strip()]
-    return _apply_edits(text, _collect_edits(text, spans, segments, current, retired))
+    seen = seen_ids if seen_ids is not None else set()
+    return _apply_edits(text, _collect_edits(text, spans, segments, current, retired, seen))
 
 
 def attack_id_note(text: str) -> str:
@@ -357,6 +488,8 @@ def attack_id_note(text: str) -> str:
         if status is None:
             continue
         if tid in retired and _already_disclosed(segments, tid, retired[tid]):
+            continue
+        if status == "unknown" and (f"{tid}; unknown" in prose or f"{tid} (unknown," in prose):
             continue
         lines.append(f"- {tid}: {status}")
     if not lines:
@@ -390,6 +523,7 @@ class AttackIdFilter:
         self._pending: str = ""
         self._in_fence: str = ""
         self._attack_ctx: bool = False
+        self._seen_ids: set[str] = set()
 
     def _update_context(self) -> bool:
         if self._attack_ctx:
@@ -406,6 +540,13 @@ class AttackIdFilter:
             self._attack_ctx = True
         return self._attack_ctx
 
+    def _line_prefix(self) -> str:
+        if not self._emitted_buf:
+            return ""
+        joined = "".join(self._emitted_buf)
+        nl = joined.rfind("\n")
+        return joined[nl + 1 :] if nl >= 0 else joined
+
     def _emit_line(self, line: str) -> str:
         was_fence = bool(self._in_fence)
         fence_match = _FENCE.match(line)
@@ -413,7 +554,13 @@ class AttackIdFilter:
         if was_fence or fence_match or "T" not in line:
             out = line
         elif self._update_context():
-            out = _rewrite_body(line, force_context=True)
+            prefix = self._line_prefix()
+            if prefix:
+                out = _rewrite_body(prefix + line, force_context=True, seen_ids=self._seen_ids)[
+                    len(prefix) :
+                ]
+            else:
+                out = _rewrite_body(line, force_context=True, seen_ids=self._seen_ids)
         else:
             out = line
         self._emitted_buf.append(out)
