@@ -2955,6 +2955,8 @@ def _answer_evidence_packet(
         "answer": response.content.strip(),
         "evidence_packet": packet,
         "model": model,
+        "served_model": str(response.get("served_model") or ""),
+        "route_backend": str(response.get("route_backend") or ""),
         "model_calls": 1,
         "prompt_version": prompt_version,
         "prompt_sha": prompt_sha,
@@ -3372,8 +3374,10 @@ def _judge_named_part(
             f"ABSTAIN — {ref}: a verifiable source set could not be assembled.",
             f"governing or candidate acquisition failed: {exc}",
         )
-    judgment = _run_named_part_read(repo, request, model)
+    judgment, seat = _run_named_part_read(repo, request, model)
     result = _named_part_result(question, ref, model, expression, atoms, request, judgment)
+    result["served_model"] = seat.get("served_model", "")
+    result["route_backend"] = seat.get("route_backend", "")
     if store:
         _store_named_part_result(repo, result, request, judgment, thread_id=thread_id)
     return result
@@ -3503,7 +3507,7 @@ def _named_part_guidance(repo: Any, ref: str, valid_at: str, model: str) -> dict
     }
 
 
-def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
+def _run_named_part_read(repo: Any, request: Any, model: str) -> tuple[Any, dict[str, str]]:
     from portal.modules.compliance.core.determination import AssessmentContext
     from portal.modules.compliance.core.reading import read_and_judge
     from portal.modules.compliance.core.reading_transport import (
@@ -3514,8 +3518,10 @@ def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
         chat as reading_chat,
     )
 
+    seat_info: dict[str, str] = {}
+
     def transport(seat: str, system: str, user: str) -> str:
-        return reading_chat(
+        result = reading_chat(
             seat,
             system,
             user,
@@ -3525,14 +3531,18 @@ def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
             presence_penalty=DEFAULT_PRESENCE_PENALTY,
             num_ctx=int(request.metadata.get("effective_window_tokens") or 98304),
             compliance_judgment=True,
-        ).content
+        )
+        seat_info["served_model"] = str(result.get("served_model") or "")
+        seat_info["route_backend"] = str(result.get("route_backend") or "")
+        return result.content
 
-    return read_and_judge(
+    judgment = read_and_judge(
         request,
         AssessmentContext(repository=repo, report_model=model),
         transport=transport,
         model=model,
     )
+    return judgment, seat_info
 
 
 def _named_part_result(

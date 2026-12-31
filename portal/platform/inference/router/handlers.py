@@ -1969,6 +1969,24 @@ def _named_part_addresses(text: str) -> list[str]:
     return sorted(ref for address, parts in refs.items() for ref in (parts or {address}))
 
 
+def _route_seat(response: Any) -> tuple[str, str]:
+    """The backend and model named by a response's ``x-portal-route`` header."""
+    if response is None:
+        return "", ""
+    route = str(response.headers.get("x-portal-route", "")).split(";")
+    if len(route) >= 3 and route[1] and route[2]:
+        return route[1], route[2]
+    return "", ""
+
+
+def _result_seat(result: Any) -> tuple[str, str]:
+    """The backend and model that wrote a nested ``compliance_ask`` answer."""
+    if not isinstance(result, dict):
+        return "", ""
+    model = str(result.get("served_model") or result.get("model") or "").strip()
+    return str(result.get("route_backend") or "").strip(), model
+
+
 _COMPLIANCE_JUDGMENT_INTENT_SYSTEM = """Classify the current request for an auto-compliance assistant.
 Return one JSON object: {"intent":"judgment"} or {"intent":"conversation"}.
 Use judgment only when the user asks whether a described or recorded practice,
@@ -2014,12 +2032,11 @@ async def _classify_compliance_judgment(
             tried={},
             max_hops=1,
         )
-        if response is not None:
+        backend, model = _route_seat(response)
+        if model:
             # The code-owned answer has no backend hop; record the seat that served this turn.
-            route = response.headers.get("x-portal-route", "").split(";")
-            if len(route) >= 3 and route[1] and route[2]:
-                trace_note(backend=route[1], model=route[2])
-                trace_span("backend.selected", backend=route[1], model=route[2])
+            trace_note(backend=backend, model=model)
+            trace_span("backend.selected", backend=backend, model=model)
         payload = json.loads(bytes(response.body)) if response is not None else {}
         content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
         intent = str(json.loads(content).get("intent") or "").strip().lower()
@@ -2042,11 +2059,16 @@ often, how long, by when, by whom, to what it applies, what to keep, what proves
 follows if it is missed. The user often will not name CIP or a standard. If the topic is one CIP
 regulates, take it as a CIP question. A follow-up that continues such a question is also READING.
 
+Answer CONVERSATION when the message is only about the conversation itself and asks nothing that
+needs the library or another tool: a greeting, an acknowledgement, something the user asked you to
+remember, or a question about what was said earlier.
+
 Answer OTHER when it needs something else: a look-up or triage of a specific vulnerability, a list
 of which documents are loaded, an export, a document to be written or edited, the wording of a law
-or framework outside CIP, or anything unrelated.
+or framework outside CIP, a control from another framework such as a NIST SP 800-53 control, or
+anything unrelated.
 
-Reply with one word: READING or OTHER."""
+Reply with one word: READING, CONVERSATION, or OTHER."""
 
 
 def _prior_user_turns(body: dict[str, Any]) -> list[str]:
@@ -2076,10 +2098,10 @@ async def _classify_compliance_reading(
     persona: str,
     candidates: list[Any],
     start_time: float,
-) -> bool:
-    """Whether an address-less turn is a CIP regulatory reading the reader can serve."""
+) -> str:
+    """Whether an address-less turn reads the library, is chat-only, or needs another tool."""
     if not candidates:
-        return False
+        return "OTHER"
     turns = _prior_user_turns(body)
     user_content = question
     if turns:
@@ -2098,6 +2120,7 @@ async def _classify_compliance_reading(
         # One word, not JSON: under a JSON constraint this seat returned "[]" for real questions.
         "max_tokens": 12,
     }
+    response = None
     try:
         response = await _try_non_streaming(
             candidates[0],
@@ -2111,22 +2134,22 @@ async def _classify_compliance_reading(
         payload = json.loads(bytes(response.body)) if response is not None else {}
         content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
         verdict = content.strip().strip("*.\"'` ").upper()
-        if verdict not in {"READING", "OTHER"}:
+        if verdict not in {"READING", "CONVERSATION", "OTHER"}:
             raise ValueError(f"unusable reply {verdict[:40]!r}")
-    except Exception as exc:  # noqa: BLE001 - routing uncertainty stays conversational
+    except Exception as exc:  # noqa: BLE001 - routing uncertainty stays with the tool loop
         trace_span("compliance.reading.classifier", outcome="unavailable", detail=str(exc)[:120])
-        return False
-    is_reading = verdict == "READING"
-    trace_span(
-        "compliance.reading.classifier",
-        outcome="reading" if is_reading else "other",
-    )
-    return is_reading
+        return "OTHER"
+    backend, model = _route_seat(response)
+    if model:
+        trace_note(backend=backend, model=model)
+        trace_span("backend.selected", backend=backend, model=model)
+    trace_span("compliance.reading.classifier", outcome=verdict.lower())
+    return verdict
 
 
 async def _dispatch_code_owned_compliance_judgment(
     question: str, ref: str, workspace_id: str
-) -> str | None:
+) -> tuple[str | None, tuple[str, str]]:
     """Call the structured compliance reader for a code-owned named-Part turn."""
     from portal.platform.inference.tool_registry import tool_registry
 
@@ -2162,7 +2185,7 @@ async def _dispatch_code_owned_compliance_judgment(
                 verdict="NOT_IN_FORCE",
             )
             trace_note(compliance_judgment="NOT_IN_FORCE", compliance_judgment_ref=ref)
-            return reason
+            return reason, ("", "")
         failure = str(result.get("error") if isinstance(result, dict) else "invalid MCP result")
         trace_span(
             "tool.completed",
@@ -2174,7 +2197,7 @@ async def _dispatch_code_owned_compliance_judgment(
             duration_ms=elapsed_ms,
         )
         trace_note(compliance_judgment="unavailable", compliance_judgment_ref=ref)
-        return None
+        return None, ("", "")
     answer = str(result.get("answer") or "").strip()
     verdict = str(result.get("verdict") or "UNRESOLVED")
     if result.get("read_mode") in {"direct", "extract"} and answer and not result.get("failed"):
@@ -2193,7 +2216,7 @@ async def _dispatch_code_owned_compliance_judgment(
             verdict=verdict,
         )
         trace_note(compliance_judgment="unresolved", compliance_judgment_ref=ref)
-        return None
+        return None, ("", "")
     trace_span(
         "tool.completed",
         tool="compliance_ask",
@@ -2203,12 +2226,12 @@ async def _dispatch_code_owned_compliance_judgment(
         verdict=verdict,
     )
     trace_note(compliance_judgment=verdict, compliance_judgment_ref=ref)
-    return dated_answer(answer, valid_at)
+    return dated_answer(answer, valid_at), _result_seat(result)
 
 
 async def _dispatch_code_owned_compliance_conversation(
     question: str, ref: str, workspace_id: str, context: list[str] | None = None
-) -> str:
+) -> tuple[str, tuple[str, str]]:
     """Fetch one assembled evidence packet and answer without a tool loop."""
     from portal.platform.inference.router.tools import _apply_tool_model_default
     from portal.platform.inference.tool_registry import tool_registry
@@ -2292,7 +2315,7 @@ async def _dispatch_code_owned_compliance_conversation(
         outcome="ok" if packet or dated else "unavailable",
         duration_ms=elapsed_ms,
     )
-    return answer
+    return answer, _result_seat(result)
 
 
 def _trace_compliance_guidance(ref: str, guidance_trace: Any, window_fit: Any = None) -> None:
@@ -2340,26 +2363,69 @@ def _explicit_roster_tools(body: dict[str, Any], workspace_id: str, persona: str
     return list(_select_explicit_required_tools(body.get("messages") or [], roster) or [])
 
 
+async def _dispatch_compliance_chat_reply(
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    candidates: list[Any],
+    start_time: float,
+) -> tuple[str | None, tuple[str, str]]:
+    """One plain seat reply over the conversation: no tools, no library read."""
+    if not candidates:
+        return None, ("", "")
+    reply_body = {
+        **body,
+        "stream": False,
+        "tools": [],
+        "tool_choice": "none",
+        "portal_no_tools": True,
+    }
+    try:
+        response = await _try_non_streaming(
+            candidates[0],
+            reply_body,
+            workspace_id,
+            start_time,
+            persona=persona,
+            tried={},
+            max_hops=1,
+        )
+        payload = json.loads(bytes(response.body)) if response is not None else {}
+        content = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "")
+    except Exception as exc:  # noqa: BLE001 - a failed reply falls back to the normal route
+        trace_span("compliance.conversation.reply", outcome="unavailable", detail=str(exc)[:120])
+        return None, ("", "")
+    if not content.strip():
+        trace_span("compliance.conversation.reply", outcome="empty")
+        return None, ("", "")
+    trace_span("compliance.conversation.reply", outcome="ok")
+    return content.strip(), _route_seat(response)
+
+
 async def _code_owned_judgment_answers(
     request: Request, question: str, refs: list[str], workspace_id: str
-) -> list[str] | Response:
+) -> tuple[list[str], tuple[str, str]] | Response:
     """Judge each named Part; fall back to a grounded reading where a verdict cannot be made."""
     answers: list[str] = []
     failed: list[str] = []
+    seat = ("", "")
     for ref in refs:
-        answer = await cancel_on_disconnect(
+        result = await cancel_on_disconnect(
             request,
             _dispatch_code_owned_compliance_judgment(question, ref, workspace_id),
             "compliance_judgment",
         )
-        if isinstance(answer, Response):
-            return answer
+        if isinstance(result, Response):
+            return result
+        answer, answer_seat = result
+        if answer_seat[1]:
+            seat = answer_seat
         if answer is None:
             failed.append(ref)
         else:
             answers.append(answer)
     if not failed:
-        return answers
+        return answers, seat
     fallback = await cancel_on_disconnect(
         request,
         _dispatch_code_owned_compliance_conversation(question, failed[0], workspace_id),
@@ -2367,13 +2433,16 @@ async def _code_owned_judgment_answers(
     )
     if isinstance(fallback, Response):
         return fallback
+    fallback_answer, fallback_seat = fallback
+    if fallback_seat[1]:
+        seat = fallback_seat
     note = (
         "A structured judgment could not be produced for "
         + ", ".join(failed)
         + "; here is the grounded reading instead."
     )
-    answers.append(f"{note}\n\n{fallback}" if fallback else note)
-    return answers
+    answers.append(f"{note}\n\n{fallback_answer}" if fallback_answer else note)
+    return answers, seat
 
 
 async def _compliance_code_owned_route(
@@ -2385,25 +2454,27 @@ async def _compliance_code_owned_route(
     persona: str,
     candidates: list[Any],
     start_time: float,
-) -> tuple[list[str], bool] | Response | None:
-    """Refs + judgment flag for a code-owned turn; None leaves it to the tool loop."""
+) -> tuple[list[str], str] | Response | None:
+    """Refs + route kind for a code-owned turn; None leaves it to the tool loop."""
     refs = _named_part_addresses(question)
     if not refs:
         # An address-less turn may still be a CIP reading; classify it before the tool loop.
-        reading = await cancel_on_disconnect(
+        verdict = await cancel_on_disconnect(
             request,
             _classify_compliance_reading(
                 question, body, workspace_id, persona, candidates, start_time
             ),
             "compliance_reading_classifier",
         )
-        if isinstance(reading, Response):
+        if isinstance(verdict, Response):
             slot.release()
-            return reading
-        if not reading:
+            return verdict
+        if verdict == "OTHER":
             return None
+        if verdict == "CONVERSATION":
+            return [], "conversation"
         trace_note(compliance_judgment_route="conversation")
-        return [""], False
+        return [""], "reading"
     classification = await cancel_on_disconnect(
         request,
         _classify_compliance_judgment(
@@ -2414,10 +2485,50 @@ async def _compliance_code_owned_route(
     if isinstance(classification, Response):
         slot.release()
         return classification
-    is_judgment = bool(classification)
-    if not is_judgment:
+    if not classification:
         trace_note(compliance_judgment_route="conversation")
-    return refs, is_judgment
+        return refs, "reading"
+    return refs, "judgment"
+
+
+def _code_owned_compliance_response(
+    body: dict[str, Any],
+    workspace_id: str,
+    persona: str,
+    route: str,
+    answer: str,
+    seat: tuple[str, str],
+    stream: bool,
+    start_time: float,
+) -> Response:
+    """Record the answer's writer and wrap the code-owned answer as a response."""
+    backend, model = seat
+    if model:
+        if backend:
+            trace_note(backend=backend, model=model)
+            trace_span("backend.selected", backend=backend, model=model)
+        else:
+            trace_note(model=model)
+    trace_note(compliance_route=route)
+    label = f"compliance-{route}"
+    _record_response_time(model or label, workspace_id, time.monotonic() - start_time)
+    _record_persona(persona, model or label)
+    route_header = f"{workspace_id};{label};{model}"
+    if stream:
+        return ClosingStreamingResponse(
+            _code_owned_compliance_stream(
+                get_correlation_id(),
+                workspace_id,
+                answer,
+                stream_usage_requested(body),
+            ),
+            media_type="text/event-stream",
+            headers={"x-portal-route": route_header},
+        )
+    return JSONResponse(
+        content=no_answer.completion(workspace_id, answer),
+        headers={"x-portal-route": route_header},
+    )
 
 
 async def _maybe_dispatch_compliance_judgment(
@@ -2449,47 +2560,44 @@ async def _maybe_dispatch_compliance_judgment(
     )
     if owned is None or isinstance(owned, Response):
         return owned
-    refs, is_judgment = owned
+    refs, route = owned
 
+    if route == "conversation":
+        reply = await cancel_on_disconnect(
+            request,
+            _dispatch_compliance_chat_reply(body, workspace_id, persona, candidates, start_time),
+            "compliance_conversation",
+        )
+        if isinstance(reply, Response):
+            return reply
+        answer, seat = reply
+        if answer is None:
+            return None
+        return _code_owned_compliance_response(
+            body, workspace_id, persona, route, str(answer), seat, stream, start_time
+        )
     # The MCP reader calls this pipeline again for its pinned seat.
     slot.release_for_nested()
-    answers = []
-    if is_judgment:
+    if route == "judgment":
         resolved = await _code_owned_judgment_answers(request, question, refs, workspace_id)
         if isinstance(resolved, Response):
             return resolved
-        answers = resolved
+        answers, seat = resolved
     else:
         ref = refs[0]
         # An address-less reading may be a follow-up; ground it in the prior user turns.
         context = _prior_user_turns(body) if not ref else None
-        answer = await cancel_on_disconnect(
+        result = await cancel_on_disconnect(
             request,
             _dispatch_code_owned_compliance_conversation(question, ref, workspace_id, context),
             "compliance_reading",
         )
-        if isinstance(answer, Response):
-            return answer
-        answers.append(answer or "ABSTAIN — the compliance evidence packet could not be assembled.")
-    answer = "\n\n".join(answers)
-    route_kind = "compliance-judgment" if is_judgment else "compliance-reading"
-    _record_response_time(route_kind, workspace_id, time.monotonic() - start_time)
-    _record_persona(persona, route_kind)
-    route = f"{workspace_id};{route_kind};"
-    if stream:
-        return ClosingStreamingResponse(
-            _code_owned_compliance_stream(
-                get_correlation_id(),
-                workspace_id,
-                str(answer),
-                stream_usage_requested(body),
-            ),
-            media_type="text/event-stream",
-            headers={"x-portal-route": route},
-        )
-    return JSONResponse(
-        content=no_answer.completion(workspace_id, str(answer)),
-        headers={"x-portal-route": route},
+        if isinstance(result, Response):
+            return result
+        answer, seat = result
+        answers = [answer or "ABSTAIN — the compliance evidence packet could not be assembled."]
+    return _code_owned_compliance_response(
+        body, workspace_id, persona, route, "\n\n".join(answers), seat, stream, start_time
     )
 
 

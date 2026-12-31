@@ -467,7 +467,6 @@ class ComplianceQuotes:
         self.requirement_ids: set[str] = set()
         self.changed = False
         self.pending = ""
-        self.source_tools_seen = False
         self.positive_result_seen = False
         self.positive_result_with_failed_read = False
         self.requirement_named = False
@@ -512,7 +511,6 @@ class ComplianceQuotes:
         for result in results:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
-            self.source_tools_seen = True
             try:
                 payload = json.loads(result.get("content") or "{}")
             except (TypeError, ValueError, RecursionError):
@@ -523,7 +521,6 @@ class ComplianceQuotes:
         for result in results:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
-            self.source_tools_seen = True
             observed = self._observed.pop(id(result), None)
             if observed is not None:
                 self._apply_facts(observed)
@@ -562,7 +559,6 @@ class ComplianceQuotes:
 
     def add_evidence_packet(self, packet: dict[str, Any]) -> None:
         """Ground one-shot packet source text; generated prose is never a source."""
-        self.source_tools_seen = True
         for source in packet.get("sources", []):
             if not isinstance(source, dict):
                 continue
@@ -806,7 +802,8 @@ class ComplianceQuotes:
             self.requirement_named or self.verified_quote_seen or self.changed or self.echo_marked
         )
         notices = []
-        if self.source_tools_seen or self.part_sources:
+        # The comparison line belongs only to an answer that used retrieved source text.
+        if self.verified_quote_seen or self.requirement_named:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_UNVERIFIED_NOTICE)

@@ -45,6 +45,7 @@ from .config import (
     REPO_ROOT,
     Discovery,
     Settings,
+    compliance_route_model_for,
     discover,
     parse_env_file,
     primary_model_for,
@@ -388,7 +389,11 @@ def _primary_model_failure(
     if unverified is not None:
         return unverified
     target_workspace = str(trace.get("workspace") or scenario.model_slug)
-    expected = primary_model_for(target_workspace)
+    expected = compliance_route_model_for(
+        target_workspace,
+        str(trace.get("compliance_route") or ""),
+        str(trace.get("compliance_reading_ref") or ""),
+    ) or primary_model_for(target_workspace)
     if not expected:
         return None
     actual = str(trace.get("model") or "")
