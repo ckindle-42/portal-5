@@ -211,6 +211,7 @@ def _register_part(
         "id": node.id,
         "standard": node.standard,
         "verbatim_text": text,
+        "measure_text": curated["measure_text"] or node.measure_text,
         "text_source": curated["source"],
         "atoms": [atom.to_record() for atom in atoms],
         "expression": expression_for(atoms, text),
@@ -314,6 +315,7 @@ def _store_part_contract(
         **entry,
         "standard": standard,
         "verbatim_text": text,
+        "measure_text": str(entry.get("measure_text") or ""),
         "text_source": "canonical store",
         "atoms": [atom.to_record() for atom in atoms],
         "expression": expression_for(atoms, text),
@@ -499,7 +501,7 @@ def compliance_requirement(
     max_chars: int = 6000,
     include_dual_document: bool = False,
 ) -> dict[str, Any]:
-    """Resolve governing requirements by validity interval and return atoms.
+    """Resolve governing requirements by validity interval and return source text and atoms.
 
     Phase 5: both clocks are applied. ``valid_at`` selects what governed the
     requested moment and ``known_at`` selects what this store knew then —
@@ -508,9 +510,9 @@ def compliance_requirement(
     Effectivity comes from the canonical store's registry-sourced
     assertions, never from filenames.
 
-    Text ceiling: ``max_chars`` (default 6,000) bounds the verbatim text this
-    ONE call returns, shared across the matched parts; every clip is STATED
-    in ``truncation``, and a rollup whose budget ran out names where."""
+    Text ceiling: ``max_chars`` (default 6,000) bounds the source text this
+    ONE call returns, shared across matched parts; every clip is STATED in
+    ``truncation``, and a rollup whose budget ran out names where."""
     try:
         from portal.modules.compliance.core.cip_register import Register
         from portal.modules.compliance.core.engine import parse_iso_date
@@ -1868,6 +1870,9 @@ def _ceiling(
         part["verbatim_text"] = _cut(
             str(part.get("verbatim_text", "")), f"{part.get('id', '')}:verbatim_text"
         )
+        part["measure_text"] = _cut(
+            str(part.get("measure_text", "")), f"{part.get('id', '')}:measure_text"
+        )
         for atom in part.get("atoms") or []:
             atom["verbatim_text"] = _cut(
                 str(atom.get("verbatim_text", "")),
@@ -1888,13 +1893,23 @@ def _parts_delivery(parts: list[dict[str, Any]], truncation: dict[str, Any]) -> 
         for entry in truncation.get("clipped", [])
         if isinstance(entry, dict)
     }
+    clipped_fields = {
+        str(entry.get("where") or "")
+        for entry in truncation.get("clipped", [])
+        if isinstance(entry, dict)
+    }
     missing = []
+    measures_missing = []
     seen: set[str] = set()
     for index, (part_id, part) in enumerate(zip(part_ids, parts, strict=True)):
         if not part_id:
             missing.append(f"part[{index}]")
         elif (part_id in clipped_ids or not part.get("verbatim_text")) and part_id not in seen:
             missing.append(part_id)
+        if part_id and (
+            not part.get("measure_text") or f"{part_id}:measure_text" in clipped_fields
+        ):
+            measures_missing.append(part_id)
         seen.add(part_id)
     return {
         "parts_count": len(part_ids),
@@ -1906,6 +1921,8 @@ def _parts_delivery(parts: list[dict[str, Any]], truncation: dict[str, Any]) -> 
             and not missing
         ),
         "missing": missing,
+        "measure_text_complete": not measures_missing,
+        "measures_missing": measures_missing,
     }
 
 
@@ -1946,6 +1963,10 @@ def compliance_search(
             relations=relations,
             top_k=top_k,
             max_chars=max_chars,
+        )
+        result["complete"] = False
+        result["incomplete_reason"] = (
+            "ranked search, not the whole library: never call a source absent from this"
         )
         if (
             include_dual_document
@@ -2521,10 +2542,10 @@ def _blend_query(question: str, refs: list[Any]) -> tuple[str, dict[str, Any]]:
             "chars_added": 0,
             "truncated": False,
         }
-    from portal.modules.compliance.core.cip_register import Register
+    from portal.modules.compliance.core.cip_register import node_index
 
     try:
-        nodes = Register.load().nodes
+        nodes = list(node_index().values())
     except Exception as exc:  # noqa: BLE001 - retrieval can still run without expansion
         return question, {"status": "unavailable", "detail": str(exc)[:160]}
     selected: dict[str, str] = {}
@@ -2667,7 +2688,7 @@ def _blend_retrieval(
         "corpora_unavailable": unavailable,
         "errors": errors,
         "complete": False,
-        "incomplete_reason": "ranked top-k retrieval is not an exhaustive corpus census",
+        "incomplete_reason": "ranked search, not the whole library: never call a source absent from this",
     }
 
 
@@ -2858,6 +2879,42 @@ def _blend_traceability(
     }
 
 
+def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
+    from portal.modules.compliance.core.cip_register import node_index
+    from portal.modules.compliance.core.curated_corpus import requirement_text
+
+    nodes = node_index()
+    sources = []
+    for identity in requirement_ids:
+        node = nodes.get(identity)
+        if node is None:
+            continue
+        curated = requirement_text(node.id)
+        document = f"NERC CIP Reliability Standard {node.standard}"
+        section = f"{node.requirement} Part {node.part}" if node.part else node.requirement
+        requirement = f"{node.standard} {node.requirement}"
+        for suffix, kind, text in (
+            ("requirement", "standard obligation", curated["verbatim_text"] or node.verbatim_text),
+            ("measures", "NERC Measures", curated["measure_text"] or node.measure_text),
+        ):
+            if not text:
+                continue
+            sources.append(
+                {
+                    "source_id": f"{node.id}::{suffix}",
+                    "document": document,
+                    "section": f"{section} — {suffix}",
+                    "kind": kind,
+                    "source_kind": "public NERC register",
+                    "requirement_ids": [requirement],
+                    "source_pdf": node.source_pdf,
+                    "pages": node.source_pages,
+                    "text": text,
+                }
+            )
+    return sources
+
+
 def _build_evidence_packet(
     repo: Any, question: str, ref: str, context: list[str] | None = None
 ) -> dict[str, Any]:
@@ -2875,7 +2932,10 @@ def _build_evidence_packet(
         "query_expansion": expansion,
         "retrieval": retrieval,
         "traceability": traceability,
-        "sources": list(sources.values()),
+        "sources": [
+            *_blend_register_sources(expansion.get("requirement_ids", [])),
+            *sources.values(),
+        ],
     }
 
 
@@ -2917,7 +2977,7 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
         ]
         labels = (
             f"[{source.get('kind')} | {source.get('document')} | {source.get('section')} | "
-            f"{source.get('section_id')} | {refs}"
+            f"{source.get('source_id') or source.get('section_id')} | {refs}"
             + (f" | links: {', '.join(edge_labels)}" if edge_labels else "")
             + "]"
         )
@@ -2955,6 +3015,8 @@ def _answer_evidence_packet(
         "answer": response.content.strip(),
         "evidence_packet": packet,
         "model": model,
+        "served_model": str(response.get("served_model") or ""),
+        "route_backend": str(response.get("route_backend") or ""),
         "model_calls": 1,
         "prompt_version": prompt_version,
         "prompt_sha": prompt_sha,
@@ -3372,8 +3434,10 @@ def _judge_named_part(
             f"ABSTAIN — {ref}: a verifiable source set could not be assembled.",
             f"governing or candidate acquisition failed: {exc}",
         )
-    judgment = _run_named_part_read(repo, request, model)
+    judgment, seat = _run_named_part_read(repo, request, model)
     result = _named_part_result(question, ref, model, expression, atoms, request, judgment)
+    result["served_model"] = seat.get("served_model", "")
+    result["route_backend"] = seat.get("route_backend", "")
     if store:
         _store_named_part_result(repo, result, request, judgment, thread_id=thread_id)
     return result
@@ -3503,7 +3567,7 @@ def _named_part_guidance(repo: Any, ref: str, valid_at: str, model: str) -> dict
     }
 
 
-def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
+def _run_named_part_read(repo: Any, request: Any, model: str) -> tuple[Any, dict[str, str]]:
     from portal.modules.compliance.core.determination import AssessmentContext
     from portal.modules.compliance.core.reading import read_and_judge
     from portal.modules.compliance.core.reading_transport import (
@@ -3514,8 +3578,10 @@ def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
         chat as reading_chat,
     )
 
+    seat_info: dict[str, str] = {}
+
     def transport(seat: str, system: str, user: str) -> str:
-        return reading_chat(
+        result = reading_chat(
             seat,
             system,
             user,
@@ -3525,14 +3591,18 @@ def _run_named_part_read(repo: Any, request: Any, model: str) -> Any:
             presence_penalty=DEFAULT_PRESENCE_PENALTY,
             num_ctx=int(request.metadata.get("effective_window_tokens") or 98304),
             compliance_judgment=True,
-        ).content
+        )
+        seat_info["served_model"] = str(result.get("served_model") or "")
+        seat_info["route_backend"] = str(result.get("route_backend") or "")
+        return result.content
 
-    return read_and_judge(
+    judgment = read_and_judge(
         request,
         AssessmentContext(repository=repo, report_model=model),
         transport=transport,
         model=model,
     )
+    return judgment, seat_info
 
 
 def _named_part_result(
@@ -3548,14 +3618,16 @@ def _named_part_result(
 
     answer = render_obligation_answer(judgment, request, atoms)
     verdict = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
+    failure = str(judgment.failure or "")
     return {
         "ref": ref,
         "question": question,
         "model": model,
         "answer": answer,
         "verdict": verdict,
-        "failed": verdict == "UNRESOLVED",
-        "failure": judgment.failure,
+        "failed": bool(failure),
+        "insufficient_evidence": verdict == "UNRESOLVED" and not failure,
+        "failure": failure,
         "expression": expression,
         "atoms": [
             {

@@ -1,12 +1,12 @@
 title: Windows Security Log Cleared
 status: experimental
-description: Detects the supplied defensive test event for T1070.001.
+description: Detects the supplied defensive test event for T1685.005.
 references:
-  - https://attack.mitre.org/techniques/T1070/001/
+  - https://attack.mitre.org/techniques/T1685/005/
 author: Portal real-use fixture
 date: 2026-10-29
 tags:
-  - attack.t1070.001
+  - attack.t1685.005
 logsource:
   product: windows
   service: security

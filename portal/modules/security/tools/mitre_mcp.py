@@ -57,7 +57,19 @@ _DATA_SOURCES: dict[str, list[str]] = {}
 _MITIGATIONS: dict[str, list[dict[str, Any]]] = {}
 _CATALOG_META: dict[str, dict[str, str]] = {}
 _TACTICS: dict[str, dict[str, Any]] = {}
+_RETIRED: dict[str, dict[str, Any]] = {}
 _LOADED = False
+
+
+def _load_retired(raw: dict[str, Any], matrix: str) -> None:
+    block = raw.get("_retired")
+    if not isinstance(block, dict):
+        return
+    for tid, val in block.items():
+        if not isinstance(tid, str) or not isinstance(val, list) or len(val) < 2:
+            continue
+        succs = [str(item) for item in val[1]] if isinstance(val[1], list) else []
+        _RETIRED[tid] = {"name": str(val[0]), "successors": succs, "matrix": matrix}
 
 
 def _record_meta(matrix: str, meta: dict[str, Any]) -> None:
@@ -103,6 +115,7 @@ def _load_enterprise_catalog(siem_dir: Path) -> None:
     meta = raw.get("_meta", {})
     if isinstance(meta, dict):
         _record_meta("enterprise", meta)
+    _load_retired(raw, "enterprise")
     tactic_names: list[str] = list(meta.get("tactic_names", [])) if isinstance(meta, dict) else []
     plat_names: list[str] = list(meta.get("platforms", [])) if isinstance(meta, dict) else []
     for tid, val in raw.items():
@@ -145,6 +158,7 @@ def _load_ics_catalog(siem_dir: Path) -> None:
     meta = ics_data.get("_meta", {})
     if isinstance(meta, dict):
         _record_meta("ics", meta)
+    _load_retired(ics_data, "ics")
     for tid, val in ics_data.items():
         if tid.startswith("_") or not isinstance(val, dict):
             continue
@@ -439,7 +453,22 @@ def mitre_technique_lookup(technique_id: str) -> dict[str, Any]:
                 "catalog_version": meta.get("version", ""),
                 "catalog_last_modified": meta.get("last_modified", ""),
             }
-        return {"error": f"Technique {tid} not found", "technique_id": tid}
+        retired = _RETIRED.get(tid)
+        if retired:
+            matrix = str(retired.get("matrix") or "enterprise")
+            meta = _CATALOG_META.get(matrix, {})
+            succs = list(retired.get("successors") or [])
+            return {
+                "technique_id": tid,
+                "status": "retired",
+                "name": retired.get("name", tid),
+                "successors": succs,
+                "matrix": matrix,
+                "catalog_version": meta.get("version", ""),
+                "catalog_last_modified": meta.get("last_modified", ""),
+                "error": f"Technique {tid} is retired",
+            }
+        return {"error": f"Technique {tid} unknown", "technique_id": tid, "status": "unknown"}
     matrix = entry.get("matrix", "enterprise")
     meta = _CATALOG_META.get(matrix, {})
     return {

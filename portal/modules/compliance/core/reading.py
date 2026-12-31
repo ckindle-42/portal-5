@@ -1137,23 +1137,76 @@ def _append_window_fit(
         )
 
 
+def _missing_evidence_lines(judgment: ReadingJudgment, basis: str) -> list[str]:
+    if basis == "restatement_only":
+        return [
+            "Missing: a record that the action was carried out; the delivered material only "
+            "restates the duty.",
+            "What would settle it: a current operator record of the action or an explicit "
+            "description of what was done, with the exact words quoted.",
+        ]
+    if basis == "described_practice":
+        return [
+            "Missing: the operator's exact words describing what was done; the claim was not "
+            "quoted from the delivered description.",
+            "What would settle it: an exact quotation of that description, or a current operator "
+            "record (a dated evidence artifact) showing the action was done.",
+        ]
+    if basis == "recorded_performance":
+        return [
+            "Missing: a verified quotation from a current operator evidence record.",
+            "What would settle it: a current operator evidence record (a dated artifact) whose "
+            "exact words show the action was done, or an explicit description with the exact "
+            "words quoted.",
+        ]
+    packet = judgment.raw.get("request") or {}
+    candidates = [c for c in packet.get("candidates", []) if isinstance(c, dict)]
+    delivered_artifact = any(
+        str(c.get("source_function") or "") == "EVIDENCE_ARTIFACT" for c in candidates
+    )
+    missing = (
+        "a verified operator record among the delivered material showing this element was carried out"
+        if delivered_artifact
+        else "a current operator record (an evidence artifact) showing this element was carried out"
+    )
+    return [
+        f"Missing: {missing}.",
+        "What would settle it: a dated operator record of the action or an explicit description "
+        "of what was done, with the exact words quoted.",
+    ]
+
+
 def render_obligation_answer(
     judgment: ReadingJudgment, request: AssessmentRequest, atoms: list[dict[str, Any]]
 ) -> str:
     """Render a concise verdict from verified atom text, quotes and code logic."""
     status = str(judgment.outcomes.get("expression_status") or "UNRESOLVED")
-    heading = {
-        "SUPPORTED": "YES",
-        "CONTRADICTED": "NO",
-        "UNRESOLVED": "UNKNOWN",
-    }.get(status, "UNKNOWN")
+    failed = bool(judgment.failure)
+    heading = (
+        "JUDGMENT FAILED"
+        if failed
+        else {
+            "SUPPORTED": "YES",
+            "CONTRADICTED": "NO",
+            "UNRESOLVED": "NOT ENOUGH EVIDENCE",
+        }.get(status, "NOT ENOUGH EVIDENCE")
+    )
     ref = request.requirement_id
     lines = [f"{heading} — {ref}."]
+    source_packet = judgment.raw.get("request") or {}
+    if failed:
+        lines.append(f"The structured judgment could not be completed: {judgment.failure}")
+        _append_window_fit(
+            lines,
+            source_packet.get("window_fit") or {},
+            source_packet.get("guidance_trace") or {},
+        )
+        return "\n".join(lines)
+    insufficient = status == "UNRESOLVED"
     statuses = judgment.outcomes.get("atom_statuses") or {}
     bases = judgment.outcomes.get("atom_bases") or {}
     quotes = judgment.outcomes.get("atom_quotes") or {}
     atom_guidance = judgment.outcomes.get("atom_guidance") or {}
-    source_packet = judgment.raw.get("request") or {}
     guidance_sections = {
         str(section.get("section_id")): section
         for section in source_packet.get("guidance_sections", [])
@@ -1171,10 +1224,17 @@ def render_obligation_answer(
             lines.append(
                 "This passage restates the duty; it does not show the action was carried out."
             )
+            if insufficient:
+                lines.extend(_missing_evidence_lines(judgment, "restatement_only"))
         elif atom_status == "UNRESOLVED":
-            lines.append(
-                "The delivered material does not establish whether this element was carried out."
-            )
+            if insufficient:
+                lines.extend(
+                    _missing_evidence_lines(judgment, str(bases.get(atom_id) or "no_support"))
+                )
+            else:
+                lines.append(
+                    "The delivered material does not establish whether this element was carried out."
+                )
         _append_atom_guidance(lines, atom_status, atom_id, atom_guidance, guidance_sections)
     if status == "UNRESOLVED" and not request.governing:
         return (

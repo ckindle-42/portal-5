@@ -209,7 +209,7 @@ FIXTURES = {
     ),
     "live/fixtures/realuse_sec_v1/sigma/log_cleared.yml": _sigma(
         "Windows Security Log Cleared",
-        "T1070.001",
+        "T1685.005",
         {"EventID": 1102, "Channel": "Security"},
     ),
     "live/fixtures/realuse_sec_v1/sigma/registry_access.yml": _sigma(

@@ -36,6 +36,7 @@ import httpx
 from portal.platform.inference.config import get_pipeline_mcp_servers, load_portal_config
 from portal.platform.inference.mcp_http import MCPHTTPError, call_tool, list_tools, map_tool_result
 from portal.platform.mcp_host.eval_scope import (
+    ATTACHED_IMAGES,
     ATTACHED_UPLOADS,
     CHAT_ID,
     CHAT_ID_META_KEY,
@@ -43,6 +44,7 @@ from portal.platform.mcp_host.eval_scope import (
     EVAL_META_KEY,
     EVAL_SCOPE,
     HISTORY_META_KEY,
+    IMAGES_META_KEY,
     REQUEST_ID_META_KEY,
     TOOL_TIMEOUT_META_KEY,
     UPLOADS_META_KEY,
@@ -315,7 +317,13 @@ def _tool_timeout(tdef: dict[str, Any]) -> float | None:
     return None
 
 
-def _native_call_metadata(request_id: str, workspace_id: str) -> dict[str, Any]:
+# Forward inline data:image attachments only to tools that edit or animate a source picture.
+_IMAGE_METADATA_TOOLS = frozenset({"edit_image", "image_start", "video_start"})
+
+
+def _native_call_metadata(
+    request_id: str, workspace_id: str, *, include_images: bool = False
+) -> dict[str, Any]:
     """Eval, request, workspace, upload, history, and chat metadata for one MCP call."""
     metadata: dict[str, Any] = {}
     scope = EVAL_SCOPE.get()
@@ -327,6 +335,8 @@ def _native_call_metadata(request_id: str, workspace_id: str) -> dict[str, Any]:
         metadata[WORKSPACE_ID_META_KEY] = workspace_id
     if uploads := ATTACHED_UPLOADS.get():
         metadata[UPLOADS_META_KEY] = list(uploads)
+    if include_images and (images := ATTACHED_IMAGES.get()):
+        metadata[IMAGES_META_KEY] = list(images)
     if turns := CONVERSATION_TURNS.get():
         metadata[HISTORY_META_KEY] = list(turns)
     if chat_id := CHAT_ID.get():
@@ -752,7 +762,9 @@ class ToolRegistry:
         server_url = tool.server_url
         if tool.server_id == "compliance" and EVAL_SCOPE.get() is not None:
             server_url = os.environ.get("MCP_COMPLIANCE_EVAL_URL", "").rstrip("/")
-        metadata = _native_call_metadata(request_id, workspace_id)
+        metadata = _native_call_metadata(
+            request_id, workspace_id, include_images=tool.name in _IMAGE_METADATA_TOOLS
+        )
         if not server_url:
             return {
                 "error": "no compliance evaluation instance is configured "

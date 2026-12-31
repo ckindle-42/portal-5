@@ -2405,8 +2405,6 @@
       "create_word_document",
       "get_epss",
       "ics_advisories",
-      "kb_list",
-      "kb_search",
       "lookup_control",
       "lookup_cve",
       "map_frameworks",

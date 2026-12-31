@@ -547,6 +547,28 @@ def tool_results_refused(results: list[dict[str, Any]]) -> bool:
     )
 
 
+def tool_results_terminal_failure(results: list[dict[str, Any]]) -> bool:
+    """True when a hop returned a non-retryable failure and no tool in the hop succeeded."""
+    saw_terminal = False
+    for result in results:
+        if result.get("role") != "tool":
+            continue
+        content = result.get("content")
+        if not isinstance(content, str):
+            continue
+        try:
+            payload = json.loads(content)
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("success") is True:
+            return False
+        if payload.get("success") is False and payload.get("retryable") is False:
+            saw_terminal = True
+    return saw_terminal
+
+
 def _effective_tool_budget(content: Any, budget: int) -> int:
     """Allow self-budgeted dual_document payloads their declared window bytes, capped at 3x."""
     if budget <= 0 or not isinstance(content, str) or "dual_document" not in content[:256]:

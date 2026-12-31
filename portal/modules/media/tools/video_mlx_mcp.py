@@ -39,7 +39,7 @@ from portal.modules.media.tools._jobs import (
     MediaJobManager,
     start_reply,
 )
-from portal.platform.mcp_host import assert_public_http_url, resolve_upload_path
+from portal.modules.media.tools._source_image import fetch_source_image, unlink_quiet
 from portal.platform.mcp_host.eval_scope import bind_native_context
 from portal.platform.mcp_host.owui_files import publish_file
 from portal.platform.mcp_host.workspace import get_generated_dir
@@ -212,25 +212,8 @@ async def health_check(request: Request) -> JSONResponse:
 
 
 async def _fetch_source_image(image_url: str) -> Path:
-    """Fetch a reference image (public http(s) URL, or an already-uploaded
-    workspace file resolved by name/UUID prefix — Rule 11) to a local path."""
-    dst = get_generated_dir("videos") / f"src_{uuid.uuid4().hex[:8]}.png"
-    if image_url.startswith(("http://", "https://")):
-        import httpx
-
-        assert_public_http_url(image_url)
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(image_url)
-            resp.raise_for_status()
-            dst.write_bytes(resp.content)
-        return dst
-    resolved = resolve_upload_path(image_url)
-    if resolved is None:
-        raise ValueError(
-            f"image_url must be an http(s) URL or an existing upload filename, not: {image_url!r}"
-        )
-    dst.write_bytes(resolved.read_bytes())
-    return dst
+    """Resolve a reference image to a temp path under generated/videos/."""
+    return await fetch_source_image(image_url, "videos")
 
 
 def _ltx_cmd(
@@ -455,41 +438,49 @@ async def video_start(
     resolved = _model_key(model)
     requested = (int(width), int(height))
     render_w, render_h = requested
-    if not _JOBS.is_busy:
-        _key, render_w, render_h, refusal = await _admit_size(resolved, *requested)
-        if refusal:
-            return refusal
     src: Path | None = None
     if image_url:
         try:
             src = await _fetch_source_image(image_url)
         except (ValueError, OSError) as e:
-            return {"success": False, "error": str(e)}
+            return {"success": False, "retryable": False, "error": str(e)}
+    if not _JOBS.is_busy:
+        _key, render_w, render_h, refusal = await _admit_size(resolved, *requested)
+        if refusal:
+            unlink_quiet(src)
+            return refusal
 
     async def _run(progress: Any) -> dict[str, Any]:
-        return await _render_admitted(
-            progress,
-            prompt=prompt,
-            resolved=resolved,
-            frames=int(frames),
-            requested=requested,
-            render_w=render_w,
-            render_h=render_h,
-            seed=int(seed),
-            fps=int(fps),
-            quality=quality,
-            src=src,
-        )
+        try:
+            return await _render_admitted(
+                progress,
+                prompt=prompt,
+                resolved=resolved,
+                frames=int(frames),
+                requested=requested,
+                render_w=render_w,
+                render_h=render_h,
+                seed=int(seed),
+                fps=int(fps),
+                quality=quality,
+                src=src,
+            )
+        finally:
+            unlink_quiet(src)
 
     engine = _engine_cfg(resolved)["engine"]
     eta_key = f"video:{engine}:{_round_frames(int(frames), 4 if engine == 'wan' else 8)}f:{quality}"
     eta_s = _STATS.eta_s(eta_key, _ETA_DEFAULT_S)
-    job_id = _JOBS.start(
-        _run,
-        extra_fields={"model": resolved, "seed": int(seed), "quality": quality},
-        eta_key=eta_key,
-        eta_s=eta_s,
-    )
+    try:
+        job_id = _JOBS.start(
+            _run,
+            extra_fields={"model": resolved, "seed": int(seed), "quality": quality},
+            eta_key=eta_key,
+            eta_s=eta_s,
+        )
+    except Exception:
+        unlink_quiet(src)
+        raise
     logger.info(
         "video job %s queued model=%s %sx%s quality=%s budget=%ss",
         job_id,

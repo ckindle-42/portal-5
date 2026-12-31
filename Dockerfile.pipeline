@@ -31,6 +31,8 @@ COPY portal/platform/ ./portal/platform/
 # time (config.py _PROMPT_TEMPLATES_DIR); without this the persona is skipped
 # with ENOENT inside the container.
 COPY portal/modules/eval/persona_matrix/prompts/ ./portal/modules/eval/persona_matrix/prompts/
+COPY portal/modules/security/core/siem/mitre_attack_techniques.json ./portal/modules/security/core/siem/mitre_attack_techniques.json
+COPY portal/modules/security/core/siem/mitre_ics_techniques.json ./portal/modules/security/core/siem/mitre_ics_techniques.json
 COPY config/ ./config/
 COPY scripts/pipeline-entrypoint.sh /app/scripts/pipeline-entrypoint.sh
 RUN chmod +x /app/scripts/pipeline-entrypoint.sh
