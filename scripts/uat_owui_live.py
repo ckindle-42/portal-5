@@ -569,6 +569,9 @@ def checks_for(
         notes.append("incomplete, failed or empty turn")
     match = re.search(r"CONCLUSION\s*:\s*([A-Z_]+)", text, re.I)
     details["conclusion"] = match.group(1).upper() if match else None
+    # A named-Part judgment states its verdict as a heading written by code, not a label line.
+    if not match and re.search(r"^NOT ENOUGH EVIDENCE — CIP-\d{3}", text, re.M):
+        details["conclusion"] = "INSUFFICIENT_EVIDENCE"
     if (
         checks.get("expect_conclusion_any")
         and details["conclusion"] not in checks["expect_conclusion_any"]
