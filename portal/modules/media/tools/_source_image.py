@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -10,6 +11,7 @@ import ipaddress
 import logging
 import os
 import re
+import socket
 import uuid
 from pathlib import Path
 from typing import Any
@@ -92,31 +94,42 @@ def _decode_data_image_url(url: str) -> bytes:
     return raw
 
 
-def _require_public_peer(resp: httpx.Response, url: str) -> None:
-    """The address really connected to; a name can resolve differently after the first check."""
-    stream = resp.extensions.get("network_stream")
-    peer = stream.get_extra_info("server_addr") if stream is not None else None
-    if not peer or not ipaddress.ip_address(str(peer[0]).split("%")[0]).is_global:
-        raise ValueError(f"Could not download image from {url!r}: not a public address")
+async def _public_address(url: httpx.URL) -> str:
+    """One public address for the URL's host; the caller connects to exactly this one."""
+    infos = await asyncio.get_running_loop().getaddrinfo(url.host, None, type=socket.SOCK_STREAM)
+    for info in infos:
+        address = str(info[4][0]).split("%")[0]
+        if not ipaddress.ip_address(address).is_global:
+            raise ValueError(f"Could not download image from {str(url)!r}: not a public address")
+    return str(infos[0][4][0])
 
 
 async def _fetch_http_image(url: str, category: str) -> Path:
     assert_public_http_url(url)
     try:
+        parsed = httpx.URL(url)
+        # Connect to the checked address itself: the name is never looked up a second time.
+        pinned = parsed.copy_with(host=await _public_address(parsed))
+        headers = {"Host": parsed.netloc.decode("ascii"), "Accept-Encoding": "identity"}
         async with (
-            httpx.AsyncClient(timeout=30.0) as client,
-            client.stream("GET", url) as resp,
+            httpx.AsyncClient(timeout=30.0, trust_env=False) as client,
+            client.stream(
+                "GET", pinned, headers=headers, extensions={"sni_hostname": parsed.host}
+            ) as resp,
         ):
-            _require_public_peer(resp, url)
             resp.raise_for_status()
+            if resp.headers.get("content-encoding", "identity").lower() != "identity":
+                raise ValueError(f"Image at {url!r} was sent compressed, which is not accepted")
             chunks = bytearray()
-            async for chunk in resp.aiter_bytes():
+            async for chunk in resp.aiter_raw():
                 chunks += chunk
                 if len(chunks) > _MAX_DOWNLOAD_BYTES:
                     raise ValueError(
                         f"Image at {url!r} is larger than {_MAX_DOWNLOAD_BYTES // 2**20} MB"
                     )
             data = bytes(chunks)
+    except (OSError, httpx.InvalidURL) as exc:
+        raise ValueError(f"Could not download image from {url!r}: {exc}") from exc
     except httpx.HTTPStatusError as exc:
         reason = exc.response.reason_phrase or "HTTP error"
         raise ValueError(
