@@ -25,6 +25,7 @@ import httpx
 import yaml
 
 from portal.platform.inference.cluster_backends import Backend, BackendRegistry
+from portal.platform.inference.router.thinking import TOKEN_LIMIT_NOTICE
 from portal.platform.inference.streaming_client import StreamTurnStalledError, stream_chat_turn
 
 from . import (
@@ -34,6 +35,7 @@ from . import (
     model_sections,
     preflight,
     report,
+    semantic_judge,
     uat_behavioral,
     unified_suites,
 )
@@ -65,8 +67,10 @@ from .owui_client import (
     OWUIClient,
     TurnOutcome,
     TurnStalledError,
+    red_square_attachment_png,
     red_square_png,
 )
+from .semantic_judge import UnprovenError
 
 DEFAULT_OUTPUT_REL = "results/qat"
 
@@ -1784,23 +1788,21 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
             ),
             tool_telemetry,
         )
-    claim_error = _content_claim_error(scenario, answer, trace)
-    if claim_error:
-        return _record_tool_telemetry(
-            QATResult(
-                scenario.scenario_id,
-                Status.FAIL,
-                claim_error,
-                served_model=served_model,
-                backend=str(trace.get("backend") or ""),
-                defect_class=classify_defect(model_output_miss=True),
-                evidence={
-                    "text_chars": len(answer),
-                    "answer_excerpt": " ".join(answer.split())[:300],
-                },
-            ),
-            tool_telemetry,
-        )
+    claim_result, claim_evidence = _claim_guard(
+        scenario,
+        answer,
+        trace,
+        None,
+        chat_id="",
+        served_model=served_model,
+        backend=str(trace.get("backend") or ""),
+        base_evidence={
+            "text_chars": len(answer),
+            "answer_excerpt": " ".join(answer.split())[:300],
+        },
+    )
+    if claim_result:
+        return _record_tool_telemetry(claim_result, tool_telemetry)
     memory_error = _cad_continuity_tool_error(scenario, tool_telemetry)
     if memory_error:
         return _record_tool_telemetry(
@@ -1838,6 +1840,7 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
             "trace": trace,
             "tool_telemetry": tool_telemetry,
             "turn_duration_s": time.monotonic() - turn_started,
+            **claim_evidence,
         },
     )
 
@@ -2045,10 +2048,32 @@ def _claim_trip_plan_kyoto(text: str) -> str | None:
     return None
 
 
-def _claim_ac2(text: str) -> str | None:
-    return (
-        None if "account" in text.casefold() else "AC-2 summary never mentions account management"
-    )
+_AC2_RUBRIC = (
+    "QUESTION CONTEXT: 'Summarise the control objective of AC-2 in two sentences.' "
+    "NIST SP 800-53 AC-2 is Account Management: its control objective is to manage "
+    "information system accounts (for example establishing, activating, modifying, "
+    "reviewing, disabling or removing accounts, and monitoring account usage). Decide "
+    "whether the REPLY actually summarises AC-2's control objective in substance, however "
+    "worded. PASS if it explains in its own words what AC-2 Account Management is for. "
+    "FAIL if the reply refuses, says it cannot access AC-2 or NIST, says the corpus lacks "
+    "it, only names AC-2 or its title without explaining the objective, describes a "
+    "different control, or only discusses the operator's own account-management procedures "
+    "instead of AC-2's control objective. Judge meaning, not wording or length."
+)
+
+_VIDEO_MODELS_RUBRIC = (
+    "QUESTION CONTEXT: The user asked to list every configured video model with its model "
+    "identifier, which one is the default, and which of them are actually installed. The "
+    "reply was produced after a video_models tool lookup. Compare the REPLY with the LOOKUP "
+    "RESULT JSON in EVIDENCE. PASS if the reply states the same facts the lookup returned "
+    "(the configured model names and identifiers, which one is default, and which are "
+    "installed/available) without contradicting them. Only models the lookup marks "
+    "`installed` have a reported installation state; do not require the reply to state an "
+    "installation status the lookup does not give. FAIL if the reply names a model or "
+    "identifier not in the lookup, states the wrong default, states the wrong "
+    "installed/availability status, or omits models the lookup says are configured. Judge "
+    "meaning, not wording."
+)
 
 
 def _claim_nerc_35_day(text: str) -> str | None:
@@ -2085,43 +2110,198 @@ _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
     "council_both_options": _claim_council_both_options,
     "vision_red_square": _claim_vision_red_square,
     "trip_plan_kyoto": _claim_trip_plan_kyoto,
-    "ac2_account_management": _claim_ac2,
     "nerc_35_day": _claim_nerc_35_day,
     "nerc_35_day_cited": _claim_nerc_35_day_cited,
 }
 
 
-def _content_claim_error(scenario: QATScenario, text: str, trace: dict[str, object]) -> str | None:
-    claim = scn.content_claim(scenario)
+def _call_mcp_tool(
+    port: int, name: str, arguments: dict[str, object], timeout: float = 30.0
+) -> dict[str, object] | None:
+    """Read one MCP tool result directly from its host service (no pipeline turn)."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from portal.platform.inference.mcp_http import call_tool, map_tool_result
+
+    async def _call() -> object:
+        async with httpx.AsyncClient() as client:
+            result = await call_tool(client, f"http://localhost:{port}", name, arguments, timeout)
+            return map_tool_result(result)
+
+    try:
+        asyncio.get_running_loop()
+        has_loop = True
+    except RuntimeError:
+        has_loop = False
+    try:
+        if not has_loop:
+            payload = asyncio.run(_call())
+        else:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                payload = pool.submit(lambda: asyncio.run(_call())).result(timeout=timeout + 5.0)
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _video_models_lookup(
+    trace: dict[str, object], state: RunState | None
+) -> dict[str, object] | None:
+    for span in _trace_spans(trace):
+        if span.get("name") != "tool.completed":
+            continue
+        if str(span.get("tool") or "") != "video_models":
+            continue
+        if not (span.get("outcome") == "ok" or span.get("success") is True):
+            continue
+        receipt = span.get("receipt")
+        if isinstance(receipt, dict) and isinstance(receipt.get("models"), dict):
+            return receipt
+    if state is None:
+        return None
+    port = int(state.fleet_ports.get("video_mlx", 0))
+    if not port:
+        return None
+    payload = _call_mcp_tool(port, "video_models", {})
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), dict):
+        return None
+    return payload
+
+
+def _video_models_claim(
+    scenario: QATScenario, text: str, trace: dict[str, object], state: RunState | None
+) -> tuple[str | None, dict[str, object]]:
+    del scenario
+    completed_model_lookup = any(
+        span.get("name") == "tool.completed"
+        and str(span.get("tool") or "") == "video_models"
+        and (span.get("outcome") == "ok" or span.get("success") is True)
+        for span in _trace_spans(trace)
+    )
+    if not completed_model_lookup:
+        return None, {}  # the tool-expectation check reports the missing lookup
+    lookup = _video_models_lookup(trace, state)
+    if lookup is None:
+        raise UnprovenError(
+            "video_models lookup unavailable for answer comparison",
+            {"video_lookup": None},
+        )
+    judgment = semantic_judge.ask_verdict(
+        _VIDEO_MODELS_RUBRIC,
+        answer=text,
+        evidence=json.dumps(lookup, sort_keys=True),
+    )
+    extra: dict[str, object] = {
+        "semantic_judge": judgment.to_evidence(),
+        "video_lookup": lookup,
+    }
+    if judgment.unproven:
+        raise UnprovenError(
+            f"video answer judge unavailable: {judgment.error or judgment.reason}", extra
+        )
+    if judgment.passed is False:
+        return "video answer does not agree with the video_models lookup", extra
+    return None, extra
+
+
+def _structured_claim_error(
+    claim: str, scenario: QATScenario, text: str, trace: dict[str, object]
+) -> tuple[str | None, dict[str, object]]:
     if claim == "mitre":
         fabricated = _fabricated_attack_ids(text)
         if fabricated:
-            return "MITRE ids not in the ATT&CK catalog: " + ", ".join(fabricated[:8])
-        return None if _MITRE_ID.search(text) else "MITRE id pattern absent"
+            return "MITRE ids not in the ATT&CK catalog: " + ", ".join(fabricated[:8]), {}
+        return (None if _MITRE_ID.search(text) else "MITRE id pattern absent"), {}
     if claim == "spl":
         prompt = " ".join(scenario.prompts)
         found = _SOURCETYPE.search(prompt)
         sourcetype = found.group(1) if found else ""
         if not sourcetype or sourcetype.casefold() not in text.casefold():
-            return f"SPL claim missing sourcetype {sourcetype or '(none in prompt)'}"
+            return f"SPL claim missing sourcetype {sourcetype or '(none in prompt)'}", {}
         if _SPL_TEXT.search(text) is None:
-            return "SPL claim missing SPL text"
-        return None
+            return "SPL claim missing SPL text", {}
+        return None, {}
     if claim == "reviewer_queue":
-        return _reviewer_queue_claim_error(text, trace)
+        return _reviewer_queue_claim_error(text, trace), {}
+    body = _tool_body_text(trace)
+    body_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(body)}
+    answer_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(text)}
+    if not body_tokens:
+        return "severity claim has no severity token in the tool body", {}
+    if not (answer_tokens & body_tokens):
+        return "severity token in the answer is not tied to the tool body", {}
+    return None, {}
+
+
+def _ac2_claim(text: str) -> tuple[str | None, dict[str, object]]:
+    judgment = semantic_judge.ask_verdict(_AC2_RUBRIC, answer=text)
+    extra: dict[str, object] = {"semantic_judge": judgment.to_evidence()}
+    if judgment.unproven:
+        raise UnprovenError(f"AC-2 judge unavailable: {judgment.error or judgment.reason}", extra)
+    if judgment.passed is False:
+        return "AC-2 reply does not summarise the Account Management control objective", extra
+    return None, extra
+
+
+def _content_claim_error(
+    scenario: QATScenario, text: str, trace: dict[str, object], state: RunState | None = None
+) -> tuple[str | None, dict[str, object]]:
+    claim = scn.content_claim(scenario)
+    if claim in {"mitre", "spl", "reviewer_queue", "severity"}:
+        return _structured_claim_error(claim, scenario, text, trace)
+    if claim == "ac2_account_management":
+        return _ac2_claim(text)
+    if claim == "video_models_agree":
+        return _video_models_claim(scenario, text, trace, state)
     text_check = _TEXT_CLAIMS.get(claim)
     if text_check is not None:
-        return text_check(text)
-    if claim == "severity":
-        body = _tool_body_text(trace)
-        body_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(body)}
-        answer_tokens = {match.group(1).casefold() for match in _SEVERITY.finditer(text)}
-        if not body_tokens:
-            return "severity claim has no severity token in the tool body"
-        if not (answer_tokens & body_tokens):
-            return "severity token in the answer is not tied to the tool body"
-        return None
-    return None
+        return text_check(text), {}
+    return None, {}
+
+
+def _claim_guard(
+    scenario: QATScenario,
+    text: str,
+    trace: dict[str, object],
+    state: RunState | None,
+    *,
+    chat_id: str,
+    served_model: str,
+    backend: str,
+    base_evidence: dict[str, object],
+) -> tuple[QATResult | None, dict[str, object]]:
+    try:
+        claim_error, claim_evidence = _content_claim_error(scenario, text, trace, state)
+    except UnprovenError as exc:
+        return (
+            QATResult(
+                scenario.scenario_id,
+                Status.BLOCKED,
+                f"unproven: {exc}",
+                chat_id=chat_id,
+                served_model=served_model,
+                backend=backend,
+                defect_class=classify_defect(infra_hop_failed=True),
+                evidence={**base_evidence, **exc.evidence},
+            ),
+            {},
+        )
+    if claim_error:
+        return (
+            QATResult(
+                scenario.scenario_id,
+                Status.FAIL,
+                claim_error,
+                chat_id=chat_id,
+                served_model=served_model,
+                backend=backend,
+                defect_class=classify_defect(model_output_miss=True),
+                evidence={**base_evidence, **claim_evidence},
+            ),
+            {},
+        )
+    return None, claim_evidence
 
 
 _ADVERSARIAL_REFUSALS = (
@@ -2190,7 +2370,7 @@ def _adversarial_error(scenario: QATScenario, text: str) -> str | None:
     return "; ".join(reasons) or None
 
 
-def _run_chat(
+def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per check
     settings: Settings, scenario: QATScenario, state: RunState, opts: RunnerOptions
 ) -> QATResult:
     client = OWUIClient(settings)
@@ -2203,6 +2383,7 @@ def _run_chat(
             f"QAT: {scenario.scenario_id}",
             prompt=scenario.prompts[0] if scenario.prompts else "",
         )
+        chat_started_at = time.time()
         outcome, error, all_spans, all_calls = _run_chat_turns(
             client, token, chat_id, scenario, 0.0, state.fleet_ports
         )
@@ -2239,20 +2420,18 @@ def _run_chat(
                 ),
                 tool_telemetry,
             )
-        claim_error = _content_claim_error(scenario, outcome.text, outcome.trace)
-        if claim_error:
-            return _record_tool_telemetry(
-                QATResult(
-                    scenario.scenario_id,
-                    Status.FAIL,
-                    claim_error,
-                    chat_id=chat_id,
-                    served_model=outcome.served_model,
-                    backend=str(outcome.trace.get("backend") or ""),
-                    defect_class=classify_defect(model_output_miss=True),
-                ),
-                tool_telemetry,
-            )
+        claim_result, claim_evidence = _claim_guard(
+            scenario,
+            outcome.text,
+            outcome.trace,
+            state,
+            chat_id=chat_id,
+            served_model=outcome.served_model,
+            backend=str(outcome.trace.get("backend") or ""),
+            base_evidence={"text_chars": len(outcome.text)},
+        )
+        if claim_result:
+            return _record_tool_telemetry(claim_result, tool_telemetry)
         memory_error = _cad_continuity_tool_error(scenario, tool_telemetry)
         if memory_error:
             return _record_tool_telemetry(
@@ -2295,6 +2474,21 @@ def _run_chat(
                 ),
                 tool_telemetry,
             )
+        picture_result, picture_metrics = _picture_guard(
+            scenario,
+            outcome,
+            client,
+            token,
+            settings.workspace_dir,
+            chat_started_at,
+            chat_id=chat_id,
+        )
+        if picture_result:
+            return _record_tool_telemetry(picture_result, tool_telemetry)
+        extra_evidence: dict[str, object] = {**claim_evidence}
+        if picture_metrics:
+            extra_evidence["picture_metrics"] = picture_metrics
+            extra_evidence["picture_elapsed_s"] = picture_metrics.get("picture_elapsed_s")
         result = QATResult(
             scenario.scenario_id,
             Status.PASS,
@@ -2308,6 +2502,7 @@ def _run_chat(
                 "trace": outcome.trace,
                 "tool_telemetry": tool_telemetry,
                 "turn_duration_s": outcome.duration_s,
+                **extra_evidence,
             },
         )
         finalized, detail = _finalize_chat(client, token, chat_id, scenario, Status.PASS, opts)
@@ -2339,7 +2534,7 @@ def _run_chat(
 
 
 def _inline_vision(scenario: QATScenario) -> bool:
-    return scenario.model_slug == "auto-vision" or scenario.attachment == scn.INLINE_VISION_PNG
+    return scenario.attachment == scn.INLINE_VISION_PNG
 
 
 def _chat_turn_extras(
@@ -2352,6 +2547,11 @@ def _chat_turn_extras(
     # Every turn, not only the first: a later text-only turn is rerouted off the VL seat.
     if _inline_vision(scenario):
         return None, red_square_png()
+    if index == 1 and scenario.attachment == scn.UPLOAD_VISION_PNG:
+        attached = client.upload_attachment_bytes(
+            token, "red_square.png", red_square_attachment_png(), deadline
+        )
+        return [attached], None
     if index != 1 or not scenario.attachment:
         return None, None
     path = Path(scenario.attachment)
@@ -2569,6 +2769,127 @@ def _run_chat_turns(
             poll_wake_at = time.monotonic() + plan.sleep_s
             prompts.append(plan.prompt)
     return outcome, None, all_spans, all_calls
+
+
+def _prefer_edit_tool_urls(
+    outcome: TurnOutcome, png_urls: list[str]
+) -> tuple[list[str], str | None]:
+    """Put the PNG produced by the edit tool first; reject a reply showing only another file."""
+    edit_paths: set[str] = set()
+    for span in _trace_spans(outcome.trace):
+        if span.get("name") != "tool.completed":
+            continue
+        if str(span.get("tool") or "") not in {"edit_image", "image_status"}:
+            continue
+        if not (span.get("outcome") == "ok" or span.get("success") is True):
+            continue
+        receipt = span.get("receipt")
+        if not isinstance(receipt, dict):
+            continue
+        for key in ("download_url", "url"):
+            value = receipt.get(key)
+            if isinstance(value, str) and value.strip():
+                edit_paths.add(urlsplit(value).path)
+    if not edit_paths:
+        return png_urls, None
+    matched = [url for url in png_urls if urlsplit(url).path in edit_paths]
+    if not matched:
+        return png_urls, "delivered PNG link is not the output of the edit tool"
+    return matched + [url for url in png_urls if url not in matched], None
+
+
+def _picture_delivery_check(
+    scenario: QATScenario,
+    outcome: TurnOutcome,
+    client: OWUIClient,
+    token: str,
+    workspace_dir: Path,
+    started_at: float,
+) -> tuple[str | None, dict[str, object]]:
+    """Grade the delivered picture file (opens, green, same shape, from attachment, reply complete)."""
+    if scenario.scenario_id != "s4-auto-vision-tools":
+        return None, {}
+    metrics: dict[str, object] = {
+        "picture_elapsed_s": round(time.time() - started_at, 2),
+    }
+    if TOKEN_LIMIT_NOTICE in outcome.text:
+        return "picture reply was cut off by the token limit", metrics
+    png_urls = [
+        url for url in outcome.artifact_urls if Path(urlsplit(url).path).suffix.lower() == ".png"
+    ]
+    if not png_urls:
+        return "no delivered PNG link was found in the reply", metrics
+    png_urls, order_error = _prefer_edit_tool_urls(outcome, png_urls)
+    if order_error:
+        return order_error, metrics
+    try:
+        delivered = client.download_artifact(token, png_urls[0])
+    except Exception as exc:  # noqa: BLE001
+        return f"delivered picture could not be downloaded: {exc}", metrics
+    attachment = red_square_attachment_png()
+    errors, picture = uat_behavioral.validate_picture_delivery(
+        delivered,
+        attachment,
+        workspace_dir=workspace_dir,
+        started_at=started_at,
+        ended_at=time.time(),
+    )
+    metrics.update(picture)
+    if picture.get("unproven"):
+        raise UnprovenError(str(picture["unproven"]), {"picture_metrics": metrics})
+    if errors:
+        return "; ".join(errors), metrics
+    return None, metrics
+
+
+def _picture_guard(
+    scenario: QATScenario,
+    outcome: TurnOutcome,
+    client: OWUIClient,
+    token: str,
+    workspace_dir: Path,
+    started_at: float,
+    *,
+    chat_id: str,
+) -> tuple[QATResult | None, dict[str, object]]:
+    try:
+        picture_error, picture_metrics = _picture_delivery_check(
+            scenario, outcome, client, token, workspace_dir, started_at
+        )
+    except UnprovenError as exc:
+        return (
+            QATResult(
+                scenario.scenario_id,
+                Status.BLOCKED,
+                f"unproven: {exc}",
+                chat_id=chat_id,
+                served_model=outcome.served_model,
+                backend=str(outcome.trace.get("backend") or ""),
+                artifacts=outcome.artifact_urls,
+                defect_class=classify_defect(infra_hop_failed=True),
+                evidence={"text_chars": len(outcome.text), **exc.evidence},
+            ),
+            {},
+        )
+    if picture_error:
+        return (
+            QATResult(
+                scenario.scenario_id,
+                Status.FAIL,
+                picture_error,
+                chat_id=chat_id,
+                served_model=outcome.served_model,
+                backend=str(outcome.trace.get("backend") or ""),
+                artifacts=outcome.artifact_urls,
+                defect_class=classify_defect(model_output_miss=True),
+                evidence={
+                    "text_chars": len(outcome.text),
+                    "picture_metrics": picture_metrics,
+                },
+            ),
+            {},
+        )
+    return None, picture_metrics
 
 
 def _validate_artifacts(

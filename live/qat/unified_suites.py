@@ -142,12 +142,14 @@ def _uat_outcome_result(
     scenario: QATScenario, row: dict[str, Any], outcome: dict[str, Any], elapsed: float
 ) -> QATResult:
     notes = outcome.get("notes") or []
+    unproven = outcome.get("unproven") or []
     harness_notes = outcome.get("harness_notes") or []
     unknown_notes = outcome.get("unknown_notes") or []
-    passed = outcome.get("check_status") == "PASS"
+    check_status = outcome.get("check_status")
+    passed = check_status == "PASS"
     if passed:
         defect_class = None
-    elif harness_notes:
+    elif check_status == "UNPROVEN" or harness_notes:
         defect_class = classify_defect(infra_hop_failed=True)
     elif unknown_notes:
         defect_class = None
@@ -161,14 +163,18 @@ def _uat_outcome_result(
         if isinstance(trace_row, dict):
             served_model = str(trace_row.get("model") or "")
             backend = str(trace_row.get("backend") or "")
-    detail = (
-        f"passed ({len(turns)} turn(s), tools={len(outcome.get('tools') or [])})"
-        if passed
-        else "; ".join(str(n) for n in notes)
-    )
+    if passed:
+        detail = f"passed ({len(turns)} turn(s), tools={len(outcome.get('tools') or [])})"
+        status = Status.PASS
+    elif check_status == "UNPROVEN":
+        detail = "unproven: " + "; ".join(str(n) for n in (unproven or notes))
+        status = Status.BLOCKED
+    else:
+        detail = "; ".join(str(n) for n in notes)
+        status = Status.FAIL
     return QATResult(
         scenario.scenario_id,
-        Status.PASS if passed else Status.FAIL,
+        status,
         detail,
         defect_class=defect_class,
         duration_s=elapsed,
@@ -180,6 +186,7 @@ def _uat_outcome_result(
             "tools": outcome.get("tools") or [],
             "details": outcome.get("details") or {},
             "notes": notes,
+            "unproven": unproven,
             "harness_notes": harness_notes,
             "unknown_notes": unknown_notes,
         },

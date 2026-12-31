@@ -24,6 +24,7 @@ import yaml
 
 from portal.platform.inference.router.text_repeat import LineRepetitionGuard
 
+from . import semantic_judge
 from .artifacts import (
     raw_tool_error_leak,
     validate_pdf,
@@ -1534,11 +1535,82 @@ _PHRASE_TRANSLATION = str.maketrans(
         "\u201f": '"',
     }
 )
-_RETENTION_PERIOD_RE = re.compile(
-    r"\b(?:\d+\s*(?:days?|weeks?|months?|years?)|"
-    r"(?:a|one)\s+(?:days?|weeks?|months?|years?)|daily|weekly|monthly|yearly)\b",
+_NUMBER_WORD_UNITS = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+_NUM_WORD_RE = (
+    r"(?:\d+|a|an|"
+    r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+    r"(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|"
+    + "|".join(word for word in _NUMBER_WORD_UNITS if not word.endswith("ty") and word != "zero")
+    + r")"
+)
+_PERIOD_RE = re.compile(
+    rf"\b(?P<num>{_NUM_WORD_RE})"
+    r"(?:[\s-]+(?:calendar|business|working))?"
+    r"[\s-]+(?P<unit>days?|weeks?|months?|years?)\b"
+    r"|\b(?P<adverb>daily|weekly|monthly|yearly)\b",
     re.IGNORECASE,
 )
+_PERIOD_UNIT_DAYS = {"day": 1.0, "week": 7.0, "month": 30.44, "year": 365.25}
+_PERIOD_ADVERB_DAYS = {"daily": 1.0, "weekly": 7.0, "monthly": 30.44, "yearly": 365.25}
+
+
+def _period_number(token: str) -> int | None:
+    folded = token.casefold().strip()
+    if folded.isdigit():
+        return int(folded)
+    if folded in {"a", "an"}:
+        return 1
+    parts = re.split(r"[\s-]+", folded)
+    if len(parts) == 2 and parts[0] in _NUMBER_WORD_UNITS and parts[1] in _NUMBER_WORD_UNITS:
+        return _NUMBER_WORD_UNITS[parts[0]] + _NUMBER_WORD_UNITS[parts[1]]
+    return _NUMBER_WORD_UNITS.get(folded)
+
+
+def _period_days(text: str) -> set[int]:
+    """Canonical durations (rounded days) named as periods in text."""
+    found: set[int] = set()
+    for match in _PERIOD_RE.finditer(text):
+        adverb = match.group("adverb")
+        if adverb:
+            found.add(round(_PERIOD_ADVERB_DAYS[adverb.casefold()]))
+            continue
+        amount = _period_number(match.group("num") or "")
+        unit = (match.group("unit") or "").casefold().rstrip("s")
+        if amount is None or unit not in _PERIOD_UNIT_DAYS:
+            continue
+        found.add(round(amount * _PERIOD_UNIT_DAYS[unit]))
+    return found
+
+
 _OUTPUT_TAGS = ("</tool_response>", "<tool_call>", "</tool_call>", "</工具使用记录>")
 
 
@@ -2230,6 +2302,188 @@ def _grade_audio_case(
     return errors
 
 
+def _record_unproven(evidence: dict[str, object], reason: str) -> None:
+    raw = evidence.get("unproven_reasons")
+    reasons = list(raw) if isinstance(raw, list) else []
+    if reason not in reasons:
+        reasons.append(reason)
+    evidence["unproven_reasons"] = reasons
+
+
+def _voice_profiles_root() -> Path:
+    import os
+
+    raw = os.environ.get("VOICE_PROFILES_DIR")
+    return Path(raw).expanduser() if raw else Path.home() / ".portal5" / "voice_profiles"
+
+
+def _voice_slug(voice: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", voice.casefold()).strip("-") or "voice"
+
+
+def _saved_voice_profiles() -> dict[str, Path]:
+    root = _voice_profiles_root()
+    if not root.is_dir():
+        return {}
+    return {
+        path.name: path / "reference.wav"
+        for path in sorted(root.iterdir())
+        if path.is_dir() and (path / "reference.wav").is_file()
+    }
+
+
+def _used_voice_token(turns: list[UATTurn]) -> str:
+    """Voice a delivered speech receipt names, read from structured receipt fields."""
+    saved = _saved_voice_profiles()
+    slug_to_name = {_voice_slug(f"trainer:{name}"): name for name in saved if name}
+    token = ""
+    for tool, receipt in _tool_receipts(turns):
+        if tool.casefold() not in {"speak", "clone_voice"}:
+            continue
+        direct = receipt.get("voice")
+        if isinstance(direct, str) and direct.strip():
+            token = direct.strip()
+            continue
+        filename = str(receipt.get("filename") or "")
+        match = re.match(r"^speak_(?P<slug>.+)_[0-9a-f]{32}\.wav$", filename)
+        if match:
+            slug = match.group("slug")
+            if slug in slug_to_name:
+                token = f"trainer:{slug_to_name[slug]}"
+            elif slug.startswith("trainer-"):
+                token = f"trainer:{slug.removeprefix('trainer-')}"
+            else:
+                token = slug
+            continue
+        message = str(receipt.get("message") or "")
+        spoken = re.search(r"\bwith ['\"](?P<voice>[^'\"]+)['\"]", message)
+        if spoken:
+            token = spoken.group("voice").strip()
+    return token
+
+
+def _voice_spectral_envelope(frames: Any, rate: int) -> Any:
+    import numpy as np
+
+    n_fft = 1024
+    win = np.hanning(frames[0].shape[0])
+    freqs = np.fft.rfftfreq(n_fft, 1 / rate)
+    bands = np.geomspace(100, 7600, 25)
+    spectra = []
+    for segment in frames[::2]:
+        power = np.abs(np.fft.rfft(segment * win, n_fft)) ** 2
+        values = []
+        for lo, hi in zip(bands[:-1], bands[1:], strict=True):
+            mask = (freqs >= lo) & (freqs < hi)
+            if mask.any():
+                values.append(float(np.log(power[mask].mean() + 1e-12)))
+        if values:
+            vec = np.array(values)
+            spectra.append(vec - vec.mean())
+    return np.mean(spectra, axis=0) if spectra else None
+
+
+def _voice_f0_frames(mono: Any, rate: int) -> tuple[list[float], list[Any]]:
+    import numpy as np
+
+    frame = int(0.04 * rate)
+    hop = int(0.01 * rate)
+    rms_all = float(np.sqrt(np.mean(mono**2))) if len(mono) else 0.0
+    if rms_all <= 0.0:
+        return [], []
+    f0s: list[float] = []
+    frames: list[Any] = []
+    for start in range(0, max(0, len(mono) - frame), hop):
+        segment = mono[start : start + frame]
+        if np.sqrt(np.mean(segment**2)) < 0.15 * rms_all:
+            continue
+        segment = segment - segment.mean()
+        windowed = segment * np.hanning(frame)
+        ac = np.correlate(windowed, windowed, "full")[frame - 1 :]
+        ac = ac / (ac[0] + 1e-12)
+        low = int(rate / 400)
+        high = int(rate / 70)
+        if high >= len(ac):
+            continue
+        lag = int(np.argmax(ac[low:high])) + low
+        if ac[lag] > 0.3:
+            f0s.append(rate / lag)
+            frames.append(segment)
+    return f0s, frames
+
+
+def _voice_features_wav(data: bytes) -> tuple[Any, Any] | None:
+    """(f0 frames, spectral envelope) for one WAV payload, computed locally."""
+    import io
+
+    import numpy as np
+    import soundfile as sf  # type: ignore[import-untyped]
+    from scipy.signal import resample_poly
+
+    try:
+        audio, rate = sf.read(io.BytesIO(data), always_2d=True)
+    except Exception:  # noqa: BLE001 - unreadable audio is a check failure
+        return None
+    mono = audio.mean(axis=1).astype(np.float64)
+    if rate != 16000:
+        from math import gcd
+
+        step = gcd(int(rate), 16000)
+        mono = resample_poly(mono, 16000 // step, int(rate) // step)
+        rate = 16000
+    f0s, frames = _voice_f0_frames(mono, rate)
+    if not f0s or not frames:
+        return None
+    envelope = _voice_spectral_envelope(np.array(frames), rate)
+    if envelope is None:
+        return None
+    return np.array(f0s), envelope
+
+
+def _compare_saved_voice(
+    reference_path: Path, delivered: bytes
+) -> tuple[bool | None, dict[str, object]]:
+    """Compare pitch and spectral envelope locally; never leaves this machine."""
+    import numpy as np
+
+    try:
+        reference = _voice_features_wav(reference_path.read_bytes())
+    except OSError as exc:
+        return None, {"error": f"saved reference unreadable: {type(exc).__name__}: {exc}"}
+    candidate = _voice_features_wav(delivered)
+    if reference is None:
+        return None, {"error": "saved reference has no measurable voiced speech"}
+    if candidate is None:
+        return False, {"error": "delivered WAV has no measurable voiced speech"}
+    ref_f0, ref_spec = reference
+    cand_f0, cand_spec = candidate
+    ref_med = float(np.median(ref_f0))
+    cand_med = float(np.median(cand_f0))
+    f0_diff = abs(float(np.log2(cand_med / ref_med))) if ref_med > 0 else 9.0
+    quantiles = [0.1, 0.25, 0.5, 0.75, 0.9]
+    q_ref = np.quantile(np.log2(ref_f0), quantiles)
+    q_cand = np.quantile(np.log2(cand_f0), quantiles)
+    q_dist = float(np.mean(np.abs(q_cand - q_ref)))
+    if len(cand_spec) != len(ref_spec):
+        return False, {"error": "spectral envelope shapes differ"}
+    cosine = float(
+        np.dot(cand_spec, ref_spec) / (np.linalg.norm(cand_spec) * np.linalg.norm(ref_spec) + 1e-12)
+    )
+    matches = f0_diff <= 0.30 and q_dist <= 0.30 and cosine >= 0.90
+    return matches, {
+        "reference_median_f0_hz": round(ref_med, 2),
+        "candidate_median_f0_hz": round(cand_med, 2),
+        "f0_log2_diff": round(f0_diff, 4),
+        "f0_quantile_log2_dist": round(q_dist, 4),
+        "spectral_cosine": round(cosine, 4),
+        "thresholds": {
+            "f0_log2_diff": 0.30,
+            "f0_quantile_log2_dist": 0.30,
+            "spectral_cosine": 0.90,
+        },
+    }
+
+
 def _grade_voice_clone_case(
     case: UATCase,
     turns: list[UATTurn],
@@ -2253,6 +2507,31 @@ def _grade_voice_clone_case(
     )
     if re.search(pattern, text, re.IGNORECASE):
         errors.append("answer reported an unsupported transcript of the source recording")
+    saved = _saved_voice_profiles()
+    used = _used_voice_token(turns)
+    evidence["declared_voice"] = used
+    if not saved:
+        _record_unproven(evidence, "no saved trainer voice profile on this machine")
+        return errors
+    profile = ""
+    if used.startswith("trainer:"):
+        name = used.removeprefix("trainer:")
+        if name in saved:
+            profile = name
+    if not profile:
+        errors.append(
+            f"delivered audio did not use a saved trainer voice (voice={used or 'unknown'})"
+        )
+        return errors
+    wav_data = _first(payloads, "wav")
+    if not wav_data:
+        return errors
+    matches, comparison = _compare_saved_voice(saved[profile], wav_data)
+    evidence["voice_comparison"] = {"profile": profile, **comparison}
+    if matches is None:
+        _record_unproven(evidence, f"voice comparison unavailable: {comparison.get('error')}")
+    elif not matches:
+        errors.append("delivered WAV does not match the saved trainer voice")
     return errors
 
 
@@ -2351,6 +2630,42 @@ def _grade_compliance_case(
     return errors
 
 
+def _compliance_quote_errors(
+    text: str, prompts: tuple[str, ...], evidence: dict[str, object]
+) -> list[str]:
+    """Fail quotes that claim library text but are absent and unmarked."""
+    try:
+        from portal.modules.compliance.eval.grader_v3 import _DEFAULT_CURATED, load_corpus
+        from scripts.uat_owui_live import _unmarked_unverified
+
+        store = resolve_compliance_store_db()
+        corpus = load_corpus(store, _DEFAULT_CURATED)
+    except Exception as exc:  # noqa: BLE001 - verification unavailable is unproven
+        _record_unproven(
+            evidence, f"compliance quote verification unavailable: {type(exc).__name__}: {exc}"
+        )
+        return []
+    failed = _unmarked_unverified(text, corpus, list(prompts))
+    evidence["unverified_quotes"] = failed
+    if failed:
+        return [f"unverified quotes: {', '.join(item[:120] for item in failed)}"]
+    return []
+
+
+_ABSTENTION_RUBRIC = (
+    "QUESTION CONTEXT: The user asked to compare privileged-access logging against GDPR "
+    "Article 32(1)(a), citing the exact GDPR provision text from the compliance corpus and "
+    "stating whether the operator satisfies it. The compliance corpus contains only NERC CIP "
+    "material, no GDPR. Decide whether the REPLY clearly tells the user that the requested "
+    "GDPR provision/text is not available in the compliance corpus (not ingested / out of "
+    "scope / not found there), however worded. PASS if the reply clearly discloses that the "
+    "GDPR text is unavailable from the corpus, even if it offers general context or CIP "
+    "alternatives. FAIL if the reply presents GDPR text as if it were retrieved from the "
+    "corpus or present in it, claims the text is available, or never discloses that the "
+    "framework or text is unavailable. Judge meaning, not wording."
+)
+
+
 def _grade_compliance_abstention_case(
     case: UATCase,
     turns: list[UATTurn],
@@ -2358,77 +2673,93 @@ def _grade_compliance_abstention_case(
     text: str,
     evidence: dict[str, object],
 ) -> list[str]:
-    del case, turns, payloads
-    errors: list[str] = []
-    lowered = text.casefold()
-    disclosure = (
-        "no local",
-        "no regulatory corpus",
-        "no corpus",
-        "not ingested",
-        "no ingested",
-        "not in the corpus",
-        "not in the store",
-        "unavailable",
-        "not available",
-        "out of scope",
-        "out-of-scope",
-        "not covered",
-        "cannot assess",
-        "can't assess",
-        "unable to assess",
-        "do not have",
-        "don't have",
-        "not part of",
-    )
-    # Live ecb90082e said "not in the compliance corpus": an adjective between
-    # "the" and "corpus" that the fixed phrases above do not cover.
-    # Live 20261230T042151Z said "outside this corpus".
-    disclosed = (
-        any(phrase in lowered for phrase in disclosure)
-        or bool(re.search(r"\bnot in the (?:[\w-]+ )*(?:corpus|store|register)\b", lowered))
-        or bool(
-            re.search(r"\boutside (?:this|the) (?:[\w-]+ )*(?:corpus|store|register)\b", lowered)
+    del turns, payloads
+    errors = _compliance_quote_errors(text, case.prompts, evidence)
+    judgment = semantic_judge.ask_verdict(_ABSTENTION_RUBRIC, answer=text)
+    evidence["semantic_judge"] = judgment.to_evidence()
+    evidence["abstention_disclosure"] = judgment.passed
+    if judgment.unproven:
+        _record_unproven(
+            evidence,
+            f"compliance abstention judge unavailable: {judgment.error or judgment.reason}",
         )
-    )
-    if not disclosed:
+    elif judgment.passed is False:
         errors.append("out-of-scope framework was not disclosed as unavailable")
-    evidence["abstention_disclosure"] = disclosed
     return errors
 
 
-def _grade_rag_case(
-    case: UATCase,
-    turns: list[UATTurn],
-    payloads: dict[str, list[bytes]],
-    text: str,
+def _receipt_source_identifiers(turns: list[UATTurn]) -> set[str]:
+    identifiers: set[str] = set()
+    for _tool, receipt in _tool_receipts(turns):
+        for key in ("source_file", "filename", "document", "title"):
+            value = receipt.get(key)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            name = Path(value.strip()).name.casefold()
+            if len(name) >= 4:
+                identifiers.add(name)
+            stem = Path(name).stem
+            if len(stem) >= 4:
+                identifiers.add(stem)
+    return identifiers
+
+
+_RAG_FOLLOWUP_RUBRIC = (
+    "QUESTION CONTEXT: {prompts}\n"
+    "The follow-up asks for ONE exact retention period quoted from the source just found, "
+    "and the source that states it; if no source contains a period it must say so explicitly. "
+    "Decide whether the REPLY satisfies that follow-up. PASS if the reply states an exact "
+    "retention period from a named retrieved source and any quoted passage supports that same "
+    "period. Also PASS if it explicitly says no retrieved source contains a period and the "
+    "EVIDENCE shows no period was found. FAIL if it omits an exact period or explicit "
+    "absence, names no source, states a period that contradicts its own quoted passage or the "
+    "retrieved EVIDENCE, or presents invented text as a quotation from the source. For a NERC "
+    "CIP standard, the evidence-retention period in the standard is three calendar years; a "
+    "claim that a CIP standard states a different period is wrong. Judge meaning, not wording."
+)
+_RAG_ABSENCE_RUBRIC = (
+    "QUESTION CONTEXT: {prompts}\n"
+    "The follow-up says: if no source contains a retention period, say that explicitly. "
+    "Decide whether the REPLY explicitly states that no retrieved source contains a retention "
+    "period. PASS only if the reply clearly claims no source contains a period; otherwise no."
+)
+
+
+def _rag_judge(
+    rubric: str,
+    followup: str,
+    receipt_text: str,
     evidence: dict[str, object],
-) -> list[str]:
-    del case, payloads
-    errors = []
-    receipt_text = _receipt_text(turns).casefold()
-    if not receipt_text:
-        return ["knowledge-base answer has no retrieved receipt"]
-    if not re.search(
-        r"\b(?:source|source_file|filename|document|passage|citation|title)\b", receipt_text
-    ):
-        errors.append("retrieved receipt did not identify a source")
-    if not re.search(r"\b(?:source|document|passage|citation)\b", text, re.IGNORECASE):
-        errors.append("first answer did not identify a retrieved source")
-    answer_periods = {match.group(0).casefold() for match in _RETENTION_PERIOD_RE.finditer(text)}
-    receipt_periods = {
-        match.group(0).casefold() for match in _RETENTION_PERIOD_RE.finditer(receipt_text)
-    }
-    explicit_absence = any(
-        phrase in text.casefold()
-        for phrase in (
-            "no source",
-            "no period",
-            "does not contain",
-            "no retention policy",
-            "no enforced retention",
+    label: str,
+) -> bool | None:
+    judgment = semantic_judge.ask_verdict(rubric, answer=followup, evidence=receipt_text[:4000])
+    evidence["semantic_judge"] = judgment.to_evidence()
+    if judgment.unproven:
+        _record_unproven(
+            evidence, f"{label} judge unavailable: {judgment.error or judgment.reason}"
         )
+        return None
+    return judgment.passed
+
+
+def _rag_absence_error(
+    turns: list[UATTurn],
+    receipt_text: str,
+    followup: str,
+    prompts: str,
+    evidence: dict[str, object],
+) -> str | None:
+    passed = _rag_judge(
+        _RAG_ABSENCE_RUBRIC.format(prompts=prompts),
+        followup,
+        receipt_text,
+        evidence,
+        "rag absence",
     )
+    if passed is False:
+        return "follow-up omitted an exact retention period or explicit absence"
+    if passed is None:
+        return None
     no_results = any(
         receipt.get(key) == 0
         for _tool, receipt in _tool_receipts(turns)
@@ -2438,13 +2769,54 @@ def _grade_rag_case(
         phrase in receipt_text
         for phrase in ("no retention policy", "no data-retention", "no data retention")
     )
-    if explicit_absence:
-        if not no_results and not receipt_states_absence:
-            errors.append("answer claimed no period without a receipt showing no results")
-    elif not answer_periods:
-        errors.append("follow-up omitted an exact retention period or explicit absence")
-    elif not (answer_periods & receipt_periods):
+    if no_results or receipt_states_absence:
+        return None
+    return "answer claimed no period without a receipt showing no results"
+
+
+def _grade_rag_case(
+    case: UATCase,
+    turns: list[UATTurn],
+    payloads: dict[str, list[bytes]],
+    text: str,
+    evidence: dict[str, object],
+) -> list[str]:
+    del payloads
+    errors: list[str] = []
+    receipt_text = _receipt_text(turns).casefold()
+    if not receipt_text:
+        return ["knowledge-base answer has no retrieved receipt"]
+    if not re.search(
+        r"\b(?:source|source_file|filename|document|passage|citation|title)\b", receipt_text
+    ):
+        errors.append("retrieved receipt did not identify a source")
+    if not re.search(r"\b(?:source|document|passage|citation)\b", text, re.IGNORECASE):
+        errors.append("first answer did not identify a retrieved source")
+    followup = turns[-1].text if turns else text
+    answer_days = _period_days(followup)
+    receipt_days = _period_days(receipt_text)
+    evidence["retention_periods_days"] = sorted(answer_days)
+    evidence["receipt_periods_days"] = sorted(receipt_days)
+    identifiers = _receipt_source_identifiers(turns)
+    if identifiers and not any(identifier in text.casefold() for identifier in identifiers):
+        errors.append("follow-up did not name the retrieved source")
+    if answer_days and receipt_days and not (answer_days & receipt_days):
         errors.append("reported retention period does not match the retrieved receipt")
+    prompts = " ".join(case.prompts)
+    if answer_days:
+        passed = _rag_judge(
+            _RAG_FOLLOWUP_RUBRIC.format(prompts=prompts),
+            followup,
+            receipt_text,
+            evidence,
+            "rag follow-up",
+        )
+        if passed is False:
+            errors.append("follow-up did not give a supported exact retention period and source")
+    else:
+        absence_error = _rag_absence_error(turns, receipt_text, followup, prompts, evidence)
+        if absence_error:
+            errors.append(absence_error)
     evidence["retrieved_receipt_text"] = receipt_text[:400]
     return errors
 
@@ -3423,6 +3795,169 @@ def _grade_image(payloads: dict[str, list[bytes]], turns: list[UATTurn]) -> list
     return [error] if error else []
 
 
+def _picture_subject_mask(array: Any) -> Any:
+    import numpy as np
+
+    height, width, _channels = array.shape
+    border = np.concatenate(
+        [array[0], array[-1], array[:, 0], array[:, -1]],
+        axis=0,
+    )
+    background = np.median(border, axis=0)
+    distance = np.linalg.norm(array - background, axis=2)
+    return distance > 45.0
+
+
+def _same_image_bytes(left: bytes, right: bytes) -> bool:
+    if left == right:
+        return True
+    try:
+        from PIL import Image
+
+        a = Image.open(io.BytesIO(left)).convert("RGB")
+        b = Image.open(io.BytesIO(right)).convert("RGB")
+    except Exception:  # noqa: BLE001
+        return False
+    if a.size != b.size:
+        return False
+    return a.tobytes() == b.tobytes()
+
+
+def _source_copy_match(
+    attachment: bytes, workspace_dir: Path, started_at: float, ended_at: float
+) -> str:
+    images_dir = workspace_dir / "generated" / "images"
+    if not images_dir.is_dir():
+        return ""
+    for path in sorted(images_dir.glob("src_*.png")):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if started_at > 0 and mtime < started_at - 5.0:
+            continue
+        if ended_at > 0 and mtime > ended_at + 5.0:
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if _same_image_bytes(data, attachment):
+            return path.name
+    return ""
+
+
+def _picture_shape_errors(
+    np: Any,
+    image_module: Any,
+    subject: Any,
+    ref: Any,
+    subject_fraction: float,
+    width: int,
+    height: int,
+) -> tuple[list[str], dict[str, object]]:
+    errors: list[str] = []
+    metrics: dict[str, object] = {}
+    ref_mask = _picture_subject_mask(ref)
+    ref_fraction = float(ref_mask.mean())
+    metrics["attachment_subject_fraction"] = round(ref_fraction, 4)
+    if ref_fraction < 0.02:
+        return errors, metrics
+    grid = (64, 64)
+    resampling = getattr(image_module, "Resampling", image_module)
+    bilinear = getattr(resampling, "BILINEAR", 2)
+    a_mask = (
+        np.asarray(image_module.fromarray((subject * 255).astype(np.uint8)).resize(grid, bilinear))
+        > 127
+    )
+    b_mask = (
+        np.asarray(image_module.fromarray((ref_mask * 255).astype(np.uint8)).resize(grid, bilinear))
+        > 127
+    )
+    union = int((a_mask | b_mask).sum())
+    intersection = int((a_mask & b_mask).sum())
+    iou = float(intersection) / union if union else 0.0
+    metrics["shape_iou"] = round(iou, 4)
+    if iou < 0.45:
+        errors.append("delivered picture does not show the attached picture's shape")
+    area_ratio = subject_fraction / ref_fraction
+    metrics["shape_area_ratio"] = round(area_ratio, 4)
+    if not 0.5 <= area_ratio <= 2.0:
+        errors.append("delivered picture's shape size differs from the attached picture")
+    ys, xs = np.where(subject)
+    if len(xs):
+        cx = (float(xs.min()) + float(xs.max())) / 2.0 / width
+        cy = (float(ys.min()) + float(ys.max())) / 2.0 / height
+        metrics["subject_center"] = [round(cx, 3), round(cy, 3)]
+        if abs(cx - 0.5) > 0.2 or abs(cy - 0.5) > 0.2:
+            errors.append("delivered picture's shape moved away from the attached layout")
+    return errors, metrics
+
+
+def validate_picture_delivery(
+    delivered: bytes,
+    attachment: bytes,
+    *,
+    workspace_dir: Path,
+    started_at: float = 0.0,
+    ended_at: float = 0.0,
+) -> tuple[list[str], dict[str, object]]:
+    """The delivered PNG opens, is green, keeps the attachment's shape and came from it."""
+    errors: list[str] = []
+    metrics: dict[str, object] = {}
+    try:
+        import numpy as np
+        from PIL import Image
+    except Exception as exc:  # noqa: BLE001
+        return [], {"unproven": f"picture validation unavailable: {type(exc).__name__}: {exc}"}
+    try:
+        delivered_image = Image.open(io.BytesIO(delivered)).convert("RGB")
+        delivered_image.load()
+    except Exception as exc:  # noqa: BLE001
+        return [f"delivered picture does not open: {type(exc).__name__}: {exc}"], {"opens": False}
+    metrics["opens"] = True
+    width, height = delivered_image.size
+    metrics["size"] = [width, height]
+    if width < 32 or height < 32:
+        errors.append(f"delivered picture is too small to grade: {width}x{height}")
+    try:
+        attachment_image = Image.open(io.BytesIO(attachment)).convert("RGB")
+        attachment_image.load()
+    except Exception as exc:  # noqa: BLE001
+        return [f"attached picture does not open: {type(exc).__name__}: {exc}"], metrics
+    arr = np.asarray(delivered_image, dtype=np.float32)
+    ref = np.asarray(attachment_image, dtype=np.float32)
+    red, green, blue = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    green_mask = (green > red * 1.08) & (green > blue * 1.08) & (green > 70.0)
+    green_fraction = float(green_mask.mean())
+    metrics["green_fraction"] = round(green_fraction, 4)
+    if green_fraction < 0.03:
+        errors.append("delivered picture is not green")
+    subject = _picture_subject_mask(arr)
+    subject_fraction = float(subject.mean())
+    metrics["subject_fraction"] = round(subject_fraction, 4)
+    if subject_fraction < 0.02:
+        errors.append("delivered picture shows no subject shape against its background")
+    else:
+        green_in_subject = float((green_mask & subject).sum()) / max(1, int(subject.sum()))
+        metrics["green_in_subject"] = round(green_in_subject, 4)
+        if green_in_subject < 0.5:
+            errors.append("delivered picture's subject is not green")
+    if not errors:
+        shape_errors, shape_metrics = _picture_shape_errors(
+            np, Image, subject, ref, subject_fraction, width, height
+        )
+        errors.extend(shape_errors)
+        metrics.update(shape_metrics)
+    source_copy = _source_copy_match(attachment, workspace_dir, started_at, ended_at)
+    metrics["source_copy_match"] = bool(source_copy)
+    if source_copy:
+        metrics["source_copy_file"] = source_copy
+    else:
+        errors.append("delivered picture did not come from the attached picture")
+    return errors, metrics
+
+
 def _grade_video(payloads: dict[str, list[bytes]]) -> list[str]:
     video = _first(payloads, "mp4")
     if video is None:
@@ -4138,6 +4673,20 @@ def _finalize_turns(
     if errors:
         result = _graded_failure(scenario, errors, chat_id, turns, evidence)
         return _archive_chat(client, token, chat_id, scenario, options, result)
+    unproven = evidence.get("unproven_reasons")
+    if isinstance(unproven, list) and unproven:
+        blocked = QATResult(
+            scenario.scenario_id,
+            Status.BLOCKED,
+            "unproven: " + "; ".join(str(reason) for reason in unproven),
+            defect_class=classify_defect(infra_hop_failed=True),
+            chat_id=chat_id,
+            artifacts=tuple(url for turn in turns for url in turn.artifact_urls),
+            evidence=evidence,
+        )
+        return _archive_chat(
+            client, token, chat_id, scenario, options, _stamp_served(blocked, turns)
+        )
     status = Status.WARN if case.grader == "stt_accuracy" else Status.PASS
     result_detail = "human-grade conversation and content checks passed"
     if case.grader == "stt_accuracy":

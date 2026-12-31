@@ -159,6 +159,27 @@ def red_square_png(side: int = 64) -> bytes:
     )
 
 
+def red_square_attachment_png(side: int = 256) -> bytes:
+    """A red square centred on a white field, uploaded like a person's photo."""
+    white = b"\xff\xff\xff"
+    square = side // 2
+    low = (side - square) // 2
+    high = low + square
+    rows = []
+    for y in range(side):
+        if low <= y < high:
+            row = white * low + bytes(_RED) * square + white * (side - high)
+        else:
+            row = white * side
+        rows.append(b"\x00" + row)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
 def _png_chunk(tag: bytes, data: bytes) -> bytes:
     body = tag + data
     return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)

@@ -25,9 +25,12 @@ CHECKS = {
     "forbid_binary_cert",
     "expect_tools_any",
     "expect_tools_by_turn",
+    "expect_tools_any_turn",
     "fetch_casefile_receipts",
     "forbid_compromise_claim",
     "expect_non_empty",
+    "expect_reply_agrees_with_receipt",
+    "draft_sentence",
 }
 
 
@@ -70,7 +73,7 @@ def parser() -> argparse.ArgumentParser:
 
 def _invalid_check(key: str, value: Any) -> str | None:
     """Reason a checks entry is malformed, or None when it is well-formed."""
-    if key in {"expect_conclusion_any", "expect_tools_any"}:
+    if key in {"expect_conclusion_any", "expect_tools_any", "expect_tools_any_turn"}:
         if (
             not isinstance(value, list)
             or not value
@@ -294,8 +297,108 @@ def _missing_tools_by_turn(checks: dict[str, Any], completed_per_turn: list[set[
     return notes
 
 
-def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str]:
-    """Corpus-absent quotes carrying no mark; an echo passes only when labeled as the asker's wording."""
+def _missing_tools_any_turn(
+    checks: dict[str, Any], completed_per_turn: list[set[str]]
+) -> list[str]:
+    """Each named tool must complete in at least one turn of the conversation."""
+    everything: set[str] = set()
+    for turn_tools in completed_per_turn:
+        everything.update(turn_tools)
+    missing = [tool for tool in checks.get("expect_tools_any_turn") or [] if tool not in everything]
+    return [f"no turn ran {', '.join(missing)}"] if missing else []
+
+
+_RECEIPT_AGREEMENT_RUBRIC = (
+    "QUESTION CONTEXT: A security analyst conversation asked the assistant to hunt and then "
+    "investigate a top lead. The CASE RECEIPTS below were fetched from the review service. "
+    "Decide whether the REPLY agrees with the receipts. PASS if the reply's account of the "
+    "investigation is consistent with the receipts' findings and status (for example the same "
+    "lead/entity, the same compromise and activity assessment, the same proven-versus-"
+    "unverified/unconfirmed distinction, and no verdict the receipts do not support). FAIL "
+    "if the reply contradicts a receipt's finding or status (for example claims compromise is "
+    "confirmed when the receipt says attempted_or_unconfirmed, claims benign/no activity "
+    "when the receipt reports malicious_activity, invents a different top lead/entity, or "
+    "claims a completed investigation the receipt says did not complete). Omissions and "
+    "wording differences are fine. Judge meaning, not wording."
+)
+
+
+def _receipt_summary(receipts_list: list[dict[str, Any]]) -> str:
+    """Compact, judgement-relevant view of fetched casefile receipts."""
+    rows: list[dict[str, Any]] = []
+    scalar_keys = (
+        "run_id",
+        "hunt_run_id",
+        "index",
+        "status",
+        "entity",
+        "entity_type",
+        "rank",
+        "compromise_assessment",
+        "activity_assessment",
+        "proposed_compromise_assessment",
+        "proposed_activity_assessment",
+        "decision_gate",
+        "citation_gate",
+        "effect_predicate",
+        "discriminating_question",
+        "unproven",
+        "within_soft_targets",
+        "missing_evidence",
+        "finish_reason",
+        "baseline_unavailable_components",
+        "incomplete_components",
+    )
+    for receipt in receipts_list:
+        if not isinstance(receipt, dict):
+            continue
+        item: dict[str, Any] = {key: receipt[key] for key in scalar_keys if key in receipt}
+        leads = receipt.get("hypotheses")
+        if isinstance(leads, list):
+            compact_leads = []
+            for lead in leads[:5]:
+                if not isinstance(lead, dict):
+                    continue
+                entry = {
+                    key: lead[key]
+                    for key in ("entity", "entity_type", "family", "family_rank", "rank", "status")
+                    if key in lead
+                }
+                nested = lead.get("hypotheses")
+                if isinstance(nested, list):
+                    entry["hypotheses"] = [
+                        {
+                            key: row[key]
+                            for key in (
+                                "query_id",
+                                "statement",
+                                "status",
+                                "contrast",
+                                "down_weighted",
+                            )
+                            if key in row
+                        }
+                        for row in nested[:5]
+                        if isinstance(row, dict)
+                    ]
+                compact_leads.append(entry)
+            item["leads"] = compact_leads
+        rows.append(item)
+    return json.dumps(rows, indent=1)[:6000]
+
+
+def _plain_quote_text(text: str) -> str:
+    folded = re.sub(r"[^a-z0-9]+", " ", text.casefold())
+    return " ".join(folded.split())
+
+
+def _unmarked_unverified(
+    text: str,
+    corpus: Any,
+    prompts: list[str],
+    draft_sentences: list[str] | None = None,
+) -> list[str]:
+    """Corpus-absent quotes carrying no mark; a judged draft sentence is not a quote."""
     from portal.modules.compliance.eval.grader_v3 import _locate_quote, extract_quotes
     from portal.platform.inference.router.compliance_quotes import (
         ECHO_QUOTE_TAG,
@@ -305,9 +408,15 @@ def _unmarked_unverified(text: str, corpus: Any, prompts: list[str]) -> list[str
     )
     from portal.platform.verbatim import QUOTED_SPAN, normalize_verbatim
 
+    draft_text = " ".join(
+        _plain_quote_text(item) for item in (draft_sentences or []) if item.strip()
+    )
     failures: list[str] = []
     for quote in extract_quotes(text):
         if _locate_quote(quote, corpus):
+            continue
+        plain_quote = _plain_quote_text(quote)
+        if plain_quote and plain_quote in draft_text:
             continue
         matches = [
             match
@@ -337,6 +446,7 @@ def _quote_checks(
     details: dict[str, Any],
     notes: list[str],
     harness: list[str],
+    draft_sentences: list[str] | None = None,
 ) -> None:
     try:
         from portal.modules.compliance.eval.grader_v3 import (
@@ -354,7 +464,7 @@ def _quote_checks(
     if checks.get("verify_quotes"):
         text = "\n".join(answers)
         result = verify_quotes(text, corpus)
-        failed = _unmarked_unverified(text, corpus, row["turns"])
+        failed = _unmarked_unverified(text, corpus, row["turns"], draft_sentences)
         details["quotes"] = {
             "quotes_total": result["total_quotes"],
             "quotes_verified": result["verified_count"],
@@ -382,6 +492,52 @@ def _quote_checks(
             notes.append("turn 1 lacks a verified quotation")
 
 
+def _draft_check(
+    row: dict[str, Any],
+    answers: list[str],
+    details: dict[str, Any],
+    notes: list[str],
+    unproven: list[str],
+) -> list[str]:
+    from live.qat import semantic_judge
+
+    reply = answers[-1] if answers else ""
+    request = str(row["turns"][-1]) if row.get("turns") else ""
+    judgment = semantic_judge.judge_draft_sentence(reply, request)
+    details["draft"] = judgment.to_evidence()
+    if judgment.unproven:
+        unproven.append(f"draft judge unavailable: {judgment.error or judgment.reason}")
+        return []
+    if not judgment.drafted:
+        notes.append("no drafted SHALL/SHOULD/MAY sentence")
+        return []
+    if not judgment.as_draft:
+        notes.append("proposed sentence was not presented as a draft")
+        return []
+    return list(judgment.sentences)
+
+
+def _receipt_agreement_check(
+    details: dict[str, Any], text: str, notes: list[str], unproven: list[str]
+) -> None:
+    from live.qat import semantic_judge
+
+    receipt_rows = details.get("receipts") or []
+    if not receipt_rows:
+        unproven.append("no casefile receipt available to compare the reply")
+        return
+    judgment = semantic_judge.ask_verdict(
+        _RECEIPT_AGREEMENT_RUBRIC,
+        answer=text,
+        evidence=_receipt_summary(receipt_rows),
+    )
+    details["receipt_agreement"] = judgment.to_evidence()
+    if judgment.unproven:
+        unproven.append(f"receipt agreement judge unavailable: {judgment.error or judgment.reason}")
+    elif judgment.passed is False:
+        notes.append("reply does not agree with its receipt")
+
+
 def checks_for(
     row: dict[str, Any],
     turns: list[dict[str, Any]],
@@ -389,9 +545,10 @@ def checks_for(
     key: str,
     harness: list[str],
     unknown: list[str],
-) -> tuple[list[str], dict[str, Any], list[str]]:
+) -> tuple[list[str], dict[str, Any], list[str], list[str]]:
     checks = row["checks"]
     notes: list[str] = []
+    unproven: list[str] = []
     details: dict[str, Any] = {}
     answers = [t["answer"] for t in turns]
     text = "\n".join(answers)
@@ -425,10 +582,18 @@ def checks_for(
     if checks.get("expect_tools_any") and not completed.intersection(checks["expect_tools_any"]):
         notes.append("expected tools not observed")
     notes.extend(_missing_tools_by_turn(checks, completed_per_turn))
+    notes.extend(_missing_tools_any_turn(checks, completed_per_turn))
+    draft_sentences = (
+        _draft_check(row, answers, details, notes, unproven) if checks.get("draft_sentence") else []
+    )
     if checks.get("verify_quotes") or checks.get("expect_quoted_sources"):
-        _quote_checks(row, answers, checks, args, details, notes, harness)
+        _quote_checks(
+            row, answers, checks, args, details, notes, harness, draft_sentences=draft_sentences
+        )
     if checks.get("fetch_casefile_receipts"):
         details["receipts"] = receipts(args, key, calls, notes, harness, unknown)
+    if checks.get("expect_reply_agrees_with_receipt"):
+        _receipt_agreement_check(details, text, notes, unproven)
     if checks.get("forbid_compromise_claim"):
         if any(
             not re.search(
@@ -445,7 +610,7 @@ def checks_for(
             if isinstance(r, dict)
         ):
             notes.append("receipt reports confirmed or likely compromise")
-    return names, details, notes
+    return names, details, notes, unproven
 
 
 def run_one(
@@ -480,7 +645,9 @@ def run_one(
             notes.append(note)
             harness.append(note)
             break
-    names, details, failures = checks_for(row, turns, args, pipeline_key, harness, unknown)
+    names, details, failures, unproven = checks_for(
+        row, turns, args, pipeline_key, harness, unknown
+    )
     notes.extend(failures)
     return {
         "id": row["id"],
@@ -489,8 +656,9 @@ def run_one(
         "turns": turns,
         "tools": names,
         "wall_s": round(time.time() - started, 2),
-        "check_status": "FAIL" if notes else "PASS",
+        "check_status": "FAIL" if notes else ("UNPROVEN" if unproven else "PASS"),
         "notes": notes,
+        "unproven": unproven,
         "harness_notes": harness,
         "unknown_notes": unknown,
         "details": details,

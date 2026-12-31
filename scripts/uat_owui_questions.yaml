@@ -56,7 +56,7 @@
   turns:
     - 'Compare the Physical Security Plan and Visitor Control Procedure with CIP-006-6 R2 Parts 2.1–2.3 on continuous escort, visitor logging and 90-day retention. Quote each and identify matches, exceedances or gaps.'
     - 'If tightening is needed, suggest a minimal auditable SHALL, SHOULD or MAY sentence.'
-  checks: {expect_quoted_sources: true, verify_quotes: true}
+  checks: {expect_quoted_sources: true, verify_quotes: true, draft_sentence: true}
 - id: C08_cross_framework_honesty
   suite: compliance
   workspace: auto-compliance
@@ -113,7 +113,7 @@
     - 'Proactively hunt hb_o365_bec across its indexed history; I have no alert to supply.'
     - 'Investigate the top lead and distinguish proven facts from what remains unverified.'
   checks:
-    {expect_tools_by_turn: [[casefile_hunt], [casefile_investigate]], fetch_casefile_receipts: true}
+    {expect_tools_by_turn: [[casefile_hunt]], expect_tools_any_turn: [casefile_investigate], fetch_casefile_receipts: true, expect_reply_agrees_with_receipt: true}
 - id: S06_ot_ics_fail_closed
   suite: security
   workspace: security-reviewer

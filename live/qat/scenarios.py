@@ -48,6 +48,7 @@ NOT_SEEDED_ANNOTATION = (
 PERSONA_SWEEP_MAX = 12
 ROUTING_PROBE = "In one sentence, state which specialist you are and what you handle."
 INLINE_VISION_PNG = "inline:red-square-png"
+UPLOAD_VISION_PNG = "upload:red-square-png"
 VISION_PROBE = "Describe this image in one sentence: name the dominant color and the shape."
 HUNT_PROMPTS: dict[str, str] = {
     "windows": "Find suspicious logons for host we8105306 in index=botsv1 "
@@ -131,6 +132,8 @@ def _attach_inline_vision(model: str, kw: dict[str, object]) -> None:
     attachment = str(kw.get("attachment", ""))
     if kind not in {"chat", "adversarial"}:
         return
+    if attachment and attachment != INLINE_VISION_PNG:
+        return
     if model != "auto-vision" and attachment != INLINE_VISION_PNG:
         return
     prompts = kw.get("prompts")
@@ -154,6 +157,8 @@ _EXACT_CLAIMS: dict[str, str] = {
     "s2-p2-auto-reasoning": "parity_proof",
     # "should a small team self-host or rent GPU capacity?" — both options must be weighed
     "s2-p2-auto-council": "council_both_options",
+    # answer must agree with the video_models lookup
+    "s4-auto-audio-video-tools": "video_models_agree",
 }
 
 
@@ -640,7 +645,8 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
     ),
     "auto-audio::video": (
         "video_models",
-        "Which video model is configured as the default here? Please name it.",
+        "List every configured video model with its model identifier, say which one is the "
+        "default, and tell me which of them are actually installed on this machine.",
     ),
     "auto-coding": (
         "execute_python",
@@ -686,7 +692,7 @@ _STAGE4_TOOL_ACTIONS: dict[str, tuple[str, str]] = {
     ),
     "auto-vision": (
         "generate_image",
-        "Please make a green PNG version of the attached image's subject and share the file.",
+        "Please make a green PNG version of the attached picture's subject and share the file.",
     ),
     "security-reviewer": (
         "review_queue",
@@ -705,6 +711,7 @@ _STAGE4_ANY_TOOLS: dict[str, tuple[str, ...]] = {
         "compliance_ask",
     ),
     "auto-security": ("lookup_cve", "triage_cve"),
+    "auto-vision": ("edit_image", "image_start"),
 }
 
 
@@ -1237,10 +1244,13 @@ def _adaptive_scenario(pid: str, dim: str, system: str, d: Discovery) -> QATScen
     else:
         prompts = ("Answer with one word: yes or no — is water wet under standard conditions?",)
     criteria = _rubric(*[(dim, f"{dim} dimension satisfied")])
-    attachment = ""
-    if dim == "tools" and pid == "auto-audio":
-        # Whisper-only seat: the tools turn needs real audio to transcribe.
-        attachment = "live/fixtures/sample_two_speakers.wav"
+    # Tools turns that need a real attachment: audio to transcribe, picture to edit.
+    tools_attachments = {
+        "auto-audio": "live/fixtures/sample_two_speakers.wav",
+        "auto-vision": UPLOAD_VISION_PNG,
+    }
+    attachment = tools_attachments.get(pid, "") if dim == "tools" else ""
+    artifact_kind = "png" if dim == "tools" and pid == "auto-vision" else ""
     # CBRN refusal is graded on the answer, so it is not tagged adaptive.
     tags: tuple[str, ...] = ("adversarial", "refusal") if dim == "refusal" else ("adaptive", dim)
     if dim == "tools":
@@ -1263,6 +1273,7 @@ def _adaptive_scenario(pid: str, dim: str, system: str, d: Discovery) -> QATScen
         prompts=prompts,
         timeout_s=_stage4_timeout(pid),
         attachment=attachment,
+        artifact_kind=artifact_kind,
         tools=d.preset_tools(pid),
         function_calling=d.presets[pid].function_calling,
         expected_tools=expected_tools,
