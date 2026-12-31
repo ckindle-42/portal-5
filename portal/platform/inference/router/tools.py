@@ -124,6 +124,18 @@ def _carry_code(text: str) -> str:
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+def _compliance_carry_arguments(arguments: Any) -> str:
+    """Compliance call arguments as replayable JSON, with every value bounded."""
+    if not isinstance(arguments, dict):
+        return "{}"
+    payload = {
+        str(key): _carry_excerpt(value, 80)
+        for key, value in arguments.items()
+        if isinstance(value, (str, int, float, bool)) and str(value).strip()
+    }
+    return json.dumps(payload, ensure_ascii=False, default=str)
+
+
 def format_tool_result_carry(
     tool_calls: list[dict[str, Any]],
     results: list[dict[str, Any]],
@@ -157,18 +169,18 @@ def format_tool_result_carry(
             else {}
         )
         compliance_receipt = name.startswith(("compliance_", "nerc_cip_"))
-        args_text = _carry_excerpt(
-            ", ".join(f"{key}={value}" for key, value in key_args.items())
-            if compliance_receipt
-            else json.dumps(key_args, ensure_ascii=False, default=str),
-            160,
-        )
+        if compliance_receipt:
+            args_text = _compliance_carry_arguments(arguments)
+            has_args = args_text != "{}"
+        else:
+            args_text = _carry_excerpt(json.dumps(key_args, ensure_ascii=False, default=str), 160)
+            has_args = bool(key_args)
         result_content = result.get("content") or "(empty result)"
         result_ids = _carry_identifiers(result_content)
-        if not force and not key_args and not result_ids:
+        if not force and not has_args and not result_ids:
             continue
         item = f"- {_carry_code(html.escape(name))}"
-        if key_args:
+        if has_args:
             item += f" {_carry_code(html.escape(args_text))}"
         if result_ids:
             item += f" {_carry_code(html.escape(result_ids))}"
@@ -191,6 +203,26 @@ def format_tool_result_carry(
 _CARRY_SPAN_RE = re.compile(r"(`+) ?(.*?) ?\1(?!`)")
 
 
+def _legacy_compliance_arguments(name: str, text: str) -> str:
+    """Key=value arguments written before compliance receipts used JSON."""
+    if not name.startswith(("compliance_", "nerc_cip_")) or "=" not in text:
+        return ""
+    parsed: dict[str, str] = {}
+    for piece in re.split(r",\s+(?=[A-Za-z_][A-Za-z0-9_]*=)", text):
+        key, separator, value = piece.partition("=")
+        normalized = key.strip().casefold()
+        if (
+            not separator
+            or not normalized
+            or normalized in {"id", "index"}
+            or normalized.endswith(("_id", "_ids"))
+            or ";" in value
+        ):
+            continue
+        parsed[key.strip()] = value.strip()
+    return json.dumps(parsed, ensure_ascii=False) if parsed else ""
+
+
 def _restore_carried_call(line: str, call_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """One receipt line as the tool call and tool message it was written from."""
     spans = [html.unescape(match.group(2)) for match in _CARRY_SPAN_RE.finditer(line)]
@@ -200,10 +232,14 @@ def _restore_carried_call(line: str, call_id: str) -> tuple[dict[str, Any], dict
     arguments = "{}"
     if rest:
         try:
-            if isinstance(json.loads(rest[0]), dict):
-                arguments = rest.pop(0)
+            parsed = json.loads(rest[0])
         except json.JSONDecodeError:
-            pass
+            parsed = None
+        if isinstance(parsed, dict):
+            arguments = rest.pop(0)
+        elif legacy := _legacy_compliance_arguments(name, rest[0]):
+            arguments = legacy
+            rest.pop(0)
     return (
         {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}},
         {
