@@ -212,6 +212,8 @@ def _receipt_field(key: str, value: Any) -> Any | None:
             "snippet",
             "content",
             "text",
+            # a finished edit's source fingerprint — pixels, not the temp file
+            "source_pixels_sha256",
         }
         or lowered.endswith(("_id", "_uuid", "_identifier", "_index", "_status", "_state"))
         or "url" in lowered

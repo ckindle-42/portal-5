@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -512,6 +513,24 @@ async def video_status(job_id: str, wait_s: float = DEFAULT_STATUS_WAIT_S) -> di
     return await _JOBS.status(job_id, wait_s=wait_s)
 
 
+def _availability(cfg: dict[str, str]) -> dict[str, Any]:
+    """Truthful availability, resolved exactly as the render path resolves it — never probed over the network."""
+    engine = cfg["engine"]
+    binary = VIDEO_MLX_WAN_BIN if engine == "wan" else VIDEO_MLX_BIN
+    if shutil.which(binary) is None:
+        return {"installed": False, "note": f"engine binary {binary!r} not found"}
+    if Path(cfg["model"]).expanduser().is_dir() or _cached_pack(cfg["model"]) is not None:
+        return {"installed": True}
+    return {
+        "installed": False,
+        "note": (
+            f"{cfg['model']} is not on this machine; the engine is handed the value at "
+            "render time and fetches repo-id values from Hugging Face then, so whether "
+            "it can run now cannot be told from here"
+        ),
+    }
+
+
 @mcp.tool()
 async def video_models() -> dict[str, Any]:
     """List the configured video models: engine, model argument, audio support, availability."""
@@ -523,9 +542,7 @@ async def video_models() -> dict[str, Any]:
             "audio": cfg["engine"] == "ltx",  # LTX renders synchronized audio; Wan is silent
             "default": key == VIDEO_MLX_DEFAULT_MODEL,
         }
-        if cfg["engine"] == "wan":
-            # mlx-video's --model-dir takes a locally converted MLX dir.
-            entry["installed"] = Path(cfg["model"]).expanduser().is_dir()
+        entry.update(_availability(cfg))
         roster[key] = entry
     return {"success": True, "models": roster}
 
