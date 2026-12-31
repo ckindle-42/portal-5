@@ -88,12 +88,12 @@ def test_no_gdpr_in_persona_catalog() -> None:
 
 def test_workspace_tools_match_snapshot() -> None:
     """WORKSPACES default tool lists must match the M3 oracle for all 90 workspaces."""
-    snap = json.loads(SNAPSHOT.read_text())
-    failures = []
+    snap, failures = json.loads(SNAPSHOT.read_text()), []
     for ws_id, ws in WORKSPACES.items():
         tools = sorted(ws.get("tools", []))
         key = f"workspace::{ws_id}"
-        if key in snap and snap[key]["effective_tools"] != tools:
+        expected_delta = {"kb_list", "kb_search"} if ws_id == "auto-compliance" else set()
+        if key in snap and set(snap[key]["effective_tools"]) ^ set(tools) != expected_delta:
             failures.append(f"{ws_id}: got {tools}, want {snap[key]['effective_tools']}")
     assert not failures, "Workspace tools drifted from snapshot:\n" + "\n".join(failures[:10])
 

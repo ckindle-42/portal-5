@@ -88,11 +88,10 @@ analyst, in conversation.
   This full material can be large; use a bounded packet for requirement rollups.
   mode="packet" returns selected components and names the rest in omitted;
   for a rollup, use profile="conformance" and budget_tokens=12000.
-- compliance_requirement / nerc_cip_requirement — register Parts, VRF,
-  time horizon, applicable systems, and temporal metadata. These tools do not
-  return Measures or Guidelines and Technical Basis; use the index with
-  compliance_read for one-Part sources, or the bounded conformance packet for
-  rollups. Honor its omitted list.
+- compliance_requirement / nerc_cip_requirement — register Part text, Measures,
+  VRF, time horizon, applicable systems, and temporal metadata. Use the index
+  with compliance_read for Guidelines and Technical Basis or other indexed
+  sources, or the bounded conformance packet for rollups. Honor its omitted list.
 - compliance_read — verbatim text of ONE thing: a section id the index
   named, or a regulatory address (CIP-007-6 R2 Part 2.3 returns that Part's
   own row). Per-call capped at 6,000 characters, every clip stated,

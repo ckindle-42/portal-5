@@ -10,6 +10,7 @@ from typing import Any
 
 from portal.platform.inference.router.tool_repeat import (
     TOOL_RESULT_REFUSED_PREFIX,
+    TOOL_RESULT_TRUNCATED_PREFIX,
     tool_result_was_truncated,
 )
 from portal.platform.inference.router.trace import note as trace_note
@@ -23,7 +24,7 @@ _SOURCE_TOOLS = {
     "compliance_context",
     "compliance_ask",
 }
-_TEXT_FIELDS = ("text", "verbatim_text")
+_TEXT_FIELDS = ("text", "verbatim_text", "measure_text")
 _LABEL_FIELDS = ("document_title", "document", "logical_id", "title", "path", "headings")
 _SCOPE_NOTICE = (
     "\n\nThis comparison is limited to the retrieved evidence and cannot certify compliance."
@@ -56,6 +57,10 @@ _QUOTE_REQUIRED_NOTICE = (
     "\n\nCitation missing: this answer names a requirement but has no quoted span verified "
     "against this turn's tool text."
 )
+_RANKED_SEARCH_NOTICE = (
+    "\n\nA ranked compliance search is not exhaustive and cannot establish that a source is "
+    "absent from the library."
+)
 _REQUIREMENT_ID = re.compile(r"\b(CIP-\d{3}-[\w.]+\s+R\d+)\b", re.IGNORECASE)
 _PART_ID = re.compile(
     r"\b(?P<part_id>CIP-\d{3}-[\w.]+\s+R\d+\s+Part\s+\d+(?:\.\d+)*)\b",
@@ -85,6 +90,7 @@ _IDENTITY_FIELDS = frozenset(
 _ELLIPSIS = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3}|…")
 #: An ellipsis may shorten a quote but not flip it: a gap carrying a negation is never faithful.
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|none|nothing|without)\b", re.IGNORECASE)
+_CLAUSE_BOUNDARY = re.compile(r"[.!?;:]")
 _MIN_ELLIPSIS_FRAGMENT_CHARS = 16
 #: An echo may omit words but keeps at least half of a contiguous span of the asker's text.
 _ECHO_WINDOW_FACTOR = 2
@@ -167,7 +173,7 @@ def _part_in_force(part: dict[str, Any], identity: str, valid_at: str) -> bool:
     return not ((valid_from and valid_at < valid_from) or (valid_to and valid_at >= valid_to))
 
 
-def _source_entries(payload: Any, *, valid_at: str = "") -> Iterator[tuple[str, str, str]]:
+def _source_entries(payload: Any, *, valid_at: str = "") -> Iterator[tuple[str, str, str, str]]:
     """Every source text in a tool payload; only a Part's own text is Part-bound."""
     if isinstance(payload, list):
         for item in payload:
@@ -177,23 +183,39 @@ def _source_entries(payload: Any, *, valid_at: str = "") -> Iterator[tuple[str, 
         return
     label = _label_of(payload)
     identity = _part_identity(payload.get("id") or payload.get("requirement_id"))
-    texts = [
-        payload[field]
-        for field in _TEXT_FIELDS
-        if isinstance(payload.get(field), str) and payload[field]
-    ]
-    if identity:
-        if _part_in_force(payload, identity, valid_at):
-            for text in texts:
-                yield identity, identity, text
-    else:
-        for text in texts:
-            yield "", label, text
+    for field in _TEXT_FIELDS:
+        text = payload.get(field)
+        if not isinstance(text, str) or not text:
+            continue
+        if identity and not _part_in_force(payload, identity, valid_at):
+            continue
+        if field == "measure_text":
+            measure_label = f"{identity or label} — Measures"
+            yield "", measure_label, text, field
+        elif identity:
+            yield identity, identity, text, field
+        else:
+            yield "", label, text, field
     for key, child in payload.items():
         if key in _TEXT_FIELDS:
             continue
         if isinstance(child, (dict, list)):
             yield from _source_entries(child, valid_at=valid_at)
+
+
+def _field_value_visible(content: str, field: str, value: str) -> bool:
+    key = re.escape(json.dumps(field, ensure_ascii=False))
+    for ascii_only in (False, True):
+        token = json.dumps(value, ensure_ascii=ascii_only)
+        if len(token) > len(content):
+            continue
+        start = content.find(token)
+        while start >= 0:
+            prefix = content[max(0, start - len(key) - 8) : start]
+            if re.search(key + r"\s*:\s*$", prefix):
+                return True
+            start = content.find(token, start + len(token))
+    return False
 
 
 def _line_bounds(text: str, start: int, end: int) -> tuple[int, int]:
@@ -376,7 +398,7 @@ def _strings(value: Any) -> Iterator[str]:
 
 
 def _gap_faithful(gap: str) -> bool:
-    return _NEGATION.search(gap) is None
+    return _NEGATION.search(gap) is None and _CLAUSE_BOUNDARY.search(gap) is None
 
 
 def _quote_in_source(folded: str, source: str) -> bool:
@@ -468,6 +490,7 @@ class ComplianceQuotes:
         self.changed = False
         self.pending = ""
         self.source_tools_seen = False
+        self.ranked_search_seen = False
         self.positive_result_seen = False
         self.positive_result_with_failed_read = False
         self.requirement_named = False
@@ -477,7 +500,8 @@ class ComplianceQuotes:
         self.shortened = False
         self.verified_quotes: list[tuple[str, str]] = []
         self.heading_seen = False
-        self._observed: dict[int, tuple[bool, set[str]]] = {}
+        self._observed: dict[int, tuple[tuple[bool, set[str]], Any]] = {}
+        self.omitted_source_labels: set[str] = set()
         self._in_details = False
         self.user_words: list[list[str]] = []
 
@@ -513,26 +537,101 @@ class ComplianceQuotes:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
             self.source_tools_seen = True
+            self.ranked_search_seen |= result.get("name") == "compliance_search"
             try:
                 payload = json.loads(result.get("content") or "{}")
             except (TypeError, ValueError, RecursionError):
                 payload = None
-            self._observed[id(result)] = _payload_facts(payload)
+            self._observed[id(result)] = (_payload_facts(payload), payload)
+
+    def _remember_visible_sources(self, payload: Any, visible: str) -> list[str]:
+        valid_at = payload.get("valid_at") if isinstance(payload, dict) else ""
+        omitted: set[str] = set()
+        for part_id, label, source, field in _source_entries(
+            payload, valid_at=valid_at if isinstance(valid_at, str) else ""
+        ):
+            if not _field_value_visible(visible, field, source):
+                omitted.add(label)
+                continue
+            folded = normalize_verbatim(source)
+            if not folded:
+                continue
+            if part_id:
+                self.part_sources.setdefault(part_id, set()).add(folded)
+                self.part_labels.setdefault(part_id, label)
+            else:
+                self.other_sources.setdefault(folded, label)
+        self.omitted_source_labels.update(omitted)
+        return sorted(omitted)
+
+    def _annotate_truncated_result(
+        self, result: dict[str, Any], content: str, visible: str, omitted: list[str]
+    ) -> None:
+        marker = content.rsplit("\n", maxsplit=1)[-1]
+        if not omitted or not marker.startswith(TOOL_RESULT_TRUNCATED_PREFIX):
+            return
+        old_omitted = marker[len(TOOL_RESULT_TRUNCATED_PREFIX) : -len(" bytes.]")]
+        if not old_omitted.isdigit():
+            return
+        note = (
+            "Source text also omitted: "
+            + "; ".join(omitted)
+            + ". Read a listed source before quoting it."
+        )
+        maximum_bytes = len(content.encode("utf-8"))
+        visible_bytes = visible.encode("utf-8")
+        note_bytes = len(note.encode("utf-8"))
+        if note_bytes + 2 >= maximum_bytes:
+            return
+        prefix_bytes = visible_bytes
+        while True:
+            prefix = prefix_bytes.decode("utf-8", errors="ignore")
+            kept_bytes = prefix.encode("utf-8")
+            removed_bytes = len(visible_bytes) - len(kept_bytes)
+            updated_marker = (
+                f"{TOOL_RESULT_TRUNCATED_PREFIX}{int(old_omitted) + removed_bytes} bytes.]"
+            )
+            updated = f"{prefix}\n{note}\n{updated_marker}"
+            overflow = len(updated.encode("utf-8")) - maximum_bytes
+            if overflow <= 0:
+                result["content"] = updated
+                return
+            if not prefix_bytes:
+                return
+            prefix_bytes = prefix_bytes[: max(0, len(prefix_bytes) - overflow)]
+
+    def _handle_budgeted_result(
+        self, result: dict[str, Any], content: str, observed_payload: Any
+    ) -> bool:
+        if content.startswith(TOOL_RESULT_REFUSED_PREFIX):
+            if isinstance(observed_payload, (dict, list)):
+                self._remember_visible_sources(observed_payload, "")
+            self._failed_read()
+            return True
+        if not tool_result_was_truncated(content):
+            return False
+        visible, _, _ = content.rpartition("\n")
+        omitted = self._remember_visible_sources(observed_payload, visible)
+        self._annotate_truncated_result(result, content, visible, omitted)
+        self._failed_read()
+        return True
 
     def add_results(self, results: list[dict[str, Any]]) -> None:
         for result in results:
             if result.get("name") not in _SOURCE_TOOLS:
                 continue
             self.source_tools_seen = True
+            self.ranked_search_seen |= result.get("name") == "compliance_search"
             observed = self._observed.pop(id(result), None)
+            observed_payload = None
             if observed is not None:
-                self._apply_facts(observed)
+                facts, observed_payload = observed
+                self._apply_facts(facts)
             content = result.get("content")
             if not isinstance(content, str) or not content:
                 self._failed_read()
                 continue
-            if content.startswith(TOOL_RESULT_REFUSED_PREFIX) or tool_result_was_truncated(content):
-                self._failed_read()
+            if self._handle_budgeted_result(result, content, observed_payload):
                 continue
             try:
                 payload = json.loads(content)
@@ -548,7 +647,7 @@ class ComplianceQuotes:
                 continue
             self._remember_sections(payload)
             valid_at = payload.get("valid_at")
-            for part_id, label, source in _source_entries(
+            for part_id, label, source, _field in _source_entries(
                 payload, valid_at=valid_at if isinstance(valid_at, str) else ""
             ):
                 folded = normalize_verbatim(source)
@@ -810,6 +909,14 @@ class ComplianceQuotes:
             notices.append(_SCOPE_NOTICE)
         if self.changed:
             notices.append(_UNVERIFIED_NOTICE)
+        if self.ranked_search_seen:
+            notices.append(_RANKED_SEARCH_NOTICE)
+        if self.omitted_source_labels:
+            labels = "; ".join(sorted(self.omitted_source_labels))
+            notices.append(
+                "\n\nSource text omitted by the tool-result byte budget: "
+                f"{labels}. Read a listed source before quoting or claiming it is absent."
+            )
         if self.shortened:
             notices.append(_SHORTENED_NOTICE)
         if self.echo_marked:

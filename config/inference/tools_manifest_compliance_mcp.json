@@ -474,7 +474,7 @@
   "type": "function",
   "function": {
    "name": "compliance_requirement",
-   "description": "The requirement with Parts, atoms and effectivity by validity interval \u2014 verbatim text capped at 6,000 chars per call, clips stated. Start here.",
+   "description": "The requirement with Parts, official verbatim text, register Measures, atoms and effectivity by validity interval \u2014 source text capped at 6,000 chars per call with every clip stated. Start here.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -788,7 +788,7 @@
   "type": "function",
   "function": {
    "name": "nerc_cip_requirement",
-   "description": "One NERC CIP requirement resolved by validity interval: id, verbatim text (6,000-char per-call cap, clips stated), atoms, effectivity.",
+   "description": "One NERC CIP requirement resolved by validity interval: Part text and register Measures in parts[], plus atoms and effectivity. Source text has a 6,000-char per-call cap and every clip is stated.",
    "parameters": {
     "type": "object",
     "properties": {

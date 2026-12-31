@@ -211,6 +211,7 @@ def _register_part(
         "id": node.id,
         "standard": node.standard,
         "verbatim_text": text,
+        "measure_text": curated["measure_text"] or node.measure_text,
         "text_source": curated["source"],
         "atoms": [atom.to_record() for atom in atoms],
         "expression": expression_for(atoms, text),
@@ -314,6 +315,7 @@ def _store_part_contract(
         **entry,
         "standard": standard,
         "verbatim_text": text,
+        "measure_text": str(entry.get("measure_text") or ""),
         "text_source": "canonical store",
         "atoms": [atom.to_record() for atom in atoms],
         "expression": expression_for(atoms, text),
@@ -499,7 +501,7 @@ def compliance_requirement(
     max_chars: int = 6000,
     include_dual_document: bool = False,
 ) -> dict[str, Any]:
-    """Resolve governing requirements by validity interval and return atoms.
+    """Resolve governing requirements by validity interval and return source text and atoms.
 
     Phase 5: both clocks are applied. ``valid_at`` selects what governed the
     requested moment and ``known_at`` selects what this store knew then —
@@ -508,9 +510,9 @@ def compliance_requirement(
     Effectivity comes from the canonical store's registry-sourced
     assertions, never from filenames.
 
-    Text ceiling: ``max_chars`` (default 6,000) bounds the verbatim text this
-    ONE call returns, shared across the matched parts; every clip is STATED
-    in ``truncation``, and a rollup whose budget ran out names where."""
+    Text ceiling: ``max_chars`` (default 6,000) bounds the source text this
+    ONE call returns, shared across matched parts; every clip is STATED in
+    ``truncation``, and a rollup whose budget ran out names where."""
     try:
         from portal.modules.compliance.core.cip_register import Register
         from portal.modules.compliance.core.engine import parse_iso_date
@@ -1868,6 +1870,9 @@ def _ceiling(
         part["verbatim_text"] = _cut(
             str(part.get("verbatim_text", "")), f"{part.get('id', '')}:verbatim_text"
         )
+        part["measure_text"] = _cut(
+            str(part.get("measure_text", "")), f"{part.get('id', '')}:measure_text"
+        )
         for atom in part.get("atoms") or []:
             atom["verbatim_text"] = _cut(
                 str(atom.get("verbatim_text", "")),
@@ -1888,13 +1893,23 @@ def _parts_delivery(parts: list[dict[str, Any]], truncation: dict[str, Any]) -> 
         for entry in truncation.get("clipped", [])
         if isinstance(entry, dict)
     }
+    clipped_fields = {
+        str(entry.get("where") or "")
+        for entry in truncation.get("clipped", [])
+        if isinstance(entry, dict)
+    }
     missing = []
+    measures_missing = []
     seen: set[str] = set()
     for index, (part_id, part) in enumerate(zip(part_ids, parts, strict=True)):
         if not part_id:
             missing.append(f"part[{index}]")
         elif (part_id in clipped_ids or not part.get("verbatim_text")) and part_id not in seen:
             missing.append(part_id)
+        if part_id and (
+            not part.get("measure_text") or f"{part_id}:measure_text" in clipped_fields
+        ):
+            measures_missing.append(part_id)
         seen.add(part_id)
     return {
         "parts_count": len(part_ids),
@@ -1906,6 +1921,8 @@ def _parts_delivery(parts: list[dict[str, Any]], truncation: dict[str, Any]) -> 
             and not missing
         ),
         "missing": missing,
+        "measure_text_complete": not measures_missing,
+        "measures_missing": measures_missing,
     }
 
 
@@ -1947,6 +1964,8 @@ def compliance_search(
             top_k=top_k,
             max_chars=max_chars,
         )
+        result["complete"] = False
+        result["incomplete_reason"] = "ranked top-k retrieval is not an exhaustive corpus census"
         if (
             include_dual_document
             and not requirement.strip()
@@ -2521,10 +2540,10 @@ def _blend_query(question: str, refs: list[Any]) -> tuple[str, dict[str, Any]]:
             "chars_added": 0,
             "truncated": False,
         }
-    from portal.modules.compliance.core.cip_register import Register
+    from portal.modules.compliance.core.cip_register import node_index
 
     try:
-        nodes = Register.load().nodes
+        nodes = list(node_index().values())
     except Exception as exc:  # noqa: BLE001 - retrieval can still run without expansion
         return question, {"status": "unavailable", "detail": str(exc)[:160]}
     selected: dict[str, str] = {}
@@ -2858,8 +2877,77 @@ def _blend_traceability(
     }
 
 
+def _blend_register_sources(requirement_ids: list[str]) -> list[dict[str, Any]]:
+    from portal.modules.compliance.core.cip_register import node_index
+    from portal.modules.compliance.core.curated_corpus import requirement_text
+
+    nodes = node_index()
+    sources = []
+    for identity in requirement_ids:
+        node = nodes.get(identity)
+        if node is None:
+            continue
+        curated = requirement_text(node.id)
+        document = f"NERC CIP Reliability Standard {node.standard}"
+        section = f"{node.requirement} Part {node.part}" if node.part else node.requirement
+        requirement = f"{node.standard} {node.requirement}"
+        for suffix, kind, text in (
+            ("requirement", "standard obligation", curated["verbatim_text"] or node.verbatim_text),
+            ("measures", "NERC Measures", curated["measure_text"] or node.measure_text),
+        ):
+            if not text:
+                continue
+            sources.append(
+                {
+                    "source_id": f"{node.id}::{suffix}",
+                    "document": document,
+                    "section": f"{section} — {suffix}",
+                    "kind": kind,
+                    "source_kind": "public NERC register",
+                    "requirement_ids": [requirement],
+                    "source_pdf": node.source_pdf,
+                    "pages": node.source_pages,
+                    "text": text,
+                }
+            )
+    return sources
+
+
+def _budget_evidence_sources(
+    sources: list[dict[str, Any]], budget_tokens: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+    from portal.modules.compliance.core.reading_assembly import CHARS_PER_TOKEN
+
+    budget_bytes = int(max(0, min(int(budget_tokens), 12_000)) * CHARS_PER_TOKEN)
+    kept = []
+    omitted = []
+    used_bytes = 0
+    for source in sources:
+        size = len(json.dumps(source, ensure_ascii=False).encode("utf-8"))
+        if used_bytes + size > budget_bytes:
+            omitted.append(
+                {
+                    "source": source.get("source_id")
+                    or source.get("section_id")
+                    or "unnamed source",
+                    "document": source.get("document", ""),
+                    "section": source.get("section", ""),
+                    "bytes": size,
+                    "reason": "exceeds the remaining evidence budget",
+                }
+            )
+            continue
+        kept.append(source)
+        used_bytes += size
+    return kept, omitted, budget_bytes, used_bytes
+
+
 def _build_evidence_packet(
-    repo: Any, question: str, ref: str, context: list[str] | None = None
+    repo: Any,
+    question: str,
+    ref: str,
+    context: list[str] | None = None,
+    budget_tokens: int = 12_000,
 ) -> dict[str, Any]:
     refs = _blend_refs(repo, question, ref)
     query, expansion = _blend_query(question, refs)
@@ -2869,13 +2957,25 @@ def _build_evidence_packet(
     sources: dict[str, dict[str, Any]] = {}
     retrieval = _blend_retrieval(repo, query, refs, sources)
     traceability = _blend_traceability(repo, refs, sources)
+    ordered_sources = [
+        *_blend_register_sources(expansion.get("requirement_ids", [])),
+        *sources.values(),
+    ]
+    included_sources, omitted_sources, source_budget, source_bytes = _budget_evidence_sources(
+        ordered_sources, budget_tokens
+    )
+    retrieval["source_count_included"] = sum(
+        1 for source in included_sources if source.get("retrieval")
+    )
     return {
         "references": [str(item) for item in refs],
         "requirement_ids": [str(item) for item in refs if item.requirement],
         "query_expansion": expansion,
         "retrieval": retrieval,
         "traceability": traceability,
-        "sources": list(sources.values()),
+        "sources": included_sources,
+        "omitted_sources": omitted_sources,
+        "source_budget": {"budget_bytes": source_budget, "used_bytes": source_bytes},
     }
 
 
@@ -2887,7 +2987,8 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
         "Evidence packet status:",
         f"retrieval complete={retrieval.get('complete', False)}; "
         f"reason={retrieval.get('incomplete_reason', '')}; "
-        f"sources={retrieval.get('source_count', 0)}",
+        f"sources={retrieval.get('source_count', 0)}; "
+        f"included={retrieval.get('source_count_included', retrieval.get('source_count', 0))}",
         f"traceability applicable={traceability.get('applicable', False)}; "
         f"complete={traceability.get('complete', False)}; "
         f"sources={traceability.get('source_count', 0)}",
@@ -2917,11 +3018,17 @@ def _render_evidence_packet(packet: dict[str, Any]) -> str:
         ]
         labels = (
             f"[{source.get('kind')} | {source.get('document')} | {source.get('section')} | "
-            f"{source.get('section_id')} | {refs}"
+            f"{source.get('source_id') or source.get('section_id')} | {refs}"
             + (f" | links: {', '.join(edge_labels)}" if edge_labels else "")
             + "]"
         )
         lines.extend((labels, str(source.get("text") or "")))
+    for omitted in packet.get("omitted_sources", []):
+        lines.append(
+            f"Source omitted: {omitted.get('source')} | {omitted.get('document')} | "
+            f"{omitted.get('section')} | {omitted.get('bytes')} bytes; "
+            f"{omitted.get('reason')}"
+        )
     if not packet.get("sources"):
         lines.append("No source text was returned.")
     return "\n\n".join(lines)
@@ -3273,7 +3380,7 @@ def compliance_ask(
         if not valid_at and (evidence_blend or store):
             # Blended packet for interactive reads; measured reader only for store=False calls.
             context = conversation_context or []
-            packet = _build_evidence_packet(repo, question, ref, context)
+            packet = _build_evidence_packet(repo, question, ref, context, budget_tokens)
             return _answer_evidence_packet(question, packet, model or reading_seat(), context)
         if not valid_at:
             measured = requirement_reader.read_curated_requirement(
