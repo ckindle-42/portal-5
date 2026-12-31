@@ -92,6 +92,7 @@ from portal.platform.inference.router.tool_repeat import (
     prepare_toolless_finalizer,
     tool_result_byte_budget,
     tool_results_refused,
+    tool_results_terminal_failure,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
@@ -1792,7 +1793,7 @@ async def _run_ns_tool_hop(
     )
     if loop.quote_filter is not None:
         loop.quote_filter.add_results(dispatched)
-    if tool_results_refused(dispatched):
+    if tool_results_refused(dispatched) or tool_results_terminal_failure(dispatched):
         loop.guard.force_synthesis = True
     last_hop = loop.hops >= max_hops or loop.guard.force_synthesis or spent_batch
     synth_body, synth_choice = _build_ns_synthesis_body(req_body, loop, last_hop, spent_batch)

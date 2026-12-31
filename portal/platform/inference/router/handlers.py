@@ -63,6 +63,7 @@ from portal.platform.inference.router.disconnect import (
 )
 from portal.platform.inference.router.eval_gate import (
     apply_backend_pin,
+    bind_attached_images,
     bind_attached_uploads,
     bind_chat_id,
     bind_conversation_turns,
@@ -1533,6 +1534,7 @@ async def _prepare_request_context(
         body = _inject_attached_files(body)
     bind_eval_scope(body)
     bind_attached_uploads(body)
+    bind_attached_images(body)
     bind_chat_id(body)
     bind_conversation_turns(body)
     if is_bite:

@@ -140,6 +140,7 @@ from portal.platform.inference.router.tool_repeat import (
     prepare_toolless_finalizer,
     tool_result_byte_budget,
     tool_results_refused,
+    tool_results_terminal_failure,
 )
 from portal.platform.inference.router.tools import (
     _dispatch_tool_call,
@@ -2261,7 +2262,7 @@ def _apply_dispatched_tool_results(
     )
     if turn.quote_filter is not None:
         turn.quote_filter.add_results(dispatch_results)
-    if tool_results_refused(dispatch_results):
+    if tool_results_refused(dispatch_results) or tool_results_terminal_failure(dispatch_results):
         turn.repeat_guard.force_synthesis = True
     if action.cited:
         _arm_final_answer(turn.current_body, turn.repeat_guard, cited=True)

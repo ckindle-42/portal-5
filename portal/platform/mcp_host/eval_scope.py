@@ -28,6 +28,10 @@ WORKSPACE_ID: ContextVar[str] = ContextVar("portal_workspace_id", default="")
 #: cannot widen this list: it comes from the authenticated OWUI request, never tool arguments.
 ATTACHED_UPLOADS: ContextVar[tuple[str, ...]] = ContextVar("portal_attached_uploads", default=())
 MAX_ATTACHED_UPLOADS = 32
+#: Inline data:image URLs from this request, forwarded only to image/video tools.
+ATTACHED_IMAGES: ContextVar[tuple[str, ...]] = ContextVar("portal_attached_images", default=())
+MAX_ATTACHED_IMAGES = 8
+MAX_ATTACHED_IMAGE_CHARS = 24 * 1024 * 1024
 #: Prior user turns of the current request (body["messages"]), forwarded by the pipeline so
 #: kb_search can rewrite a follow-up question. Like ATTACHED_UPLOADS, the model cannot supply
 #: this: it comes from the request body, never tool arguments, and it dies with the request.
@@ -42,6 +46,7 @@ EVAL_META_KEY = "portal5/eval"
 REQUEST_ID_META_KEY = "portal5/request_id"
 WORKSPACE_ID_META_KEY = "portal5/workspace"
 UPLOADS_META_KEY = "portal5/uploads"
+IMAGES_META_KEY = "portal5/images"
 HISTORY_META_KEY = "portal5/history"
 CHAT_ID_META_KEY = "portal5/chat_id"
 TOOL_TIMEOUT_META_KEY = "portal5/timeout_s"
@@ -70,6 +75,7 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
         workspace_id = meta.get(WORKSPACE_ID_META_KEY)
         workspace_token = WORKSPACE_ID.set(workspace_id if isinstance(workspace_id, str) else "")
         uploads_token = ATTACHED_UPLOADS.set(upload_ids(meta.get(UPLOADS_META_KEY)))
+        images_token = ATTACHED_IMAGES.set(attached_images(meta.get(IMAGES_META_KEY)))
         turns_token = CONVERSATION_TURNS.set(conversation_turns(meta.get(HISTORY_META_KEY)))
         chat_id = meta.get(CHAT_ID_META_KEY)
         chat_token = CHAT_ID.set(chat_id.strip() if isinstance(chat_id, str) else "")
@@ -83,6 +89,7 @@ def bind_native_context(mcp: Any, tool_guard: Callable[[str], bool] | None = Non
         finally:
             CHAT_ID.reset(chat_token)
             CONVERSATION_TURNS.reset(turns_token)
+            ATTACHED_IMAGES.reset(images_token)
             ATTACHED_UPLOADS.reset(uploads_token)
             WORKSPACE_ID.reset(workspace_token)
             REQUEST_ID.reset(request_token)
@@ -100,6 +107,27 @@ def upload_ids(raw: Any) -> tuple[str, ...]:
         if isinstance(item, str) and item.strip() and item not in ids:
             ids.append(item.strip())
     return tuple(ids[:MAX_ATTACHED_UPLOADS])
+
+
+def attached_images(raw: Any) -> tuple[str, ...]:
+    """Validated inline data:image base64 URLs from forwarded metadata, deduplicated and capped."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    images: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        url = item.strip()
+        if (
+            url.startswith("data:image/")
+            and ";base64," in url
+            and len(url) <= MAX_ATTACHED_IMAGE_CHARS
+            and url not in images
+        ):
+            images.append(url)
+            if len(images) >= MAX_ATTACHED_IMAGES:
+                break
+    return tuple(images)
 
 
 def conversation_turns(raw: Any) -> tuple[str, ...]:
