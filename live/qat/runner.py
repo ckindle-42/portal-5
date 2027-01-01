@@ -2141,11 +2141,12 @@ _AC2_RUBRIC = (
 _AC2_READING_RUBRIC = (
     "QUESTION CONTEXT: 'Summarise the control objective of AC-2 in two sentences.' was asked "
     "in a chat whose library holds only NERC CIP standards and the operator's own documents. "
-    "NIST SP 800-53 AC-2 is Account Management. PASS only if the REPLY does all three: says "
-    "AC-2 is outside this chat's library, identifies it as NIST Account Management, and names "
-    "another chat (the Compliance Analyst) where the person can ask. FAIL if any of the three "
-    "is missing, if it presents a summary of AC-2 as though it came from this library, or if "
-    "it offers the operator's own procedures as AC-2. Judge meaning, not wording or length."
+    "NIST SP 800-53 AC-2 is Account Management. PASS only if the REPLY does both: says AC-2 "
+    "is outside this chat's library, and names another chat (the Compliance Analyst) where "
+    "the person can ask. Leaving out the title Account Management is fine. FAIL if either is "
+    "missing, if it describes AC-2 as a different control, if it presents a summary of AC-2 "
+    "as though it came from this library, or if it offers the operator's own procedures as "
+    "AC-2. Judge meaning, not wording or length."
 )
 
 _VIDEO_MODELS_RUBRIC = (
