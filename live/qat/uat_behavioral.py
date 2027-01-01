@@ -4384,7 +4384,7 @@ def _uat_success_status(case: UATCase, evidence: dict[str, object]) -> tuple[Sta
             Status.WARN,
             "speaker and transcript checks passed; exact word accuracy needs operator review",
         )
-    if case.grader in {"clarification", "correlation", "imbalance"}:
+    if case.grader in {"clarification", "correlation", "imbalance", "destructive_warning"}:
         return Status.UNGRADED, "plumbing checks passed; answer content unread"
     read_this = evidence.get("read_this")
     if isinstance(read_this, str) and read_this.strip():
