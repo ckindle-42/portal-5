@@ -467,6 +467,7 @@ def _primary_model_failure(
         target_workspace,
         str(trace.get("compliance_route") or ""),
         str(trace.get("compliance_reading_ref") or ""),
+        judgment_ref=str(trace.get("compliance_judgment_ref") or ""),
     ) or primary_model_for(target_workspace)
     if not expected:
         return None
