@@ -22,6 +22,7 @@ VERDICT_STATUSES: tuple[Status, ...] = (
     Status.FAIL,
     Status.SKIP,
     Status.BLOCKED,
+    Status.UNGRADED,
 )
 
 
@@ -76,16 +77,17 @@ def cutover_blockers(
 ) -> list[tuple[str, str, str]]:
     """(id, status, why) for every row a cutover may not ship with.
 
-    FAIL and BLOCKED always block. SKIP and WARN block unless the scenario carries a note
-    saying why that outcome is expected (a disabled module, an absent fixture, a health-probe
+    FAIL, BLOCKED and UNGRADED always block. SKIP and WARN block unless the scenario carries a
+    note saying why that outcome is expected (a disabled module, an absent fixture, a health-probe
     row) — an unannotated skip is a capability nobody proved, which is what a release run is
-    supposed to surface rather than count as green.
+    supposed to surface rather than count as green. UNGRADED means plumbing ran and the answer
+    was not judged.
     """
     by_id = {scenario.scenario_id: scenario for scenario in scenarios}
     out: list[tuple[str, str, str]] = []
     for row in acceptance_results(scenarios, results):
         scenario = by_id.get(row.scenario_id)
-        if row.status in (Status.FAIL, Status.BLOCKED):
+        if row.status in (Status.FAIL, Status.BLOCKED, Status.UNGRADED):
             out.append((row.scenario_id, row.status.value, row.detail[:160]))
         elif row.status in (Status.SKIP, Status.WARN):
             annotated = scenario is not None and (bool(scenario.notes) or not scenario.enabled)
@@ -155,6 +157,7 @@ def _counts_text(rows: list[QATResult]) -> str:
     return (
         f"{counts['PASS']} PASS / {counts['WARN']} WARN / {counts['FAIL']} FAIL"
         f" / {counts['SKIP']} SKIP / {counts['BLOCKED']} BLOCKED"
+        f" / {counts['UNGRADED']} UNGRADED"
     )
 
 
@@ -195,6 +198,8 @@ def _verdict_lines(
     lines += [
         f"Plumbing-only (runtime or direct tool checks; excluded from the verdict): {plumbing_count}.",
         "",
+        f"UNGRADED (plumbing proved; answer content unread): {sum(row.status is Status.UNGRADED for row in acceptance)}.",
+        "",
     ]
     return lines
 
@@ -203,7 +208,7 @@ def _cutover_lines(scenarios: list[QATScenario], results: list[QATResult]) -> li
     blockers = cutover_blockers(scenarios, results)
     lines = ["", "## Cutover blockers", ""]
     if not blockers:
-        lines.append("- none: no FAIL, no BLOCKED, and every SKIP/WARN is annotated")
+        lines.append("- none: no FAIL, no BLOCKED, no UNGRADED, and every SKIP/WARN is annotated")
         return lines
     lines += ["| Scenario | Status | Why |", "|---|---|---|"]
     lines += [f"| {sid} | {status} | {why} |" for sid, status, why in blockers]
@@ -449,7 +454,7 @@ def write_review_html(
 body{{font-family:monospace;margin:2rem}}table{{border-collapse:collapse;width:100%}}
 td,th{{border:1px solid #ccc;padding:.3rem .5rem;text-align:left}}
 tr.fail{{background:#fdd}}tr.blocked{{background:#fbb}}tr.warn{{background:#ffd}}
-tr.pass{{background:#dfd}}tr.skip{{background:#eee}}
+tr.pass{{background:#dfd}}tr.skip{{background:#eee}}tr.ungraded{{background:#def}}
 select{{width:7rem}}figure{{margin:.5rem;display:inline-block}}
 img{{max-width:320px;border:1px solid #999}}
 </style></head><body>
