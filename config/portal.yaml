@@ -713,63 +713,63 @@ host_jobs:
 aliases:
   auto-image:
     to: auto-audio::image
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Media family merge; retain live API callers during migration.
   auto-video:
     to: auto-audio::video
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Media family merge; retain live API callers during migration.
   auto-music:
     to: auto-audio::music
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Media family merge; retain live API callers during migration.
   auto-math:
     to: auto-reasoning::math
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: First engine-family merge; retain live API callers during migration.
   general-fast:
     to: auto-daily::fast
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Chat family merge; retain live API callers during migration.
   general-deep:
     to: auto-daily::deep
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Chat family merge; retain live API callers during migration.
   auto-nemotron:
     to: auto-daily::nemotron
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Chat family merge; retain live API callers during migration.
   auto-data:
     to: auto-research::data
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Research family merge; retain live API callers during migration.
   auto-extract-uncensored:
     to: auto-documents::extract-uncensored
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Documents family merge; retain live API callers during migration.
   auto-uncensored-throwaway:
     to: auto-general-uncensored::throwaway
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Uncensored family merge; retain live API callers during migration.
   auto-uncensored-throwaway::gemma4-heretic:
     to: auto-general-uncensored::throwaway-gemma4-heretic
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Uncensored family merge; retain live API callers during migration.
   auto-uncensored-throwaway::ornith15:
     to: auto-general-uncensored::throwaway-ornith15
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Uncensored family merge; retain live API callers during migration.
   auto-creative:
     to: auto-general-uncensored::creative
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Uncensored family merge; retain live API callers during migration.
   auto-cad:
     to: auto-coding::cad
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Coding family merge; retain live API callers during migration.
   compliance-reading:
     to: auto-compliance::reading
-    remove_after: 2026-12-31
+    remove_after: 2027-12-31
     reason: Compliance family merge; retain live API callers during migration.
 
 workspaces:

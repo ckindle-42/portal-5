@@ -229,7 +229,7 @@ Video is the heaviest media surface, so the engine stays a separate host install
 
 **What:** Generate full songs — lyrics/vocals or instrumental — from text. The engine is ACE-Step 1.5 XL-Turbo (the MiniMax-Music3 8-bit fallback was removed 2026-12-19; its weights are deleted).
 
-**Activate:** `./launch.sh install-music`, then `portal module enable music` and `./launch.sh sync-config`. Select `auto-audio::music` (alias `auto-music` through 2026-12-31). Tools: `music_start`, `music_status`, `music_models`, plus speech and transcription.
+**Activate:** `./launch.sh install-music`, then `portal module enable music` and `./launch.sh sync-config`. Select `auto-audio::music` (alias `auto-music` through 2027-12-31). Tools: `music_start`, `music_status`, `music_models`, plus speech and transcription.
 
 **How:** `music_mcp.py` (port 8912) does not hold weights. `music_start` admits memory, then spawns `music_worker` and returns a job id immediately. End that chat turn; in a later turn, poll `music_status(job_id, wait_s=20)`. A poll returns progress or the completed `download_url`, so a long render never has to outlive one chat request. Generation runs 8 steps and up to 600 seconds. Lyrics use `[Verse]`/`[Chorus]` or `[Instrumental]`. `task_type` is `text2music`, `repaint`, `cover`, or `extend`. Edits need `source`. Output is a wav in `generated/music`.
 
