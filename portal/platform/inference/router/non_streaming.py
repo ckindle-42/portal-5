@@ -23,7 +23,6 @@ from fastapi.responses import JSONResponse
 from portal.platform.inference.config import PersonaSpec
 from portal.platform.inference.model_addressing import workspace_context_limit
 from portal.platform.inference.router import safety_guard
-from portal.platform.inference.router.attack_ids import rewrite_attack_ids
 from portal.platform.inference.router.backend_introspect import (
     _approx_prompt_tokens,
     _backend_type_for_url,
@@ -60,6 +59,7 @@ from portal.platform.inference.router.metrics import (
     _toolless_synthesis_retried,
 )
 from portal.platform.inference.router.power import _record_engine_call, _record_usage
+from portal.platform.inference.router.provenance import provenance_footer
 from portal.platform.inference.router.refusal import (
     classify_refusal,
     free_idle_residents,
@@ -489,7 +489,9 @@ async def _run_non_streaming_chain(
                 type(exc).__name__,
                 exc,
             )
-        hop_text = rewrite_attack_ids("".join(hop_parts))
+        hop_text = "".join(hop_parts)
+        if footer := provenance_footer(hop_text, [], []):
+            hop_text += footer
         if hop_served:
             _record_engine_call(str(hop_body.get("model") or hop_model), workspace_id, hop_usage)
 
@@ -524,6 +526,20 @@ def _attach_published_links(data: dict[str, Any], results: list[dict[str, Any]] 
         msg["content"] += missing_published_suffix(msg["content"], results)
 
 
+def _append_provenance(
+    data: dict[str, Any],
+    calls: list[dict[str, Any]] | None,
+    results: list[dict[str, Any]] | None,
+) -> None:
+    """Append the turn's provenance line to each finished answer text."""
+    for choice in data.get("choices") or []:
+        msg = choice.get("message") or {}
+        if not isinstance(msg.get("content"), str) or msg.get("tool_calls"):
+            continue
+        if footer := provenance_footer(msg["content"], calls or [], results or []):
+            msg["content"] += footer
+
+
 def _apply_non_stream_response(
     data: dict[str, Any],
     backend: Any,
@@ -538,6 +554,7 @@ def _apply_non_stream_response(
     thinking_allowed: bool = True,
     published_results: list[dict[str, Any]] | None = None,
     quote_filter: ComplianceQuotes | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
 ) -> JSONResponse:
     """Normalise + record + wrap a completed non-streaming response dict.
 
@@ -565,8 +582,6 @@ def _apply_non_stream_response(
                 backend_id=backend.id,
                 thinking_allowed=thinking_allowed,
             )
-            if isinstance(msg.get("content"), str):
-                msg["content"] = rewrite_attack_ids(msg["content"])
             empty_answer = not str(msg.get("content") or "").strip()
             if choice.get("finish_reason") == "length" and not msg.get("tool_calls"):
                 content = msg.get("content") or ""
@@ -600,6 +615,7 @@ def _apply_non_stream_response(
             if isinstance(msg.get("content"), str) and not msg.get("tool_calls"):
                 msg["content"] = quotes.clean(msg["content"]) + quotes.finish()
 
+    _append_provenance(data, tool_calls, published_results)
     if tool_result_carry:
         for choice in data.get("choices") or []:
             msg = choice.get("message") or {}
@@ -1886,6 +1902,7 @@ async def _finalize_ns_response(
         thinking_allowed=thinking_allowed,
         published_results=loop.carry_results,
         quote_filter=loop.quote_filter,
+        tool_calls=loop.carry_tool_calls,
     )
 
 
