@@ -228,6 +228,27 @@ def _standard_text(node: dict[str, Any]) -> str:
     return "\n".join(str(piece) for piece in pieces if piece)
 
 
+def _governing_text(ref: str, node: dict[str, Any], corpus: dict[str, Any]) -> str:
+    """The requirement's text; a whole requirement carries the text of every Part under it."""
+    text = _standard_text(node)
+    if node.get("granularity") != "requirement":
+        return text
+    prefix = f"{ref} Part "
+    parts = [
+        (part_id.removeprefix(prefix), part)
+        for part_id, part in corpus.items()
+        if part_id.startswith(prefix)
+    ]
+    parts.sort(key=lambda item: [int(number) for number in re.findall(r"\d+", item[0])])
+    return "\n\n".join(
+        [text]
+        + [
+            f"Part {number}:\n{_standard_text({**part, 'lead_in_text': None})}"
+            for number, part in parts
+        ]
+    )
+
+
 def _report_document_progress(
     report_progress: Callable[[float, float, str], None],
     index: int,
@@ -428,15 +449,18 @@ def read_curated_requirement(
     report_progress: Callable[[float, float, str], None],
 ) -> dict[str, Any] | None:
     """Read a curated requirement with the measured selection and prompt sequence."""
-    node = curated_corpus._corpus().get(ref.strip())
+    corpus = curated_corpus._corpus()
+    node = corpus.get(ref.strip())
     if (
         node is None
         or node.get("granularity") not in {"requirement", "part"}
         or not str(node.get("standard") or "").startswith("CIP-")
     ):
         return None
-    standard = _standard_text(node)
-    selected = select_documents(repo, ref, standard_text=standard, question=question)
+    standard = _governing_text(ref.strip(), node, corpus)
+    # Selected on the requirement's own text: a Part's passing mention of another standard
+    # would pull that whole family in (CIP-003-8 R1: 11 documents became 60).
+    selected = select_documents(repo, ref, standard_text=_standard_text(node), question=question)
     public_docs = [
         {key: value for key, value in doc.items() if key != "full_text"} for doc in selected
     ]
