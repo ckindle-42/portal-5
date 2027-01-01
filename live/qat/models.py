@@ -16,6 +16,7 @@ class Status(StrEnum):
     FAIL = "FAIL"
     SKIP = "SKIP"
     BLOCKED = "BLOCKED"
+    UNGRADED = "UNGRADED"
 
 
 class DefectClass(StrEnum):

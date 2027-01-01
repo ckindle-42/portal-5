@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"sign-off  : {paths['html']}")
     print(
         f"status    : {counts['PASS']}P / {counts['WARN']}W / {counts['FAIL']}F"
-        f" / {counts['SKIP']}S / {counts['BLOCKED']}B"
+        f" / {counts['SKIP']}S / {counts['BLOCKED']}B / {counts['UNGRADED']}U"
     )
     smoke = report.smoke_ids(state.scenarios)
     intent = report.tool_intent_ids(state.scenarios)
@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"plumbing  : {plumbing} excluded from the acceptance verdict")
     blockers = report.cutover_blockers(state.scenarios, state.results)
     if blockers:
-        print(f"blockers  : {len(blockers)} (FAIL/BLOCKED or unannotated SKIP/WARN)")
+        print(f"blockers  : {len(blockers)} (FAIL/BLOCKED/UNGRADED or unannotated SKIP/WARN)")
         for sid, status, why in blockers[:20]:
             print(f"  - {sid} {status}: {why}")
         if len(blockers) > 20:
