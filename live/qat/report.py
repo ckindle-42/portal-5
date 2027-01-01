@@ -204,6 +204,37 @@ def _verdict_lines(
     return lines
 
 
+def _read_this_rows(results: list[QATResult]) -> list[tuple[str, str, str]]:
+    flagged: list[tuple[str, str, str]] = []
+    for row in results:
+        raw = row.evidence.get("read_this")
+        if isinstance(raw, str) and raw.strip():
+            flagged.append((row.scenario_id, row.status.value, raw.strip()))
+    return flagged
+
+
+def _html_detail(row: QATResult) -> str:
+    detail = row.detail[:200]
+    raw = row.evidence.get("read_this")
+    if isinstance(raw, str) and raw.strip() and raw.strip() not in detail:
+        return f"{detail} [read_this: {raw.strip()}]"
+    return detail
+
+
+def _read_this_lines(results: list[QATResult]) -> list[str]:
+    flagged = _read_this_rows(results)
+    lines = ["", "## Judge flagged for reading", ""]
+    if not flagged:
+        lines.append("- none")
+        return lines
+    lines.append(f"{len(flagged)} row(s) carry read_this.")
+    lines += ["", "| Scenario | Status | Reason |", "|---|---|---|"]
+    lines += [
+        f"| {sid} | {status} | {reason.replace('|', '\\|')} |" for sid, status, reason in flagged
+    ]
+    return lines
+
+
 def _cutover_lines(scenarios: list[QATScenario], results: list[QATResult]) -> list[str]:
     blockers = cutover_blockers(scenarios, results)
     lines = ["", "## Cutover blockers", ""]
@@ -390,6 +421,7 @@ def write_markdown(
             tool_intent_ids(scenarios),
         ),
         *_one_configuration_lines(acceptance),
+        *_read_this_lines(results),
     ]
     if provenance:
         lines += _provenance_lines(provenance, len(results))
@@ -435,7 +467,7 @@ def write_review_html(
             f"<tr class='{row.status.value.lower()}'><td>{html.escape(scenario.scenario_id)}"
             f"</td><td>{html.escape(check_type(scenario))}</td>"
             f"<td>{html.escape(scenario.model_slug)}</td>"
-            f"<td>{row.status.value}</td><td>{html.escape(row.detail[:200])}</td>"
+            f"<td>{row.status.value}</td><td>{html.escape(_html_detail(row))}</td>"
             f"<td><select data-sid='{html.escape(scenario.scenario_id)}'>"
             + "<option selected>PENDING</option>"
             + "".join(f"<option>{s.value}</option>" for s in VERDICT_STATUSES)

@@ -4377,6 +4377,21 @@ def _run_chat_case(
         )
 
 
+def _uat_success_status(case: UATCase, evidence: dict[str, object]) -> tuple[Status, str]:
+    """Map a no-error UAT grade to WARN, UNGRADED, or PASS. Graders still return list[str]."""
+    if case.grader == "stt_accuracy":
+        return (
+            Status.WARN,
+            "speaker and transcript checks passed; exact word accuracy needs operator review",
+        )
+    if case.grader in {"clarification", "correlation", "imbalance"}:
+        return Status.UNGRADED, "plumbing checks passed; answer content unread"
+    read_this = evidence.get("read_this")
+    if isinstance(read_this, str) and read_this.strip():
+        return Status.UNGRADED, read_this.strip()
+    return Status.PASS, "human-grade conversation and content checks passed"
+
+
 def _finalize_turns(
     client: OWUIClient,
     token: str,
@@ -4421,15 +4436,7 @@ def _finalize_turns(
         return _archive_chat(
             client, token, chat_id, scenario, options, _stamp_served(blocked, turns)
         )
-    status = Status.WARN if case.grader == "stt_accuracy" else Status.PASS
-    result_detail = "human-grade conversation and content checks passed"
-    if case.grader == "stt_accuracy":
-        result_detail = (
-            "speaker and transcript checks passed; exact word accuracy needs operator review"
-        )
-    elif case.grader in {"clarification", "correlation", "imbalance"}:
-        status = Status.UNGRADED
-        result_detail = "plumbing checks passed; answer content unread"
+    status, result_detail = _uat_success_status(case, evidence)
     result = QATResult(
         scenario.scenario_id,
         status,

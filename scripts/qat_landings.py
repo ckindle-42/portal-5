@@ -22,7 +22,7 @@ RUN_REL = "results/qat"
 CASE_TOKEN = re.compile(r"^(?:p0|s[0-9]|lc)-")
 
 #: Aggregate verdict order: a row takes its worst case/check status.
-RANK = {"PASS": 0, "WARN": 1, "SKIP": 2, "BLOCKED": 3, "MISSING": 4, "FAIL": 5}
+RANK = {"PASS": 0, "WARN": 1, "SKIP": 2, "BLOCKED": 3, "MISSING": 4, "UNGRADED": 5, "FAIL": 6}
 
 
 @dataclass(frozen=True)
@@ -471,7 +471,7 @@ def _execute(
         encoding="utf-8",
     )
     print(f"report: {report}")
-    if any(RANK.get(row.verdict, 5) >= RANK["MISSING"] for row in rows):
+    if any(RANK.get(row.verdict, RANK["FAIL"]) >= RANK["MISSING"] for row in rows):
         return 1
     if any(row.status == "unmapped" for row in rows):
         return 2

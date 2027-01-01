@@ -148,6 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"intent    : {len(intent_rows)} ordinary requests; tool routing only")
     print(f"smoke     : {len(smoke_rows)} turn + serving-model checks")
     print(f"plumbing  : {plumbing} excluded from the acceptance verdict")
+    flagged = report._read_this_rows(state.results)
+    print(f"read_this : {len(flagged)}")
+    for sid, status, reason in flagged:
+        print(f"  - {sid} {status}: {reason}")
     blockers = report.cutover_blockers(state.scenarios, state.results)
     if blockers:
         print(f"blockers  : {len(blockers)} (FAIL/BLOCKED/UNGRADED or unannotated SKIP/WARN)")
