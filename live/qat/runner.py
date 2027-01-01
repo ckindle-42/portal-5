@@ -1902,8 +1902,8 @@ def _run_pipeline_chat(settings: Settings, scenario: QATScenario) -> QATResult:
         )
     return QATResult(
         scenario.scenario_id,
-        _success_status(scenario),
-        _success_detail(scenario, "pipeline turn completed"),
+        _success_status(scenario, claim_evidence),
+        _success_detail(scenario, "pipeline turn completed", claim_evidence),
         served_model=served_model,
         backend=str(trace.get("backend") or ""),
         evidence={
@@ -2284,14 +2284,26 @@ def _content_claim_error(
     return None, {}
 
 
-def _success_status(scenario: QATScenario) -> Status:
+def _read_this_reason(evidence: dict[str, object]) -> str:
+    raw = evidence.get("read_this")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _success_status(scenario: QATScenario, evidence: dict[str, object] | None = None) -> Status:
+    if evidence and _read_this_reason(evidence):
+        return Status.UNGRADED
     if scn.content_claim(scenario) in _UNGRADED_CLAIMS:
         return Status.UNGRADED
     return Status.PASS
 
 
-def _success_detail(scenario: QATScenario, graded: str) -> str:
-    if _success_status(scenario) is Status.UNGRADED:
+def _success_detail(
+    scenario: QATScenario, graded: str, evidence: dict[str, object] | None = None
+) -> str:
+    reason = _read_this_reason(evidence or {})
+    if reason:
+        return reason
+    if _success_status(scenario, evidence) is Status.UNGRADED:
         return "plumbing checks passed; answer content unread"
     return graded
 
@@ -2524,11 +2536,11 @@ def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per che
         if picture_metrics:
             extra_evidence["picture_metrics"] = picture_metrics
             extra_evidence["picture_elapsed_s"] = picture_metrics.get("picture_elapsed_s")
-        status = _success_status(scenario)
+        status = _success_status(scenario, extra_evidence)
         result = QATResult(
             scenario.scenario_id,
             status,
-            _success_detail(scenario, "chat turn completed"),
+            _success_detail(scenario, "chat turn completed", extra_evidence),
             chat_id=chat_id,
             served_model=outcome.served_model,
             backend=str(outcome.trace.get("backend", "")),
