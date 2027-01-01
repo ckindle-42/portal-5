@@ -35,6 +35,7 @@ import httpx
 from portal.platform.inference.model_cards import card_sampling
 from portal.platform.inference.router.context_budget import fit_prompt_for_request as fit_context
 from portal.platform.inference.router.correlation import workspace_request_kwargs
+from portal.platform.inference.router.provenance import provenance_footer
 
 logger = logging.getLogger(__name__)
 _STREAM_HEARTBEAT_S = 15.0
@@ -1722,7 +1723,10 @@ def _deliver_council_content(
     reviewer_count: int,
     elapsed: float,
 ) -> str:
-    return f"{_answer_first(content)}\n\n{_audit_footer(aggregate, council, speed, reviewer_count, elapsed)}"
+    answer = f"{_answer_first(content)}\n\n{_audit_footer(aggregate, council, speed, reviewer_count, elapsed)}"
+    if footer := provenance_footer(content, [], []):
+        answer += footer
+    return answer
 
 
 async def run_council_review(

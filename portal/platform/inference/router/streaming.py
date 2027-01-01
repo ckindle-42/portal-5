@@ -44,7 +44,6 @@ from portal.platform.inference.config import PersonaSpec
 from portal.platform.inference.load_guard import note_failure, protect_failover
 from portal.platform.inference.model_addressing import workspace_context_limit
 from portal.platform.inference.router import no_answer
-from portal.platform.inference.router.attack_ids import AttackIdFilter, rewrite_attack_ids
 from portal.platform.inference.router.backend_introspect import (
     _backend_type_for_url,
     make_room_for_omlx,
@@ -104,6 +103,7 @@ from portal.platform.inference.router.non_streaming import (
     resolve_hop_target,
 )
 from portal.platform.inference.router.parallel_seat import release_omlx_fallback
+from portal.platform.inference.router.provenance import provenance_footer
 from portal.platform.inference.router.refusal import (
     candidate_model,
     classify_refusal,
@@ -787,8 +787,6 @@ def _json_completion_to_sse(
     content = message.get("content") or ""
     content_filter = ThinkTagFilter()
     visible = content_filter.feed(content, final=True) if isinstance(content, str) else ""
-    if isinstance(visible, str):
-        visible = rewrite_attack_ids(visible)
     inline_reasoning = content_filter.take_reasoning()
     delta: dict[str, Any] = {}
     if visible:
@@ -922,7 +920,6 @@ def _apply_reasoning_rewrite(
     obj: dict[str, Any],
     thinking_enabled: bool,
     think_filter: ThinkTagFilter,
-    attack_filter: AttackIdFilter | None = None,
 ) -> tuple[bytes | None, bool, bool, str | None, str]:
     """Separate reasoning channels and incrementally filter inline wrappers.
 
@@ -952,8 +949,6 @@ def _apply_reasoning_rewrite(
 
     content = delta.get("content")
     visible = think_filter.feed(content) if isinstance(content, str) else content
-    if attack_filter is not None and isinstance(visible, str):
-        visible = attack_filter.feed(visible)
     inline_reasoning = think_filter.take_reasoning()
     if thinking_enabled and inline_reasoning:
         # Inline ``<think>`` text is reasoning, exactly like an engine-sent
@@ -1369,6 +1364,7 @@ class _StreamToolLoopState:
     tool_result_bytes: int = 0
     calls_dispatched: int = 0
     no_answer_retried: bool = False
+    answer_text: str = ""
 
 
 @dataclass
@@ -1381,7 +1377,6 @@ class _StreamHopState:
     content_emitted: bool = False
     reasoning_seen: bool = False
     think_filter: ThinkTagFilter = field(default_factory=ThinkTagFilter)
-    attack_filter: AttackIdFilter = field(default_factory=AttackIdFilter)
     thinking_allowed: bool = True
     holdback: TextToolCallHoldback | None = None
     held_frames: list[bytes] | None = None
@@ -1706,7 +1701,6 @@ def _emit_rewritten_sse(
         obj,
         hop_state.thinking_allowed,
         hop_state.think_filter,
-        hop_state.attack_filter,
     )
     if isinstance(visible, str):
         hop_state.content_buf += visible
@@ -2018,7 +2012,6 @@ def _flush_holdback_and_think_tail(
             )
             _record_error(turn.workspace_id, "unparsed_tool_call")
             visible_held = hop_state.think_filter.feed(drop_unparsed_markup(held))
-            visible_held = hop_state.attack_filter.feed(visible_held)
             visible_held = turn.link_guard.feed(turn.download_lines.feed(visible_held))
             if visible_held:
                 out.extend(
@@ -2029,7 +2022,6 @@ def _flush_holdback_and_think_tail(
                 )
                 hop_state.content_emitted = hop_state.content_emitted or bool(visible_held.strip())
     tail = hop_state.think_filter.feed("", final=True)
-    tail = hop_state.attack_filter.feed(tail or "", final=True)
     out.extend(
         _tail_reasoning_frames(
             hop_state.think_filter,
@@ -2425,6 +2417,8 @@ def _finish_stream_without_tools(
         out.append(_content_chunk(turn.request_id, turn.workspace_id, UNGROUNDED_NOTICE))
     if turn.exec_audit and turn.exec_audit_calls:
         out.append(_exec_audit_event(turn.exec_audit_calls))
+    if footer := provenance_footer(turn.answer_text, turn.carry_tool_calls, turn.carry_results):
+        out.append(_content_chunk(turn.request_id, turn.workspace_id, footer))
     if carry := format_tool_result_carry(turn.carry_tool_calls, turn.carry_results):
         out.append(_content_chunk(turn.request_id, turn.workspace_id, f"\n\n{carry}"))
     if notice := take_truncation_notice():
@@ -2475,6 +2469,7 @@ async def _tool_loop_frames_impl(
             return
         for frame in await _finalize_hop_stream(turn, hop_state):
             yield frame
+        turn.answer_text += hop_state.content_buf
         if hop_state.retry_final:
             continue
         should_retry, held_to_yield = _maybe_retry_ungrounded_answer(turn, hop_state)
@@ -2813,7 +2808,7 @@ async def _stream_from_backend_guarded_impl(
     _usage_chunk: bytes | None = None
     _finish_reason: str | None = None
     _think_filter = ThinkTagFilter()
-    _attack_filter = AttackIdFilter()
+    _visible_parts: list[str] = []
     _line_guard = LineRepetitionGuard()
     _thinking_allowed = _thinking_enabled(body)
     _timing_measurement = StreamMeasurement()
@@ -2918,9 +2913,10 @@ async def _stream_from_backend_guarded_impl(
                             clean_frame,
                             _thinking_allowed,
                             _think_filter,
-                            _attack_filter,
                         )
                         _reasoning_seen = _reasoning_seen or bool(_inline)
+                        if isinstance(visible, str) and visible:
+                            _visible_parts.append(visible)
                         _timing_measurement.observe(
                             frame,
                             visible_content=visible,
@@ -2962,13 +2958,13 @@ async def _stream_from_backend_guarded_impl(
                 )
             )
             tail = _think_filter.feed("", final=True)
-            tail = _attack_filter.feed(tail or "", final=True)
             for frame in _tail_reasoning_frames(
                 _think_filter, f"chatcmpl-{workspace_id}", workspace_id, _thinking_allowed
             ):
                 yield frame
             if tail:
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, tail)
+                _visible_parts.append(tail)
                 _answer_emitted = _answer_emitted or bool(tail.strip())
             token_limited = _finish_reason == "length"
             if not _answer_emitted and not _tool_calls_emitted and not token_limited:
@@ -2991,6 +2987,8 @@ async def _stream_from_backend_guarded_impl(
             if token_limited:
                 notice = f"\n\n{TOKEN_LIMIT_NOTICE}" if _answer_emitted else TOKEN_LIMIT_NOTICE
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, notice)
+            if footer := provenance_footer("".join(_visible_parts), [], []):
+                yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, footer)
             if notice := take_truncation_notice():
                 yield _content_chunk(f"chatcmpl-{workspace_id}", workspace_id, f"\n\n{notice}")
             yield _completion_finish_chunk(
