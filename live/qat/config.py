@@ -259,6 +259,8 @@ def compliance_route_model_for(
     route: str,
     ref: str = "",
     portal_data: dict[str, Any] | None = None,
+    *,
+    judgment_ref: str = "",
 ) -> str:
     """Model hint configured to write a code-owned compliance answer for *route*."""
     if route not in {"reading", "judgment"}:
@@ -269,6 +271,9 @@ def compliance_route_model_for(
         from portal.platform.inference.config import effective_workspace
     except (KeyError, TypeError):
         return ""
+    if route == "judgment" and judgment_ref and not ref and " Part " not in judgment_ref:
+        # A whole requirement is read by the curated reader, on the module's own machine seat.
+        return primary_model_for("compliance-mapping", portal)
     base = workspace_slug.split("::", 1)[0]
     try:
         reading_hint = str(
