@@ -3371,7 +3371,48 @@ def _user_prompt_quote(quote: str, turns: list[UATTurn]) -> bool:
     """A span that only restates the user's prompt is not a store clause."""
     from scripts.compliance.truth.citation_integrity import _is_question_quote, _question_fold
 
-    return _is_question_quote(quote, _question_fold("\n".join(turn.prompt for turn in turns)))
+    def tight(value: str) -> str:
+        return re.sub(r"\s*/\s*", "/", value)
+
+    prompts = _question_fold(tight("\n".join(turn.prompt for turn in turns)))
+    return _is_question_quote(tight(quote).rstrip(".,"), prompts)
+
+
+_HEADING = re.compile(r"^\s*(#{1,6})\s+(.+)$")
+_SUGGESTION_HEADING = re.compile(
+    r"\b(?:recommend\w*|suggest\w*|proposed?)\b.*\b(?:word\w*|language|text|changes?|edits?|revisions?)\b",
+    re.IGNORECASE,
+)
+
+
+def _without_suggested_wording(text: str) -> str:
+    """Drop sections headed as recommended wording: those quotes are drafts, not library text."""
+    kept: list[str] = []
+    level = 0
+    for line in text.splitlines():
+        heading = _HEADING.match(line)
+        if heading and (not level or len(heading.group(1)) <= level):
+            level = len(heading.group(1)) if _SUGGESTION_HEADING.search(heading.group(2)) else 0
+        if not level:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _parts_without_nerc_quote(
+    quotes: list[str], requirement: str, parts: tuple[str, ...]
+) -> list[str]:
+    """Parts for which no quote is NERC's own text; an operator restatement does not count."""
+    from portal.modules.compliance.core import curated_corpus
+    from portal.modules.compliance.core.candidate_links import _norm_for_verbatim
+
+    corpus = curated_corpus._corpus()
+    missing = []
+    for part in parts:
+        node = corpus.get(f"{requirement} Part {part}") or {}
+        official = _norm_for_verbatim(str(node.get("verbatim_text") or ""))
+        if not any(len(q) >= 40 and _quote_in_receipt(q, official) for q in quotes):
+            missing.append(part)
+    return missing
 
 
 def _grade_compliance_policy_case(
@@ -3398,9 +3439,14 @@ def _grade_compliance_policy_case(
         errors.append("answer did not identify the ingested patch policy/procedure")
     quotes = list(
         dict.fromkeys(
-            quote for quote in _compliance_quote_spans(text) if not _user_prompt_quote(quote, turns)
+            quote
+            for quote in _compliance_quote_spans(_without_suggested_wording(text))
+            if not _user_prompt_quote(quote, turns)
         )
     )
+    unquoted = _parts_without_nerc_quote(quotes, "CIP-007-6 R2", ("2.1", "2.3", "2.4"))
+    if unquoted:
+        errors.append(f"NERC's own text was not quoted for Part {', '.join(unquoted)}")
     if len(quotes) < 2:
         errors.append("gap analysis did not quote both sides verbatim")
     else:
