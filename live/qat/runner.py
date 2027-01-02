@@ -2457,6 +2457,8 @@ def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per che
                     Status.FAIL,
                     "empty assistant response",
                     chat_id=chat_id,
+                    served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(model_output_miss=True),
                 ),
                 tool_telemetry,
@@ -2470,6 +2472,7 @@ def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per che
                     adversarial_error,
                     chat_id=chat_id,
                     served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(model_output_miss=True),
                     evidence={
                         "response_excerpt": " ".join(outcome.text.split())[:300],
@@ -2526,6 +2529,7 @@ def _run_chat(  # noqa: PLR0912 -- sequential failure guards, one return per che
                     artifact_error,
                     chat_id=chat_id,
                     served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     artifacts=outcome.artifact_urls,
                     defect_class=classify_defect(tool_misbehaved=True),
                 ),
@@ -2746,7 +2750,12 @@ def _run_chat_turns(
         if primary_failure:
             return None, primary_failure, all_spans, all_calls
         hygiene_failure = _output_hygiene_result(
-            scenario, prompt, outcome.text, chat_id, outcome.served_model
+            scenario,
+            prompt,
+            outcome.text,
+            chat_id,
+            outcome.served_model,
+            backend=str(outcome.trace.get("backend") or ""),
         )
         if hygiene_failure:
             return None, hygiene_failure, all_spans, all_calls
@@ -2760,6 +2769,7 @@ def _run_chat_turns(
                     stream_error,
                     chat_id=chat_id,
                     served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(infra_hop_failed=True),
                 ),
                 all_spans,
@@ -2773,6 +2783,7 @@ def _run_chat_turns(
                     Status.FAIL,
                     f"raw tool error leaked: {outcome.leak_marker}",
                     served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(tool_misbehaved=True),
                 ),
                 all_spans,
@@ -2795,6 +2806,7 @@ def _run_chat_turns(
                     "continuity turn 2 did not return ORCHID-9",
                     chat_id=chat_id,
                     served_model=outcome.served_model,
+                    backend=str(outcome.trace.get("backend") or ""),
                     defect_class=classify_defect(model_output_miss=True),
                     evidence={
                         "answer_tail": outcome.text[-400:],
@@ -2818,6 +2830,8 @@ def _run_chat_turns(
                 Status.FAIL,
                 f"media job made no progress for {plan.stalled_s:.1f}s",
                 chat_id=chat_id,
+                served_model=outcome.served_model,
+                backend=str(outcome.trace.get("backend") or ""),
                 defect_class=classify_defect(tool_misbehaved=True),
                 evidence={"media_job_idle_timeout_s": DEFAULT_TURN_IDLE_TIMEOUT_S},
             )
