@@ -1295,7 +1295,11 @@ def _stage4_tools_tags(
     if dim != "tools":
         return tags
     tags = (*tags, "tool-intent-only")
-    if _stage4_outcome(pid) is None and not (expected_tools or expected_any_tools):
+    if not (expected_tools or expected_any_tools):
+        # Outcome-graded rows name no tool, but a -tools row still has to route to one:
+        # without this, `s4-auto-coding-tools` passes on mental arithmetic with zero calls,
+        # which is the hole `_tool_expectation_error` was written to close. Outcome AND a
+        # completed call; which sanctioned tool made it is telemetry.
         return (*tags, "any-tool")
     return tags
 
