@@ -54,16 +54,20 @@ The report's "Cutover blockers" table lists them either way.
 
 A row is **quality-graded** when a content claim (`scenarios.content_claim`), a validated
 artifact, an adversarial refusal, or a continuity marker decides the answer. A Stage 4
-**intent-only** row asks an ordinary request and checks that its expected tool completed; its
-answer is unread, so it is reported separately and does not count as answer quality. **Smoke**
-rows prove the turn reached the right serving model with clean output. Direct tool-name probes
-are **plumbing-only** and stay outside the acceptance verdict. `QAT_REPORT.md` and the CLI
-summary show these proof types separately. Smoke and intent-only failures still block cutover.
-The operator worksheets (`--emit-worksheets` / `--ingest-worksheets`) are the only thing that
-grades a smoke row.
+**intent-only** row asks an ordinary request whose outcome cannot be read from the reply or
+its artifacts, and still checks that its expected tool completed; its answer is unread, so it
+is reported separately and does not count as answer quality. Stage 4 tools rows whose outcome
+can be read — a 10 mm CAD cube and its files, the arithmetic result, a Word report, a
+transcript, a generated PNG — are graded on that delivery. The tool that produced it stays
+in `tool_telemetry`. **Smoke** rows prove the turn reached the right serving model with clean
+output. Direct tool-name probes are **plumbing-only** and stay outside the acceptance verdict.
+`QAT_REPORT.md` and the CLI summary show these proof types separately. Smoke and intent-only
+failures still block cutover. The operator worksheets (`--emit-worksheets` /
+`--ingest-worksheets`) are the only thing that grades a smoke row.
 
-Scenarios that name `expected_tools`, and every stage-4 `-tools` row, FAIL unless the tool call
-actually completes — `tool_telemetry.missing_expected_tools` is enforced, not just recorded.
+Scenarios that name `expected_tools` FAIL unless the tool call actually completes —
+`tool_telemetry.missing_expected_tools` is enforced, not just recorded. Outcome-graded Stage 4
+rows leave `expected_tools` empty so a sanctioned alternate tool is telemetry, not the verdict.
 
 ## Unified Model-Makeup Sections (`--order model`, default)
 

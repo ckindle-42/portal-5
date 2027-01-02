@@ -41,6 +41,7 @@ from . import (
 )
 from . import scenarios as scn
 from .browser_ui import BrowserUI, PlaywrightUnavailable, load_playwright
+from .cad_geometry import cube_mesh_deviations, stl_vertices
 from .config import (
     ENV_FILE,
     PORTAL_YAML,
@@ -2065,6 +2066,13 @@ def _claim_arith_334(text: str) -> str | None:
     return None if "334" in text else "arithmetic answer is not 334"
 
 
+def _claim_cad_10mm_cube(text: str) -> str | None:
+    lowered = text.casefold()
+    if "10" not in text or "mm" not in lowered:
+        return "CAD answer did not report the measured 10 mm bounds"
+    return None
+
+
 def _claim_vision_red_square(text: str) -> str | None:
     lowered = text.casefold()
     if "red" not in lowered:
@@ -2120,6 +2128,7 @@ _VIDEO_MODELS_RUBRIC = (
 _TEXT_CLAIMS: dict[str, Callable[[str], str | None]] = {
     "arith_334": _claim_arith_334,
     "vision_red_square": _claim_vision_red_square,
+    "cad_10mm_cube": _claim_cad_10mm_cube,
 }
 #: Claim names kept on rows so tags stay put; the word-list graders were removed.
 _UNGRADED_CLAIMS = frozenset(
@@ -2942,6 +2951,8 @@ def _validate_artifacts(
         "png": {".png"},
         "pptx": {".pptx"},
         "stl": {".stl"},
+        "step": {".step", ".stp"},
+        "py": {".py"},
         "wav": {".wav"},
         "xlsx": {".xlsx"},
     }
@@ -2959,6 +2970,10 @@ def _validate_artifacts(
         error = artifacts.validate_artifact(kind, data)
         if error is not None:
             return f"artifact {url} failed {kind} validation: {error}"
+        if kind == "stl" and scn.content_claim(scenario) == "cad_10mm_cube":
+            deviations = cube_mesh_deviations(stl_vertices(data))
+            if deviations:
+                return "; ".join(message for _, message in deviations)
         if kind == "mp4" and scenario.artifact_min_duration_s is not None:
             error = artifacts.validate_mp4_duration(data, scenario.artifact_min_duration_s)
             if error is not None:
