@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import os
 from collections.abc import Generator
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+from portal.platform.inference.repo_env import env_value
+
 _DEFAULT_NETLOCS = frozenset({"host.docker.internal:8085", "localhost:8085", "127.0.0.1:8085"})
 
 
@@ -27,13 +27,7 @@ def _omlx_netlocs() -> frozenset[str]:
 def omlx_api_key() -> str:
     """``OMLX_API_KEY`` from the environment, else from the repo ``.env`` (host tools run
     from launchd/cron have no exported env). Empty when oMLX is keyless."""
-    key = os.environ.get("OMLX_API_KEY", "")
-    if key or not _ENV_FILE.is_file():
-        return key
-    for line in _ENV_FILE.read_text().splitlines():
-        if line.startswith("OMLX_API_KEY="):
-            return line.split("=", 1)[1].strip().strip("\"'")
-    return ""
+    return env_value("OMLX_API_KEY")
 
 
 def omlx_headers() -> dict[str, str]:
