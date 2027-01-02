@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import re
+import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import combinations, product
@@ -232,3 +234,53 @@ def heatsink_mesh_deviations(vertices: list[Vertex], spec: Heatsink) -> list[tup
             ("fillet", f"STL does not have {spec.fillet:g} mm fillets along every fin root")
         )
     return deviations
+
+
+def stl_vertices(data: bytes) -> list[Vertex]:
+    vertices: list[Vertex] = []
+    if len(data) >= 84:
+        count = int.from_bytes(data[80:84], "little")
+        if len(data) == 84 + 50 * count:
+            for index in range(count):
+                base = 84 + index * 50 + 12
+                vertices.extend(struct.iter_unpack("<fff", data[base : base + 36]))
+    if not vertices and data.startswith(b"solid"):
+        for match in re.finditer(rb"vertex\s+([-+\deE.]+)\s+([-+\deE.]+)\s+([-+\deE.]+)", data):
+            values = match.groups()
+            vertices.append((float(values[0]), float(values[1]), float(values[2])))
+    return vertices
+
+
+def cube_mesh_deviations(vertices: list[Vertex], side_mm: float = 10.0) -> list[tuple[str, str]]:
+    """Check a delivered cube independently of the CAD source and answer."""
+    if (
+        not vertices
+        or len(vertices) % 3
+        or not all(math.isfinite(value) for vertex in vertices for value in vertex)
+    ):
+        return [("mesh", "STL contains no finite, readable triangles")]
+    edges = Counter(
+        tuple(sorted(edge))
+        for offset in range(0, len(vertices), 3)
+        for edge in combinations(vertices[offset : offset + 3], 2)
+    )
+    if any(count != 2 for count in edges.values()):
+        return [("mesh", "STL does not form a closed surface")]
+    extents = [
+        max(vertex[axis] for vertex in vertices) - min(vertex[axis] for vertex in vertices)
+        for axis in range(3)
+    ]
+    if any(not _near(extent, side_mm) for extent in extents):
+        return [("dimensions", f"STL extents {extents!r} are not a {side_mm:g} mm cube")]
+    volume6 = 0.0
+    for offset in range(0, len(vertices), 3):
+        a, b, c = vertices[offset : offset + 3]
+        volume6 += (
+            a[0] * (b[1] * c[2] - b[2] * c[1])
+            + a[1] * (b[2] * c[0] - b[0] * c[2])
+            + a[2] * (b[0] * c[1] - b[1] * c[0])
+        )
+    volume = abs(volume6) / 6.0
+    if abs(volume - side_mm**3) > 3 * side_mm * side_mm * DIM_TOL_MM:
+        return [("volume", f"STL volume {volume:g} mm³ is not a {side_mm:g} mm cube")]
+    return []

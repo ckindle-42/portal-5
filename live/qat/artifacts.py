@@ -134,6 +134,22 @@ def validate_tts_audio(data: bytes) -> str | None:
     return f"not audio magic (first bytes {data[:12]!r})"
 
 
+def validate_step(data: bytes) -> str | None:
+    if not data.lstrip().startswith(b"ISO-10303-21"):
+        return "missing ISO-10303-21 STEP header"
+    return None
+
+
+def validate_py(data: bytes) -> str | None:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "script is not UTF-8"
+    if not text.strip():
+        return "empty script"
+    return None
+
+
 def validate_stl(data: bytes) -> str | None:
     """Binary STL (80-byte header + uint32 count + 50*N bytes) or ASCII
     (solid..endsolid). The size check disambiguates: binary STLs may also
@@ -194,6 +210,8 @@ VALIDATORS: dict[str, object] = {
     "mp3": validate_mp3,
     "audio": validate_audio,
     "stl": validate_stl,
+    "step": validate_step,
+    "py": validate_py,
     "docx": validate_docx,
     "xlsx": validate_xlsx,
     "pptx": validate_pptx,
