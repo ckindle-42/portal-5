@@ -59,6 +59,11 @@ esac
 
 echo "== ci-local: mirroring .github/workflows/unit-tests.yml =="
 
+# uv installs to ~/.local/bin, which a non-login shell's PATH omits.
+if [ -x "${UV_BIN:-${HOME}/.local/bin/uv}" ]; then
+  PATH="$(dirname "${UV_BIN:-${HOME}/.local/bin/uv}"):$PATH"
+  export PATH
+fi
 if ! command -v uv >/dev/null 2>&1; then
   echo "ci-local requires 'uv' (https://docs.astral.sh/uv/) — not found on PATH" >&2
   exit 1

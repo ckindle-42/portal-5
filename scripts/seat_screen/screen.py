@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from portal.platform.uv_tool import uv_argv, uv_path
 from scripts import host_quiet  # noqa: E402
 
 DEFAULT_BASE = "e75095ef"
@@ -69,7 +70,7 @@ def _write_setup_provider(path: Path, slug: str) -> None:
 
 def _preflight(wt: Path, slug: str, output: Path) -> tuple[bool, list[str]]:
     command = [
-        "uv",
+        uv_path(),
         "run",
         "--project",
         str(ROOT),
@@ -157,10 +158,10 @@ def _prepare_worktree(args: argparse.Namespace, slug: str, role: str) -> tuple[P
     wt = placeholder
     branch = f"bench/{role}"
     _git(args.repo, "worktree", "add", "-q", "-b", branch, str(wt), args.base_commit)
-    setup = _run(["uv", "venv", "-q", "--python", "3.13", ".venv"], wt)
+    setup = _run(uv_argv("venv", "-q", "--python", "3.13", ".venv"), wt)
     if setup.returncode:
         raise RuntimeError((setup.stdout + setup.stderr).strip())
-    setup = _run(["uv", "sync", "-q", "--all-extras"], wt)
+    setup = _run(uv_argv("sync", "-q", "--all-extras"), wt)
     if setup.returncode:
         raise RuntimeError((setup.stdout + setup.stderr).strip())
     _write_setup_provider(wt / "opencode.jsonc", slug)

@@ -6,9 +6,11 @@ from __future__ import annotations
 import subprocess
 import sys
 
+from portal.platform.uv_tool import uv_argv
+
 # Capped, not "auto": lane workers commit in parallel worktrees on the same host that serves
 # the live stack, and 14 xdist workers per commit starved it (UAT 503s, 2026-10-22).
-CMD = ["uv", "run", "pytest", "tests/unit", "-n", "4", "-x", "--tb=short", "-q"]
+CMD = uv_argv("run", "pytest", "tests/unit", "-n", "4", "-x", "--tb=short", "-q")
 
 
 def marker_path() -> str:

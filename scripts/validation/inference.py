@@ -14,6 +14,8 @@ from typing import Any
 
 import yaml
 
+from portal.platform.uv_tool import find_uv, uv_argv
+
 from ._shared import REPO_ROOT, module_getattr
 from .registry import register
 
@@ -199,7 +201,6 @@ def check_unit_tests(*, skip_env_only: bool = True) -> tuple[str, str, list[dict
 
     Skips (PASS) when the pre-commit hook already passed this tree and the tree is clean.
     """
-    import shutil
 
     gp = subprocess.run(
         ["git", "rev-parse", "--git-path", "portal5_unit_pass"],
@@ -231,8 +232,8 @@ def check_unit_tests(*, skip_env_only: bool = True) -> tuple[str, str, list[dict
     venv_py = REPO_ROOT / ".venv" / "bin" / "python"
     if venv_py.exists():
         base = [str(venv_py), "-m", "pytest"]
-    elif shutil.which("uv"):
-        base = ["uv", "run", "--quiet", "pytest"]
+    elif find_uv():
+        base = uv_argv("run", "--quiet", "pytest")
     else:
         base = [sys.executable, "-m", "pytest"]
     args = [*base, "tests/unit", "-q", "--tb=no"]

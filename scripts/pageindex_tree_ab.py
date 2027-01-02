@@ -19,6 +19,8 @@ from typing import Any
 import httpx
 import yaml
 
+from portal.platform.uv_tool import find_uv
+
 try:
     import rag_retrieval_eval as rre  # type: ignore[import-not-found]  # run as a file from scripts/
 except ImportError:  # run as a module from the repo root
@@ -62,9 +64,9 @@ def _citations(text: str) -> list[dict[str, Any]]:
 
 def _ensure_pageindex_venv(venv_dir: Path, spec: str, fresh: bool) -> dict[str, Any]:
     """Idempotent isolated-venv bootstrap; the portal venv is never touched."""
-    uv = shutil.which("uv")
+    uv = find_uv()
     if uv is None:
-        return {"status": "error: uv not found on PATH"}
+        return {"status": "error: uv is not installed on this host"}
     py = venv_dir / "bin" / "python"
     if py.exists() and not fresh:
         info: dict[str, Any] = {"status": "ok", "venv": str(venv_dir), "bootstrapped": False}

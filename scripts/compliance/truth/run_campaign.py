@@ -24,6 +24,7 @@ import yaml
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 
+from portal.platform.uv_tool import uv_argv
 from scripts.compliance.truth import _local, store_snapshot  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -117,7 +118,7 @@ def run_rep(out: pathlib.Path, key: pathlib.Path, build: str) -> dict[str, Any]:
     for suite, args in commands:
         with (out / f"{suite}.log").open("w") as log:
             code = subprocess.run(
-                ["uv", "run", "python", *args, "--out-dir", str(out / suite)],
+                uv_argv("run", "python", *args, "--out-dir", str(out / suite)),
                 cwd=REPO,
                 env=env,
                 stdout=log,

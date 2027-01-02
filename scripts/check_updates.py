@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from portal.platform.uv_tool import uv_path
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = REPO_ROOT / "deploy" / "browser-mcp" / "Dockerfile"
 OLLAMA_CURRENT = Path.home() / "ollama-current"
@@ -459,7 +461,7 @@ def check_python_deps() -> Report:
 
 def _uv() -> str:
     # launchd's PATH omits ~/.local/bin, where uv lives.
-    return shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
+    return uv_path()
 
 
 def _post_json(url: str, body: dict[str, Any]) -> dict[str, Any]:

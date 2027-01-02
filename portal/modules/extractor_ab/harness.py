@@ -15,6 +15,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from portal.platform.uv_tool import find_uv
+
 #: pages this thin defines as "scan-like" for the scoring step (protocol §3).
 SCAN_TEXT_FLOOR_CHARS = 32
 _RENDER_DPI = 150
@@ -173,9 +175,9 @@ def _run_docling(path: Path, arm_dir: Path) -> dict[str, Any]:
 
 def _ensure_mineru_venv(venv_dir: Path, spec: str, fresh: bool) -> dict[str, Any]:
     """Idempotent isolated-venv bootstrap; the portal venv is never touched."""
-    uv = shutil.which("uv")
+    uv = find_uv()
     if uv is None:
-        return {"status": "error: uv not found on PATH"}
+        return {"status": "error: uv is not installed on this host"}
     bin_mineru = venv_dir / "bin" / "mineru-kit"
     if bin_mineru.exists() and not fresh:
         info: dict[str, Any] = {"status": "ok", "venv": str(venv_dir), "bootstrapped": False}

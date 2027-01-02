@@ -44,6 +44,8 @@ from typing import cast
 
 import yaml
 
+from portal.platform.uv_tool import uv_path
+
 ROOT = Path(__file__).resolve().parent.parent
 OSV_API = "https://api.osv.dev/v1"
 # Image-scan export scratch: data01, never the main drive's $TMPDIR (the 11-19
@@ -342,7 +344,7 @@ def _lock_packages(lock_path: Path) -> list[PackageRef]:
 
 
 def _uv_tool_venvs(home: Path) -> list[Path]:
-    tool = shutil.which("uv") or str(home / ".local" / "bin" / "uv")
+    tool = uv_path()
     try:
         result = subprocess.run(
             [tool, "tool", "dir"], capture_output=True, text=True, timeout=15, check=True

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -22,6 +22,8 @@ from typing import Any, Protocol
 
 import yaml
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+
+from portal.platform.uv_tool import uv_path
 
 _JOB_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 _STEP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
@@ -571,6 +573,21 @@ def _literal_env_value(raw: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1]
     return value
+
+
+def _launch_argv(argv: Sequence[str]) -> list[str]:
+    """Spec argv with `uv` resolved to its path.
+
+    Specs say `uv` and the allowlist in `_validate_argv` matches on that literal,
+    so the spec text and the ps-matching in `_running_step` stay as written. Only
+    the thing handed to exec changes: a job run from launchd or an MCP host has no
+    ~/.local/bin on PATH and a bare `uv` dies with FileNotFoundError there while
+    working every time an operator runs the same spec by hand.
+    """
+    launch = list(argv)
+    if launch and launch[0] == "uv":
+        launch[0] = uv_path()
+    return launch
 
 
 def _child_env(extra: Mapping[str, str]) -> dict[str, str] | None:
@@ -1153,7 +1170,7 @@ class JobRunner:
         try:
             with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
                 process = subprocess.Popen(
-                    list(step.argv),
+                    _launch_argv(step.argv),
                     cwd=self.repo_root,
                     env=_child_env(extra_env),
                     stdin=subprocess.DEVNULL,

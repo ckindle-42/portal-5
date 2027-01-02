@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse, Response
 
 from portal.platform.mcp_host.eval_scope import TOOL_TIMEOUT_META_KEY, bind_native_context
 from portal.platform.mcp_host.workspace import get_uploads_dir, resolve_upload_path
+from portal.platform.uv_tool import find_uv, uv_argv
 
 logger = logging.getLogger(__name__)
 _port = int(os.environ.get("DETECTION_MCP_PORT") or os.environ.get("MCP_PORT", "8938"))
@@ -263,8 +264,8 @@ def _resolve_zircolite_command() -> tuple[list[str], Path | None] | None:
         venv_python = zdir / ".venv" / "bin" / "python"
         if venv_python.is_file():
             return [str(venv_python), str(script)], zdir
-        if shutil.which("uv"):
-            return ["uv", "run", "--directory", str(zdir), "python", str(script)], zdir
+        if find_uv():
+            return uv_argv("run", "--directory", str(zdir), "python", str(script)), zdir
     which_default = shutil.which("zircolite")
     return ([which_default], zdir if zdir.is_dir() else None) if which_default else None
 

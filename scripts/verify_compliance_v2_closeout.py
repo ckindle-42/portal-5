@@ -21,6 +21,7 @@ from portal.modules.compliance.core.determination import (
     DeterminationContractError,
 )
 from portal.modules.compliance.core.repository import Repository
+from portal.platform.uv_tool import uv_argv
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = Path(
@@ -257,7 +258,9 @@ def main() -> int:  # noqa: C901, PLR0912, PLR0915
         ),
     )
     scenario_test = subprocess.run(
-        ["uv", "run", "pytest", "tests/unit/test_compliance_scenarios.py", "-k", "weakening", "-q"],
+        uv_argv(
+            "run", "pytest", "tests/unit/test_compliance_scenarios.py", "-k", "weakening", "-q"
+        ),
         cwd=ROOT,
         capture_output=True,
         text=True,

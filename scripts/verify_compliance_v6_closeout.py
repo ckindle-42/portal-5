@@ -16,6 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from portal.platform.uv_tool import uv_argv
+
 REPO = Path(__file__).resolve().parents[1]
 #: Run outputs are local-only (P1R): a missing directory means "no baseline".
 RESULTS = REPO / "portal" / "modules" / "compliance" / "data" / "private" / "runs"
@@ -23,7 +25,7 @@ RESULTS = REPO / "portal" / "modules" / "compliance" / "data" / "private" / "run
 
 def _pytest(node: str) -> tuple[bool, str]:
     r = subprocess.run(
-        ["uv", "run", "pytest", node, "-q", "--no-header", "-p", "no:cacheprovider"],
+        uv_argv("run", "pytest", node, "-q", "--no-header", "-p", "no:cacheprovider"),
         capture_output=True,
         text=True,
         cwd=REPO,
@@ -92,7 +94,7 @@ def _y19_fidelity() -> tuple[str, str]:
     """Y19: run the fidelity harness; the clean mean must exceed the delta=0.10
     noise-injection score for both graphs."""
     r = subprocess.run(
-        ["uv", "run", "python", "scripts/compliance_graph_fidelity.py", "--json"],
+        uv_argv("run", "python", "scripts/compliance_graph_fidelity.py", "--json"),
         capture_output=True,
         text=True,
         cwd=REPO,

@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from portal.platform.uv_tool import uv_argv
+
 from ._shared import REPO_ROOT
 from .registry import register
 
@@ -24,13 +26,13 @@ def check_review_program() -> tuple[str, str, list[dict[str, str]]]:
         for rel in ("tests/security/review", "tests/security/review_eval")
         if any((REPO_ROOT / rel).glob("test_*.py"))
     ]
-    command = ["uv", "run", "python", "scripts/bully_review_state.py", "--check"]
+    command = uv_argv("run", "python", "scripts/bully_review_state.py", "--check")
     census_dir = DATA_ROOT / "reports" / "bully_review"
     has_census = any(census_dir.glob("census_*.json"))
 
     test_output = "retired (no test files under tests/security/review{,_eval})"
     if test_dirs:
-        test_command = ["uv", "run", "pytest", *test_dirs, "-q"]
+        test_command = uv_argv("run", "pytest", *test_dirs, "-q")
         try:
             tests = subprocess.run(
                 test_command,

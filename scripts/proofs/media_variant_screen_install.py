@@ -29,6 +29,8 @@ if str(_HERE) not in sys.path:
 
 from media_variant_screen import GIB  # type: ignore[import-not-found]  # noqa: E402
 
+from portal.platform.uv_tool import uv_path
+
 _CATALOG = yaml.safe_load((_HERE / "media_screen_catalog.yaml").read_text())
 PINS = _CATALOG["pins"]
 PATHS = {k: Path(v).expanduser() for k, v in _CATALOG["paths"].items()}
@@ -109,7 +111,7 @@ def _download(repo_id: str, local_dir: Path, venv_python: Path, yes: bool) -> in
 def _install_image(opts: argparse.Namespace) -> int:
     _need_apple_silicon()
     mflux = [
-        "uv",
+        uv_path(),
         "tool",
         "install",
         "--reinstall",
@@ -153,7 +155,7 @@ def _install_music(opts: argparse.Namespace) -> int:
         return 0
     _print_sizes(((f"acestep 5Hz 0.6B planner LM (into {lm_dir})", LM_REPO),))
     primary = [
-        "uv",
+        uv_path(),
         "run",
         "--no-sync",
         "python",

@@ -25,6 +25,8 @@ from pathlib import Path
 
 from packaging.version import Version
 
+from portal.platform.uv_tool import uv_argv, uv_path
+
 _NAME = re.compile(r"^\s*([A-Za-z0-9_.-]+)")
 _ROW = re.compile(r"^\|(.+)\|\s*$")
 _UPSTREAM_EXACT = re.compile(
@@ -181,7 +183,7 @@ class InstallPlan:
 
     def argv(self, python: str, constraint: str) -> list[str]:
         command = [
-            "uv",
+            uv_path(),
             "pip",
             "install",
             "--upgrade",
@@ -301,7 +303,7 @@ def render_plan(plan: InstallPlan, python: str) -> str:
 def read_installed(python: str) -> dict[str, str]:
     """Installed packages from the venv uv will install into (`uv pip freeze`)."""
     result = subprocess.run(
-        ["uv", "pip", "freeze", "--python", python],
+        uv_argv("pip", "freeze", "--python", python),
         capture_output=True,
         text=True,
         timeout=120,

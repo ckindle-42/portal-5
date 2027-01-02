@@ -36,6 +36,8 @@ from typing import Any
 
 import yaml
 
+from portal.platform.uv_tool import uv_path
+
 REPO = Path(__file__).resolve().parents[2]
 CATALOG_PATH = Path(__file__).resolve().parent / "media_screen_catalog.yaml"
 SCREEN_SUBPATH = ("generated", "screens")
@@ -325,7 +327,7 @@ def _plan_prompt(
             "save_dir": str(spec_dir),
         }
         argv = [
-            "uv",
+            uv_path(),
             "run",
             "--no-sync",
             "python",

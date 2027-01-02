@@ -18,6 +18,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from portal.platform.uv_tool import uv_argv
+
 from ._shared import REPO_ROOT
 from .registry import register
 
@@ -111,7 +113,7 @@ def check_venv_lock_no_drift() -> tuple[str, str, list[dict[str, Any]]]:
     scripts/lib/venv_preflight.sh and check_updates.check_python_deps."""
     try:
         r = subprocess.run(
-            ["uv", "sync", "--all-extras", "--frozen", "--check"],
+            uv_argv("sync", "--all-extras", "--frozen", "--check"),
             capture_output=True,
             text=True,
             timeout=120,

@@ -9,7 +9,6 @@ import os
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -18,6 +17,8 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from portal.platform.uv_tool import find_uv, uv_argv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ZIRCOLITE_REPO_URL = "https://github.com/wagga40/Zircolite.git"
@@ -77,7 +78,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         ZIRCOLITE_REPO_URL,
         str(zdir),
     ]
-    sync_cmd = ["uv", "sync", "--python", py_spec]
+    sync_cmd = uv_argv("sync", "--python", py_spec)
     if args.dry_run:
         print(
             json.dumps(
@@ -94,8 +95,8 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         )
         return 0
 
-    if shutil.which("uv") is None:
-        raise RuntimeError("uv is required on PATH to bootstrap Zircolite")
+    if find_uv() is None:
+        raise RuntimeError("uv must be installed to bootstrap Zircolite")
     if not zdir.exists():
         zdir.parent.mkdir(parents=True, exist_ok=True)
         _run_checked(clone_cmd)

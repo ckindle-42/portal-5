@@ -19,6 +19,7 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from portal.platform.uv_tool import uv_path
 from scripts.check_updates import (  # noqa: E402
     _FLOATING_TAGS,
     _locked_packages,
@@ -65,7 +66,7 @@ def _sh(
     )
 
 
-UV = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
+UV = uv_path()
 
 
 def _fetch_origin_main(

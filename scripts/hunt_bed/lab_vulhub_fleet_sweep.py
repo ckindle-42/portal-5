@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from portal.platform.uv_tool import uv_path
 from scripts import lab_host
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -167,7 +168,7 @@ def _invoke_capture(
     target: VulhubTarget, index: str, benign_requests: int, dry_run: bool
 ) -> dict[str, Any]:
     command = [
-        "uv",
+        uv_path(),
         "run",
         "python",
         "-m",
