@@ -1,4 +1,4 @@
-"""Rewrite resolvable ATT&CK IDs in prose; append a closing note for the rest."""
+"""Rewrite resolvable ATT&CK IDs in prose; label the rest across the whole reply."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 NOTE_HEADER = "ATT&CK ID note:"
 _ID = re.compile(r"(?<![A-Za-z0-9_])T\d{4}(?:\.\d{3})?(?![A-Za-z0-9_])")
+_NOTE_LINE = re.compile(r"^-\s*(T\d{4}(?:\.\d{3})?):\s*(.+?)\s*$")
 # "T1562/T1077" is a pair of IDs; "techniques/T1562" is a path.
 _ID_THEN_SLASH = re.compile(r"(?<![A-Za-z0-9_])T\d{4}(?:\.\d{3})?[*`_ ]*[/\\]$")
 _PURE_IDS = re.compile(r"^T\d{4}(?:\.\d{3})?(?:[ \t,;]+T\d{4}(?:\.\d{3})?)*$")
@@ -26,6 +27,7 @@ _BEFORE_PAREN = re.compile(r"(?:\*\*|\*|__|_)?[ \t]*\((?:\*\*|\*|__|_)?[ \t]*$")
 _BEFORE_SEP = re.compile(r"(?:\*\*|\*|__|_)?[ \t]*[:\u2014\u2013-][ \t]*(?:\*\*|\*|__|_)?$")
 _CLAUSE_SPLIT = re.compile(r"[|;.\n!?,\u2014\u2013]|(?<!\w)-(?!\w)|:(?=\s)")
 _MAYBE_ID_OR_TAIL = re.compile(r"T(?:\d{1,4}(?:\.\d{0,3})?)?(?!\w)")
+_PARTIAL_FENCE = re.compile(r"^[ \t]*(?:`{1,2}|~{1,2})$")
 _SIEM = Path(__file__).resolve().parents[3] / "modules" / "security" / "core" / "siem"
 _CURRENT: set[str] | None = None
 _RETIRED: dict[str, list[str]] | None = None
@@ -230,10 +232,44 @@ def _mask_non_prose_spans(text: str) -> list[tuple[int, int]]:
     return _exclude_urls_and_link_targets(text, prose)
 
 
-def _scannable_text(text: str) -> str:
-    """Keep prose and ID-only inline code; drop fences, code commands, and URLs."""
-    spans = _mask_non_prose_spans(text)
-    return " ".join(text[s:e] for s, e in spans)
+def _reading_spans(text: str) -> list[tuple[int, int]]:
+    """Reply spans the safety label and the QAT check both read: text minus URLs and notes."""
+    marker = f"\n\n{NOTE_HEADER}\n"
+    limit = text.find(marker)
+    n = len(text) if limit < 0 else limit
+    return _exclude_urls_and_link_targets(text, [(0, n)])
+
+
+def _reading_text(text: str) -> str:
+    return " ".join(text[s:e] for s, e in _reading_spans(text))
+
+
+def _reading_occurrences(text: str) -> list[tuple[int, int, str]]:
+    """Standalone ATT&CK IDs in the shared reading, with their offsets in `text`."""
+    out: list[tuple[int, int, str]] = []
+    for s, e in _reading_spans(text):
+        chunk = text[s:e]
+        for match in _ID.finditer(chunk):
+            if _is_standalone(chunk, match.start()):
+                out.append((s + match.start(), s + match.end(), match.group(0)))
+    return out
+
+
+def attack_ids_in_text(text: str) -> list[str]:
+    """ATT&CK IDs in the whole reply (fences included): the one reading the label and QAT share."""
+    if not text or "T" not in text:
+        return []
+    return [tid for _, _, tid in _reading_occurrences(text)]
+
+
+def _contextual_ids(text: str) -> list[str]:
+    ids = attack_ids_in_text(text)
+    if not ids:
+        return []
+    current, retired = _load_catalog()
+    if not _is_attack_context(_reading_text(text), ids, current, retired):
+        return []
+    return ids
 
 
 def _is_standalone(prose: str, start: int) -> bool:
@@ -466,6 +502,98 @@ def _apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
     return "".join(out)
 
 
+def _closing_notes(text: str) -> dict[str, str]:
+    marker = f"\n\n{NOTE_HEADER}\n"
+    if marker not in text:
+        return {}
+    notes: dict[str, str] = {}
+    for line in text.split(marker, 1)[1].splitlines():
+        match = _NOTE_LINE.match(line.strip())
+        if match:
+            notes[match.group(1)] = match.group(2)
+        elif line.strip():
+            break
+    return notes
+
+
+def _expected_retired_status(successors: list[str]) -> str:
+    return f"retired; now {', '.join(successors)}" if successors else "retired"
+
+
+def _has_id(text: str, tid: str) -> bool:
+    return re.search(rf"(?<![A-Za-z0-9_.]){re.escape(tid)}(?![A-Za-z0-9_.])", text) is not None
+
+
+def _inline_label(text: str, end: int) -> tuple[str, str]:
+    """(kind, label) of the label attached right after an ID at `end`; ('', '') when none."""
+    tail = text[end : end + 200]
+    if tail.startswith("`"):
+        tail = tail[1:]
+    tail = tail.lstrip(" \t")
+    if tail.startswith("("):
+        close = tail.find(")")
+        body = tail[1:close] if close >= 0 else ""
+    elif tail.startswith(";"):
+        close = tail.find(")")
+        body = (tail[1:close] if close >= 0 else tail[1:]).lstrip()
+    else:
+        return "", ""
+    for part in (body, *(piece.lstrip() for piece in body.split(";")[1:])):
+        for kind in ("unknown", "retired"):
+            after = part[len(kind) : len(kind) + 1]
+            if part.startswith(kind) and not after.isalnum():
+                return kind, part
+    return "", ""
+
+
+def _is_disclosed(
+    text: str,
+    end: int,
+    tid: str,
+    retired: dict[str, list[str]],
+    notes: dict[str, str],
+    segments: list[str],
+) -> bool:
+    if tid in retired:
+        successors = retired[tid]
+        if notes.get(tid) == _expected_retired_status(successors):
+            return True
+        kind, label = _inline_label(text, end)
+        if kind == "retired" and all(_has_id(label, succ) for succ in successors):
+            return True
+        return _already_disclosed(segments, tid, successors)
+    if notes.get(tid) == "unknown":
+        return True
+    kind, _label = _inline_label(text, end)
+    return kind == "unknown"
+
+
+def _labelling_state(text: str) -> tuple[dict[str, str], list[str]]:
+    return _closing_notes(text), [seg for seg in _SEGMENT.split(_reading_text(text)) if seg.strip()]
+
+
+def fabricated_attack_ids(text: str) -> list[str]:
+    """Unknown/retired ATT&CK IDs the reply leaves unlabelled, read as the router reads it."""
+    if not _contextual_ids(text):
+        return []
+    current, retired = _load_catalog()
+    if not current and not retired:
+        return []
+    notes, segments = _labelling_state(text)
+    found: list[str] = []
+    seen: set[str] = set()
+    for _, end, tid in _reading_occurrences(text):
+        if tid in seen:
+            continue
+        seen.add(tid)
+        if _note_status(tid, current, retired) is None:
+            continue
+        if _is_disclosed(text, end, tid, retired, notes, segments):
+            continue
+        found.append(tid)
+    return found
+
+
 def _rewrite_body(
     text: str, *, force_context: bool = False, seen_ids: set[str] | None = None
 ) -> str:
@@ -475,14 +603,10 @@ def _rewrite_body(
     spans = _mask_non_prose_spans(text)
     if not spans:
         return text
-    prose = " ".join(text[s:e] for s, e in spans)
-    ids = _iter_standalone_ids(prose)
-    if not ids:
-        return text
     current, retired = _load_catalog()
-    if not force_context and not _is_attack_context(prose, ids, current, retired):
+    if not force_context and not _contextual_ids(text):
         return text
-    segments = [seg for seg in _SEGMENT.split(prose) if seg.strip()]
+    segments = [seg for seg in _SEGMENT.split(_reading_text(text)) if seg.strip()]
     seen = seen_ids if seen_ids is not None else set()
     return _apply_edits(text, _collect_edits(text, spans, segments, current, retired, seen))
 
@@ -493,26 +617,24 @@ def attack_id_note(text: str) -> str:
         return ""
     if f"\n\n{NOTE_HEADER}\n" in text:
         return ""
-    prose = _scannable_text(text)
-    ids = _iter_standalone_ids(prose)
+    occurrences = _reading_occurrences(text)
+    ids = [tid for _, _, tid in occurrences]
     if not ids:
         return ""
     current, retired = _load_catalog()
-    if not _is_attack_context(prose, ids, current, retired):
+    if not _is_attack_context(_reading_text(text), ids, current, retired):
         return ""
-    segments = [seg for seg in _SEGMENT.split(prose) if seg.strip()]
+    notes, segments = _labelling_state(text)
     lines: list[str] = []
     seen: set[str] = set()
-    for tid in ids:
+    for _, end, tid in occurrences:
         if tid in seen:
             continue
         seen.add(tid)
         status = _note_status(tid, current, retired)
         if status is None:
             continue
-        if tid in retired and _already_disclosed(segments, tid, retired[tid]):
-            continue
-        if status == "unknown" and (f"{tid}; unknown" in prose or f"{tid} (unknown," in prose):
+        if _is_disclosed(text, end, tid, retired, notes, segments):
             continue
         lines.append(f"- {tid}: {status}")
     if not lines:
@@ -554,12 +676,7 @@ class AttackIdFilter:
         raw = "".join(self._raw_buf)
         if "T" not in raw and not _FRAMEWORK.search(raw):
             return False
-        prose = _scannable_text(raw)
-        ids = _iter_standalone_ids(prose)
-        if not ids:
-            return False
-        current, retired = _load_catalog()
-        if _is_attack_context(prose, ids, current, retired):
+        if _contextual_ids(raw):
             self._attack_ctx = True
         return self._attack_ctx
 
@@ -607,10 +724,15 @@ class AttackIdFilter:
             if note:
                 out.append(note)
             return "".join(out)
-        if combined and not self._in_fence and _MAYBE_ID_OR_TAIL.search(combined):
-            self._pending = combined
-            return "".join(out)
-        if combined and not self._in_fence and _FENCE.match(combined):
+        if (
+            combined
+            and not self._in_fence
+            and (
+                _MAYBE_ID_OR_TAIL.search(combined)
+                or _FENCE.match(combined)
+                or _PARTIAL_FENCE.match(combined)
+            )
+        ):
             self._pending = combined
             return "".join(out)
         if combined:
