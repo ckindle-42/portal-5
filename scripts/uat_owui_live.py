@@ -215,11 +215,8 @@ def run_ids(calls: list[dict[str, Any]]) -> list[str]:
             try:
                 walk(json.loads(value))
             except (json.JSONDecodeError, RecursionError):
-                ids.update(
-                    re.findall(
-                        r"\b(?:\d{8}T\d{6}Z-[0-9a-f]{8}|(?:casefile|hunt|scope)-[\w-]+)\b", value
-                    )
-                )
+                # Only timestamp-hex ids from review_mcp._progress_start are run ids, not prose.
+                ids.update(re.findall(r"\b\d{8}T\d{6}Z-[0-9a-f]{8}\b", value))
 
     for call in calls:
         if isinstance(call, dict) and str(call.get("tool", "")).startswith("casefile_"):
